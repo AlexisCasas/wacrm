@@ -361,3 +361,40 @@ Pendiente técnico antes de implementar:
 - asegurar que un pedido tenga una clasificación determinística;
 - mantener paginación y rendimiento del listado;
 - preservar los filtros de Cobranza, búsqueda y En abandono.
+
+
+## Mapping aprobado — estados visibles punto 01
+
+El filtro visible de **Pedidos confirmados** debe usar exactamente:
+
+- Todos
+- Confirmado
+- Procesados
+- En tránsito
+- En destino
+- No encontrado en Shalom
+- Finalizado
+
+Mapping funcional propuesto sobre los datos actuales:
+
+- **Confirmado**: pedido confirmado sin avance logístico relevante; sin shipment y estado logístico `pending_voucher`.
+- **Procesados**: pedido ya trabajado por Logística pero aún no está En tránsito/En destino/Finalizado. Incluye `voucher_validated`, `packing`, `ready_for_dispatch` y shipment `at_origin`.
+- **En tránsito**: `order_shipments.logistic_status = in_transit`.
+- **En destino**: `order_shipments.logistic_status = at_destination`.
+- **No encontrado en Shalom**: shipment con error de pedido/guía no encontrada, principalmente `tracking_state = requires_attention` con `last_error_code = not_found` o equivalente de orden no disponible.
+- **Finalizado**: `order_shipments.logistic_status = delivered` / tracking_state delivered.
+
+Regla de precedencia:
+1. Finalizado
+2. No encontrado en Shalom
+3. En destino
+4. En tránsito
+5. Procesados
+6. Confirmado
+
+Objetivo adicional acordado:
+- usar la misma clasificación visible en la fila de Pedidos confirmados;
+- posteriormente reutilizarla como etiqueta en cada chat de Logística asociado a un pedido confirmado;
+- junto a esa etiqueta, mostrar también el estado de cobranza: Con saldo / Sin pagar / Pago parcial / Pagado.
+
+No exponer estados técnicos como held/pending/sending/sent/acknowledged/failed/dead al usuario.
