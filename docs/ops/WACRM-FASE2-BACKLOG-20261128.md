@@ -33,7 +33,7 @@
 ## Orden acordado para continuar
 
 ### Próximo
-**13 — Carga progresiva de pedidos**
+**01 — Estados logísticos**
 
 02 — Dos plantillas WhatsApp ya está desplegado en producción con commit `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39` e imagen `wacrm-app:customer-templates-2242fc4d`. Falta únicamente QA funcional real de los dos botones antes de marcarlo como Hecho.
 
@@ -267,3 +267,27 @@ Pendiente:
 ### Siguiente frente activo
 
 **13 — Carga progresiva de pedidos**
+
+
+## Frente activo — 01 Estados logísticos
+
+Revisión inicial del código productivo:
+
+Estados visibles de `order_logistics.status`:
+- `pending_voucher`
+- `voucher_validated`
+- `packing`
+- `ready_for_dispatch`
+
+Transiciones principales:
+- voucher validado -> `voucher_validated`
+- iniciar embalaje -> `packing`
+- envío de plantilla de embalaje confirmado -> `ready_for_dispatch`
+
+Estados técnicos de OCR, asociación, dispatch y tracking Shalom permanecen separados y no deben mezclarse con el estado logístico principal.
+
+Objetivo de la auditoría:
+- confirmar si estos estados cubren la operación real;
+- detectar transiciones faltantes o estados ambiguos;
+- revisar consistencia entre UI, BD y reglas de negocio;
+- evitar agregar estados innecesarios si el flujo actual ya cubre la operación.
