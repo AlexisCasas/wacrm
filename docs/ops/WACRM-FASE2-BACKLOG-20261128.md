@@ -291,3 +291,42 @@ Objetivo de la auditoría:
 - detectar transiciones faltantes o estados ambiguos;
 - revisar consistencia entre UI, BD y reglas de negocio;
 - evitar agregar estados innecesarios si el flujo actual ya cubre la operación.
+
+
+## Auditoría inicial — 01 Estados logísticos
+
+Referencia funcional esperada: la lista de pedidos debe mostrar el estado operativo de cada pedido y permitir filtrar por esos mismos estados.
+
+### Lo que ya existe en producción
+
+En cada fila de Pedidos confirmados:
+- `OrderStatusBadge` muestra el estado base del pedido;
+- `DerivedLogisticsIndicator` muestra el estado logístico derivado:
+  - voucher/embalaje cuando todavía no existe shipment;
+  - En origen / En tránsito / En destino / Entregado cuando existe shipment Shalom;
+  - alerta día 15 / abandono / requiere atención cuando aplica.
+
+### Gap encontrado
+
+El selector actual `Todos los estados` de Pedidos confirmados NO filtra por esos estados logísticos.
+
+Actualmente usa `DELIVERY_STATUSES`:
+- held
+- pending
+- sending
+- sent
+- acknowledged
+- failed
+- dead
+
+Estos son estados técnicos de integración de `order_confirmations.delivery_status`, no los estados operativos/logísticos visibles en la fila.
+
+Por tanto, la experiencia actual no replica completamente la referencia funcional de filtrar por estados como Confirmado / Procesado / En tránsito / En destino / No encontrado / Finalizado.
+
+### Conclusión
+
+**01 — PARCIAL: HAY GAP FUNCIONAL REAL**
+
+No falta visualización del estado por pedido; falta alinear el filtro de estado con el estado operativo/logístico que el usuario ve en cada fila.
+
+Antes de implementar, definir el mapping exacto de estados de negocio para evitar inventar equivalencias.
