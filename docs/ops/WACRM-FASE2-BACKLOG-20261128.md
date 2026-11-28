@@ -33,7 +33,7 @@
 ## Orden acordado para continuar
 
 ### Próximo
-**09 — Notificaciones Shalom**
+**11 — Fotografías y evidencias**
 
 02 — Dos plantillas WhatsApp ya está desplegado en producción con commit `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39` e imagen `wacrm-app:customer-templates-2242fc4d`. Falta únicamente QA funcional real de los dos botones antes de marcarlo como Hecho.
 
@@ -59,11 +59,11 @@ Estado técnico actual: migración renumerada a `20261205000008`, ledger indepen
 
 Orden tentativo:
 
-1. 09 — Notificaciones Shalom
-2. 11 — Fotografías y evidencias
-3. 13 — Carga progresiva de pedidos
-4. 07 — Accesorios y comisiones
-5. 01 — Estados logísticos
+1. 11 — Fotografías y evidencias
+2. 13 — Carga progresiva de pedidos
+3. 07 — Accesorios y comisiones
+4. 01 — Estados logísticos
+5. 09 — Notificaciones Shalom (implementado, falta configuración/cutover)
 6. 03 — Validación del voucher Shalom (postergado)
 
 El orden puede cambiar por dependencias o feedback operativo.
