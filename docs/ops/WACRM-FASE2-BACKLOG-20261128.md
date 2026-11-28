@@ -24,16 +24,16 @@
 | 06 | Adelantos y saldo automático | Hecho |
 | 07 | Accesorios y comisiones | Parcial |
 | 08 | Filtros para cobranza | Hecho |
-| 09 | Notificaciones Shalom | Parcial — implementado, falta configuración/cutover |
+| 09 | Notificaciones Shalom | Activo — activación PASS, pendiente observar uso real |
 | 10 | Eliminar campos innecesarios | Hecho |
-| 11 | Fotografías y evidencias | Parcial |
+| 11 | Fotografías y evidencias | Implementado — falta QA real con orden segura |
 | 12 | Orden de mensajes | Hecho |
 | 13 | Carga progresiva de pedidos | Parcial |
 
 ## Orden acordado para continuar
 
 ### Próximo
-**11 — Fotografías y evidencias**
+**13 — Carga progresiva de pedidos**
 
 02 — Dos plantillas WhatsApp ya está desplegado en producción con commit `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39` e imagen `wacrm-app:customer-templates-2242fc4d`. Falta únicamente QA funcional real de los dos botones antes de marcarlo como Hecho.
 
@@ -226,3 +226,44 @@ Decisión:
 - esperar/usar un pedido que llegue naturalmente a `ready_for_dispatch` y cuya guía responda 200;
 - mantener apagados `SHALOM_CUSTOMER_MESSAGES_ENABLED` y `destination_customer_message_enabled` hasta completar ese QA;
 - después realizar activación controlada y cutover con InkaClick.
+
+
+## Activación 09 + auditoría 11
+
+### 09 — Notificaciones Shalom
+
+Resultado: **ACTIVATION PASS**
+
+- `SHALOM_CUSTOMER_MESSAGES_ENABLED=true`
+- `destination_customer_message_enabled=true` solo para InkaClick
+- misma imagen y mismo commit productivo
+- cron posterior a la activación: HTTP 200
+- provider: `shalom_http`
+- 0 mensajes retroactivos
+- 0 cambios inesperados en shipments
+- 0 alertas nuevas
+- 0 WhatsApp enviados durante la activación
+
+Estado: **Activo**, pendiente únicamente observar el primer caso real de llegada a destino.
+
+### 11 — Fotografías y evidencias
+
+Resultado: **READY FOR QA — NEED SAFE TEST ORDER**
+
+Confirmado:
+- upload, chat-media, preview, reemplazo, historial, idempotencia e integración con Embalaje implementados;
+- bucket privado y permisos correctos;
+- 2 evidencias reales de upload;
+- 1 dispatch real sent;
+- 0 evidencia desde chat;
+- 0 reemplazos;
+- 0 failed / uncertain;
+- 95 tests PASS.
+
+Pendiente:
+- QA funcional con una orden propia/de prueba en `packing`;
+- no usar pedidos reales de clientes para completar este QA.
+
+### Siguiente frente activo
+
+**13 — Carga progresiva de pedidos**
