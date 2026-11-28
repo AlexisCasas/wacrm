@@ -429,3 +429,39 @@ Siguiente acción:
 - vigilancia post-deploy;
 - QA real con un pedido seguro;
 - no enviar mensajes reales sin confirmación explícita del usuario.
+
+
+## Producción — DEPLOY PASS
+
+Deploy productivo completado:
+
+- commit: `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39`
+- image: `wacrm-app:customer-templates-2242fc4d`
+- cutover: 2026-11-28 21:41:10 UTC
+- resultado: **DEPLOY PASS**
+- health: healthy
+- readiness: 200
+- reinicios: 0
+- Caddy: PASS
+- 502 post-cutover: 0
+- webhooks: 553 procesados, 0 atascados
+- app errors: 0
+
+Estado de datos tras deploy:
+- `order_customer_template_dispatches`: 0 filas
+- `order_logistics`: sin cambios
+- `order_template_dispatches`: sin cambios
+- mensajes enviados con las nuevas plantillas: 0
+
+Rollback:
+- image anterior preservada: `wacrm-app:inbox-phone-search-186d388a`
+- rollback dry-run: PASS
+
+Pendiente para cierre funcional:
+1. QA real de `Enviar voucher` con un pedido seguro/de prueba;
+2. confirmar recepción de la imagen del voucher;
+3. verificar que `order_logistics.status` no cambia;
+4. QA real de `Enviar resumen`;
+5. confirmar variables, saldo y datos Shalom;
+6. comprobar un solo registro por envío en `order_customer_template_dispatches`;
+7. si ambos pasan, marcar requerimiento 02 como HECHO.
