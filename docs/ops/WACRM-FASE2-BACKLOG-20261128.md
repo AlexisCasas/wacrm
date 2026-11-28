@@ -24,7 +24,7 @@
 | 06 | Adelantos y saldo automático | Hecho |
 | 07 | Accesorios y comisiones | Parcial |
 | 08 | Filtros para cobranza | Hecho |
-| 09 | Notificaciones Shalom | Parcial |
+| 09 | Notificaciones Shalom | Parcial — implementado, falta configuración/cutover |
 | 10 | Eliminar campos innecesarios | Hecho |
 | 11 | Fotografías y evidencias | Parcial |
 | 12 | Orden de mensajes | Hecho |
@@ -113,3 +113,55 @@ Validar:
 - QA visual autenticado: pendiente por falta de sesión segura; lógica cubierta por tests automatizados.
 
 Limitación conocida: solo los pedidos con fila en `order_financials` participan en los filtros financieros; pedidos históricos previos a `balance_trusted_since` aparecen solo en "Todos".
+
+
+## Auditoría producción — 09 Notificaciones Shalom
+
+Resultado: **IMPLEMENTADO, FALTA CONFIGURACIÓN**
+
+Producción auditada:
+- commit: `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39`
+- image: `wacrm-app:customer-templates-2242fc4d`
+- health: healthy, 0 reinicios
+
+Confirmado en producción:
+- tracking Shalom implementado;
+- cron instalado cada 15 minutos;
+- provider real `shalom_http` configurado;
+- alerta interna día 15 implementada;
+- WhatsApp día 15 implementado;
+- aviso inmediato al llegar a destino implementado;
+- abandono día 20 implementado;
+- retry / uncertain / resolve implementado;
+- UI desplegada;
+- RLS, leases e idempotencia presentes.
+
+Estado operativo:
+- `shalom_tracking_enabled = true`;
+- `SHALOM_TRACKING_ENABLED = true`;
+- `destination_customer_message_enabled = false`;
+- `SHALOM_CUSTOMER_MESSAGES_ENABLED = false`;
+- plantillas Meta APPROVED:
+  - `pedido_llegada_destino`
+  - `recordatorio_recojo_pedido`
+  - `voucher_envio_shalom`
+  - `pedido_llegada_destino_saldo`
+
+Evidencia real:
+- 377/377 ejecuciones recientes del cron en HTTP 200;
+- 1 shipment real registrado;
+- 9 polls reales, todos 404/not_found;
+- 0 alertas;
+- 0 mensajes de llegada;
+- 0 mensajes día 15;
+- 0 mensajes de voucher Shalom.
+
+Pendiente real para cerrar 09:
+1. validar provider con una guía real válida;
+2. ejecutar QA controlado del aviso de llegada;
+3. habilitar `SHALOM_CUSTOMER_MESSAGES_ENABLED`;
+4. habilitar `destination_customer_message_enabled` para InkaClick;
+5. confirmar que InkaClick no duplique polling/notificaciones;
+6. después del QA exitoso, ejecutar cutover operativo y apagar jobs equivalentes de InkaClick.
+
+No se requiere desarrollo adicional de código.
