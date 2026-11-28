@@ -196,3 +196,33 @@ Siguiente diagnóstico:
 2. comparar el contrato usado por WACRM con el contrato que usa InkaClick o con el dueño del servicio intermedio;
 3. verificar allowlist/IP, formato de identificadores y semántica de `not_found`;
 4. si todas fallan, clasificar como problema del provider/configuración, no de notificaciones.
+
+
+## Diagnóstico provider Shalom — provider OK
+
+Resultado posterior al bloqueo 404: **PROVIDER OK — AT LEAST ONE GUIDE RETURNS 200**
+
+Pruebas read-only:
+- `13ce7d18`: 404 / not_found
+- `aa26b25e`: 200 / delivered
+- `4a1efb8a`: 200 / in_transit
+- referencia `7fc944b6`: 404 / not_found
+
+Conclusiones:
+- `shalom_http` funciona;
+- credenciales funcionan;
+- red/IP funcionan;
+- no hay evidencia de bloqueo por allowlist;
+- los 404 son específicos de ciertas guías, no del provider completo;
+- no se requiere cambio de código ni configuración del provider.
+
+Bloqueo operativo actual para cerrar 09:
+- el flujo productivo solo permite registrar guía cuando el pedido está en `ready_for_dispatch`;
+- las dos guías que responden 200 pertenecen a pedidos en `voucher_validated` y `packing`;
+- el único `ready_for_dispatch` probado devuelve 404.
+
+Decisión:
+- no alterar artificialmente estados logísticos de pedidos reales solo para QA;
+- esperar/usar un pedido que llegue naturalmente a `ready_for_dispatch` y cuya guía responda 200;
+- mantener apagados `SHALOM_CUSTOMER_MESSAGES_ENABLED` y `destination_customer_message_enabled` hasta completar ese QA;
+- después realizar activación controlada y cutover con InkaClick.
