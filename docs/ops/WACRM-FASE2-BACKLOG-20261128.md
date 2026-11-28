@@ -18,7 +18,7 @@
 |---|---|---|
 | 01 | Estados logísticos | Parcial |
 | 02 | Dos plantillas WhatsApp | Parcial |
-| 03 | Validación del voucher Shalom | Parcial |
+| 03 | Validación del voucher Shalom | Pendiente |
 | 04 | Panel de edición junto al chat | Hecho |
 | 05 | Simplificación de campos | Hecho |
 | 06 | Adelantos y saldo automático | Hecho |
@@ -33,11 +33,11 @@
 ## Orden acordado para continuar
 
 ### Próximo
-**03 — Validación del voucher Shalom**
+**09 — Notificaciones Shalom**
 
 02 — Dos plantillas WhatsApp ya está desplegado en producción con commit `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39` e imagen `wacrm-app:customer-templates-2242fc4d`. Falta únicamente QA funcional real de los dos botones antes de marcarlo como Hecho.
 
-El siguiente frente activo es 03 — Validación del voucher Shalom.
+03 — Validación del voucher Shalom queda postergado por decisión de producto y pasa a Pendiente. El siguiente frente activo es 09 — Notificaciones Shalom.
 
 ### Cerrado recientemente
 **08 — Filtros para cobranza**
@@ -59,12 +59,12 @@ Estado técnico actual: migración renumerada a `20261205000008`, ledger indepen
 
 Orden tentativo:
 
-1. 03 — Validación del voucher Shalom
-2. 09 — Notificaciones Shalom
-3. 11 — Fotografías y evidencias
-4. 13 — Carga progresiva de pedidos
-5. 07 — Accesorios y comisiones
-6. 01 — Estados logísticos
+1. 09 — Notificaciones Shalom
+2. 11 — Fotografías y evidencias
+3. 13 — Carga progresiva de pedidos
+4. 07 — Accesorios y comisiones
+5. 01 — Estados logísticos
+6. 03 — Validación del voucher Shalom (postergado)
 
 El orden puede cambiar por dependencias o feedback operativo.
 
