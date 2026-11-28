@@ -374,3 +374,22 @@ Configuración esperada por cuenta:
 - `summary_template_language = es`
 - `voucher_customer_template_name = voucher_pedido_validado`
 - `voucher_customer_template_language = es`
+
+
+## Pre-deploy bloqueado por tres acciones operativas
+
+Validación pre-deploy sobre `60d33e724af96bea10443496452abb3d82f00135`:
+
+Resultado: **BLOCKED**
+
+Bloqueos:
+1. Las plantillas están APPROVED en Meta pero aún no sincronizadas en `message_templates`; el sync oficial requiere sesión admin.
+2. La migration `20261205000008_order_customer_templates.sql` falló con `postgres` por ownership de `order_logistics_settings`; debe aplicarse con `supabase_admin`, propietario de las tablas hermanas de Logística.
+3. `order_payment_settings.balance_trusted_since` está NULL para InkaClick. Los registros financieros confiables observados empiezan el 2026-11-20; sin una fecha definida, el resumen queda bloqueado con `balance_not_trusted`.
+
+Producción permanece en:
+- commit `186d388a76bdb3b824ee508fa1860a8bb1852a8e`
+- imagen `wacrm-app:inbox-phone-search-186d388a`
+- healthy, 0 reinicios
+
+No hubo cutover ni cambios parciales de migration/settings.
