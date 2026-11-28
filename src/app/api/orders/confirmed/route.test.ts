@@ -11,6 +11,7 @@ interface Call {
   limit?: number
 }
 const calls: Call[] = []
+const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = []
 const data: { orders: Record<string, unknown>[]; items: Record<string, unknown>[]; profileRole: string | null; flag: unknown; flagError: boolean } = {
   orders: [],
   items: [],
@@ -42,7 +43,15 @@ function builder(table: string) {
   return b
 }
 
-const ctx = { supabase: { from: (t: string) => builder(t) }, userId: 'user-1', accountId: 'acc-1' }
+const ctx = {
+  supabase: {
+    from: (t: string) => builder(t),
+    // read-model functions return whole order rows: the same builder keeps every filter / order / limit working on top of them
+    rpc: (name: string, args: Record<string, unknown>) => (rpcCalls.push({ name, args }), builder('order_confirmations')),
+  },
+  userId: 'user-1',
+  accountId: 'acc-1',
+}
 const getCurrentAccount = vi.fn()
 vi.mock('@/lib/auth/account', () => ({
   getCurrentAccount: () => getCurrentAccount(),
@@ -90,6 +99,7 @@ const listCall = () => calls.find((c) => c.table === 'order_confirmations')!
 
 beforeEach(() => {
   calls.length = 0
+  rpcCalls.length = 0
   data.orders = [row()]
   data.items = []
   data.profileRole = 'supervisor'
@@ -317,6 +327,84 @@ describe('GET /api/orders/confirmed: filters and pagination', () => {
   it.each(['?limit=0', '?limit=51', '?limit=abc', '?cursor=not-a-cursor'])('rejects %s with 400 and reads nothing', async (qs) => {
     expect((await get(qs)).status).toBe(400)
     expect(calls.some((c) => c.table === 'order_confirmations')).toBe(false)
+  })
+})
+
+describe('GET /api/orders/confirmed: Estado (logistics + Shalom state)', () => {
+  const STATES = ['confirmed', 'processed', 'in_transit', 'at_destination', 'not_found', 'finalized']
+
+  it('no state filter reads the table directly and never calls the read model', async () => {
+    await get('')
+    expect(rpcCalls).toHaveLength(0)
+    expect(listCall()).toBeDefined()
+  })
+
+  it.each(STATES)('state=%s is resolved by the database read model for the SESSION account, before pagination', async (value) => {
+    await get(`?state=${value}`)
+    expect(rpcCalls).toEqual([{ name: 'confirmed_orders_by_ui_status', args: { p_account_id: 'acc-1', p_status: value, p_financial: null } }])
+    expect(listCall().eq).toContainEqual(['account_id', 'acc-1'])
+    expect(listCall().order).toEqual([['confirmed_at', false], ['id', false]])
+    expect(listCall().limit).toBe(26)
+  })
+
+  it('rejects an unknown state (and the integration delivery states are not valid Estado values)', async () => {
+    for (const bad of ['bogus', 'held', 'acknowledged', 'dead', 'delivered']) {
+      expect((await get(`?state=${bad}`)).status).toBe(400)
+    }
+    expect(rpcCalls).toHaveLength(0)
+  })
+
+  it('Estado + Cobranza combine: Cobranza goes to the read model as an argument (PostgREST cannot filter an embed of a function call)', async () => {
+    await get('?state=at_destination&financial=balance')
+    expect(rpcCalls[0].args).toEqual({ p_account_id: 'acc-1', p_status: 'at_destination', p_financial: 'balance' })
+    expect(listCall().select).not.toContain('order_financials')
+    expect(listCall().in).toEqual([])
+  })
+
+  it.each(['balance', 'unpaid', 'partially_paid', 'paid'])('Estado=Finalizado + Cobranza=%s', async (value) => {
+    await get(`?state=finalized&financial=${value}`)
+    expect(rpcCalls[0].args).toEqual({ p_account_id: 'acc-1', p_status: 'finalized', p_financial: value })
+  })
+
+  it('an invalid Cobranza value is still refused when Estado is present', async () => {
+    expect((await get('?state=finalized&financial=bogus')).status).toBe(400)
+    expect(rpcCalls).toHaveLength(0)
+  })
+
+  it('without Estado the Cobranza filter is the unchanged embedded filter on the table', async () => {
+    await get('?financial=paid')
+    expect(rpcCalls).toHaveLength(0)
+    expect(listCall().select).toContain('order_financials!inner(financial_status)')
+    expect(listCall().eq).toContainEqual(['order_financials.financial_status', 'paid'])
+  })
+
+  it('Estado + search keeps the customer / product / seller search and the integration status filter', async () => {
+    await get('?state=processed&q=juan&status=acknowledged')
+    expect(rpcCalls[0].args.p_status).toBe('processed')
+    expect(listCall().or.join('|')).toContain('customer_name.ilike.*juan*')
+    expect(listCall().eq).toContainEqual(['delivery_status', 'acknowledged'])
+  })
+
+  it('Estado keeps keyset pagination: the cursor is still applied as (confirmed_at, id) and next_cursor still comes from the last row', async () => {
+    data.orders = [row({ id: ORDER_A }), row({ id: ORDER_B, confirmed_at: '2026-11-15T10:00:00+00:00' })]
+    const first = await (await get('?state=in_transit&limit=1')).json()
+    expect(first.orders).toHaveLength(1)
+    expect(first.next_cursor).toBeTruthy()
+    calls.length = 0
+    await get(`?state=in_transit&limit=1&cursor=${encodeURIComponent(first.next_cursor)}`)
+    expect(listCall().or.some((f) => f.startsWith('confirmed_at.lt.'))).toBe(true)
+    expect(rpcCalls.at(-1)?.args.p_status).toBe('in_transit')
+  })
+
+  it('an account_id sent by the browser never reaches the read model', async () => {
+    await get('?state=confirmed&account_id=other-account')
+    expect(rpcCalls[0].args.p_account_id).toBe('acc-1')
+  })
+
+  it('commercial / no role are still refused before the read model is touched', async () => {
+    data.profileRole = 'commercial'
+    expect((await get('?state=confirmed')).status).toBe(403)
+    expect(rpcCalls).toHaveLength(0)
   })
 })
 

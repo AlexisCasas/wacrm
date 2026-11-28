@@ -294,7 +294,25 @@
       "orderMatchesTruncated": "Hay más coincidencias por pedido de las que se muestran. Escribe el número completo y revisa el nombre.",
       "noMessagesYet": "Aún no hay mensajes",
       "unknown": "Desconocido",
-      "needsHumanAttention": "Necesita atención humana"
+      "needsHumanAttention": "Necesita atención humana",
+      "orderState": "Estado",
+      "orderStateAll": "Todos",
+      "orderFinancial": "Cobranza",
+      "orderFinancialAll": "Todos",
+      "orderStates": {
+        "confirmed": "Confirmado",
+        "processed": "Procesados",
+        "in_transit": "En tránsito",
+        "at_destination": "En destino",
+        "not_found": "No encontrado en Shalom",
+        "finalized": "Finalizado"
+      },
+      "orderFinancials": {
+        "balance": "Con saldo",
+        "unpaid": "Sin pagar",
+        "partially_paid": "Pago parcial",
+        "paid": "Pagado"
+      }
     },
     "messageThread": {
       "backToConversations": "Volver a conversaciones",
@@ -2833,6 +2851,17 @@
       "unpaid": "Sin pagar",
       "partially_paid": "Pago parcial",
       "paid": "Pagado"
+    },
+    "stateFilter": "Filtrar por estado",
+    "stateFilterPrefix": "Estado",
+    "stateAll": "Todos",
+    "state": {
+      "confirmed": "Confirmado",
+      "processed": "Procesados",
+      "in_transit": "En tránsito",
+      "at_destination": "En destino",
+      "not_found": "No encontrado en Shalom",
+      "finalized": "Finalizado"
     }
   },
   "OrderLogistics": {

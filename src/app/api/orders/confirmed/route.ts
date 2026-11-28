@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 
 import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account'
+import { isFinancialFilter, isOrderUiStatus } from '@/lib/orders/order-state'
 import {
   CONFIRMED_ITEM_COLUMNS,
   CONFIRMED_ORDER_COLUMNS,
@@ -25,6 +26,7 @@ import {
 //      has no access to this stage) and no area -> 403. account_role alone grants nothing (an owner/admin that is also supervisor acts as supervisor).
 // Orders are read with the CALLER's client, so the row-level policy (agent+ members of the account) applies on top of the explicit filters.
 // The free-text search `q` matches customer / product / seller, and also the order id (a full UUID or a prefix of at least 8 hex characters).
+// `state` (confirmed|processed|in_transit|at_destination|not_found|finalized) and `financial` combine with each other, with `status` and with `q`.
 // Keyset pagination over (confirmed_at DESC, id DESC); items are fetched in a second query and grouped, so a multi-product order is one row.
 // DNI and phone are never selected.
 export async function GET(request: Request) {
@@ -46,8 +48,14 @@ export async function GET(request: Request) {
     }
 
     const financial = params.get('financial')
-    if (financial !== null && financial !== '' && !['balance', 'unpaid', 'partially_paid', 'paid'].includes(financial)) {
+    if (financial !== null && financial !== '' && !isFinancialFilter(financial)) {
       return NextResponse.json({ error: 'invalid financial status' }, { status: 400 })
+    }
+
+    // Logistics/Shalom state ("Estado"): resolved in the database (public.order_ui_status) BEFORE the keyset page is cut.
+    const uiState = params.get('state')
+    if (uiState !== null && uiState !== '' && !isOrderUiStatus(uiState)) {
+      return NextResponse.json({ error: 'invalid state' }, { status: 400 })
     }
 
     const rawCursor = params.get('cursor')
@@ -56,13 +64,23 @@ export async function GET(request: Request) {
 
     const q = sanitizeSearch(params.get('q'))
 
-    const select = financial
-      ? `${CONFIRMED_ORDER_COLUMNS},order_financials!inner(financial_status)`
-      : CONFIRMED_ORDER_COLUMNS
-    let query = ctx.supabase.from('order_confirmations').select(select).eq('account_id', ctx.accountId)
+    // Estado: the rows come from the read-model function (same row type as the table, SECURITY INVOKER, so RLS and the search, the cursor, the
+    // order and the limit below still apply on top of it). Cobranza travels as a function argument there: PostgREST cannot filter an embedded
+    // resource of a function call. Without Estado nothing changes: the table plus the embedded order_financials filter, exactly as before.
+    let query = uiState
+      ? ctx.supabase
+          .rpc('confirmed_orders_by_ui_status', { p_account_id: ctx.accountId, p_status: uiState, p_financial: financial || null })
+          .select(CONFIRMED_ORDER_COLUMNS)
+          .eq('account_id', ctx.accountId)
+      : ctx.supabase
+          .from('order_confirmations')
+          .select(financial ? `${CONFIRMED_ORDER_COLUMNS},order_financials!inner(financial_status)` : CONFIRMED_ORDER_COLUMNS)
+          .eq('account_id', ctx.accountId)
     if (status) query = query.eq('delivery_status', status)
-    if (financial === 'balance') query = query.in('order_financials.financial_status', ['unpaid', 'partially_paid'])
-    else if (financial) query = query.eq('order_financials.financial_status', financial)
+    if (!uiState) {
+      if (financial === 'balance') query = query.in('order_financials.financial_status', ['unpaid', 'partially_paid'])
+      else if (financial) query = query.eq('order_financials.financial_status', financial)
+    }
     if (q) {
       const idRange = idPrefixRange(q)
       const idFilter = idRange ? `,and(id.gte.${idRange.lo},id.lte.${idRange.hi})` : ''

@@ -33,6 +33,8 @@ const h = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     rpc: (name: string, args: { p_account: string; p_phones: string[]; p_after?: string | null; p_before?: string | null; p_limit: number }) => {
+      // Logistics access probe of the Estado / Cobranza filters: this user does not work the logistics stage, so no filters and no chips.
+      if (name === "order_logistics_access") return { abortSignal: () => Promise.resolve({ data: false, error: null }) };
       if (name === "search_contact_ids_by_phone") {
         h.contactRpcCalls.push({ p_account: args.p_account, p_phones: args.p_phones, p_limit: args.p_limit });
         return { abortSignal: () => Promise.resolve({ data: h.contactRpcRows, error: null }) };

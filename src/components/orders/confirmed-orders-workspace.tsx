@@ -29,6 +29,8 @@ import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
 import { BulkVouchersButton } from "@/components/orders/logistics/voucher-indicator";
 import { DerivedLogisticsIndicator } from "@/components/orders/shalom/shalom-indicator";
 import { SHIPMENT_CHANGED_EVENT } from "@/components/orders/shalom/api";
+import { LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
+import { ORDER_STATES, type OrderUiStatus } from "@/lib/orders/order-state";
 import { ShalomSection } from "@/components/orders/shalom/shalom-section";
 import { PaymentChip } from "@/components/orders/payments/payment-indicator";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
@@ -147,6 +149,8 @@ export function ConfirmedOrdersWorkspace() {
   // Cobranza is filtered server-side from order_financials so keyset
   // pagination remains correct even when matches are on later pages.
   const [financialFilter, setFinancialFilter] = useState<FinancialFilter>(ALL);
+  // "Estado" (logistics + Shalom): resolved server-side from public.order_ui_status() before the page is cut, independent of the Cobranza filter.
+  const [stateFilter, setStateFilter] = useState<typeof ALL | OrderUiStatus>(ALL);
   const requestSeq = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -184,6 +188,7 @@ export function ConfirmedOrdersWorkspace() {
       const params = new URLSearchParams();
       if (status !== ALL) params.set("status", status);
       if (financialFilter !== ALL) params.set("financial", financialFilter);
+      if (stateFilter !== ALL) params.set("state", stateFilter);
       if (search) params.set("q", search);
       if (after) params.set("cursor", after);
       try {
@@ -199,7 +204,7 @@ export function ConfirmedOrdersWorkspace() {
         return { kind: "error" };
       }
     },
-    [status, financialFilter, search],
+    [status, financialFilter, stateFilter, search],
   );
 
   // First page: reruns whenever a filter changes (or the user retries). A stale answer (older request) is ignored.
@@ -295,14 +300,25 @@ export function ConfirmedOrdersWorkspace() {
     const onPaymentsChanged = () => {
       if (financialFilter !== ALL) setReloadKey((k) => k + 1);
     };
+    // The state filter depends on logistics and Shalom: reload only while it is active (no polling, no extra request otherwise).
+    const onStateChanged = () => {
+      if (stateFilter !== ALL) setReloadKey((k) => k + 1);
+    };
     window.addEventListener(PAYMENTS_CHANGED_EVENT, onPaymentsChanged);
-    return () => window.removeEventListener(PAYMENTS_CHANGED_EVENT, onPaymentsChanged);
-  }, [financialFilter]);
+    window.addEventListener(LOGISTICS_CHANGED_EVENT, onStateChanged);
+    window.addEventListener(SHIPMENT_CHANGED_EVENT, onStateChanged);
+    return () => {
+      window.removeEventListener(PAYMENTS_CHANGED_EVENT, onPaymentsChanged);
+      window.removeEventListener(LOGISTICS_CHANGED_EVENT, onStateChanged);
+      window.removeEventListener(SHIPMENT_CHANGED_EVENT, onStateChanged);
+    };
+  }, [financialFilter, stateFilter]);
 
-  const filtering = status !== ALL || financialFilter !== ALL || search !== "" || searchInput !== "" || abandonedOnly;
+  const filtering = status !== ALL || financialFilter !== ALL || stateFilter !== ALL || search !== "" || searchInput !== "" || abandonedOnly;
   const clearFilters = () => {
     setAbandonedOnly(false);
     setFinancialFilter(ALL);
+    setStateFilter(ALL);
     setStatus(ALL);
     setSearchInput("");
     setSearch("");
@@ -377,6 +393,21 @@ export function ConfirmedOrdersWorkspace() {
               {t("abandonedFilter")} ({abandonedIds.length})
             </Button>
           ) : null}
+          <Select value={stateFilter} onValueChange={(v) => v && setStateFilter(v as typeof ALL | OrderUiStatus)}>
+            <SelectTrigger aria-label={t("stateFilter")} className="h-10 w-full rounded-lg sm:w-52">
+              <SelectValue>
+                {t("stateFilterPrefix")}: {stateFilter === ALL ? t("stateAll") : t(`state.${stateFilter}`)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>{t("stateAll")}</SelectItem>
+              {ORDER_STATES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {t(`state.${value}`)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Select value={financialFilter} onValueChange={(v) => v && setFinancialFilter(v as FinancialFilter)}>
             <SelectTrigger aria-label={t("financialFilter")} className="h-10 w-full rounded-lg sm:w-48">
               <SelectValue>

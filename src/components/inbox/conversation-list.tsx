@@ -36,6 +36,25 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { startSearchTimer } from "@/lib/perf/search-timing";
+import {
+  canSeeOrderStates,
+  chipMatchesFilters,
+  fetchOrderChips,
+  orderFilterRpcArgs,
+  orderFiltersActive,
+  type OrderChip,
+  type OrderFinancialFilter,
+  type OrderStateFilter,
+} from "@/lib/inbox/order-state-lookup";
+import {
+  FINANCIAL_FILTERS,
+  FINANCIAL_TONE,
+  ORDER_STATES,
+  ORDER_STATE_TONE,
+} from "@/lib/orders/order-state";
+import { LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
+import { SHIPMENT_CHANGED_EVENT } from "@/components/orders/shalom/api";
+import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
 
 interface ConversationListProps {
   accountId: string | null;
@@ -110,7 +129,21 @@ export function ConversationList({
   const [tags, setTags] = useState<Tag[]>([]);
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [selectedCompany, setSelectedCompany] = useState<string | null>(null);
-
+  // Logistics state ("Estado") and Cobranza filters + chips. Only offered to users who work the logistics stage (checked by the database).
+  // The conversation SET is resolved server-side (inbox_conversations_by_order_state) so a match can never be hidden outside the loaded page.
+  const [orderFiltersEnabled, setOrderFiltersEnabled] = useState(false);
+  const [stateFilter, setStateFilter] = useState<OrderStateFilter>("all");
+  const [financialFilter, setFinancialFilter] = useState<OrderFinancialFilter>("all");
+  const [chips, setChips] = useState<ReadonlyMap<string, OrderChip>>(new Map());
+  // Bumped by logistics / Shalom / payment events: chips are re-read in one batch, and an active filter reloads the list.
+  const [orderStateVersion, setOrderStateVersion] = useState(0);
+  // Conversations the server returned for the active filters (anything else in the list came from realtime and must prove its chip).
+  const [serverMatchedIds, setServerMatchedIds] = useState<ReadonlySet<string>>(new Set());
+  const filtersActive = orderFiltersEnabled && orderFiltersActive(stateFilter, financialFilter);
+  const filtersActiveRef = useRef(false);
+  useEffect(() => {
+    filtersActiveRef.current = filtersActive;
+  });
   // Keep the latest callback in a ref so the fetch effect below can
   // have a stable, empty-dep identity. Previously the fetch useCallback
   // depended on `onConversationsLoaded`, which depends on the parent's
@@ -143,9 +176,14 @@ export function ConversationList({
       const term = appliedSearch.trim();
       const finishTimer = startSearchTimer("inbox", term.length);
       let requests = 0;
+      const serverFilters = orderFiltersEnabled && orderFiltersActive(stateFilter, financialFilter);
       const baseQuery = () => {
-        const query = supabase
-          .from("conversations")
+        // With Estado / Cobranza active the rows come from the read-model function (same row type as `conversations`, SECURITY INVOKER), so the
+        // embed, the blocked filter, the ordering, the paging and every search branch below apply unchanged on top of it.
+        const source = serverFilters
+          ? supabase.rpc("inbox_conversations_by_order_state", orderFilterRpcArgs(accountId, stateFilter, financialFilter))
+          : supabase.from("conversations");
+        const query = source
           .select(INBOX_CONVERSATION_SELECT)
           .eq("contact.blocked", false)
           .eq("account_id", accountId);
@@ -167,29 +205,41 @@ export function ConversationList({
       let orderOnly: ReadonlySet<string> = new Set();
       let truncated = false;
 
-      if (!term) {
+      // PostgREST caps an un-ranged response (commonly at 1,000 rows).
+      // Search in the database instead of filtering the already-capped
+      // Inbox load, and page each branch so a matching conversation cannot
+      // disappear merely because it falls after that cap.
+      const PAGE_SIZE = 1_000;
+      const fetchAll = async (query: ReturnType<typeof baseQuery>) => {
+        const rows: InboxRows = [];
+        for (let from = 0; ; from += PAGE_SIZE) {
+          requests++;
+          const { data: page, error: pageError } = await query.range(
+            from,
+            from + PAGE_SIZE - 1,
+          );
+          if (pageError) throw pageError;
+          rows.push(...(page ?? []));
+          if ((page?.length ?? 0) < PAGE_SIZE) return rows;
+        }
+      };
+
+      if (!term && serverFilters) {
+        // Estado / Cobranza without a search: the matching set (at most one chat per confirmed order) is read completely, not just the first page.
+        try {
+          data = await fetchAll(baseQuery());
+        } catch (filterError) {
+          error = {
+            message:
+              filterError instanceof Error
+                ? filterError.message
+                : (filterError as { message?: string })?.message ?? "Failed to load conversations",
+          };
+        }
+      } else if (!term) {
         requests++;
         ({ data, error } = await baseQuery());
       } else {
-        // PostgREST caps an un-ranged response (commonly at 1,000 rows).
-        // Search in the database instead of filtering the already-capped
-        // Inbox load, and page each branch so a matching conversation cannot
-        // disappear merely because it falls after that cap.
-        const PAGE_SIZE = 1_000;
-        const fetchAll = async (query: ReturnType<typeof baseQuery>) => {
-          const rows: InboxRows = [];
-          for (let from = 0; ; from += PAGE_SIZE) {
-            requests++;
-            const { data: page, error: pageError } = await query.range(
-              from,
-              from + PAGE_SIZE - 1,
-            );
-            if (pageError) throw pageError;
-            rows.push(...(page ?? []));
-            if ((page?.length ?? 0) < PAGE_SIZE) return rows;
-          }
-        };
-
         // The plan normalizes phones (+51, spaces, dashes, parentheses) and
         // escapes every PostgREST/LIKE special character in the term.
         const plan = planInboxSearch(term);
@@ -333,6 +383,7 @@ export function ConversationList({
       setLoadError(false);
       setOrderOnlyIds(orderOnly);
       setOrderTruncated(truncated);
+      setServerMatchedIds(serverFilters ? new Set((data ?? []).map((row) => row.id)) : new Set());
       onConversationsLoadedRef.current(
         sortConversationsByActivity(normalizeConversations(data ?? [])),
       );
@@ -346,7 +397,73 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [accountId, resyncToken, appliedSearch, retryToken]);
+  }, [accountId, resyncToken, appliedSearch, retryToken, orderFiltersEnabled, stateFilter, financialFilter]);
+
+  // Does this user work the logistics stage? Decided by the database (order_logistics_access); anyone else never sees the filters or the chips.
+  useEffect(() => {
+    if (!accountId) return;
+    const supabase = createClient();
+    const controller = new AbortController();
+    (async () => {
+      const allowed = await canSeeOrderStates(supabase, accountId, controller.signal).catch(() => false);
+      if (!controller.signal.aborted) setOrderFiltersEnabled(allowed);
+    })();
+    return () => controller.abort();
+  }, [accountId]);
+
+  // Chips: ONE batched read for the loaded conversations (never one per row). New conversations (realtime / paging) are looked up
+  // incrementally; a logistics / Shalom / payment event re-reads everything once. No polling.
+  const chipsRequestedRef = useRef<{ version: number; ids: Set<string> }>({ version: -1, ids: new Set() });
+  useEffect(() => {
+    if (!accountId || !orderFiltersEnabled) {
+      setChips((prev) => (prev.size === 0 ? prev : new Map()));
+      chipsRequestedRef.current = { version: -1, ids: new Set() };
+      return;
+    }
+    const requested = chipsRequestedRef.current.version === orderStateVersion ? chipsRequestedRef.current.ids : new Set<string>();
+    const missing = conversations.map((c) => c.id).filter((id) => !requested.has(id));
+    if (missing.length === 0 && chipsRequestedRef.current.version === orderStateVersion) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      const fullRefresh = chipsRequestedRef.current.version !== orderStateVersion;
+      const ids = fullRefresh ? conversations.map((c) => c.id) : missing;
+      try {
+        const found = await fetchOrderChips(createClient(), accountId, ids, controller.signal);
+        if (controller.signal.aborted) return;
+        const done = fullRefresh ? new Set<string>() : chipsRequestedRef.current.ids;
+        for (const id of ids) done.add(id);
+        chipsRequestedRef.current = { version: orderStateVersion, ids: done };
+        setChips((prev) => {
+          const next = fullRefresh ? new Map<string, OrderChip>() : new Map(prev);
+          for (const id of ids) next.delete(id);
+          for (const [id, chip] of found) next.set(id, chip);
+          return next;
+        });
+      } catch {
+        // Keep the chips already shown; the next change retries. A failed chip lookup must never break the Inbox.
+      }
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [accountId, orderFiltersEnabled, conversations, orderStateVersion]);
+
+  // Logistics / Shalom / payment changes: refresh chips, and reload the list only while a server-side filter is active.
+  useEffect(() => {
+    const onChange = () => {
+      setOrderStateVersion((v) => v + 1);
+      if (filtersActiveRef.current) setRetryToken((n) => n + 1);
+    };
+    window.addEventListener(LOGISTICS_CHANGED_EVENT, onChange);
+    window.addEventListener(SHIPMENT_CHANGED_EVENT, onChange);
+    window.addEventListener(PAYMENTS_CHANGED_EVENT, onChange);
+    return () => {
+      window.removeEventListener(LOGISTICS_CHANGED_EVENT, onChange);
+      window.removeEventListener(SHIPMENT_CHANGED_EVENT, onChange);
+      window.removeEventListener(PAYMENTS_CHANGED_EVENT, onChange);
+    };
+  }, []);
 
   // Tag definitions for the filter picker — loaded once (labels/colours
   // stay stable regardless of which conversations happen to be loaded),
@@ -418,8 +535,18 @@ export function ConversationList({
       result = result.filter((c) => matchesInboxSearch(c, plan, orderOnlyIds));
     }
 
+    // Estado / Cobranza: the SET came from the server. A chat that arrived later (realtime) is shown only when its own chip matches, and a
+    // returned chat disappears as soon as its chip says it no longer matches (the reload that follows confirms it).
+    if (filtersActive) {
+      result = result.filter((c) => {
+        const chip = chips.get(c.id);
+        if (serverMatchedIds.has(c.id) && chip === undefined) return true;
+        return chipMatchesFilters(chip, stateFilter, financialFilter);
+      });
+    }
+
     return result;
-  }, [conversations, filter, appliedSearch, selectedTagIds, selectedCompany, orderOnlyIds]);
+  }, [conversations, filter, appliedSearch, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -430,9 +557,12 @@ export function ConversationList({
   const clearContactFilters = useCallback(() => {
     setSelectedTagIds([]);
     setSelectedCompany(null);
+    setStateFilter("all");
+    setFinancialFilter("all");
   }, []);
 
-  const hasContactFilters = selectedTagIds.length > 0 || selectedCompany !== null;
+  const hasContactFilters =
+    selectedTagIds.length > 0 || selectedCompany !== null || filtersActive;
 
   const handleSearchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -536,6 +666,74 @@ export function ConversationList({
             </DropdownMenu>
           )}
 
+          {orderFiltersEnabled && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label={t("orderState")}
+                className={cn(
+                  "inline-flex max-w-32 items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                  stateFilter !== "all" ? "text-primary" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <span className="truncate">
+                  {stateFilter === "all" ? t("orderState") : t(`orderStates.${stateFilter}`)}
+                </span>
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-52 border-border bg-popover">
+                <DropdownMenuItem
+                  onClick={() => setStateFilter("all")}
+                  className={cn("text-sm", stateFilter === "all" ? "text-primary" : "text-popover-foreground")}
+                >
+                  {t("orderStateAll")}
+                </DropdownMenuItem>
+                {ORDER_STATES.map((value) => (
+                  <DropdownMenuItem
+                    key={value}
+                    onClick={() => setStateFilter(value)}
+                    className={cn("text-sm", stateFilter === value ? "text-primary" : "text-popover-foreground")}
+                  >
+                    {t(`orderStates.${value}`)}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
+          {orderFiltersEnabled && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label={t("orderFinancial")}
+                className={cn(
+                  "inline-flex max-w-32 items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                  financialFilter !== "all" ? "text-primary" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <span className="truncate">
+                  {financialFilter === "all" ? t("orderFinancial") : t(`orderFinancials.${financialFilter}`)}
+                </span>
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-44 border-border bg-popover">
+                <DropdownMenuItem
+                  onClick={() => setFinancialFilter("all")}
+                  className={cn("text-sm", financialFilter === "all" ? "text-primary" : "text-popover-foreground")}
+                >
+                  {t("orderFinancialAll")}
+                </DropdownMenuItem>
+                {FINANCIAL_FILTERS.map((value) => (
+                  <DropdownMenuItem
+                    key={value}
+                    onClick={() => setFinancialFilter(value)}
+                    className={cn("text-sm", financialFilter === value ? "text-primary" : "text-popover-foreground")}
+                  >
+                    {t(`orderFinancials.${value}`)}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
           {companies.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -602,6 +800,24 @@ export function ConversationList({
                 </button>
               );
             })}
+            {orderFiltersEnabled && stateFilter !== "all" && (
+              <button
+                onClick={() => setStateFilter("all")}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
+              >
+                <span className="max-w-28 truncate">{t(`orderStates.${stateFilter}`)}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
+            {orderFiltersEnabled && financialFilter !== "all" && (
+              <button
+                onClick={() => setFinancialFilter("all")}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
+              >
+                <span className="max-w-28 truncate">{t(`orderFinancials.${financialFilter}`)}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
             {selectedCompany && (
               <button
                 onClick={() => setSelectedCompany(null)}
@@ -669,6 +885,7 @@ export function ConversationList({
                 key={conv.id}
                 conversation={conv}
                 matchedByOrder={orderOnlyIds.has(conv.id)}
+                orderChip={chips.get(conv.id)}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
                 t={t}
@@ -685,6 +902,8 @@ interface ConversationItemProps {
   conversation: Conversation;
   /** Found only through the phone of one of its orders (FIX 02). */
   matchedByOrder?: boolean;
+  /** State + Cobranza chips of the chat's confirmed order (absent for chats without one). */
+  orderChip?: OrderChip;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
   t: ReturnType<typeof useTranslations>;
@@ -693,6 +912,7 @@ interface ConversationItemProps {
 function ConversationItem({
   conversation,
   matchedByOrder = false,
+  orderChip,
   isActive,
   onSelect,
   t,
@@ -779,8 +999,26 @@ function ConversationItem({
             {t("matchedByOrder")}
           </span>
         )}
-        {visibleTags.length > 0 && (
-          <div className="mt-1 flex items-center gap-1">
+        {(orderChip || visibleTags.length > 0) && (
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {orderChip && (
+              <>
+                <span
+                  className={cn("shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-medium", ORDER_STATE_TONE[orderChip.status])}
+                  title={t("orderState")}
+                >
+                  {t(`orderStates.${orderChip.status}`)}
+                </span>
+                {orderChip.financial && (
+                  <span
+                    className={cn("shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[9px] font-medium", FINANCIAL_TONE[orderChip.financial])}
+                    title={t("orderFinancial")}
+                  >
+                    {t(`orderFinancials.${orderChip.financial}`)}
+                  </span>
+                )}
+              </>
+            )}
             {visibleTags.map((tag) => (
               <span
                 key={tag.id}

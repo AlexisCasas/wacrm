@@ -158,7 +158,25 @@
       "orderMatchesTruncated": "표시된 것보다 주문 일치 항목이 더 있습니다. 전체 번호를 입력하고 이름을 확인하세요.",
       "noMessagesYet": "아직 메시지가 없습니다",
       "unknown": "알 수 없음",
-      "needsHumanAttention": "상담원 확인 필요"
+      "needsHumanAttention": "상담원 확인 필요",
+      "orderState": "Status",
+      "orderStateAll": "All",
+      "orderFinancial": "Collections",
+      "orderFinancialAll": "All",
+      "orderStates": {
+        "confirmed": "Confirmed",
+        "processed": "Processed",
+        "in_transit": "In transit",
+        "at_destination": "At destination",
+        "not_found": "Not found at Shalom",
+        "finalized": "Completed"
+      },
+      "orderFinancials": {
+        "balance": "With balance",
+        "unpaid": "Unpaid",
+        "partially_paid": "Partially paid",
+        "paid": "Paid"
+      }
     },
     "messageThread": {
       "backToConversations": "대화 목록으로 돌아가기",
