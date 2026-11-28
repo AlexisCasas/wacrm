@@ -393,3 +393,39 @@ Producción permanece en:
 - healthy, 0 reinicios
 
 No hubo cutover ni cambios parciales de migration/settings.
+
+
+## READY FOR DEPLOY — pre-cutover
+
+Pre-deploy validado sobre:
+
+`2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39`
+
+Producción actual:
+- commit: `186d388a76bdb3b824ee508fa1860a8bb1852a8e`
+- image: `wacrm-app:inbox-phone-search-186d388a`
+
+Estado:
+- Meta templates APPROVED y sincronizadas;
+- migration `20261205000008_order_customer_templates.sql` aplicada con `supabase_admin`;
+- `order_logistics_settings` configurado para InkaClick;
+- `balance_trusted_since = 2026-11-20T00:00:00-05:00`;
+- candidato `wacrm-app:customer-templates-2242fc4d` healthy;
+- dry-run: solo cambia image;
+- suite completa validada: 5,814 PASS, 0 FAIL;
+- typecheck PASS;
+- lint 0 errores;
+- Docker build PASS;
+- ledger productivo: 0 filas antes de QA real.
+
+Elegibilidad real:
+- 4 vouchers validados;
+- 3/4 elegibles para resumen;
+- 4/4 elegibles para voucher;
+- vouchers reales PDF renderizados correctamente a JPG en candidate.
+
+Siguiente acción:
+- cutover controlado;
+- vigilancia post-deploy;
+- QA real con un pedido seguro;
+- no enviar mensajes reales sin confirmación explícita del usuario.
