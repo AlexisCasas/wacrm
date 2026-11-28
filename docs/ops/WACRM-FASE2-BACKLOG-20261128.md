@@ -165,3 +165,34 @@ Pendiente real para cerrar 09:
 6. después del QA exitoso, ejecutar cutover operativo y apagar jobs equivalentes de InkaClick.
 
 No se requiere desarrollo adicional de código.
+
+
+## Bloqueo de activación Shalom — provider 404
+
+Precheck de activación del punto 09:
+
+Resultado: **BLOCKED — PROVIDER ERROR**
+
+Producción:
+- commit: `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39`
+- image: `wacrm-app:customer-templates-2242fc4d`
+
+Hallazgo:
+- provider resuelto: `shalom_http`;
+- cron y flags de tracking activos;
+- única guía registrada acumulaba 9 polls `404 not_found`;
+- se corrigió el identificador consultado usando el número de 9 dígitos del voucher validado;
+- una consulta read-only adicional también devolvió `404 not_found`;
+- total observado: 10 respuestas 404, 0 respuestas 200, ninguna guía real validada con éxito.
+
+Mensajes permanecen apagados:
+- `SHALOM_CUSTOMER_MESSAGES_ENABLED=false`
+- `destination_customer_message_enabled=false`
+
+No activar mensajes ni hacer cutover con InkaClick hasta demostrar al menos una guía válida con respuesta 200/estado normalizado.
+
+Siguiente diagnóstico:
+1. probar de forma read-only 1–3 guías reales adicionales con número/código exactos;
+2. comparar el contrato usado por WACRM con el contrato que usa InkaClick o con el dueño del servicio intermedio;
+3. verificar allowlist/IP, formato de identificadores y semántica de `not_found`;
+4. si todas fallan, clasificar como problema del provider/configuración, no de notificaciones.
