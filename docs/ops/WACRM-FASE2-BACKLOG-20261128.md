@@ -398,3 +398,66 @@ Objetivo adicional acordado:
 - junto a esa etiqueta, mostrar también el estado de cobranza: Con saldo / Sin pagar / Pago parcial / Pagado.
 
 No exponer estados técnicos como held/pending/sending/sent/acknowledged/failed/dead al usuario.
+
+
+## Alcance UX definitivo — estados + cobranza en Pedidos e Inbox
+
+### Pedidos confirmados
+
+Mantener filtros separados y combinables:
+
+1. **Estado Shalom / logístico**
+   - Todos
+   - Confirmado
+   - Procesados
+   - En tránsito
+   - En destino
+   - No encontrado en Shalom
+   - Finalizado
+
+2. **Cobranza**
+   - Todos
+   - Con saldo
+   - Sin pagar
+   - Pago parcial
+   - Pagado
+
+No reemplazar ni mezclar el filtro de Cobranza con el de estados.
+
+### Inbox de Logística
+
+Al costado de **Etiquetas** agregar dos filtros adicionales:
+
+1. **Estado Shalom / logístico**
+   - Todos
+   - Confirmado
+   - Procesados
+   - En tránsito
+   - En destino
+   - No encontrado en Shalom
+   - Finalizado
+
+2. **Cobranza**
+   - Todos
+   - Con saldo
+   - Sin pagar
+   - Pago parcial
+   - Pagado
+
+Los filtros deben ser combinables con Etiquetas y con la búsqueda existente.
+
+### Etiquetas visibles por chat
+
+Para cada conversación del Inbox que tenga al menos un pedido confirmado asociado, mostrar debajo del chat chips visibles de:
+
+- estado logístico / Shalom;
+- estado de cobranza.
+
+Ejemplos:
+- `En destino` + `Pago parcial`
+- `En tránsito` + `Pagado`
+- `Procesados` + `Sin pagar`
+
+Chats sin pedido confirmado no muestran estos chips.
+
+Usar exactamente el mismo mapping de negocio en Pedidos confirmados e Inbox para evitar inconsistencias entre pantallas.
