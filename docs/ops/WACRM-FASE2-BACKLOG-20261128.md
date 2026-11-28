@@ -461,3 +461,81 @@ Ejemplos:
 Chats sin pedido confirmado no muestran estos chips.
 
 Usar exactamente el mismo mapping de negocio en Pedidos confirmados e Inbox para evitar inconsistencias entre pantallas.
+
+
+## Diseño técnico — filtros Estado + Cobranza en Inbox
+
+### Hallazgo de arquitectura
+
+`ConversationList` carga conversaciones con PostgREST y actualmente aplica en cliente:
+- estado de conversación;
+- unread/needs-human;
+- etiquetas;
+- compañía.
+
+Con cuentas grandes (~30k conversaciones), los nuevos filtros de Estado logístico y Cobranza NO deben aplicarse solo sobre `conversations` ya cargadas, porque podrían ocultar coincidencias fuera del conjunto cargado.
+
+### Diseño requerido
+
+Crear un read-model/lookup server-side por conversación que derive:
+
+- `business_logistics_status`:
+  - confirmed
+  - processed
+  - in_transit
+  - at_destination
+  - shalom_not_found
+  - finalized
+
+- `financial_status`:
+  - balance
+  - unpaid
+  - partially_paid
+  - paid
+
+Fuente:
+- `order_confirmations`
+- `order_logistics`
+- `order_shipments`
+- `order_financials`
+
+La clasificación debe usar el pedido confirmado asociado a la conversación y el mismo mapping de negocio acordado para Pedidos confirmados.
+
+### Inbox UI
+
+Junto a `Etiquetas`, agregar:
+- filtro Estado
+- filtro Cobranza
+
+Ambos combinables con:
+- búsqueda;
+- unread/abiertas/cerradas;
+- Etiquetas;
+- compañía.
+
+### Chips por chat
+
+En `ConversationItem`, debajo del último mensaje y antes/de forma compatible con las tags actuales, mostrar:
+- chip del estado logístico;
+- chip del estado de cobranza.
+
+Solo si la conversación tiene pedido confirmado.
+
+No reemplazar las tags del contacto.
+
+### Rendimiento
+
+- evitar query por fila;
+- preferir lookup batch/read-model por las conversaciones devueltas;
+- el filtro debe resolverse server-side para resultados completos;
+- no romper búsqueda progresiva por teléfono;
+- no empeorar unread/realtime;
+- mantener account isolation/RLS.
+
+### Pedidos confirmados
+
+Agregar el mismo filtro Estado como bloque separado del filtro Cobranza.
+
+No reemplazar Cobranza.
+
+El mapping debe vivir en un único helper compartido para Inbox y Pedidos confirmados.
