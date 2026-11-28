@@ -33,9 +33,11 @@
 ## Orden acordado para continuar
 
 ### Próximo
-**02 — Dos plantillas WhatsApp**
+**03 — Validación del voucher Shalom**
 
-En desarrollo V2 sobre la producción actual. Alcance definido: dos acciones manuales entre Voucher y Embalaje — Resumen del pedido y Voucher al cliente — habilitadas solo con voucher validado.
+02 — Dos plantillas WhatsApp ya está desplegado en producción con commit `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39` e imagen `wacrm-app:customer-templates-2242fc4d`. Falta únicamente QA funcional real de los dos botones antes de marcarlo como Hecho.
+
+El siguiente frente activo es 03 — Validación del voucher Shalom.
 
 ### Cerrado recientemente
 **08 — Filtros para cobranza**
