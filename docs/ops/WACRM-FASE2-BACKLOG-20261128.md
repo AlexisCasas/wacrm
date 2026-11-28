@@ -330,3 +330,34 @@ Por tanto, la experiencia actual no replica completamente la referencia funciona
 No falta visualización del estado por pedido; falta alinear el filtro de estado con el estado operativo/logístico que el usuario ve en cada fila.
 
 Antes de implementar, definir el mapping exacto de estados de negocio para evitar inventar equivalencias.
+
+
+## Decisión funcional — filtros de estados logísticos
+
+Para el punto **01 — Estados logísticos**, el nuevo filtro debe replicar exactamente la referencia funcional proporcionada por el usuario.
+
+Opciones requeridas:
+- Todos
+- Confirmado
+- Procesados
+- En tránsito
+- En destino
+- No encontrado en Shalom
+- Finalizado
+
+El objetivo es que el usuario pueda filtrar la lista de Pedidos confirmados por estos estados de negocio, manteniendo alineado el filtro con el estado visible de cada pedido.
+
+No usar como opciones visibles los estados técnicos actuales de integración:
+- held
+- pending
+- sending
+- sent
+- acknowledged
+- failed
+- dead
+
+Pendiente técnico antes de implementar:
+- definir el mapping exacto de cada estado visible contra order_confirmations / order_logistics / order_shipments;
+- asegurar que un pedido tenga una clasificación determinística;
+- mantener paginación y rendimiento del listado;
+- preservar los filtros de Cobranza, búsqueda y En abandono.
