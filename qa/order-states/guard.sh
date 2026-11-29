@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sourced by every script. Refuses anything that is not THE authorized ephemeral GitHub-hosted job.
-# Environment variables can be forged, so the decision also rests on facts of the machine: hardware vendor, uptime,
-# local Docker daemon, and an empty Docker host. Any check that cannot be evaluated refuses.
+# Environment variables alone cannot authenticate a runner. This is a layered operational safeguard:
+# GitHub job context, runner user, fresh uptime, local Docker daemon, and an empty Docker host.
+# No hardware-vendor assumptions: GitHub-hosted runner infrastructure can change.
 set -euo pipefail
 
 QA_BRANCH=qa/order-states-external-20261129
@@ -22,8 +23,6 @@ require_environment() {
 require_machine() {
   [ "$(id -un)" = runner ] || die "unexpected user"
   sudo -n true 2>/dev/null || die "no passwordless sudo"
-  # GitHub-hosted Linux runners are fresh Azure VMs.
-  [ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = "Microsoft Corporation" ] || die "unexpected hardware vendor"
   local up
   up="$(cut -d. -f1 /proc/uptime)" || die "uptime unknown"
   [[ "$up" =~ ^[0-9]+$ ]] && [ "$up" -lt 7200 ] || die "machine is not freshly booted"
