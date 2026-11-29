@@ -597,3 +597,27 @@ Por tanto:
 - no desplegarlo;
 - antes de continuar, subirlo desde el entorno donde existe o reconstruirlo de forma segura desde producción en un entorno aislado;
 - no volver a validarlo en la VPS productiva.
+
+
+## Rama de filtros respaldada en GitHub
+
+Rama:
+`feat/logistics-financial-inbox-filters-20261128`
+
+SHA remoto:
+`3dc4b9c3bf718af318bb4aff06043bb41a7f50dc`
+
+Base:
+`2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39`
+
+Estado:
+- 1 commit sobre producción;
+- 17 archivos;
+- autor/committer corregido a Alexis Casas con correo noreply;
+- sin secretos ni datos personales detectados;
+- documentación sanitizada para no publicar volúmenes operativos reales;
+- no hubo deploy, tests, build, lint ni typecheck en producción.
+
+Siguiente paso:
+- validar la rama fuera de producción mediante GitHub Actions / CI;
+- no ejecutar suites completas ni builds en la VPS productiva.
