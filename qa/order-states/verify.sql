@@ -10,8 +10,20 @@ begin
     raise exception 'anon can execute an order-state function';
   end if;
   for u in select split_part(email, '@', 1) as who, id from auth.users where email like '%@qa.example.invalid' loop
+    -- Supabase auth.uid() reads request.jwt.claim.sub on PostgreSQL.
+    -- Set both the individual GUCs and the JSON claims to mirror PostgREST.
+    perform set_config('request.jwt.claim.sub', u.id::text, true);
+    perform set_config('request.jwt.claim.role', 'authenticated', true);
     perform set_config('request.jwt.claims', json_build_object('sub', u.id, 'role', 'authenticated')::text, true);
     perform set_config('role', 'authenticated', true);
+    if auth.uid() is distinct from u.id then
+      raise exception 'QA identity mismatch for %: auth.uid() does not equal seeded user', u.who;
+    end if;
+    if u.who in ('logistica', 'supervisor') then
+      if not coalesce(public.order_logistics_access(a), false) then
+        raise exception '%: logistics access denied with authenticated QA identity', u.who;
+      end if;
+    end if;
     select count(*) into n from public.inbox_conversation_order_states(a);
     if u.who in ('logistica', 'supervisor') then
       select count(*) into bad from qa.expected_conversation e
