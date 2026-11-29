@@ -2,7 +2,7 @@
 \set ON_ERROR_STOP on
 begin;
 do $$
-declare u record; diag record; sample record; n int; bad int; st text; fin text; a uuid := (select a from qa.ids); b uuid := (select b from qa.ids); c uuid := (select c from qa.ids);
+declare u record; diag record; sample record; layer record; identity_layer record; sample_layer record; n int; bad int; st text; fin text; a uuid := (select a from qa.ids); b uuid := (select b from qa.ids); c uuid := (select c from qa.ids);
 begin
   if has_function_privilege('anon', 'public.inbox_conversations_by_order_state(uuid,text,text)', 'execute')
      or has_function_privilege('anon', 'public.confirmed_orders_by_ui_status(uuid,text,text)', 'execute')
@@ -26,6 +26,33 @@ begin
     end if;
     select count(*) into n from public.inbox_conversation_order_states(a);
     if u.who in ('logistica', 'supervisor') then
+      -- Layered read-only diagnostic under the SAME authenticated/RLS context as the failing RPC.
+      -- Print only counts and boolean checks: no UUIDs, credentials or customer data.
+      select count(*) filter (where c.id is not null) as visible_expected_conversations,
+             count(distinct o.id) as visible_linked_orders,
+             count(distinct o.id) filter (where o.contact_id = c.contact_id) as linked_orders_matching_contact
+        into layer
+        from qa.expected_conversation e
+        left join public.conversations c on c.id = e.conversation_id
+        left join public.order_confirmations o on o.conversation_id = e.conversation_id and o.account_id = a;
+      raise notice 'QA_LAYER role=% member=% logistics_access=% visible_conversations=% visible_orders=% expected_conversations_visible=% linked_orders=% linked_contact_matches=% rpc_rows=%',
+        u.who, public.is_account_member(a), public.order_logistics_access(a),
+        (select count(*) from public.conversations where account_id = a),
+        (select count(*) from public.order_confirmations where account_id = a),
+        layer.visible_expected_conversations, layer.visible_linked_orders, layer.linked_orders_matching_contact, n;
+      select p.account_id = a as account_matches, p.account_role::text as account_role,
+             p.operational_role::text as operational_role
+        into identity_layer
+        from public.profiles p where p.user_id = u.id;
+      select public.conversation_operational_access(a, e.conversation_id) as stage_allowed,
+             exists (select 1 from public.conversations c where c.id = e.conversation_id) as conversation_visible,
+             exists (select 1 from public.order_confirmations o where o.conversation_id = e.conversation_id) as order_visible
+        into sample_layer
+        from qa.expected_conversation e where e.name = 'QA 001';
+      raise notice 'QA_LAYER_PROFILE role=% profile_found=% account_matches=% account_role=% operational_role=% sample_stage_allowed=% sample_conversation_visible=% sample_order_visible=%',
+        u.who, identity_layer is not null, identity_layer.account_matches,
+        identity_layer.account_role, identity_layer.operational_role, sample_layer.stage_allowed,
+        sample_layer.conversation_visible, sample_layer.order_visible;
       select count(*) into bad from qa.expected_conversation e
         left join public.inbox_conversation_order_states(a) s using (conversation_id)
        where s.ui_status is distinct from e.state or s.financial_status is distinct from e.financial;
