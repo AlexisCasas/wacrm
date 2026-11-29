@@ -1,0 +1,67 @@
+name: WACRM PR184 p95 evidence report
+on:
+  push:
+    branches: [qa/order-states-external-20261129]
+    paths: ['.github/workflows/order-states-perf-report.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  extract:
+    runs-on: ubuntu-24.04
+    name: Extract already approved synthetic run metrics
+    outputs:
+      page: ${{ steps.metrics.outputs.page }}
+      estado: ${{ steps.metrics.outputs.estado }}
+      cobranza: ${{ steps.metrics.outputs.cobranza }}
+      chips: ${{ steps.metrics.outputs.chips }}
+    steps:
+      - name: Download redacted evidence from run 46273319194
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            -o evidence.zip \
+            'https://api.github.com/repos/AlexisCasas/wacrm/actions/artifacts/15315775247/zip'
+      - name: Extract four numeric p95 metrics only
+        id: metrics
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile,re,json,os
+          with zipfile.ZipFile('evidence.zip') as z:
+              files=[name for name in z.namelist() if name.endswith('tests.log')]
+              assert len(files)==1, 'Expected one sanitized tests.log'
+              content=z.read(files[0]).decode('utf8',errors='replace')
+          rows=[]
+          for m in re.finditer(r'QA_PERF\s+(\{[^\r\n]+\})',content):
+              data=json.loads(m.group(1))
+              if 'p95_ms' in data: rows.append(data)
+          names={'page':'inbox_first_page','estado':'inbox_estado','cobranza':'inbox_cobranza','chips':'inbox_chips'}
+          assert sorted(r['query'] for r in rows)==sorted(names.values()), 'Unexpected missing/duplicate metrics'
+          by={r['query']:r for r in rows}
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              for key,name in names.items():
+                  p=by[name]['p95_ms']
+                  assert type(p) is int and p>=0 and by[name]['samples']==9
+                  f.write(f'{key}={p}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write('## PR184 isolated Inbox performance, 30k conversations, 1600 orders\n\n')
+              f.write('| Query | p50 ms | p95 ms | Proposed 2000 ms |\n|---|---:|---:|---|\n')
+              for name in names.values():
+                  r=by[name]
+                  f.write(f"| {name} | {r['p50_ms']} | {r['p95_ms']} | {'below' if r['p95_ms']<2000 else 'above'} |\n")
+              f.write('\nSynthetic measurements; target is proposed, not approved; no production data.\n')
+          print('QA_PERF_AGGREGATES_ONLY=PASS')
+          PY
+  summary:
+    needs: extract
+    runs-on: ubuntu-24.04
+    name: "p95 ms: page ${{ needs.extract.outputs.page }} | estado ${{ needs.extract.outputs.estado }} | cobranza ${{ needs.extract.outputs.cobranza }} | chips ${{ needs.extract.outputs.chips }}"
+    steps:
+      - run: echo 'Aggregated synthetic p95 is shown in the job name; no deployment.'

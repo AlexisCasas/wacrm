@@ -1,0 +1,93 @@
+name: WACRM PR184 image (artifact only)
+on:
+  push:
+    branches: [qa/order-states-external-20261129]
+    paths: ['.github/workflows/order-states-image.yml']
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: wacrm-pr184-image
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Build exact candidate archive (no deployment)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CANDIDATE_SHA: e4ec5c6143c2596e0ede60c1befb05133c8bfa92
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+    steps:
+      - name: Confirm candidate PR and production public compile config
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "$(gh api repos/AlexisCasas/wacrm/pulls/184 --jq '.head.sha')" = "$CANDIDATE_SHA" ] || { echo "PR HEAD drift"; exit 1; }
+          [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "Missing public anon build key"; exit 1; }
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Missing HTTPS public Supabase URL"; exit 1 ;; esac
+          case "$NEXT_PUBLIC_SITE_URL" in https://*) ;; *) echo "Missing HTTPS public site URL"; exit 1 ;; esac
+          echo "IMAGE_INPUT_GATE=PASS"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e4ec5c6143c2596e0ede60c1befb05133c8bfa92
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify immutable source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$CANDIDATE_SHA" ]
+          echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+      - name: Build exactly the PR source in linux/amd64
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="wacrm-app:order-states-$(printf %s "$CANDIDATE_SHA" | cut -c1-8)"
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL \
+            --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --label "org.opencontainers.image.revision=$CANDIDATE_SHA" \
+            --label "io.wacrm.source-tree=${{ steps.source.outputs.tree }}" \
+            --label "io.wacrm.release=order-states-pr184" \
+            -t "$TAG" .
+          [ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$TAG")" = "$CANDIDATE_SHA" ]
+          [ "$(docker image inspect -f '{{index .Config.Labels "io.wacrm.source-tree"}}' "$TAG")" = '${{ steps.source.outputs.tree }}' ]
+          [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$TAG")" = linux/amd64 ]
+          echo "IMAGE_BUILD=PASS"
+      - name: Produce verified non-deployed image archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="wacrm-app:order-states-$(printf %s "$CANDIDATE_SHA" | cut -c1-8)"
+          mkdir -p release
+          docker save "$TAG" | gzip -1 > release/image.tar.gz
+          export IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$TAG")"
+          export IMAGE_TAG="$TAG"
+          export SOURCE_TREE='${{ steps.source.outputs.tree }}'
+          export PUBLIC_BUILD_CONFIG_SHA256="$({ printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE"; } | sha256sum | cut -d' ' -f1)"
+          python3 - <<'PY'
+          import os,json
+          from pathlib import Path
+          d={'source_sha':os.environ['CANDIDATE_SHA'],'source_tree':os.environ['SOURCE_TREE'],
+             'image_id':os.environ['IMAGE_ID'],'tag':os.environ['IMAGE_TAG'],
+             'public_build_config_sha256':os.environ['PUBLIC_BUILD_CONFIG_SHA256'],
+             'platform':'linux/amd64','deployed':False}
+          Path('release/manifest.json').write_text(json.dumps(d,sort_keys=True,indent=2)+'\n')
+          PY
+          (cd release && sha256sum image.tar.gz manifest.json > SHA256SUMS && sha256sum -c SHA256SUMS)
+          echo "IMAGE_ARTIFACT_SHA256=PASS"
+      - name: Upload image artifact without deployment
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wacrm-pr184-image-e4ec5c61
+          path: release/
+          retention-days: 7
+          if-no-files-found: error
