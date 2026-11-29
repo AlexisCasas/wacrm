@@ -6,7 +6,7 @@ require_marker
 [ -e "$QA_DIR/isolated" ] || die "firewall not installed"
 cd "$GITHUB_WORKSPACE"
 stage="${1:-}"
-case "${QA_SUITE:-}" in functional) bulk=0 ;; volume) bulk=3000 ;; *) die "unknown suite" ;; esac
+case "${QA_SUITE:-}" in functional|perf) bulk=0 ;; volume) bulk=3000 ;; *) die "unknown suite" ;; esac
 
 pw="$(grep ^QA_PG_PASSWORD= "$QA_DIR/qa.env" | cut -d= -f2)"
 psql_db() { compose exec -T -e PGPASSWORD="$pw" db psql -h localhost -d postgres -v ON_ERROR_STOP=1 -q "$@"; }
@@ -77,6 +77,7 @@ case "$stage" in
     compose exec -T runner node /qa/users.mjs
     psql_db -U postgres -v bulk="$bulk" < qa/order-states/seed.sql
     psql_db -U postgres < qa/order-states/verify.sql
+    if [ "$QA_SUITE" = perf ]; then psql_db -U postgres < qa/order-states/perf-seed.sql; fi
     psql_db -U postgres -c "notify pgrst, 'reload schema'"
     ;;
   *) die "unknown stage" ;;

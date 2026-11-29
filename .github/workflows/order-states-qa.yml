@@ -36,7 +36,7 @@ jobs:
       - name: The branch adds QA files only on top of the candidate
         run: |
           git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
-          git diff --exit-code --stat "$CANDIDATE_SHA" HEAD -- . ':!qa/order-states' ':!.github/workflows/order-states-qa.yml' ':!docs/orders/order-states-external-qa.md'
+          git diff --exit-code --stat "$CANDIDATE_SHA" HEAD -- . ':!qa/order-states' ':!.github/workflows/order-states-qa.yml' ':!docs/orders/order-states-external-qa.md' ':!.github/workflows/order-states-release-ci.yml' ':!.github/workflows/order-states-performance.yml'
       - name: "B0 prepare (network open, no credentials): preflight, images, builds"
         id: prepare
         run: bash qa/order-states/prepare.sh

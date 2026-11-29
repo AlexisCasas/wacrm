@@ -5,7 +5,7 @@ source "$(dirname "$0")/guard.sh"
 require_marker
 [ -e "$QA_DIR/stage.data" ] || die "stage data has not passed"
 cd "$GITHUB_WORKSPACE"
-case "${QA_SUITE:-}" in functional|volume) ;; *) die "unknown suite" ;; esac
+case "${QA_SUITE:-}" in functional|volume|perf) ;; *) die "unknown suite" ;; esac
 case "${QA_PHASE:-}" in
   bootstrap) specs=(isolation.spec) ;;
   functional) specs=(isolation.spec "$QA_SUITE.spec") ;;

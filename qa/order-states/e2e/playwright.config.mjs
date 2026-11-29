@@ -3,7 +3,7 @@ export default {
   workers: 1, // one database per run
   retries: 0,
   forbidOnly: true,
-  timeout: process.env.QA_SUITE === 'volume' ? 600_000 : 120_000,
+  timeout: ['volume', 'perf'].includes(process.env.QA_SUITE) ? 600_000 : 120_000,
   expect: { timeout: 20_000 },
   outputDir: '/qa/out/test-results',
   reporter: [['list'], ['json', { outputFile: '/qa/out/results.json' }]],
