@@ -131,6 +131,19 @@ begin
     -- The other accounts: own rows only for the account with the flag ON; nothing when it is OFF.
     select count(*) into n from public.inbox_conversation_order_states(b);
     if n <> (case when u.who = 'otracuenta' then 1 else 0 end) then raise exception '%: % rows of account B', u.who, n; end if;
+    -- Account B (own order, tenant isolation). Its user must read ITS in-transit order through the same read model the API uses (needs the shipment
+    -- row, hence the Shalom setting of B); nobody outside B reads anything of B.
+    if u.who = 'otracuenta' then
+      select count(*) into n from public.confirmed_orders_by_ui_status(b, 'in_transit');
+      select count(*) into bad from public.order_shipments where account_id = b;
+      raise notice 'QA_ACCOUNT_B role=% orders_visible=% shipments_visible=% in_transit_rows=%',
+        u.who, (select count(*) from public.order_confirmations where account_id = b), bad, n;
+      if n <> 1 or bad <> 1 then raise exception '%: expected 1 in-transit order and 1 visible shipment in its own account, got % and %', u.who, n, bad; end if;
+    else
+      select count(*) into n from public.order_confirmations where account_id = b;
+      select count(*) into bad from public.order_shipments where account_id = b;
+      if n <> 0 or bad <> 0 then raise exception '%: sees % orders and % shipments of account B', u.who, n, bad; end if;
+    end if;
     select count(*) into n from public.inbox_conversation_order_states(c);
     if n <> 0 then raise exception '%: % rows of the flag-off account', u.who, n; end if;
     raise notice 'RLS PASS %', u.who;

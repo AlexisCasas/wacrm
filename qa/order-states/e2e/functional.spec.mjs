@@ -32,14 +32,17 @@ test('Pedidos screen: Estado + Cobranza, clear and En abandono', async ({ page }
   await login(page, 'logistica')
   await page.goto('/confirmed-orders')
   await expect.poll(async () => (await orderRows(page)).length).toBeGreaterThan(0)
-  await page.getByLabel('Filtrar por estado').click()
+  // Exact accessible names: "Filtrar por estado" is also a substring of the integration filter "Filtrar por estado de integración".
+  const stateFilter = page.getByLabel('Filtrar por estado', { exact: true })
+  const financialFilter = page.getByLabel('Filtrar por cobranza', { exact: true })
+  await stateFilter.click()
   await page.getByRole('option', { name: STATES.at_destination, exact: true }).click()
-  await page.getByLabel('Filtrar por cobranza').click()
+  await financialFilter.click()
   await page.getByRole('option', { name: FINANCIAL.partially_paid, exact: true }).click()
   const want = nonEmpty(expectedOrders(`e.state = 'at_destination' and e.financial = 'partially_paid'`))
   await expect.poll(() => orderRows(page)).toEqual(want)
   await page.getByRole('button', { name: 'Limpiar filtros' }).click()
-  await expect(page.getByLabel('Filtrar por estado')).toContainText('Todos')
+  await expect(stateFilter).toContainText('Todos')
   await expect.poll(async () => (await orderRows(page)).length).toBeGreaterThan(want.length)
   await page.getByRole('button', { name: /^En abandono \(1\)$/ }).click()
   await expect.poll(() => orderRows(page)).toEqual(['QA abandono'])
@@ -66,6 +69,8 @@ for (const who of ['comercial', 'sinarea', 'viewer', 'flagoff']) {
 
 test('Access: another account sees only its own order', async ({ page }) => {
   await login(page, 'otracuenta')
+  // Without Estado the table is read directly; with Estado the rows come from confirmed_orders_by_ui_status. A failure shows which of the two diverged.
+  expect(await apiOrders(page, {})).toEqual(['QA otra cuenta'])
   expect(await apiOrders(page, { state: 'in_transit' })).toEqual(['QA otra cuenta'])
 })
 

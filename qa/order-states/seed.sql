@@ -162,7 +162,9 @@ end $$;
 
 -- Enabled AFTER the orders: no trigger back-fills a financial row on the "without financial row" cases.
 insert into public.order_payment_settings (account_id, order_payments_enabled) select a, true from qa.ids;
-insert into public.order_shipment_settings (account_id, shalom_tracking_enabled) select a, true from qa.ids;
+-- Shalom tracking is enabled in BOTH flag-ON accounts: order_shipments is readable only with it (order_shipments_access), and without the shipment
+-- row the state of an order falls back to "confirmed". The flag-off account stays unconfigured on purpose.
+insert into public.order_shipment_settings (account_id, shalom_tracking_enabled) select a, true from qa.ids union all select b, true from qa.ids;
 
 grant usage on schema qa to authenticated;
 grant select on all tables in schema qa to authenticated;
