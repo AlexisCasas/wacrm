@@ -1,0 +1,98 @@
+name: Order states release CI (external, exact candidate)
+
+# QA branch only; tests EXACT PR #184 candidate, not the QA support commit.
+# No secrets, environments, deployment, publishing, production DB or VPS.
+on:
+  push:
+    branches: [qa/order-states-external-20261129]
+    paths:
+      - '.github/workflows/order-states-release-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: order-states-release-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  candidate-ci:
+    name: lint, typecheck, unit tests, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CANDIDATE_SHA: e4ec5c6143c2596e0ede60c1befb05133c8bfa92
+      NEXT_PUBLIC_SUPABASE_URL: https://ci.example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-anon-key
+      NEXT_PUBLIC_SITE_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_LOCALE: es
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: ci-dummy-meta-secret
+    steps:
+      - name: Checkout exact candidate SHA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: e4ec5c6143c2596e0ede60c1befb05133c8bfa92
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Prove exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          echo 'RELEASE_SOURCE_SHA=PASS'
+      - name: Setup Node.js 20
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '20'
+          cache: npm
+      - name: npm ci
+        run: npm ci
+      - name: Deployment overlay regressions (Docker-free)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in ops/deploy/deploy.sh ops/deploy/compose-overlays.sh ops/deploy/test-compose-overlays.sh; do bash -n "$script"; done
+          bash ops/deploy/test-compose-overlays.sh
+          bash ops/deploy/test-guard-public-proxy.sh
+      - name: CALL-03 dark release contract (static only)
+        run: bash scripts/qa/whatsapp-calling/verify-calling-dark-release.sh
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        if: success() || failure()
+        run: npm run typecheck
+      - name: Unit tests
+        if: success() || failure()
+        run: npm test
+      - name: Build
+        if: success() || failure()
+        run: npm run build
+      - name: Verify migration version uniqueness and manifest entry
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,collections
+          root=pathlib.Path('supabase/migrations')
+          versions=[p.name.split('_',1)[0] for p in root.glob('*.sql')]
+          dup=[v for v,n in collections.Counter(versions).items() if n>1]
+          assert not dup, f"Duplicate migration versions: {dup}"
+          path=root/'20261206000002_order_state_filters.sql'
+          digest=hashlib.sha256(path.read_bytes()).hexdigest()
+          manifest=json.loads(pathlib.Path('supabase/release/migration-manifest.json').read_text())
+          entries=[x for x in manifest.get('new_migrations',[]) if x.get('new_version')=='20261206000002']
+          if not entries:
+              def scan(x):
+                  if isinstance(x,dict):
+                      if x.get('new_version')=='20261206000002': yield x
+                      for v in x.values(): yield from scan(v)
+                  elif isinstance(x,list):
+                      for v in x: yield from scan(v)
+              entries=list(scan(manifest))
+          assert len(entries)==1, f"Migration manifest entry count {len(entries)}"
+          assert entries[0]['sha256']==digest and entries[0]['new_file']==path.name, 'Manifest SHA/file mismatch'
+          print('MIGRATION_VERSION_AND_MANIFEST=PASS')
+          PY
