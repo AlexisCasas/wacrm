@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ledgerBegin, ledgerClaim, ledgerRun, type LedgerClaim, type StepState } from './dispatch-ledger'
 
-type Rpc = (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { code: string } | null }>
+type Rpc = (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { code: string } | null; status?: number }>
 const dbWith = (rpc: Rpc) => ({ rpc: vi.fn(rpc) }) as unknown as import('@supabase/supabase-js').SupabaseClient & { rpc: ReturnType<typeof vi.fn> }
 const claim = (steps: Partial<Record<string, StepState>>, flowConsumed: boolean | null = null): LedgerClaim => ({
   outcome: 'claimed', token: 'tok', isFirstInbound: true, contactCreated: false, flowConsumed, attempts: 1,
@@ -20,6 +20,34 @@ describe('dispatch ledger: availability', () => {
     expect(await ledgerClaim(dbWith(() => Promise.resolve({ data: null, error: { code: 'x' } })), 'a', 'w')).toBeNull()
     const row = { outcome: 'busy', token: null, steps: {}, is_first_inbound: true, contact_created: true, flow_consumed: null, attempts: 2 }
     expect(await ledgerClaim(dbWith(() => ok([row])), 'a', 'w')).toMatchObject({ outcome: 'busy', isFirstInbound: true, contactCreated: true, flowConsumed: null, attempts: 2 })
+  })
+})
+
+describe('dispatch ledger: gateway 503', () => {
+  const gateway = () => Promise.resolve({ data: null, error: { code: '' }, status: 503 })
+  const sequence = (...answers: Array<() => ReturnType<Rpc>>) => dbWith(() => (answers.length > 1 ? answers.shift()! : answers[0])())
+  const begin = (db: ReturnType<typeof dbWith>) => ledgerBegin(db, 'a', 'w', true, false)
+
+  it('begin: true on the retry is "created"; false on the retry cannot prove an earlier attempt', async () => {
+    expect(await begin(sequence(gateway, () => ok(true)))).toBe('created')
+    expect(await begin(sequence(gateway, () => ok(false)))).toBe('unconfirmed')
+    expect(await begin(sequence(() => ok(false)))).toBe('existed')
+  })
+
+  it('begin: a persistent 503 degrades to "off" after three attempts', async () => {
+    const db = sequence(gateway)
+    expect(await begin(db)).toBe('off')
+    expect(db.rpc).toHaveBeenCalledTimes(3)
+  })
+
+  it('a step transition is repeated with the same arguments, and the step runs once', async () => {
+    let failed = false
+    const db = dbWith(() => { if (failed) return ok(true); failed = true; return gateway() })
+    const fn = vi.fn(async () => 1)
+    expect((await ledgerRun(db, 'a', 'w', claim({}), 'c').step('webhook', fn)).ran).toBe(true)
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(db.rpc.mock.calls[1]).toEqual(db.rpc.mock.calls[0])
+    expect(db.rpc).toHaveBeenCalledTimes(3)
   })
 })
 

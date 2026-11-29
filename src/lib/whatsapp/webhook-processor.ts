@@ -741,6 +741,9 @@ async function processMessage(
     // message or an old redelivery): it was handled by the code of its time, so it is recorded as handled and never dispatched now.
     if (ledgerState !== 'existed') {
       if (ledgerState === 'created') await ledgerSkipLegacy(supabaseAdmin(), accountId, message.id)
+      // 'unconfirmed' on a stored message: the row may have been written by this very call, so resuming it could dispatch an old message.
+      // Same outcome as an unavailable ledger; the row stays 'pending' and visible to the ledger monitor.
+      else if (ledgerState === 'unconfirmed') console.warn('[dispatch-ledger] replay not resumed: begin unconfirmed')
       return
     }
   }
@@ -757,10 +760,11 @@ async function processMessage(
       if (isReplay) { isFirstEffective = claim.isFirstInbound; contactCreatedEffective = claim.contactCreated }
     } else if (claim?.outcome === 'busy') {
       throw new Error('dispatch_in_progress') // another worker owns it; the durable inbox retries later
-    } else if (!claim && !isReplay) {
+    } else if (!claim) {
       // The intent exists but we cannot take ownership of it (transient ledger failure). Dispatching now WITHOUT the ledger would leave
-      // every step 'pending' and a later replay would dispatch the whole fan-out a second time. Fail instead: the message is already
-      // stored, and the retry resumes through the ledger exactly once.
+      // every step 'pending' and a later replay would dispatch the whole fan-out a second time. Returning on a resume would mark the
+      // event processed and drop what the crashed attempt left undone. Fail instead: the message is already stored, and the retry
+      // resumes through the ledger exactly once.
       throw new Error('dispatch_ledger_claim_unavailable')
     }
   }
