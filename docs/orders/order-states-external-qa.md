@@ -1,6 +1,6 @@
 # Estados de Pedidos: QA externo efímero (A1)
 
-**Estado: bootstrap externo aprobado; primera suite funcional preparada, pendiente de ejecutar.** El bootstrap pasó B0–B6 y el aislamiento del navegador. No hay `QA PASS` funcional ni de volumen.
+**Estado: bootstrap y suite funcional aprobados; QA de volumen habilitado para la siguiente ejecución, pendiente de resultado.** La suite funcional y el aislamiento del navegador pasaron en GitHub Actions #46263311743 (`cf933ef2a41e39dd05e5fd3c1671de917da4b4bd`). El QA de volumen aún no tiene `PASS`.
 
 Candidato: `e4ec5c6143c2596e0ede60c1befb05133c8bfa92` (PR 184). Rama QA publicada: `qa/order-states-external-20261129`. Bootstrap aprobado: GitHub Actions #46240590688, commit `c28b4b1860d886f054d2b45a451d2194d2dc00b9`.
 
@@ -30,7 +30,7 @@ Orden: db → contraseñas de roles → auth y storage → migraciones → rest 
 
 ## 2. Etapas del QA externo y primera suite funcional
 
-`QA_PHASE=functional`, un solo job (`QA_SUITE=functional`) con el juego de datos pequeño. Se ejecutan B0–B6 y, si pasan, aislamiento del navegador más `functional.spec.mjs`. La suite de volumen permanece deshabilitada. Cada etapa falla en cerrado y ninguna se ejecuta si la anterior no pasó.
+`QA_PHASE=functional` selecciona pruebas mediante `QA_SUITE`. En este cambio el único job es `QA_SUITE=volume`, con 3.000 pedidos sintéticos adicionales y un chat antiguo. Se ejecutan B0–B6 y, si pasan, aislamiento del navegador más `volume.spec.mjs`. La suite funcional ya aprobó en la ejecución #46263311743 y no se repite en este job. Cada etapa falla en cerrado y ninguna se ejecuta si la anterior no pasó.
 
 | Etapa | Red | Comprueba | Si falla |
 |---|---|---|---|
@@ -42,9 +42,9 @@ Orden: db → contraseñas de roles → auth y storage → migraciones → rest 
 | B4 migraciones | Cerrada | `public` vacío, todas las migraciones, `verify-schema.sql` | Corregir secuencia |
 | B5 aplicación | Cerrada | rest, gw, app; los siete servicios sin salida | NO-GO si hay salida |
 | B6 datos | Cerrada | Usuarios, semilla, `verify.sql` (RLS y oráculo) | Corregir datos o hallazgo funcional |
-| Pruebas | Cerrada | Aislamiento del navegador y primera suite funcional | NO-GO ante un fallo |
+| Pruebas | Cerrada | Aislamiento del navegador y suite de volumen | NO-GO ante un fallo |
 
-La suite funcional está habilitada por este cambio QA revisado. La suite de volumen requiere una modificación y un push autorizados por separado. La primera ejecución funcional puede revelar fallos de selectores, tiempos o lógica y no equivale a `QA PASS` mientras no concluya en verde.
+La suite funcional ya aprobó en GitHub Actions #46263311743. Esta ejecución QA revisada habilita exclusivamente volumen. Su cobertura incluye paginación completa, chat antiguo fuera de la primera página y mediciones de tiempo sin umbral; ningún resultado concede autorización productiva.
 
 ## 3. Protección contra ejecución indebida
 
@@ -108,11 +108,11 @@ El repositorio es público.
 apagado. Volumen: 3.000 pedidos más un chat antiguo. No hay servicios mock: Shalom y cobranza se simulan escribiendo en la base; InkaClick,
 WhatsApp y Flows apagados. Workers e integraciones no se prueban.
 
-## 8. Cobertura funcional preparada (pendiente de ejecución)
+## 8. Cobertura funcional aprobada y volumen pendiente de ejecución
 
 SQL: permisos de `anon`, RLS por usuario y cuenta, oráculo y todas las combinaciones Estado × Cobranza. API: combinaciones, cursor, búsqueda, RPC
 por rol. Pantalla: Pedidos (filtros, limpiar, En abandono), acceso denegado, carga única, chips, filtros, búsqueda y cambios externos del Inbox.
-Volumen (deshabilitado): paginación completa, chat fuera de la primera página y tiempos sin umbral.
+Volumen (habilitado para este job): paginación completa, chat fuera de la primera página y tiempos sin umbral.
 
 Por el routing de conversaciones: Logística ve los 51 chats sintéticos con pedido y **no** los 10 chats sin pedido de etapa comercial. Supervisor puede ver ambos; en chats sin pedido no debe mostrar chips de Estado ni Cobranza. Los tests funcionales reflejan esta regla.
 
@@ -136,7 +136,7 @@ Confirmado leyendo el código fuente de Storage v1.60.4: migra al arrancar, y ac
 
 ## 11. GO / NO-GO
 
-**GO para publicar una actualización QA:** diff revisado, validación estática y autorización explícita, sabiendo que cada push ejecuta el workflow. Este cambio habilita únicamente la fase funcional; no autoriza producción.
+**GO para publicar una actualización QA:** diff revisado, validación estática y autorización explícita, sabiendo que cada push ejecuta el workflow. Este cambio habilita exclusivamente la suite de volumen; no autoriza producción.
 
 **Bootstrap aprobado:** B0–B6 y aislamiento del navegador en verde, evidencia sin secretos. No equivale a `QA PASS`.
 

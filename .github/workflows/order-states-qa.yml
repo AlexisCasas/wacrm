@@ -2,8 +2,8 @@ name: Order states QA (ephemeral, synthetic)
 
 # PUBLISHING THE BRANCH RUNS THIS WORKFLOW: any push to it starts a run, with no further approval step.
 # GitHub-hosted runners only. No repository secrets, no environment, no deployment.
-# QA_PHASE=functional runs isolation and the functional suite after B0-B6; volume remains disabled.
-# Enabling the volume suite requires a separate reviewed change and authorised push.
+# QA_PHASE=functional runs browser isolation and the chosen suite after B0-B6.
+# This reviewed run selects only volume (3000 synthetic orders); functional passed on run #46263311743.
 on:
   push:
     branches: [qa/order-states-external-20261129]
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [functional]
+        suite: [volume]
     env:
       CANDIDATE_SHA: e4ec5c6143c2596e0ede60c1befb05133c8bfa92
       QA_PHASE: functional
@@ -57,7 +57,7 @@ jobs:
         run: bash qa/order-states/up.sh app
       - name: "B6 synthetic users and data; SQL and RLS assertions"
         run: bash qa/order-states/up.sh data
-      - name: "Tests (functional: browser isolation and functional suite)"
+      - name: "Tests (volume: browser isolation and volume suite)"
         run: bash qa/order-states/test.sh
       # Without keys there is nothing to redact against: a failure in B0 is read in the job log.
       - name: Collect redacted evidence
