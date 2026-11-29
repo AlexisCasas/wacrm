@@ -1,0 +1,77 @@
+name: Order states QA (ephemeral, synthetic)
+
+# PUBLISHING THE BRANCH RUNS THIS WORKFLOW: any push to it starts a run, with no further approval step.
+# GitHub-hosted runners only. No repository secrets, no environment, no deployment.
+# QA_PHASE=functional runs browser isolation and the chosen suite after B0-B6.
+# This reviewed run selects only volume (3000 synthetic orders); functional passed on run #46263311743.
+on:
+  push:
+    branches: [qa/integ-184-185-20261129]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: order-states-qa
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [functional, volume]
+    env:
+      CANDIDATE_SHA: 086d311e58b26478667a07be1a56d68a89953baf
+      QA_PHASE: functional
+      QA_SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The branch adds QA files only on top of the candidate
+        run: |
+          git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
+          git diff --exit-code --stat "$CANDIDATE_SHA" HEAD -- . ':!qa/order-states' ':!.github/workflows/order-states-qa.yml' ':!docs/orders/order-states-external-qa.md' ':!.github/workflows/order-states-release-ci.yml' ':!.github/workflows/order-states-performance.yml' ':!.github/workflows/order-states-image.yml' ':!.github/workflows/order-states-perf-report.yml'
+      - name: "B0 prepare (network open, no credentials): preflight, images, builds"
+        id: prepare
+        run: bash qa/order-states/prepare.sh
+      - name: "B0b seal: one-run keys, anon key into the app (build without network)"
+        id: seal
+        run: bash qa/order-states/seal.sh
+      - name: "B1 configuration: Compose, Caddy, image without secrets"
+        run: bash qa/order-states/config-check.sh
+      - name: "B2 security: close the network and prove it"
+        run: |
+          bash qa/order-states/isolate.sh
+          bash qa/order-states/up.sh security
+      - name: "B3 services: Auth and Storage"
+        run: bash qa/order-states/up.sh services
+      - name: "B4 migrations on an empty schema"
+        run: bash qa/order-states/up.sh migrations
+      - name: "B5 PostgREST, gateway, application; proofs for all seven services"
+        run: bash qa/order-states/up.sh app
+      - name: "B6 synthetic users and data; SQL and RLS assertions"
+        run: bash qa/order-states/up.sh data
+      - name: "Tests (volume: browser isolation and volume suite)"
+        run: bash qa/order-states/test.sh
+      # Without keys there is nothing to redact against: a failure in B0 is read in the job log.
+      - name: Collect redacted evidence
+        id: evidence
+        if: always() && steps.seal.outcome == 'success'
+        run: bash qa/order-states/evidence.sh
+      - name: Upload evidence
+        if: always() && steps.evidence.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: order-states-${{ matrix.suite }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qa-orders/evidence/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always() && steps.prepare.outcome == 'success'
+        run: bash qa/order-states/down.sh
