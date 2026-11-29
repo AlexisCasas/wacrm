@@ -252,6 +252,94 @@ describe('ConfirmedOrdersWorkspace: Cobranza financial filters, id search', () =
   })
 })
 
+describe('ConfirmedOrdersWorkspace: Estado (logistics + Shalom) filter', () => {
+  const calls = (f: ReturnType<typeof answer>) => f.mock.calls.map(([u]) => String(u))
+  const last = (f: ReturnType<typeof answer>) => calls(f)[calls(f).length - 1]
+
+  it.each([
+    ['confirmed', 'state.confirmed'],
+    ['processed', 'state.processed'],
+    ['in_transit', 'state.in_transit'],
+    ['at_destination', 'state.at_destination'],
+    ['not_found', 'state.not_found'],
+    ['finalized', 'state.finalized'],
+  ])('sends state=%s to the server (before paginating)', async (value, label) => {
+    const f = answer({ orders: [order()], next_cursor: null })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    await chooseSelect('stateFilter', label)
+    await waitFor(() => expect(calls(f).some((u) => u.includes(`state=${value}`))).toBe(true))
+  })
+
+  it('is independent of the Cobranza and the integration-status filters, and they combine', async () => {
+    const f = answer({ orders: [order()], next_cursor: null })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    expect(calls(f)[0]).not.toContain('state=')
+    await chooseSelect('stateFilter', 'state.at_destination')
+    await waitFor(() => expect(last(f)).toContain('state=at_destination'))
+    expect(last(f)).not.toContain('financial=')
+    await chooseSelect('financialFilter', 'financial.balance')
+    await waitFor(() => expect(last(f)).toMatch(/financial=balance/))
+    expect(last(f)).toContain('state=at_destination')
+  })
+
+  it('Estado + search keep both in the same request', async () => {
+    const f = answer({ orders: [order()], next_cursor: null })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    await chooseSelect('stateFilter', 'state.processed')
+    fireEvent.change(screen.getByLabelText('searchLabel'), { target: { value: 'maria' } })
+    await waitFor(() => expect(last(f)).toContain('q=maria'))
+    expect(last(f)).toContain('state=processed')
+  })
+
+  it('"Load more" keeps the state filter and uses the cursor', async () => {
+    const f = answer({ orders: [order()], next_cursor: 'CUR1' })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    await chooseSelect('stateFilter', 'state.in_transit')
+    await waitFor(() => expect(last(f)).toContain('state=in_transit'))
+    await screen.findByText('Cliente Uno')
+    fireEvent.click(screen.getByRole('button', { name: 'loadMore' }))
+    await waitFor(() => expect(last(f)).toContain('cursor=CUR1'))
+    expect(last(f)).toContain('state=in_transit')
+  })
+
+  it('"Clear filters" removes the state query', async () => {
+    const f = answer({ orders: [order()], next_cursor: null })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    await chooseSelect('stateFilter', 'state.finalized')
+    await waitFor(() => expect(last(f)).toContain('state=finalized'))
+    fireEvent.click(screen.getByRole('button', { name: 'clearFilters' }))
+    await waitFor(() => expect(last(f)).not.toContain('state='))
+  })
+
+  it.each(['wacrm:logistics-changed', 'wacrm:shipment-changed', 'wacrm:payments-changed'])('%s refreshes an active Estado view and only then', async (eventName) => {
+    const f = answer({ orders: [order()], next_cursor: null })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    // (the "En abandono" list has its own pre-existing refresh on shipment changes: only the order LIST requests count here)
+    const listCalls = () => calls(f).filter((u) => u.startsWith('/api/orders/confirmed')).length
+    const idle = listCalls()
+    window.dispatchEvent(new CustomEvent(eventName, { detail: { orderId: order().id } }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(listCalls()).toBe(idle) // no filter active: nothing reloads
+    await chooseSelect('stateFilter', 'state.in_transit')
+    await waitFor(() => expect(last(f)).toContain('state=in_transit'))
+    const before = listCalls()
+    window.dispatchEvent(new CustomEvent(eventName, { detail: { orderId: order().id } }))
+    if (eventName === 'wacrm:payments-changed') {
+      // payments only refresh the Cobranza view
+      await new Promise((r) => setTimeout(r, 50))
+      expect(listCalls()).toBe(before)
+      return
+    }
+    await waitFor(() => expect(listCalls()).toBeGreaterThan(before))
+  })
+})
+
 describe('ConfirmedOrdersWorkspace: selection and drawer', () => {
   it('opening an order marks its row selected, shows the full multi-product detail and the Open conversation link', async () => {
     answer({ orders: [multi(), order()], next_cursor: null })

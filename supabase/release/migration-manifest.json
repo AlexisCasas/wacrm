@@ -522,6 +522,20 @@
       ],
       "status": "pending",
       "note": "Logistics Inbox: adds item_type to confirmed order lines (product/accessory), preserves existing rows as products and extends edit_order_confirmation; both types contribute to the order total. Manifest registration only; runtime application must be verified separately."
+    },
+    {
+      "new_version": "20261206000002",
+      "new_file": "20261206000002_order_state_filters.sql",
+      "sha256": "038de7e8e83c108eda3277e008113f77119118868d16de2866311d666dba8a5f",
+      "depends_on": [
+        "20261204000004",
+        "20261204000003",
+        "20261204000010",
+        "20261204000018",
+        "20261206000001"
+      ],
+      "status": "pending",
+      "note": "States and collections read models for Confirmed Orders and authorized Logistics/Supervisor Inbox. Additive SECURITY INVOKER functions; no table or data changes, no historical backfill; requires separate QA and production deployment approval."
     }
   ]
 }
