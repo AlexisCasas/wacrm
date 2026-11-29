@@ -539,3 +539,61 @@ Agregar el mismo filtro Estado como bloque separado del filtro Cobranza.
 No reemplazar Cobranza.
 
 El mapping debe vivir en un único helper compartido para Inbox y Pedidos confirmados.
+
+
+## Incidente QA en producción — 2026-11-28
+
+Estado actual:
+- producción recuperada y healthy;
+- imagen productiva preservada: `wacrm-app:customer-templates-2242fc4d`;
+- commit productivo preservado: `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39`;
+- no hubo deploy ni migration del trabajo de filtros.
+
+Causa probable del incidente:
+- ejecución de suite completa de tests en la VPS productiva;
+- creación de base temporal `scratch_filters` dentro del Postgres productivo;
+- uso temporal de PostgREST/QA en el host productivo;
+- carga extrema del servidor y posterior reinicio del host.
+
+Regla permanente desde este incidente:
+
+**PRODUCCIÓN NO ES ENTORNO DE DESARROLLO/QA.**
+
+Queda prohibido en la VPS productiva:
+- suites completas de tests;
+- builds pesados de desarrollo/QA;
+- bases de datos scratch/temporales;
+- PostgREST temporales;
+- contenedores QA;
+- benchmarks;
+- pruebas de carga;
+- EXPLAIN/queries pesadas sobre datos productivos;
+- cualquier proceso experimental que compita con la aplicación.
+
+Permitido en producción:
+- lectura liviana;
+- prechecks;
+- backup;
+- candidato ya validado;
+- deploy/cutover autorizado;
+- healthchecks;
+- smoke tests ligeros;
+- observación post-deploy.
+
+Todo desarrollo, suite completa, benchmark y validación pesada debe ejecutarse en CI o en un entorno aislado fuera de producción.
+
+### Estado de la mejora de filtros
+
+Claude reportó una rama LOCAL:
+`feat/logistics-financial-inbox-filters-20261128`
+
+Commit local reportado:
+`0a943bb2`
+
+Al verificar GitHub, ni la rama ni ese commit existen remotamente.
+
+Por tanto:
+- no considerar ese código respaldado en GitHub;
+- no desplegarlo;
+- antes de continuar, subirlo desde el entorno donde existe o reconstruirlo de forma segura desde producción en un entorno aislado;
+- no volver a validarlo en la VPS productiva.
