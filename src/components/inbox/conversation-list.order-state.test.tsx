@@ -236,7 +236,7 @@ describe("Inbox filters (server-side set)", () => {
     await choose("orderState", "orderStates.finalized");
     await waitFor(() => expect(h.filterCalls.some((c) => c.p_status === "finalized")).toBe(true));
     expect(screen.getByText("Ana")).toBeTruthy();
-    await waitFor(() => expect(screen.getByText("orderStates.finalized")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle("orderState").textContent).toBe("orderStates.finalized"));
     expect(h.chipCalls.length).toBeGreaterThan(before);
   });
 
@@ -249,7 +249,7 @@ describe("Inbox filters (server-side set)", () => {
     await choose("orderFinancial", "orderFinancials.paid");
     await waitFor(() => expect(h.filterCalls.some((c) => c.p_financial === "paid")).toBe(true));
     expect(screen.getByText("Beto")).toBeTruthy();
-    await waitFor(() => expect(screen.getByText("orderFinancials.paid")).toBeTruthy());
+    await waitFor(() => expect(screen.getByTitle("orderFinancial").textContent).toBe("orderFinancials.paid"));
   });
 
   it("clearing both order filters restores the normal conversation query", async () => {
