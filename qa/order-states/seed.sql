@@ -135,6 +135,31 @@ begin
   end loop;
 end $$;
 
+-- Conversation routing. In production the stage is written by create_order_confirmation (apply_order_confirmed_routing) in the same transaction
+-- as the order. This seed inserts orders directly, so it must apply the documented step for orders that already exist: backfill_conversation_routing()
+-- (idempotent, only accounts with the flag ON). Without it every chat is in the commercial stage and conversations_select hides all of them from Logistica.
+-- The flag-off account is deliberately not backfilled (legacy behaviour: no routing rows).
+select public.backfill_conversation_routing(a), public.backfill_conversation_routing(b) from qa.ids;
+
+do $$
+declare q record; bad int; n int;
+begin
+  select * into q from qa.ids;
+  -- Chats with an order are in the logistics stage and chats without one have no row (= commercial), in both flag-ON accounts.
+  select count(*) into bad from public.conversations v
+   where v.account_id in (q.a, q.b)
+     and (exists (select 1 from public.order_confirmations o where o.conversation_id = v.id))
+         is distinct from
+         (exists (select 1 from public.conversation_routing r where r.conversation_id = v.id and r.stage = 'logistics'));
+  if bad <> 0 then raise exception 'seed: % chats have a routing stage that does not match their orders', bad; end if;
+  select count(*) into n from public.conversation_routing where account_id = q.c;
+  if n <> 0 then raise exception 'seed: the flag-off account has % routing rows', n; end if;
+  select count(*) into n from public.conversation_routing where account_id = q.a;
+  if n <> (select count(distinct o.conversation_id) from public.order_confirmations o where o.account_id = q.a) then
+    raise exception 'seed: routing rows of account A (%) differ from its chats with orders', n;
+  end if;
+end $$;
+
 -- Enabled AFTER the orders: no trigger back-fills a financial row on the "without financial row" cases.
 insert into public.order_payment_settings (account_id, order_payments_enabled) select a, true from qa.ids;
 insert into public.order_shipment_settings (account_id, shalom_tracking_enabled) select a, true from qa.ids;

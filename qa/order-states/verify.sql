@@ -3,6 +3,7 @@
 begin;
 do $$
 declare u record; diag record; sample record; layer record; identity_layer record; sample_layer record; n int; bad int; st text; fin text; a uuid := (select a from qa.ids); b uuid := (select b from qa.ids); c uuid := (select c from qa.ids);
+  seen_orders int; seen_plain int; seen_own int; total int; want_orders int; want_plain int; want_own int;
 begin
   if has_function_privilege('anon', 'public.inbox_conversations_by_order_state(uuid,text,text)', 'execute')
      or has_function_privilege('anon', 'public.confirmed_orders_by_ui_status(uuid,text,text)', 'execute')
@@ -23,6 +24,24 @@ begin
       if not coalesce(public.order_logistics_access(a), false) then
         raise exception '%: logistics access denied with authenticated QA identity', u.who;
       end if;
+    end if;
+    -- REGRESSION, conversation routing (conversations_select = membership AND conversation_operational_access): who sees which chats, under RLS with the
+    -- caller's identity. Written from the access rules, not computed with the functions under test:
+    --   chats WITH an order are in the logistics stage  -> Logistica and Supervisor only;
+    --   chats WITHOUT an order are in the commercial stage -> Comercial and Supervisor only;
+    --   no area (owner, viewer, sin area), another account, or the flag-off account -> nothing of account A.
+    select count(*) into total from qa.expected_conversation;
+    select count(*) into seen_orders from public.conversations v join qa.expected_conversation e on e.conversation_id = v.id;
+    select count(*) into seen_plain from public.conversations v where v.account_id = a and v.last_message_text like 'Mensaje sintético QA sin pedido%';
+    select count(*) into seen_own from public.conversations v where v.last_message_text in ('Mensaje sintético QA otra cuenta', 'Mensaje sintético QA flag apagado');
+    want_orders := case when u.who in ('logistica', 'supervisor') then total else 0 end;
+    want_plain := case when u.who in ('supervisor', 'comercial') then 10 else 0 end;
+    want_own := case when u.who in ('otracuenta', 'flagoff') then 1 else 0 end;
+    raise notice 'QA_ROUTING role=% chats_with_order=%/% chats_without_order=%/% own_account_chat=%/%',
+      u.who, seen_orders, want_orders, seen_plain, want_plain, seen_own, want_own;
+    if seen_orders <> want_orders or seen_plain <> want_plain or seen_own <> want_own then
+      raise exception '%: routing visibility differs (chats with order % of %, without order % of %, own account % of %)',
+        u.who, seen_orders, want_orders, seen_plain, want_plain, seen_own, want_own;
     end if;
     select count(*) into n from public.inbox_conversation_order_states(a);
     if u.who in ('logistica', 'supervisor') then
