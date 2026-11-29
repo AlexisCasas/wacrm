@@ -80,6 +80,7 @@ function setup(o: Options = {}) {
 
 beforeEach(() => {
   h.flows.mockResolvedValue({ consumed: false })
+  h.automations.mockResolvedValue(undefined) // the processor chains `.catch` on this one
   for (const level of ['info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
 })
 afterEach(() => vi.restoreAllMocks())

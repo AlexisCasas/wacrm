@@ -28,6 +28,10 @@ Envoy `v1.39.0`, PostgREST `v14.12`. `cluster.rest` counters 17 h after the last
 job `Gateway rest idle timeout` checks the premise with the production versions (who closes an idle connection, and when). It does
 not reproduce the race; only the production counters after the change can confirm the fix.
 
+First run of that job (2026-11-29, one connection per path): PostgREST closed an idle connection after 58.2 s; with today's cluster
+settings Envoy recorded it as a remote close, and with the proposed block Envoy's own idle timeout closed it first
+(`upstream_cx_idle_timeout` 1, `upstream_cx_destroy_remote` 0).
+
 ## Proposed change
 
 One block in the `rest` cluster of `cds.yaml` ([patch](cds-rest-idle-timeout.patch)):
