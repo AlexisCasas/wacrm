@@ -110,13 +110,21 @@ test('Inbox: chips of the representative order, none without an order', async ({
   }
   await expect(chatRow(page, 'QA 001').getByTitle('Estado', { exact: true })).toHaveText(STATES.confirmed)
   await expect(chatRow(page, 'QA 001').getByTitle('Cobranza', { exact: true })).toHaveCount(0)
+  // The chat without an order is in the Commercial stage and is not visible to Logistics.
+  await expect(chatRow(page, 'QA sin pedido 101')).toHaveCount(0)
+})
+
+test('Inbox: Supervisor sees a chat without an order and no order-state chip', async ({ page }) => {
+  await openInbox(page, 'supervisor')
   await expect(chatRow(page, 'QA sin pedido 101')).toHaveCount(1)
   await expect(chatRow(page, 'QA sin pedido 101').getByTitle('Estado', { exact: true })).toHaveCount(0)
+  await expect(chatRow(page, 'QA sin pedido 101').getByTitle('Cobranza', { exact: true })).toHaveCount(0)
 })
 
 test('Inbox: Estado, Cobranza, combination and clear', async ({ page }) => {
   await openInbox(page)
-  const total = Number(sql('select count(*) from public.conversations where account_id = (select a from qa.ids)'))
+  // Logistics sees only conversations handed off to the logistics stage (those with orders).
+  const total = Number(sql('select count(*) from qa.expected_conversation'))
   await expect(previews(page)).toHaveCount(total)
   const all = await chatNames(page)
   await pick(page, 'Estado', STATES.in_transit)

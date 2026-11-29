@@ -1,8 +1,8 @@
 # Estados de Pedidos: QA externo efímero (A1)
 
-**Estado: preparado, NO ejecutado. `QA BLOCKED`.** Ni Docker, ni migraciones, ni pruebas funcionales se han corrido. No hay `QA PASS`.
+**Estado: bootstrap externo aprobado; primera suite funcional preparada, pendiente de ejecutar.** El bootstrap pasó B0–B6 y el aislamiento del navegador. No hay `QA PASS` funcional ni de volumen.
 
-Candidato: `e4ec5c6143c2596e0ede60c1befb05133c8bfa92` (PR 184). Rama prevista, sin publicar: `qa/order-states-external-20261129`.
+Candidato: `e4ec5c6143c2596e0ede60c1befb05133c8bfa92` (PR 184). Rama QA publicada: `qa/order-states-external-20261129`. Bootstrap aprobado: GitHub Actions #46240590688, commit `c28b4b1860d886f054d2b45a451d2194d2dc00b9`.
 
 Único destino admitido: runners de GitHub (`ubuntu-24.04`) mediante `.github/workflows/order-states-qa.yml`. No se admite Codespaces, equipo local
 ni VPS.
@@ -28,9 +28,9 @@ Orden: db → contraseñas de roles → auth y storage → migraciones → rest 
 
 **Realtime no forma parte del stack** (el gateway responde 503).
 
-## 2. Primera ejecución: BOOTSTRAP
+## 2. Etapas del QA externo y primera suite funcional
 
-`QA_PHASE=bootstrap`, un solo job con el juego de datos pequeño. Cada etapa es un paso; ninguna se ejecuta si la anterior no pasó.
+`QA_PHASE=functional`, un solo job (`QA_SUITE=functional`) con el juego de datos pequeño. Se ejecutan B0–B6 y, si pasan, aislamiento del navegador más `functional.spec.mjs`. La suite de volumen permanece deshabilitada. Cada etapa falla en cerrado y ninguna se ejecuta si la anterior no pasó.
 
 | Etapa | Red | Comprueba | Si falla |
 |---|---|---|---|
@@ -42,14 +42,14 @@ Orden: db → contraseñas de roles → auth y storage → migraciones → rest 
 | B4 migraciones | Cerrada | `public` vacío, todas las migraciones, `verify-schema.sql` | Corregir secuencia |
 | B5 aplicación | Cerrada | rest, gw, app; los siete servicios sin salida | NO-GO si hay salida |
 | B6 datos | Cerrada | Usuarios, semilla, `verify.sql` (RLS y oráculo) | Corregir datos o hallazgo funcional |
-| Pruebas | Cerrada | Solo aislamiento del navegador | NO-GO si conecta |
+| Pruebas | Cerrada | Aislamiento del navegador y primera suite funcional | NO-GO ante un fallo |
 
-La fase `functional` (suite funcional y de volumen) requiere cambiar el workflow, revisión y un nuevo push autorizado.
+La suite funcional está habilitada por este cambio QA revisado. La suite de volumen requiere una modificación y un push autorizados por separado. La primera ejecución funcional puede revelar fallos de selectores, tiempos o lógica y no equivale a `QA PASS` mientras no concluya en verde.
 
 ## 3. Protección contra ejecución indebida
 
 * Identidad: GitHub Actions, runner `github-hosted`, repositorio, evento, rama y rutas del runner.
-* Hechos de la máquina: usuario `runner`, `sudo` sin clave, fabricante `Microsoft Corporation`, arranque hace menos de 2 h.
+* Hechos de la máquina: usuario `runner`, `sudo` sin clave y arranque hace menos de 2 h; no se exige un fabricante de hardware específico.
 * Docker: sin variables que redirijan el cliente, contexto `default`, socket local, daemon con el nombre de la máquina, sin Swarm.
 * Primer paso: ningún contenedor, volumen, proyecto Compose, red propia, puente QA ni servicio en los puertos habituales.
 * Pasos siguientes: marca de la misma ejecución; ningún contenedor ni red ajenos.
@@ -108,11 +108,13 @@ El repositorio es público.
 apagado. Volumen: 3.000 pedidos más un chat antiguo. No hay servicios mock: Shalom y cobranza se simulan escribiendo en la base; InkaClick,
 WhatsApp y Flows apagados. Workers e integraciones no se prueban.
 
-## 8. Cobertura preparada (no ejecutada)
+## 8. Cobertura funcional preparada (pendiente de ejecución)
 
 SQL: permisos de `anon`, RLS por usuario y cuenta, oráculo y todas las combinaciones Estado × Cobranza. API: combinaciones, cursor, búsqueda, RPC
 por rol. Pantalla: Pedidos (filtros, limpiar, En abandono), acceso denegado, carga única, chips, filtros, búsqueda y cambios externos del Inbox.
-Volumen: paginación completa, chat fuera de la primera página y tiempos sin umbral.
+Volumen (deshabilitado): paginación completa, chat fuera de la primera página y tiempos sin umbral.
+
+Por el routing de conversaciones: Logística ve los 51 chats sintéticos con pedido y **no** los 10 chats sin pedido de etapa comercial. Supervisor puede ver ambos; en chats sin pedido no debe mostrar chips de Estado ni Cobranza. Los tests funcionales reflejan esta regla.
 
 ## 9. Pendiente
 
@@ -134,8 +136,7 @@ Confirmado leyendo el código fuente de Storage v1.60.4: migra al arrancar, y ac
 
 ## 11. GO / NO-GO
 
-**GO para publicar la rama (solo bootstrap):** sintaxis validada de todos los archivos fuera de la VPS; diff revisado; autorización explícita,
-sabiendo que publicar ejecuta.
+**GO para publicar una actualización QA:** diff revisado, validación estática y autorización explícita, sabiendo que cada push ejecuta el workflow. Este cambio habilita únicamente la fase funcional; no autoriza producción.
 
 **Bootstrap aprobado:** B0–B6 y aislamiento del navegador en verde, evidencia sin secretos. No equivale a `QA PASS`.
 
