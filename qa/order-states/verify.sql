@@ -2,7 +2,7 @@
 \set ON_ERROR_STOP on
 begin;
 do $$
-declare u record; n int; bad int; st text; fin text; a uuid := (select a from qa.ids); b uuid := (select b from qa.ids); c uuid := (select c from qa.ids);
+declare u record; diag record; sample record; n int; bad int; st text; fin text; a uuid := (select a from qa.ids); b uuid := (select b from qa.ids); c uuid := (select c from qa.ids);
 begin
   if has_function_privilege('anon', 'public.inbox_conversations_by_order_state(uuid,text,text)', 'execute')
      or has_function_privilege('anon', 'public.confirmed_orders_by_ui_status(uuid,text,text)', 'execute')
@@ -17,7 +17,35 @@ begin
       select count(*) into bad from qa.expected_conversation e
         left join public.inbox_conversation_order_states(a) s using (conversation_id)
        where s.ui_status is distinct from e.state or s.financial_status is distinct from e.financial;
-      if bad <> 0 then raise exception '%: % conversations differ from the oracle', u.who, bad; end if;
+      if bad <> 0 then
+        -- Diagnostic only: preserve the failing assertion and caller's RLS context.
+        -- The oracle contains synthetic QA data; never print credentials or tokens.
+        select count(s.conversation_id) as matched_ids,
+               count(*) filter (where s.conversation_id is null) as missing_ids,
+               count(*) filter (where s.conversation_id is not null and s.ui_status is distinct from e.state) as state_diff,
+               count(*) filter (where s.conversation_id is not null and s.financial_status is distinct from e.financial) as financial_diff
+          into diag
+          from qa.expected_conversation e
+          left join public.inbox_conversation_order_states(a) s using (conversation_id);
+        raise notice 'QA_DIAG role=% oracle=% rpc_rows=% matched=% missing=% state_diff=% financial_diff=%',
+          u.who, (select count(*) from qa.expected_conversation), n,
+          diag.matched_ids, diag.missing_ids, diag.state_diff, diag.financial_diff;
+        for sample in
+          select e.name, e.state as expected_state, e.financial as expected_financial,
+                 s.ui_status as actual_state, s.financial_status as actual_financial
+            from qa.expected_conversation e
+            left join public.inbox_conversation_order_states(a) s using (conversation_id)
+           where s.conversation_id is null
+              or s.ui_status is distinct from e.state
+              or s.financial_status is distinct from e.financial
+           order by e.name
+           limit 8
+        loop
+          raise notice 'QA_DIAG sample=% state_expected=% state_actual=% financial_expected=% financial_actual=%',
+            sample.name, sample.expected_state, sample.actual_state, sample.expected_financial, sample.actual_financial;
+        end loop;
+        raise exception '%: % conversations differ from the oracle', u.who, bad;
+      end if;
       if exists (select 1 from public.inbox_conversation_order_states(a) s join public.conversations v on v.id = s.conversation_id
                   where v.last_message_text like 'Mensaje sintético QA sin pedido%') then raise exception '%: a chat without orders has a state', u.who; end if;
       select count(*) into bad from qa.expected e
