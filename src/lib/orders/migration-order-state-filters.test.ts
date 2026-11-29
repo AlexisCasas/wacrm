@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20261206000001_order_state_filters.sql'), 'utf8')
+const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20261206000002_order_state_filters.sql'), 'utf8')
 // comments explain the design (they mention SECURITY DEFINER on purpose): assertions on behaviour look at code only
 const code = sql.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n')
 const fn = (name: string) => {
@@ -12,7 +12,14 @@ const fn = (name: string) => {
   return sql.slice(start, next === -1 ? sql.indexOf('revoke all') : next)
 }
 
-describe('migration 20261206000001: order state filters (security + shape)', () => {
+describe('migration 20261206000002: order state filters (security + shape)', () => {
+  it('has a version unique among all SQL migrations', () => {
+    const versions = readdirSync(join(process.cwd(), 'supabase/migrations'))
+      .filter((name) => name.endsWith('.sql'))
+      .map((name) => name.split('_')[0])
+    expect(new Set(versions).size).toBe(versions.length)
+  })
+
   it('is one transaction and only creates functions: no table, no column, no data change, no index', () => {
     expect(sql).toMatch(/^begin;/m)
     expect(sql).toMatch(/^commit;/m)

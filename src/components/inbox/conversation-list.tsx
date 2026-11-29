@@ -135,7 +135,7 @@ export function ConversationList({
   const [stateFilter, setStateFilter] = useState<OrderStateFilter>("all");
   const [financialFilter, setFinancialFilter] = useState<OrderFinancialFilter>("all");
   const [chips, setChips] = useState<ReadonlyMap<string, OrderChip>>(new Map());
-  // Bumped by logistics / Shalom / payment events: chips are re-read in one batch, and an active filter reloads the list.
+  // Bumped by successful list reloads and logistics / Shalom / payment events: chips are re-read in one batch.
   const [orderStateVersion, setOrderStateVersion] = useState(0);
   // Conversations the server returned for the active filters (anything else in the list came from realtime and must prove its chip).
   const [serverMatchedIds, setServerMatchedIds] = useState<ReadonlySet<string>>(new Set());
@@ -176,7 +176,7 @@ export function ConversationList({
       const term = appliedSearch.trim();
       const finishTimer = startSearchTimer("inbox", term.length);
       let requests = 0;
-      const serverFilters = orderFiltersEnabled && orderFiltersActive(stateFilter, financialFilter);
+      const serverFilters = filtersActive;
       const baseQuery = () => {
         // With Estado / Cobranza active the rows come from the read-model function (same row type as `conversations`, SECURITY INVOKER), so the
         // embed, the blocked filter, the ordering, the paging and every search branch below apply unchanged on top of it.
@@ -384,6 +384,10 @@ export function ConversationList({
       setOrderOnlyIds(orderOnly);
       setOrderTruncated(truncated);
       setServerMatchedIds(serverFilters ? new Set((data ?? []).map((row) => row.id)) : new Set());
+      // A completed server reload creates a fresh chip snapshot, including remote cron changes.
+      // Clear old chips and re-read the loaded IDs in one batch (without polling).
+      setChips((prev) => (prev.size === 0 ? prev : new Map()));
+      setOrderStateVersion((v) => v + 1);
       onConversationsLoadedRef.current(
         sortConversationsByActivity(normalizeConversations(data ?? [])),
       );
@@ -397,7 +401,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [accountId, resyncToken, appliedSearch, retryToken, orderFiltersEnabled, stateFilter, financialFilter]);
+  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter]);
 
   // Does this user work the logistics stage? Decided by the database (order_logistics_access); anyone else never sees the filters or the chips.
   useEffect(() => {
@@ -412,7 +416,7 @@ export function ConversationList({
   }, [accountId]);
 
   // Chips: ONE batched read for the loaded conversations (never one per row). New conversations (realtime / paging) are looked up
-  // incrementally; a logistics / Shalom / payment event re-reads everything once. No polling.
+  // incrementally; successful list reloads and logistics / Shalom / payment events refresh the snapshot. No polling.
   const chipsRequestedRef = useRef<{ version: number; ids: Set<string> }>({ version: -1, ids: new Set() });
   useEffect(() => {
     if (!accountId || !orderFiltersEnabled) {
@@ -536,13 +540,10 @@ export function ConversationList({
     }
 
     // Estado / Cobranza: the SET came from the server. A chat that arrived later (realtime) is shown only when its own chip matches, and a
-    // returned chat disappears as soon as its chip says it no longer matches (the reload that follows confirms it).
+    // The server result is authoritative: a stale chip cannot hide a confirmed match.
+    // Only conversations inserted later by realtime need a matching chip.
     if (filtersActive) {
-      result = result.filter((c) => {
-        const chip = chips.get(c.id);
-        if (serverMatchedIds.has(c.id) && chip === undefined) return true;
-        return chipMatchesFilters(chip, stateFilter, financialFilter);
-      });
+      result = result.filter((c) => serverMatchedIds.has(c.id) || chipMatchesFilters(chips.get(c.id), stateFilter, financialFilter));
     }
 
     return result;

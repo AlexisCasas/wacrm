@@ -111,7 +111,7 @@ describe('representative order of a conversation with several orders', () => {
 })
 
 describe('the SQL function says the same thing', () => {
-  const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20261206000001_order_state_filters.sql'), 'utf8')
+  const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20261206000002_order_state_filters.sql'), 'utf8')
   const body = sql.slice(sql.indexOf('create or replace function public.order_ui_status'), sql.indexOf('comment on function public.order_ui_status'))
 
   it('keeps the branches in the documented precedence order', () => {

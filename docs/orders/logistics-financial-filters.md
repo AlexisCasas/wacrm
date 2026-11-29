@@ -1,6 +1,6 @@
 # Estado logístico + Cobranza: filtros en Pedidos confirmados e Inbox
 
-Estado: **implementado, NO desplegado, migración NO aplicada** (propuesta: `supabase/migrations/20261206000001_order_state_filters.sql`).
+Estado: **implementado, NO desplegado, migración NO aplicada** (propuesta: `supabase/migrations/20261206000002_order_state_filters.sql`).
 Base: producción `2242fc4d60a66bc7eba2fa95f6df9e24db7fbb39` (rama `feat/logistics-financial-inbox-filters-20261128`).
 
 ## Qué hace
@@ -119,7 +119,7 @@ Se verificaron además, con un PostgREST v14.12 efímero contra esa base (ya eli
 
 ## Despliegue y rollback (para cuando se autorice)
 
-1. Aplicar `20261206000001_order_state_filters.sql` (solo `create or replace function` + grants; transacción única, sin tablas, columnas ni datos;
+1. Aplicar `20261206000002_order_state_filters.sql` (solo `create or replace function` + grants; transacción única, sin tablas, columnas ni datos;
    sin bloqueos relevantes). Requiere que `order_logistics_access` exista (ya está).
 2. Desplegar la imagen de esta rama con el procedimiento blue/green habitual. El código viejo ignora las funciones nuevas.
 3. **Rollback de app:** volver a la imagen anterior (`wacrm-app:customer-templates-2242fc4d`); sin migración inversa obligatoria.

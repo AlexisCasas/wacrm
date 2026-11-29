@@ -177,7 +177,9 @@ describe("Inbox filters (server-side set)", () => {
     render(<Harness />);
     await waitFor(() => expect(screen.getByText("Ana")).toBeTruthy());
     expect(h.filterCalls).toHaveLength(0);
-    expect(h.plainConversationLoads).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getByText("orderState")).toBeTruthy());
+    await settle();
+    expect(h.plainConversationLoads).toBe(1); // access resolving must not refetch the broad Inbox
   });
 
   it("Estado asks the database for the matching conversations (not a filter over the loaded ones)", async () => {
@@ -221,6 +223,49 @@ describe("Inbox filters (server-side set)", () => {
     expect(h.orFilters.length).toBeGreaterThan(0);
     expect(h.orFilters.every((f) => f.source === "rpc")).toBe(true);
     expect(h.filterCalls.at(-1)?.p_status).toBe("at_destination");
+  });
+
+
+  it("a server-confirmed match survives a stale cached chip and refreshes after loading", async () => {
+    h.filteredRows = [mk("1", "Ana")];
+    h.chipRows = [{ conversation_id: "1", ui_status: "in_transit", financial_status: "unpaid" }];
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("orderStates.in_transit")).toBeTruthy());
+    const before = h.chipCalls.length;
+    h.chipRows = [{ conversation_id: "1", ui_status: "finalized", financial_status: "paid" }];
+    await choose("orderState", "orderStates.finalized");
+    await waitFor(() => expect(h.filterCalls.some((c) => c.p_status === "finalized")).toBe(true));
+    expect(screen.getByText("Ana")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("orderStates.finalized")).toBeTruthy());
+    expect(h.chipCalls.length).toBeGreaterThan(before);
+  });
+
+  it("a paid server match survives an unpaid cached chip", async () => {
+    h.filteredRows = [mk("2", "Beto")];
+    h.chipRows = [{ conversation_id: "2", ui_status: "confirmed", financial_status: "unpaid" }];
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("orderFinancials.unpaid")).toBeTruthy());
+    h.chipRows = [{ conversation_id: "2", ui_status: "confirmed", financial_status: "paid" }];
+    await choose("orderFinancial", "orderFinancials.paid");
+    await waitFor(() => expect(h.filterCalls.some((c) => c.p_financial === "paid")).toBe(true));
+    expect(screen.getByText("Beto")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("orderFinancials.paid")).toBeTruthy());
+  });
+
+  it("clearing both order filters restores the normal conversation query", async () => {
+    h.filteredRows = [mk("1", "Ana")];
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("orderState")).toBeTruthy());
+    await choose("orderState", "orderStates.at_destination");
+    await choose("orderFinancial", "orderFinancials.partially_paid");
+    await waitFor(() => expect(h.filterCalls.some((c) => c.p_status === "at_destination" && c.p_financial === "partially_paid")).toBe(true));
+    const before = h.plainConversationLoads;
+    fireEvent.click(screen.getByLabelText("orderState"));
+    fireEvent.click(await screen.findByText("orderStateAll"));
+    fireEvent.click(screen.getByLabelText("orderFinancial"));
+    fireEvent.click(await screen.findByText("orderFinancialAll"));
+    await waitFor(() => expect(h.plainConversationLoads).toBe(before + 1));
+    expect(screen.getByText("Carla")).toBeTruthy();
   });
 
   it("Cobranza combines with Unread (client side, over the server set)", async () => {

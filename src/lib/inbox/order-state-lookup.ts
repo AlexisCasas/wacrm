@@ -8,7 +8,7 @@ import {
   type OrderUiStatus,
 } from '@/lib/orders/order-state'
 
-// Inbox side of the logistics + Cobranza read model (migration 20261206000001). Everything is resolved by the database with the CALLER's session
+// Inbox side of the logistics + Cobranza read model (migration 20261206000002). Everything is resolved by the database with the CALLER's session
 // (SECURITY INVOKER + RLS + order_logistics_access): no service role, no per-conversation query, no phone / DNI.
 
 /** What a chat shows under its last message: the state and the Cobranza status of its representative confirmed order. */
