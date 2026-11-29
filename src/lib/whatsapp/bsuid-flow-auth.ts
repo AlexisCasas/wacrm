@@ -8,6 +8,7 @@
  *                           for the message modality, and the run itself must be a real ACTIVE run of that contact.
  */
 import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { retryOn503 } from '@/lib/supabase/transient-retry'
 import type { BsuidPilotScope } from '@/lib/whatsapp/bsuid-pilot'
 
 export type FlowSendModality = 'text' | 'media' | 'buttons' | 'list' | 'audio'
@@ -36,9 +37,13 @@ export async function getDbPilotScopes(now: number = Date.now()): Promise<BsuidP
   }
 }
 
+/** Read-only (STABLE) RPC: a gateway 503 is retried so it does not silently hold a message that was authorized. */
+const scopeRpc = (accountId: string, contactId: string) => retryOn503('bsuid_flow_scope', () =>
+  supabaseAdmin().rpc('bsuid_flow_scope', { p_account_id: accountId, p_contact_id: contactId }))
+
 export async function bsuidFlowScope(accountId: string, contactId: string): Promise<string[]> {
   try {
-    const { data, error } = await supabaseAdmin().rpc('bsuid_flow_scope', { p_account_id: accountId, p_contact_id: contactId })
+    const { result: { data, error } } = await scopeRpc(accountId, contactId)
     if (error || !Array.isArray(data)) return []
     return (data as unknown[]).filter((x): x is string => typeof x === 'string')
   } catch {
@@ -60,11 +65,12 @@ export async function checkBsuidFlowEligibility(args:
 ): Promise<BsuidFlowEligibilityVerdict> {
   try {
     if ('flowId' in args) {
-      const { data, error } = await supabaseAdmin().rpc('bsuid_flow_scope', { p_account_id: args.accountId, p_contact_id: args.contactId })
+      const { result: { data, error } } = await scopeRpc(args.accountId, args.contactId)
       if (error || !Array.isArray(data)) return 'check_failed'
       return data.some((id) => id === args.flowId) ? 'ok' : 'flow_not_authorized'
     }
-    const { data, error } = await supabaseAdmin().rpc('bsuid_flow_send_check', { p_account_id: args.accountId, p_run_id: args.flowRunId, p_contact_id: args.contactId, p_modality: args.modality })
+    const { result: { data, error } } = await retryOn503('bsuid_flow_send_check', () =>
+      supabaseAdmin().rpc('bsuid_flow_send_check', { p_account_id: args.accountId, p_run_id: args.flowRunId, p_contact_id: args.contactId, p_modality: args.modality }))
     if (error || typeof data !== 'string') return 'check_failed'
     return data
   } catch {

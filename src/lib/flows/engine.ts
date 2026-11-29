@@ -35,6 +35,7 @@
 import { LEGACY_IMPORT_TOKEN, renderTemplate } from "@/lib/variables";
 import { supabaseAdmin } from "./admin-client";
 import { describeSendError } from "@/lib/whatsapp/send-error-diagnostics";
+import { retryOn503 } from "@/lib/supabase/transient-retry";
 import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
@@ -542,6 +543,12 @@ async function sendListAndSuspend(
   return { outcome: "advanced", node_key: node.node_key };
 }
 
+/** Hand the conversation to a person. A lost write leaves a customer waiting with nobody told, so a gateway 503 is retried and a failure logged. */
+async function updateHandoffConversation(db: AdminClient, conversationId: string, update: Record<string, unknown>): Promise<void> {
+  const { result } = await retryOn503("flows.handoff_conversation", () => db.from("conversations").update(update).eq("id", conversationId));
+  if (result?.error) console.error("[flows] handoff conversation update failed:", result.error.message);
+}
+
 async function executeHandoff(
   db: AdminClient,
   run: FlowRunRow,
@@ -554,10 +561,7 @@ async function executeHandoff(
   };
   if (cfg.assign_to) convUpdate.assigned_agent_id = cfg.assign_to;
   if (run.conversation_id) {
-    await db
-      .from("conversations")
-      .update(convUpdate)
-      .eq("id", run.conversation_id);
+    await updateHandoffConversation(db, run.conversation_id, convUpdate);
   }
   await logEvent(db, run.id, "handoff", node.node_key, {
     note: cfg.note ?? null,
@@ -978,14 +982,10 @@ async function endRun(
   status: "completed" | "handed_off" | "timed_out" | "failed" | "paused_by_agent",
   reason: string,
 ): Promise<void> {
-  await db
-    .from("flow_runs")
-    .update({
-      status,
-      ended_at: new Date().toISOString(),
-      end_reason: reason,
-    })
-    .eq("id", runId);
+  const ended = { status, ended_at: new Date().toISOString(), end_reason: reason };
+  // A lost write leaves the run `active`, which blocks every new flow for the contact.
+  const { result } = await retryOn503("flows.end_run", () => db.from("flow_runs").update(ended).eq("id", runId));
+  if (result?.error) console.error("[flows] endRun failed:", result.error.message);
 }
 
 /**
@@ -1023,10 +1023,17 @@ async function refreshRunAfterStackChange(db: AdminClient, run: FlowRunRow): Pro
   return true;
 }
 
+/** Read-only (STABLE) check whose failure ends the customer's run, so a gateway 503 is retried first. */
+async function verifyRunStack(db: AdminClient, run: FlowRunRow) {
+  const { result } = await retryOn503("verify_flow_run_stack", () =>
+    db.rpc("verify_flow_run_stack", { p_account_id: run.account_id, p_run_id: run.id }));
+  return result;
+}
+
 /** The graph of the flow the run is now inside, checked against the pins the frames hold. A mismatch ends the run. */
 async function loadStackGraph(db: AdminClient, run: FlowRunRow, nodeKey: string): Promise<Map<string, FlowNodeRow> | null> {
   const graph = await loadAllNodes(db, currentFlowIdOf(run));
-  const { data, error } = await db.rpc("verify_flow_run_stack", { p_account_id: run.account_id, p_run_id: run.id });
+  const { data, error } = await verifyRunStack(db, run);
   const verdict = data as { ok?: boolean; reason?: string } | null;
   if (error || !verdict?.ok || !graph.has(nodeKey)) {
     await logEvent(db, run.id, "error", nodeKey, { reason: "subflow_stack_invalid", code: error ? "rpc_failed" : (verdict?.reason ?? (graph.has(nodeKey) ? "unknown" : "node_missing")) });
@@ -1792,7 +1799,7 @@ export async function dispatchInboundToFlows(
       const nodes = await loadAllNodes(db, currentFlowIdOf(activeRun));
       if (activeRun.current_flow_id) {
         // The run sits inside a called flow: answer it only if every flow of the stack is still the one the call pinned.
-        const { data: verdictData, error: verdictError } = await db.rpc("verify_flow_run_stack", { p_account_id: activeRun.account_id, p_run_id: activeRun.id });
+        const { data: verdictData, error: verdictError } = await verifyRunStack(db, activeRun);
         const verdict = verdictData as { ok?: boolean; reason?: string } | null;
         if (verdictError || !verdict?.ok) {
           await logEvent(db, activeRun.id, "error", activeRun.current_node_key, { reason: "subflow_stack_invalid", code: verdictError ? "rpc_failed" : (verdict?.reason ?? "unknown") });
@@ -2015,10 +2022,7 @@ async function handleReplyForActiveRun(
   }
   if (action.type === "handoff") {
     if (run.conversation_id) {
-      await db
-        .from("conversations")
-        .update({ status: "pending", updated_at: new Date().toISOString() })
-        .eq("id", run.conversation_id);
+      await updateHandoffConversation(db, run.conversation_id, { status: "pending", updated_at: new Date().toISOString() });
     }
     await logEvent(db, run.id, "handoff", run.current_node_key, {
       reason: "fallback_exhausted",
@@ -2492,7 +2496,7 @@ async function resumeOneWait(
   }
   if (run.current_flow_id) {
     // Parked inside a called flow: every flow of the stack must still be the one the call pinned, or nothing continues.
-    const { data: verdictData, error: verdictError } = await db.rpc("verify_flow_run_stack", { p_account_id: run.account_id, p_run_id: run.id });
+    const { data: verdictData, error: verdictError } = await verifyRunStack(db, run);
     const verdict = verdictData as { ok?: boolean; reason?: string } | null;
     if (verdictError || !verdict?.ok) {
       await logEvent(db, run.id, "error", claim.node_key, { reason: "subflow_stack_invalid", code: verdictError ? "rpc_failed" : (verdict?.reason ?? "unknown") });
@@ -2763,7 +2767,7 @@ async function recoverOneStrandedRun(db: AdminClient, run: FlowRunRow): Promise<
     return "failed";
   }
   if (run.current_flow_id) {
-    const { data: verdictData, error: verdictError } = await db.rpc("verify_flow_run_stack", { p_account_id: run.account_id, p_run_id: run.id });
+    const { data: verdictData, error: verdictError } = await verifyRunStack(db, run);
     const stack = verdictData as { ok?: boolean; reason?: string } | null;
     if (verdictError || !stack?.ok) {
       await logEvent(db, run.id, "error", run.current_node_key, { reason: "subflow_stack_invalid", code: verdictError ? "rpc_failed" : (stack?.reason ?? "unknown") });
