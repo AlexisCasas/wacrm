@@ -37,7 +37,14 @@ function builder(table: string) {
       return { data: null, error: null }
     },
     then: (resolve: (v: unknown) => unknown) => {
-      if (table === 'order_confirmations') return resolve({ data: data.orders.slice(0, call.limit), error: null })
+      if (table === 'order_confirmations') {
+        const filtered = data.orders.filter((order) =>
+          call.gte.every(([column, value]) =>
+            column !== 'confirmed_at' || Date.parse(String(order.confirmed_at)) >= Date.parse(String(value)),
+          ),
+        )
+        return resolve({ data: filtered.slice(0, call.limit), error: null })
+      }
       if (table === 'order_confirmation_items') return resolve({ data: data.items, error: null })
       return resolve({ data: [], error: null })
     },
@@ -354,6 +361,25 @@ describe('GET /api/orders/confirmed: account-scoped historical visibility cutoff
     expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
     expect(listCall().order).toEqual([['confirmed_at', false], ['id', false]])
     expect(listCall().limit).toBe(2)
+  })
+
+  it('keeps the 29 Nov boundary and all future confirmed orders, and never deletes old records', async () => {
+    data.visibleFrom = cutoff
+    const beforeCutoffId = ORDER_A
+    const atCutoffId = ORDER_B
+    const laterId = '44444444-4444-4444-8444-444444444444'
+    data.orders = [
+      row({ id: beforeCutoffId, confirmed_at: '2026-11-29T04:59:59+00:00' }), // 28 Nov 23:59:59 Lima
+      row({ id: atCutoffId, confirmed_at: '2026-11-29T05:00:00+00:00' }), // 29 Nov 00:00:00 Lima
+      row({ id: laterId, confirmed_at: '2027-03-01T16:00:00+00:00' }), // a future month
+    ]
+    const snapshot = structuredClone(data.orders)
+    const response = await get()
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.orders.map((order: { id: string }) => order.id)).toEqual([atCutoffId, laterId])
+    expect(data.orders).toEqual(snapshot) // visibility only; original rows remain intact
+    expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
   })
 
   it('does not filter an account without the cutoff', async () => {
