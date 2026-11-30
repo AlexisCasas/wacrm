@@ -219,7 +219,14 @@ BEGIN
      SET present = FALSE, cleared_at = p_now
    WHERE x.account_id = p_account AND x.type_code = p_type AND x.present
      AND (x.subject_kind, x.subject_id, x.cause_key) NOT IN
-         (SELECT k.subject_kind, k.subject_id, k.cause_key FROM public.logistics_detection_candidates(p_account, p_type) k);
+         (SELECT k.subject_kind, k.subject_id, k.cause_key FROM public.logistics_detection_candidates(p_account, p_type) k)
+     -- AUD-08: a manual refresh puts the shipment back to `active` and keeps the error; that is "being checked", not "found". The same guide
+     -- is only cleared by a good answer, a correction (new version) or the end of its tracking.
+     AND NOT (p_type = 'AUD-08' AND EXISTS (
+           SELECT 1 FROM public.order_shipments s
+            WHERE s.account_id = p_account AND s.order_id = x.subject_id AND s.identifier_version::text = x.fingerprint
+              AND s.tracking_state IN ('active', 'requires_attention') AND s.last_error_kind IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM public.order_cancellations oc WHERE oc.account_id = p_account AND oc.order_id = s.order_id)));
   GET DIAGNOSTICS v_cleared = ROW_COUNT;
 
   -- 2. new, returned or renewed conditions

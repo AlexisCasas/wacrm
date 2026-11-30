@@ -334,6 +334,25 @@ BEGIN
   PERFORM pg_temp.expect('AUD-14 paid: recorded as cleared', pg_temp.detect('AUD-14'), 'c=0 r=0 l=0 x=1 more=false');
   PERFORM pg_temp.expect('the engine never resolves', pg_temp.state('AUD-14', 'o_bal'), '1:detected:reopens=0:present=false');
 
+  -- AUD-08: refreshing a guide is not evidence that it was found
+  v_inc := pg_temp.inc('AUD-08', 'o_nf');
+  PERFORM pg_temp.expect('a person resolves the not-found incident', pg_temp.human_resolve(v_inc, 'det-nf'), 'resolved');
+  UPDATE order_shipments SET tracking_state = 'active' WHERE order_id = pg_temp.uid('o_nf');
+  PERFORM pg_temp.expect('manual refresh does not clear it', pg_temp.detect('AUD-08'), 'c=0 r=0 l=0 x=0 more=false');
+  UPDATE order_shipments SET last_error_kind = 'integration', last_error_code = 'timeout' WHERE order_id = pg_temp.uid('o_nf');
+  PERFORM pg_temp.expect('a provider error does not clear it', pg_temp.detect('AUD-08'), 'c=0 r=0 l=0 x=0 more=false');
+  UPDATE order_shipments SET tracking_state = 'requires_attention', last_error_kind = 'order', last_error_code = 'not_found' WHERE order_id = pg_temp.uid('o_nf');
+  PERFORM pg_temp.expect('same guide not found again: the resolution is respected', pg_temp.detect('AUD-08'), 'c=0 r=0 l=0 x=0 more=false');
+  PERFORM pg_temp.expect('still resolved', pg_temp.state('AUD-08', 'o_nf'), '1:resolved:reopens=0:present=true');
+  UPDATE order_shipments SET tracking_state = 'active', last_error_kind = NULL, last_error_code = NULL WHERE order_id = pg_temp.uid('o_nf');
+  PERFORM pg_temp.expect('a good answer clears it', pg_temp.detect('AUD-08'), 'c=0 r=0 l=0 x=1 more=false');
+  UPDATE order_shipments SET tracking_state = 'requires_attention', last_error_kind = 'order', last_error_code = 'not_found' WHERE order_id = pg_temp.uid('o_nf');
+  PERFORM pg_temp.expect('not found after having been found: reopened', pg_temp.detect('AUD-08'), 'c=0 r=1 l=0 x=0 more=false');
+  PERFORM pg_temp.expect('resolved once more', pg_temp.human_resolve(v_inc, 'det-nf2'), 'resolved');
+  UPDATE order_shipments SET identifier_version = 2 WHERE order_id = pg_temp.uid('o_nf');
+  PERFORM pg_temp.expect('a corrected guide that is not found either: reopened', pg_temp.detect('AUD-08'), 'c=0 r=1 l=0 x=0 more=false');
+  PERFORM pg_temp.expect('AUD-08 never duplicated', pg_temp.state('AUD-08', 'o_nf'), '1:detected:reopens=2:present=true');
+
   -- ---------------- coexistence with manual incidents, bounded batches ----------------
   PERFORM pg_temp.mk_voucher('v_manual', 'o_doc', 'failed');
   PERFORM pg_temp.expect('a person creates first',

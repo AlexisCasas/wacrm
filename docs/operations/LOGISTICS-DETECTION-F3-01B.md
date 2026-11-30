@@ -23,7 +23,7 @@ Engine on top of F3-01A. Migration: `supabase/migrations/20261209000000_logistic
 | AUD-05 | order age | — | — | would invent a deadline | D09 | not implemented |
 | AUD-06 | `order_logistics` | — | — | normal right after validation | D09 | not implemented |
 | AUD-07 | 4 send ledgers | latest packaging / customer dispatch failed; voucher notice of the current guide failed; destination message failed with no retry | resent, superseded, no longer applicable | failure already solved by another channel | — | implemented |
-| AUD-08 | `order_ui_status()` | `not_found` | guide corrected or found | mistyped guide (that is the case to fix) | — | implemented |
+| AUD-08 | `order_ui_status()` | `not_found` | good answer, corrected guide or tracking ended (a manual refresh or provider error does not count) | mistyped guide (that is the case to fix) | — | implemented |
 | AUD-09 | `order_shipments` | — | — | would invent a staleness limit | D09 | not implemented |
 | AUD-10 | `order_shipment_alerts` | — | — | existing alert fires ON day 15; the Phase 3 document says "more than 15 days" (day 16) | day 15/16 decision, D08 | not implemented |
 | AUD-11 | payments | — | — | "uncertain payment" has no definition | definition | not implemented |
@@ -40,6 +40,21 @@ AUD-15 is outside the catalogue (needs an external source). Cancelled orders are
 - Condition gone and back, or a new instance (OCR attempt, send attempt, guide version): the same incident is reopened, with the previous resolution in its history.
 - An active incident for the same cause (also one opened by a person) is linked, never duplicated.
 - System history rows: nil user id, `actor_role = 'system'`.
+
+## Open findings (pre-CI review, not changed: they need a functional decision)
+
+- AUD-07 manual and system incidents can coexist: the system uses `cause_key` `packaging`, `customer:<kind>`, `shipment:<kind>`; a person may use any.
+- A new instance on an ACTIVE incident adds no history and does not change its version, so a person can resolve it without having seen it.
+- AUD-07 and AUD-03 record the condition as gone while a retry is in flight.
+- AUD-03 still flags a failed upload when the order already has another validated voucher.
+- AUD-07 takes the newest dispatch by creation time; a later retry of an older row is not considered.
+- AUD-14 flags a delivered order whose payment is registered but not yet confirmed.
+
+## Reads per run
+
+The candidate query runs three times per run and reads the whole account history of that rule; `detect_from` and `limit` do not reduce it.
+`order_shipment_messages` and `order_shipment_voucher_messages` have no index by account. Measure with `EXPLAIN (ANALYZE, BUFFERS)` on synthetic
+volume before enabling any rule, and run with a caller-side `statement_timeout`.
 
 ## Limits
 
