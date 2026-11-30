@@ -76,6 +76,8 @@ export async function GET(request: Request) {
           .from('order_confirmations')
           .select(financial ? `${CONFIRMED_ORDER_COLUMNS},order_financials!inner(financial_status)` : CONFIRMED_ORDER_COLUMNS)
           .eq('account_id', ctx.accountId)
+    // Fixed per-account visibility cutoff (table and `state` read-model branches alike). Never changes underlying orders.
+    if (access.visibleFrom) query = query.gte('confirmed_at', access.visibleFrom)
     if (status) query = query.eq('delivery_status', status)
     if (!uiState) {
       if (financial === 'balance') query = query.in('order_financials.financial_status', ['unpaid', 'partially_paid'])
