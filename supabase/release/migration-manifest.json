@@ -522,6 +522,16 @@
       ],
       "status": "pending",
       "note": "Logistics Inbox: adds item_type to confirmed order lines (product/accessory), preserves existing rows as products and extends edit_order_confirmation; both types contribute to the order total. Manifest registration only; runtime application must be verified separately."
+    },
+    {
+      "new_version": "20261207000000",
+      "new_file": "20261207000000_confirmed_orders_visibility_cutoff.sql",
+      "sha256": "13875f963d40e741ba7dbb2816700f414672e2befe735ad6432482fcf8336f44",
+      "depends_on": [
+        "20261101000000"
+      ],
+      "status": "pending",
+      "note": "Confirmed-orders list only: nullable account-scoped historical visible-from cutoff, NULL by default. No order deletion or data changes; activation only after verifying Inkaclick account and date."
     }
   ]
 }
