@@ -1,0 +1,109 @@
+# SYNTHETIC REHEARSAL of build/pr188-image.yml (derived by qa/pr188-v33/make_workflows.py). Never deploy its artifact.
+# PUSHING THE BRANCH RUNS IT. No repository secret, no repository variable, no server connection.
+name: PR188 V33 rehearsal image (SYNTHETIC, never deploy)
+on:
+  push:
+    branches: [qa/pr188-v33-rehearsal-20261130]
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: pr188-v33-image
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CANDIDATE_SHA: 62973a82db74b758cb2c464023afe12f984f3c23
+      CANDIDATE_TREE: caa1082ac72a84c680482a12459c8ece10ed3ae2
+      TAG: wacrm-app:pr188-62973a82
+      NEXT_PUBLIC_SUPABASE_URL: https://supabase.qa.test
+      NEXT_PUBLIC_SITE_URL: https://crm.qa.test
+      NEXT_PUBLIC_APP_LOCALE: es
+    steps:
+      - name: Synthetic build key (NOT a secret; masked only to imitate how GitHub masks the real one)
+        run: |
+          set -euo pipefail
+          key="$(python3 -I - <<'PY'
+          import base64, hashlib, hmac, json, os
+          b = lambda d: base64.urlsafe_b64encode(d).rstrip(b'=').decode()
+          secret = hashlib.sha256(('pr188-v33-synthetic-only|' + os.environ['GITHUB_SHA']).encode()).hexdigest()
+          body = b(json.dumps({'alg': 'HS256', 'typ': 'JWT'}).encode()) + '.' + b(json.dumps({'role': 'anon', 'iss': 'rblab', 'exp': 4102444800}).encode())
+          print(body + '.' + b(hmac.new(secret.encode(), body.encode(), hashlib.sha256).digest()))
+          PY
+          )"
+          echo "::add-mask::$key"
+          echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$key" >> "$GITHUB_ENV"
+      - name: Gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "$(gh api repos/AlexisCasas/wacrm/pulls/188 --jq '.head.sha')" = "$CANDIDATE_SHA" ] || { echo "PR 188 HEAD drift"; exit 1; }
+          [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "Missing public anon build key"; exit 1; }
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Missing HTTPS public Supabase URL"; exit 1 ;; esac
+          case "$NEXT_PUBLIC_SITE_URL" in https://*) ;; *) echo "Missing HTTPS public site URL"; exit 1 ;; esac
+          # the only secret given to the build MUST be the public anon key (it ends up in the browser bundle)
+          python3 - <<'PY'
+          import base64, json, os, sys
+          key = os.environ['NEXT_PUBLIC_SUPABASE_ANON_KEY']
+          try:
+              part = key.split('.')[1]
+              role = json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4))).get('role')
+          except Exception:
+              role = None
+          if role != 'anon':
+              sys.exit('ABORT: the build key is not an anon key')
+          print('ANON_KEY_GATE=PASS')
+          PY
+      - name: Checkout the scanner (this QA branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Checkout the exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 62973a82db74b758cb2c464023afe12f984f3c23
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Build
+        run: |
+          set -euo pipefail
+          [ "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA" ]
+          [ "$(git -C candidate rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE" ]
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --label "org.opencontainers.image.revision=$CANDIDATE_SHA" \
+            --label "io.wacrm.source-tree=$CANDIDATE_TREE" \
+            --label "io.wacrm.release=pr188" \
+            --provenance=false \
+            -t "$TAG" candidate
+      - name: Archive with checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          docker save "$TAG" | gzip -1 > release/image.tar.gz
+          export IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$TAG")"
+          # fails the job (nothing is uploaded) on any non-anon token, private key or env file
+          python3 -I qa/pr188-image/scan_image.py release/image.tar.gz release/scan-report.json
+          python3 - <<'PY'
+          import os, json, hashlib
+          from pathlib import Path
+          Path('release/manifest.json').write_text(json.dumps({
+              'source_sha': os.environ['CANDIDATE_SHA'], 'source_tree': os.environ['CANDIDATE_TREE'],
+              'image_id': os.environ['IMAGE_ID'], 'tag': os.environ['TAG'], 'platform': 'linux/amd64', 'deployed': False,
+              # public addresses in clear; the (public) anon key only as a digest
+              'build_config': {'supabase_url': os.environ['NEXT_PUBLIC_SUPABASE_URL'], 'site_url': os.environ['NEXT_PUBLIC_SITE_URL'],
+                               'app_locale': os.environ['NEXT_PUBLIC_APP_LOCALE'],
+                               'anon_key_sha256': hashlib.sha256(os.environ['NEXT_PUBLIC_SUPABASE_ANON_KEY'].encode()).hexdigest()}}, indent=2) + '\n')
+          PY
+          (cd release && sha256sum image.tar.gz manifest.json scan-report.json > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-pr188-image-62973a82
+          path: release/
+          retention-days: 3
+          if-no-files-found: error

@@ -1,0 +1,62 @@
+name: PR188 kit V3.3 focused rehearsal (disposable runner)
+
+# PUSHING THE BRANCH RUNS THIS AND THE TWO SYNTHETIC IMAGE WORKFLOWS. GitHub-hosted runners only: no repository secret or
+# variable, no environment, no server connection. Synthetic data and synthetic keys.
+on:
+  push:
+    branches: [qa/pr188-v33-rehearsal-20261130]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pr188-v33-rehearsal
+  cancel-in-progress: true
+
+env:
+  BASE_SHA: 086d311e58b26478667a07be1a56d68a89953baf
+  CANDIDATE_SHA: 62973a82db74b758cb2c464023afe12f984f3c23
+
+jobs:
+  rehearsal:
+    name: V3.3 commands with real Docker and PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The branch adds QA files only; the kit under test is V3.3; the image workflows derive from the audited one
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
+          git diff --exit-code --stat "$CANDIDATE_SHA" HEAD -- . ':!qa/pr188-v33' ':!qa/pr188-image' ':!.github/workflows/pr188-v33-*.yml'
+          (cd qa/pr188-v33/kit && sha256sum -c ../kit-under-test.sha256)
+          python3 -B -I qa/pr188-v33/make_workflows.py --check
+      - name: Wait for the synthetic image runs and download their artifacts and logs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u -B qa/pr188-v33/fetch.py
+      - name: Let the kit (clean environment, as root) query GitHub with the read-only job token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf 'github.com:\n    oauth_token: %s\n    git_protocol: https\n' "$GH_TOKEN" |
+            sudo sh -c 'umask 077; mkdir -p /root/.config/gh; cat > /root/.config/gh/hosts.yml'
+          sudo env -i HOME=/root PATH=/usr/bin:/bin gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
+      - name: Rehearsal
+        run: sudo -E python3 -u -B qa/pr188-v33/rehearsal.py
+      - name: Remove the token
+        if: always()
+        run: sudo rm -rf /root/.config/gh
+      - name: Upload evidence (synthetic only)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pr188-v33-rehearsal-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rblab/evidence/
+          retention-days: 14
+          if-no-files-found: warn
