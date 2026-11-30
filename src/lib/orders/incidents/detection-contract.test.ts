@@ -11,6 +11,8 @@ import { DETECTION_REFUSALS, DETECTION_RULE_CODES } from './detection'
 const root = process.cwd()
 const code = readFileSync(resolve(root, 'supabase/migrations/20261209000000_logistics_incident_detection.sql'), 'utf8').replace(/--.*$/gm, '')
 
+const hardening = readFileSync(resolve(root, 'supabase/migrations/20261210000000_logistics_detection_hardening.sql'), 'utf8').replace(/--.*$/gm, '')
+
 const quoted = (text: string) => [...text.matchAll(/'([^']+)'/g)].map((m) => m[1])
 
 function sources(dir: string): string[] {
@@ -45,6 +47,15 @@ describe('logistics detection: reads sources, writes only incidents, runs only w
   it('creates no trigger, schedule, notification or enabled row', () => {
     expect(code).not.toMatch(/CREATE TRIGGER|cron\.schedule|pg_cron|public\.notifications/i)
     expect(code).not.toMatch(/INSERT INTO public\.logistics_incident_(rules|settings)/)
+  })
+
+  it('hardening only adds indexes to source tables and keeps the same rules and refusals', () => {
+    const writes = [...hardening.matchAll(/\b(?:ALTER TABLE|INSERT INTO|UPDATE|DELETE FROM|DROP \w+|TRUNCATE)\s+public\.([a-z_]+)/g)].map((m) => m[1])
+    expect(writes.filter((t) => !t.startsWith('logistics_incident'))).toEqual([])
+    expect(hardening).not.toMatch(/CREATE TRIGGER|cron\.schedule|pg_cron|public\.notifications|logistics_incident_(rules|settings) \(account_id/i)
+    expect(quoted(/p_type NOT IN \(([^)]*)\)/.exec(hardening)![1])).toEqual([...DETECTION_RULE_CODES])
+    const reasons = [...new Set([...hardening.matchAll(/'reason', '([a-z_]+)'/g)].map((m) => m[1]))]
+    expect(reasons.sort()).toEqual([...DETECTION_REFUSALS].sort())
   })
 
   it('is not called by the application', () => {

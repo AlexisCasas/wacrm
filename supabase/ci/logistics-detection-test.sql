@@ -64,8 +64,8 @@ CREATE FUNCTION pg_temp.mk_shipment(p_order text, p_logistic text, p_state text,
 $$;
 
 CREATE FUNCTION pg_temp.mk_customer_dispatch(p_order text, p_doc text, p_status text, p_created timestamptz) RETURNS void LANGUAGE sql AS $$
-  INSERT INTO order_customer_template_dispatches (account_id, order_id, voucher_document_id, kind, status, conversation_id, template_name, template_language, actor_user_id, created_at)
-  VALUES (pg_temp.uid('acc'), pg_temp.uid(p_order), pg_temp.uid(p_doc), 'summary', p_status, pg_temp.uid('conv_' || p_order), 'tpl', 'es', pg_temp.uid('sup'), p_created)
+  INSERT INTO order_customer_template_dispatches (account_id, order_id, voucher_document_id, kind, status, conversation_id, template_name, template_language, actor_user_id, created_at, claimed_at)
+  VALUES (pg_temp.uid('acc'), pg_temp.uid(p_order), pg_temp.uid(p_doc), 'summary', p_status, pg_temp.uid('conv_' || p_order), 'tpl', 'es', pg_temp.uid('sup'), p_created, p_created)
 $$;
 
 DO $$
@@ -239,7 +239,7 @@ END $$;
 
 DO $$
 DECLARE
-  t text; v_events text; v_inc uuid; v_nil uuid := '00000000-0000-0000-0000-000000000000';
+  t text; r jsonb; v_events text; v_inc uuid; v_nil uuid := '00000000-0000-0000-0000-000000000000';
 BEGIN
   -- ---------------- gates: everything off by default ----------------
   PERFORM pg_temp.expect('no settings: nothing runs', pg_temp.detect('AUD-03'), 'no:disabled');
@@ -363,6 +363,107 @@ BEGIN
   PERFORM pg_temp.mk_voucher('v_l2', 'o_doc', 'failed', '2026-07-06T00:00:00Z');
   PERFORM pg_temp.expect('batch of one', pg_temp.detect('AUD-03', 1), 'c=1 r=0 l=0 x=0 more=true');
   PERFORM pg_temp.expect('the rest', pg_temp.detect('AUD-03', 1), 'c=1 r=0 l=0 x=0 more=false');
+
+  -- ================ F3-01B.1 hardening ================
+
+  -- AUD-01: a voucher whose OCR has just finished may still be associated by the same request
+  PERFORM pg_temp.mk_voucher('v_busy', NULL, 'done');
+  UPDATE order_documents SET ocr_claimed_at = now() WHERE id = pg_temp.uid('v_busy');
+  PERFORM pg_temp.expect('AUD-01 waits while it may still be processing', pg_temp.detect('AUD-01'), 'c=0 r=0 l=0 x=0 more=false');
+  UPDATE order_documents SET ocr_claimed_at = now() - interval '10 minutes' WHERE id = pg_temp.uid('v_busy');
+  PERFORM pg_temp.expect('AUD-01 afterwards', pg_temp.detect('AUD-01'), 'c=1 r=0 l=0 x=0 more=false');
+  UPDATE order_documents SET ocr_status = 'pending', ocr_claimed_at = now() WHERE id = pg_temp.uid('v_busy');
+  PERFORM pg_temp.expect('AUD-01 reprocessing does not clear it', pg_temp.detect('AUD-01'), 'c=0 r=0 l=0 x=0 more=false');
+
+  -- AUD-03: solved by a LATER validated voucher; an upload made after the validation is still a failure
+  PERFORM pg_temp.mk_voucher('v_f4', 'o_paid', 'failed');
+  PERFORM pg_temp.expect('AUD-03 failed upload', pg_temp.detect('AUD-03'), 'c=1 r=0 l=0 x=0 more=false');
+  INSERT INTO order_documents (id, account_id, order_id, kind, status, association, version, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash,
+                               source, uploaded_by, validated_by, validated_at, reviewed_data, created_at)
+    VALUES (gen_random_uuid(), pg_temp.uid('acc'), pg_temp.uid('o_paid'), 'voucher', 'validated', 'direct', 1, 'DET-valid', 'account-' || pg_temp.uid('acc') || '/orders/x/vouchers/ok/v.pdf',
+            'v.pdf', 'application/pdf', 10, encode(sha256(convert_to('valid', 'UTF8')), 'hex'), 'upload', pg_temp.uid('sup'), pg_temp.uid('sup'), '2026-08-01T00:00:00Z', '{}'::jsonb, '2026-07-15T00:00:00Z');
+  PERFORM pg_temp.expect('AUD-03 solved by the validated voucher', pg_temp.detect('AUD-03'), 'c=0 r=0 l=0 x=1 more=false');
+  PERFORM pg_temp.mk_voucher('v_f5', 'o_paid', 'failed', '2026-09-01T00:00:00Z');
+  PERFORM pg_temp.expect('AUD-03 a failed replacement uploaded later is flagged', pg_temp.detect('AUD-03'), 'c=1 r=0 l=0 x=0 more=false');
+  UPDATE order_documents SET ocr_status = 'pending', ocr_attempts = 2, ocr_error_code = NULL, ocr_claimed_at = now() WHERE id = pg_temp.uid('v_f5');
+  PERFORM pg_temp.expect('AUD-03 a retry in flight does not clear it', pg_temp.detect('AUD-03'), 'c=0 r=0 l=0 x=0 more=false');
+  UPDATE order_documents SET ocr_status = 'failed', ocr_error_code = 'ocr_timeout' WHERE id = pg_temp.uid('v_f5');
+  PERFORM pg_temp.expect('AUD-03 new failed attempt on an open incident', pg_temp.detect('AUD-03'), 'c=0 r=0 l=1 x=0 more=false');
+  PERFORM pg_temp.expect('the new instance is in the history', (SELECT event_type || ':' || (detail->>'trigger') || ':' || (detail->>'previous_fingerprint') || '>' || (detail->>'fingerprint')
+    FROM logistics_incident_events WHERE incident_id = pg_temp.inc('AUD-03', 'v_f5') ORDER BY version DESC LIMIT 1), 'evidence_added:new_instance:1>2');
+
+  -- AUD-07 packaging: real retry of the same dispatch, then reappearance, then success
+  v_inc := pg_temp.inc('AUD-07', 'o_pack');
+  PERFORM pg_temp.expect('a person resolves the packaging failure', pg_temp.human_resolve(v_inc, 'det-pk'), 'resolved');
+  UPDATE order_template_dispatches SET status = 'claimed', attempt = attempt + 1, claimed_at = clock_timestamp() WHERE order_id = pg_temp.uid('o_pack');
+  PERFORM pg_temp.expect('AUD-07 retry claimed: not cleared', pg_temp.detect('AUD-07'), 'c=0 r=0 l=0 x=0 more=false');
+  UPDATE order_template_dispatches SET status = 'sending', sending_at = clock_timestamp() WHERE order_id = pg_temp.uid('o_pack');
+  UPDATE order_template_dispatches SET status = 'failed', error_code = 'meta_error', finished_at = clock_timestamp() WHERE order_id = pg_temp.uid('o_pack');
+  PERFORM pg_temp.expect('AUD-07 the retry failed: reopened', pg_temp.detect('AUD-07'), 'c=0 r=1 l=0 x=0 more=false');
+  PERFORM pg_temp.expect('the reopening says why', (SELECT detail->>'trigger' FROM logistics_incident_events WHERE incident_id = v_inc AND event_type = 'reopened'), 'new_instance');
+  UPDATE order_template_dispatches SET status = 'claimed', attempt = attempt + 1, claimed_at = clock_timestamp() WHERE order_id = pg_temp.uid('o_pack');
+  UPDATE order_template_dispatches SET status = 'sending', sending_at = clock_timestamp() WHERE order_id = pg_temp.uid('o_pack');
+  UPDATE order_template_dispatches SET status = 'sent', wamid = 'wamid-det-pack', finished_at = clock_timestamp() WHERE order_id = pg_temp.uid('o_pack');
+  PERFORM pg_temp.expect('AUD-07 sent: cleared, not resolved', pg_temp.detect('AUD-07'), 'c=0 r=0 l=0 x=1 more=false');
+  PERFORM pg_temp.expect('still open for a person', pg_temp.state('AUD-07', 'o_pack'), '1:detected:reopens=1:present=false');
+
+  -- AUD-07 destination message: the existing manual retry leaves it pending
+  r := pg_temp.svc(format('select public.retry_shipment_message(%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'),
+                          (SELECT id FROM order_shipment_messages WHERE order_id = pg_temp.uid('o_smsg'))));
+  PERFORM pg_temp.expect('real message retry accepted', COALESCE(r->>'ok', r->>'err'), 'true');
+  PERFORM pg_temp.expect('AUD-07 pending retry: not cleared', pg_temp.detect('AUD-07'), 'c=0 r=0 l=0 x=0 more=false');
+
+  -- AUD-07 manual and automatic
+  PERFORM pg_temp.mk_order('o_dup_same'); PERFORM pg_temp.mk_order('o_dup_other');
+  PERFORM pg_temp.mk_voucher('d_dup_same', 'o_dup_same', 'none'); PERFORM pg_temp.mk_voucher('d_dup_other', 'o_dup_other', 'none');
+  PERFORM pg_temp.mk_customer_dispatch('o_dup_same', 'd_dup_same', 'failed', '2026-07-03T00:00:00Z');
+  PERFORM pg_temp.mk_customer_dispatch('o_dup_other', 'd_dup_other', 'failed', '2026-07-03T00:00:00Z');
+  PERFORM pg_temp.svc(format('select public.create_logistics_incident(%L,%L,%L,%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'), 'det-dup-1', 'AUD-07', 'order', pg_temp.uid('o_dup_same'), 'customer:summary'));
+  PERFORM pg_temp.svc(format('select public.create_logistics_incident(%L,%L,%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'), 'det-dup-2', 'AUD-07', 'order', pg_temp.uid('o_dup_other')));
+  PERFORM pg_temp.expect('AUD-07 with manual incidents', pg_temp.detect('AUD-07'), 'c=1 r=0 l=1 x=0 more=false');
+  PERFORM pg_temp.expect('same cause key: one incident', (SELECT count(*)::text FROM logistics_incidents WHERE type_code = 'AUD-07' AND subject_id = pg_temp.uid('o_dup_same')), '1');
+  -- KNOWN, pending a functional decision: a manual incident under another cause key does not absorb the automatic one
+  PERFORM pg_temp.expect('different cause key: two incidents (current behaviour)', (SELECT count(*)::text FROM logistics_incidents WHERE type_code = 'AUD-07' AND subject_id = pg_temp.uid('o_dup_other')), '2');
+
+  -- AUD-08 with the REAL Shalom functions: refresh -> claim -> apply
+  PERFORM pg_temp.mk_order('o_real');
+  PERFORM pg_temp.mk_shipment('o_real', NULL, 'requires_attention', 'order', 'not_found');
+  PERFORM pg_temp.expect('AUD-08 detected', pg_temp.detect('AUD-08'), 'c=1 r=0 l=0 x=0 more=false');
+  v_inc := pg_temp.inc('AUD-08', 'o_real');
+  PERFORM pg_temp.expect('resolved by a person', pg_temp.human_resolve(v_inc, 'det-real'), 'resolved');
+  r := pg_temp.svc(format('select public.request_shipment_refresh(%L,%L,%L,0,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('o_real'), clock_timestamp()));
+  PERFORM pg_temp.expect('real refresh accepted', COALESCE(r->>'ok', r->>'err'), 'true');
+  PERFORM pg_temp.expect('after a real refresh: not cleared', pg_temp.detect('AUD-08'), 'c=0 r=0 l=0 x=0 more=false');
+  r := pg_temp.svc(format('select public.claim_shipment_polls(1,600,%L,%L)', pg_temp.uid('o_real'), clock_timestamp()));
+  r := pg_temp.svc(format('select public.apply_shipment_poll(%L,%L,%L,1,%L,%L,''manual'',''not_found'',404,10,NULL,''{}''::jsonb,''h1'',NULL,NULL,TRUE,''not_found'')',
+                          pg_temp.uid('acc'), pg_temp.uid('o_real'), r->0->>'claim_token', clock_timestamp(), clock_timestamp()));
+  PERFORM pg_temp.expect('real poll: not found applied', COALESCE(r->>'applied', r->>'err'), 'true');
+  PERFORM pg_temp.expect('same guide not found again: respected', pg_temp.detect('AUD-08'), 'c=0 r=0 l=0 x=0 more=false');
+  r := pg_temp.svc(format('select public.request_shipment_refresh(%L,%L,%L,0,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('o_real'), clock_timestamp()));
+  r := pg_temp.svc(format('select public.claim_shipment_polls(1,600,%L,%L)', pg_temp.uid('o_real'), clock_timestamp()));
+  r := pg_temp.svc(format('select public.apply_shipment_poll(%L,%L,%L,1,%L,%L,''manual'',''ok'',200,10,''in_transit'',''{}''::jsonb,''h2'',NULL,%L,FALSE,NULL)',
+                          pg_temp.uid('acc'), pg_temp.uid('o_real'), r->0->>'claim_token', clock_timestamp(), clock_timestamp(), now() + interval '3 hours'));
+  PERFORM pg_temp.expect('real poll: found', COALESCE(r->>'applied', r->>'err'), 'true');
+  PERFORM pg_temp.expect('a real good answer clears it', pg_temp.detect('AUD-08'), 'c=0 r=0 l=0 x=1 more=false');
+
+  -- AUD-14 with the REAL payment functions
+  PERFORM pg_temp.mk_order('o_pay');
+  PERFORM pg_temp.mk_shipment('o_pay', 'delivered', 'delivered');
+  PERFORM pg_temp.expect('AUD-14 delivered, unpaid', pg_temp.detect('AUD-14'), 'c=1 r=0 l=0 x=0 more=false');
+  r := pg_temp.svc(format('select public.register_order_payment(%L,%L,%L,%L,%L,%L,NULL,NULL,%L,NULL,NULL)', pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('o_pay'), 'det-pay-1', '10', 'full', now()));
+  PERFORM pg_temp.expect('payment registered, unconfirmed', COALESCE(r->>'status', r->>'err'), 'recorded');
+  -- KNOWN, pending a functional decision: an unconfirmed payment is not balance covered
+  PERFORM pg_temp.expect('AUD-14 stays while unconfirmed (current behaviour)', pg_temp.detect('AUD-14'), 'c=0 r=0 l=0 x=0 more=false');
+  r := pg_temp.svc(format('select public.confirm_order_payment(%L,%L,%L,1)', pg_temp.uid('acc'), pg_temp.uid('sup'), r->>'payment_id'));
+  PERFORM pg_temp.expect('payment confirmed', COALESCE(r->>'financial_status', r->>'err'), 'paid');
+  PERFORM pg_temp.expect('AUD-14 cleared after the payment', pg_temp.detect('AUD-14'), 'c=0 r=0 l=0 x=1 more=false');
+  PERFORM pg_temp.expect('the engine did not resolve it', pg_temp.state('AUD-14', 'o_pay'), '1:detected:reopens=0:present=false');
+
+  -- idempotency after all of the above
+  FOREACH t IN ARRAY ARRAY['AUD-01','AUD-03','AUD-07','AUD-08','AUD-14'] LOOP
+    PERFORM pg_temp.detect(t);
+    PERFORM pg_temp.expect(t || ' settles: a repeated run changes nothing', pg_temp.detect(t), 'c=0 r=0 l=0 x=0 more=false');
+  END LOOP;
 
   -- ---------------- account deletion ----------------
   DELETE FROM accounts WHERE id = pg_temp.uid('accb');

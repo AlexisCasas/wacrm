@@ -41,20 +41,32 @@ AUD-15 is outside the catalogue (needs an external source). Cancelled orders are
 - An active incident for the same cause (also one opened by a person) is linked, never duplicated.
 - System history rows: nil user id, `actor_role = 'system'`.
 
-## Open findings (pre-CI review, not changed: they need a functional decision)
+## F3-01B.1 hardening (`20261210000000`)
 
-- AUD-07 manual and system incidents can coexist: the system uses `cause_key` `packaging`, `customer:<kind>`, `shipment:<kind>`; a person may use any.
-- A new instance on an ACTIVE incident adds no history and does not change its version, so a person can resolve it without having seen it.
-- AUD-07 and AUD-03 record the condition as gone while a retry is in flight.
-- AUD-03 still flags a failed upload when the order already has another validated voucher.
-- AUD-07 takes the newest dispatch by creation time; a later retry of an older row is not considered.
-- AUD-14 flags a delivered order whose payment is registered but not yet confirmed.
+| Finding | Change |
+|---|---|
+| AUD-01 could flag a voucher between OCR and association | waits `OCR_STALE_SECONDS` (120 s) after the OCR claim; a technical window, not a business deadline |
+| Reprocessing, OCR retry, send retry, `uncertain` or refresh recorded the condition as gone | "in progress" is not "solved" |
+| AUD-03 flagged a failure already solved | excluded when a voucher of the order was validated after the upload |
+| AUD-07 took the newest row, not the newest activity | latest activity |
+| A new instance on an open incident left no history, and a concurrent resolution swallowed it | `evidence_added` event, version bump, row lock |
+| Reopenings did not say why | `trigger`, previous fingerprint, `cleared_at` |
+| Conditions read three times per run; failed rows not indexed by account | one read; partial indexes. **Effect not measured until CI prints the plans** |
+
+## Decisions pending (current behaviour kept)
+
+- **AUD-07 manual vs automatic.** A manual incident under another `cause_key` coexists with the system one. Options: (a) the engine treats any active
+  manual AUD-07 incident of the order as covering all causes (can hide a second, different failure); (b) the creation path offers only the system's
+  cause keys (needs the F3-01C screen); (c) keep both and let a person close one.
+- **AUD-14 with an unconfirmed payment.** Options: (a) keep flagging (balance = confirmed payments, as everywhere else); (b) skip while a `recorded`
+  payment covers the balance (hides unconfirmed money); (c) keep and mention it in the evidence.
+- Business approval of every rule, and of reopening by the system.
 
 ## Reads per run
 
-The candidate query runs three times per run and reads the whole account history of that rule; `detect_from` and `limit` do not reduce it.
-`order_shipment_messages` and `order_shipment_voucher_messages` have no index by account. Measure with `EXPLAIN (ANALYZE, BUFFERS)` on synthetic
-volume before enabling any rule, and run with a caller-side `statement_timeout`.
+One evaluation per run. It still reads every current problem row of the account (needed to know what is gone); `detect_from` and `limit` bound
+what is opened, not what is read. AUD-14 grows with delivered, unpaid history. Run with a caller-side `statement_timeout`.
+`CREATE INDEX` blocks writes on its table while it builds: plan the production apply.
 
 ## Limits
 

@@ -96,4 +96,13 @@ expect "first detector reopens" "$(field a reopened)" "1"
 expect "second detector does not" "$(field b reopened)" "0"
 expect "reopened exactly once" "$(q "SELECT status || ':' || reopen_count FROM public.logistics_incidents WHERE id='$incident'")" "detected:1"
 
+# a person resolves at the very moment the detector sees a NEW failed attempt: the new instance must not be swallowed
+third="$(q "SELECT id FROM public.logistics_incidents WHERE account_id='$account' AND subject_id='$d3'")"
+q "SELECT public.assign_logistics_incident('$account','$sup','race-assign3','$third',1,'$sup')"
+q "UPDATE public.order_documents SET ocr_attempts = 2 WHERE id='$d3'"
+race resolve_vs_detector "SELECT public.resolve_logistics_incident('$account','$sup','race-resolve3','$third',2,'handled')::text" "$detect"
+expect "the resolution is accepted" "$(field a ok)" "true"
+expect "the detector waits and reopens" "$(field b reopened)" "1"
+expect "the new instance is open" "$(q "SELECT status || ':' || reopen_count FROM public.logistics_incidents WHERE id='$third'")" "detected:1"
+
 echo "LOGISTICS_DETECTION_CONCURRENCY=PASS"

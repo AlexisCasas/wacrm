@@ -571,6 +571,16 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-01B: logistics detection engine (rules off by default, detection ledger, service-role run function). Reads existing sources only, writes only logistics_incident* tables; no cron, trigger or application caller. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261210000000",
+      "new_file": "20261210000000_logistics_detection_hardening.sql",
+      "sha256": "b58b1f826e12f3f0a2b4cc0293d3b4a65108c8edffd17b5c87b4aaf4fb9be391",
+      "depends_on": [
+        "20261209000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01B.1: detection hardening (partial indexes on failed rows of existing tables, one evaluation per run, in-progress is not solved, history on new instances). No rule switch changes. CREATE INDEX blocks writes while building. Requires green disposable-PostgreSQL CI, review of the measured plans and separate production approval."
     }
   ]
 }
