@@ -100,12 +100,15 @@ const incident = (over: Record<string, unknown> = {}) => ({
 const calls = (table: string) => (h.calls as Call[]).filter((c) => c.table === table)
 const list = (query = '') => listRoute(new Request(`http://x/api/orders/incidents${query}`))
 const detail = (id = INC) => detailRoute(new Request('http://x'), { params: Promise.resolve({ id }) })
-const act = (body: unknown, id = INC) =>
-  POST(new Request('http://x', { method: 'POST', body: JSON.stringify(body) }), { params: Promise.resolve({ id }) })
+const SITE = 'https://crm.example.com'
+const SAME_ORIGIN = { origin: SITE, 'content-type': 'application/json' }
+const act = (body: unknown, id = INC, headers: Record<string, string> = SAME_ORIGIN) =>
+  POST(new Request('http://x', { method: 'POST', body: JSON.stringify(body), headers }), { params: Promise.resolve({ id }) })
 let keys = 0
 const key = () => `request-${++keys}-abcdef`
 
 beforeEach(() => {
+  vi.stubEnv('NEXT_PUBLIC_SITE_URL', SITE)
   h.calls.length = 0
   h.errors = {}
   h.role = 'agent'
@@ -358,6 +361,30 @@ describe('actions', () => {
     const res = await act({ action: 'take', request_key: key(), expected_version: 3 })
     expect(res.status).toBe(status)
     expect(await res.json()).toEqual({ error: name })
+  })
+})
+
+describe('cross-origin protection of the action route', () => {
+  const body = { action: 'take', request_key: 'request-csrf-0001', expected_version: 3 }
+
+  it.each<[string, Record<string, string>, number]>([
+    ['another origin', { ...SAME_ORIGIN, origin: 'https://attacker.example' }, 403],
+    ['a sibling subdomain', { ...SAME_ORIGIN, origin: 'https://other.example.com' }, 403],
+    ['no Origin', { 'content-type': 'application/json' }, 403],
+    ['Fetch Metadata cross-site', { ...SAME_ORIGIN, 'sec-fetch-site': 'cross-site' }, 403],
+    ['text/plain', { ...SAME_ORIGIN, 'content-type': 'text/plain' }, 415],
+  ])('refuses %s before reading the session or the database', async (_name, headers, status) => {
+    const res = await act(body, INC, headers)
+    expect(res.status).toBe(status)
+    expect(h.account).not.toHaveBeenCalled()
+    expect(h.calls).toEqual([])
+    expect(h.rpc).not.toHaveBeenCalled()
+  })
+
+  it('with the right origin a missing session is still 401', async () => {
+    h.account.mockRejectedValue(new Error('Unauthorized'))
+    expect((await act(body)).status).toBe(401)
+    expect(h.rpc).not.toHaveBeenCalled()
   })
 })
 
