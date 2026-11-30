@@ -101,6 +101,7 @@ jobs:
         env:
           APP_URL: http://127.0.0.1:3000
           F3_QA_REQUIRED: '1'
+          NODE_OPTIONS: --experimental-websocket
         run: |
           set -euo pipefail
           npx vitest run src/lib/orders/incidents/inbox.qa.test.ts --no-file-parallelism --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa.log"
