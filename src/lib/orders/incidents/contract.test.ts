@@ -90,7 +90,11 @@ describe('logistics incidents: no PL/pgSQL condition with a bare CASE', () => {
     expect(conditionsWithBareCase("  IF a = 'CASE' THEN\n    v := CASE WHEN a THEN b END;\n")).toEqual([])
   })
 
-  it('has none in the migration', () => {
+  it('has none in the migrations', () => {
     expect(conditionsWithBareCase(code)).toEqual([])
+    for (const file of ['20261209000000_logistics_incident_detection.sql', '20261210000000_logistics_detection_hardening.sql']) {
+      const detection = readFileSync(resolve(process.cwd(), 'supabase/migrations', file), 'utf8')
+      expect(conditionsWithBareCase(detection.replace(/--.*$/gm, '')), file).toEqual([])
+    }
   })
 })
