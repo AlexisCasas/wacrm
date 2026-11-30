@@ -540,7 +540,7 @@
     {
       "new_version": "20261208000000",
       "new_file": "20261208000000_logistics_incidents.sql",
-      "sha256": "dc4dcaf5eb9b08666b6eb113b431e15254a1d657ca319af59f8be0765bf577c2",
+      "sha256": "72e070d8bd615b5a5339b4fd84bfc82557256d1772efd27fd4ea10d730e90688",
       "depends_on": [
         "20261101000000",
         "20261105000000",

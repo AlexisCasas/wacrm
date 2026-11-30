@@ -59,3 +59,38 @@ describe('logistics incidents: purely additive and off by default', () => {
     expect(code).toMatch(/enabled BOOLEAN NOT NULL DEFAULT FALSE/)
   })
 })
+
+// PL/pgSQL ends the condition of IF / ELSIF at the first THEN that is outside parentheses and strings. A bare CASE there is cut at its own THEN and
+// the migration does not apply ("syntax error at end of input"), so a CASE inside a condition must always be wrapped in parentheses.
+function conditionsWithBareCase(source: string): string[] {
+  const found: string[] = []
+  for (const start of source.matchAll(/^[ \t]*(?:IF|ELSIF|ELSEIF)\b/gm)) {
+    const token = /'(?:[^']|'')*'|[()]|\b(?:CASE|THEN)\b/gi
+    token.lastIndex = start.index + start[0].length
+    let depth = 0
+    for (let m = token.exec(source); m; m = token.exec(source)) {
+      const word = m[0].toUpperCase()
+      if (word === '(') depth++
+      else if (word === ')') depth--
+      else if (depth === 0 && word === 'THEN') break
+      else if (depth === 0 && word === 'CASE') {
+        found.push(source.slice(start.index, source.indexOf('\n', start.index)).trim())
+        break
+      }
+    }
+  }
+  return found
+}
+
+describe('logistics incidents: no PL/pgSQL condition with a bare CASE', () => {
+  it('detects the form that broke the migration and accepts the parenthesised one', () => {
+    expect(conditionsWithBareCase("  IF CASE WHEN a THEN b ELSE TRUE END THEN\n")).toHaveLength(1)
+    expect(conditionsWithBareCase("  ELSIF x AND CASE WHEN a THEN b END THEN\n")).toHaveLength(1)
+    expect(conditionsWithBareCase("  IF (CASE WHEN a THEN b ELSE TRUE END) THEN\n")).toEqual([])
+    expect(conditionsWithBareCase("  IF a = 'CASE' THEN\n    v := CASE WHEN a THEN b END;\n")).toEqual([])
+  })
+
+  it('has none in the migration', () => {
+    expect(conditionsWithBareCase(code)).toEqual([])
+  })
+})

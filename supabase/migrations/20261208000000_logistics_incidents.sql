@@ -407,11 +407,11 @@ BEGIN
   IF p_evidence IS NULL THEN
     RETURN 0;
   END IF;
-  IF CASE WHEN jsonb_typeof(p_evidence) = 'array' THEN jsonb_array_length(p_evidence) > 10 ELSE TRUE END THEN
+  IF (CASE WHEN jsonb_typeof(p_evidence) = 'array' THEN jsonb_array_length(p_evidence) > 10 ELSE TRUE END) THEN
     RAISE EXCEPTION 'invalid_evidence' USING ERRCODE = '22023';
   END IF;
   FOR item IN SELECT value FROM jsonb_array_elements(p_evidence) LOOP
-    IF CASE WHEN jsonb_typeof(item) = 'object' THEN (item - 'kind' - 'ref_id' - 'note') <> '{}'::jsonb ELSE TRUE END THEN
+    IF (CASE WHEN jsonb_typeof(item) = 'object' THEN (item - 'kind' - 'ref_id' - 'note') <> '{}'::jsonb ELSE TRUE END) THEN
       RAISE EXCEPTION 'invalid_evidence' USING ERRCODE = '22023';
     END IF;
     v_kind := item ->> 'kind';
@@ -689,7 +689,7 @@ BEGIN
   IF v_reason IS NULL OR char_length(v_reason) > 500 THEN
     RAISE EXCEPTION 'reason_required' USING ERRCODE = '22023';
   END IF;
-  IF CASE WHEN jsonb_typeof(p_evidence) = 'array' THEN jsonb_array_length(p_evidence) = 0 ELSE TRUE END THEN
+  IF (CASE WHEN jsonb_typeof(p_evidence) = 'array' THEN jsonb_array_length(p_evidence) = 0 ELSE TRUE END) THEN
     RAISE EXCEPTION 'evidence_required' USING ERRCODE = '22023';
   END IF;
 
@@ -749,7 +749,7 @@ BEGIN
   IF v_replay IS NOT NULL THEN
     RETURN v_replay;
   END IF;
-  IF CASE WHEN jsonb_typeof(p_evidence) = 'array' THEN jsonb_array_length(p_evidence) = 0 ELSE TRUE END THEN
+  IF (CASE WHEN jsonb_typeof(p_evidence) = 'array' THEN jsonb_array_length(p_evidence) = 0 ELSE TRUE END) THEN
     RAISE EXCEPTION 'evidence_required' USING ERRCODE = '22023';
   END IF;
 
