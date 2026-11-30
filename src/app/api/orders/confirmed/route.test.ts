@@ -5,6 +5,7 @@ interface Call {
   table: string
   select?: string
   eq: Array<[string, unknown]>
+  gte: Array<[string, unknown]>
   or: string[]
   in: Array<[string, unknown[]]>
   order: Array<[string, boolean]>
@@ -12,20 +13,22 @@ interface Call {
 }
 const calls: Call[] = []
 const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = []
-const data: { orders: Record<string, unknown>[]; items: Record<string, unknown>[]; profileRole: string | null; flag: unknown; flagError: boolean } = {
+const data: { orders: Record<string, unknown>[]; items: Record<string, unknown>[]; profileRole: string | null; flag: unknown; flagError: boolean; visibleFrom: string | null } = {
   orders: [],
   items: [],
   profileRole: null,
   flag: true,
   flagError: false,
+  visibleFrom: null,
 }
 
 function builder(table: string) {
-  const call: Call = { table, eq: [], or: [], in: [], order: [] }
+  const call: Call = { table, eq: [], gte: [], or: [], in: [], order: [] }
   calls.push(call)
   const b: Record<string, unknown> = {
     select: (s: string) => ((call.select = s), b),
     eq: (c: string, v: unknown) => (call.eq.push([c, v]), b),
+    gte: (c: string, v: unknown) => (call.gte.push([c, v]), b),
     or: (f: string) => (call.or.push(f), b),
     in: (c: string, v: unknown[]) => (call.in.push([c, v]), b),
     order: (c: string, o: { ascending: boolean }) => (call.order.push([c, o.ascending]), b),
@@ -35,7 +38,14 @@ function builder(table: string) {
       return { data: null, error: null }
     },
     then: (resolve: (v: unknown) => unknown) => {
-      if (table === 'order_confirmations') return resolve({ data: data.orders.slice(0, call.limit), error: null })
+      if (table === 'order_confirmations') {
+        const filtered = data.orders.filter((order) =>
+          call.gte.every(([column, value]) =>
+            column !== 'confirmed_at' || Date.parse(String(order.confirmed_at)) >= Date.parse(String(value)),
+          ),
+        )
+        return resolve({ data: filtered.slice(0, call.limit), error: null })
+      }
       if (table === 'order_confirmation_items') return resolve({ data: data.items, error: null })
       return resolve({ data: [], error: null })
     },
@@ -61,8 +71,9 @@ vi.mock('@/lib/flows/admin-client', () => ({
   supabaseAdmin: () => ({
     from: () => ({
       select: () => ({
-        eq: () => ({
-          maybeSingle: async () => (data.flagError ? { data: null, error: { message: 'boom' } } : { data: data.flag === null ? null : { logistics_mvp_enabled: data.flag }, error: null }),
+        // the settings row is per account: only 'acc-1' can have a cutoff, any other account reads NULL
+        eq: (...filter: unknown[]) => ({
+          maybeSingle: async () => (data.flagError ? { data: null, error: { message: 'boom' } } : { data: data.flag === null ? null : { logistics_mvp_enabled: data.flag, confirmed_orders_visible_from: filter[1] === 'acc-1' ? data.visibleFrom : null }, error: null }),
         }),
       }),
     }),
@@ -105,6 +116,7 @@ beforeEach(() => {
   data.profileRole = 'supervisor'
   data.flag = true
   data.flagError = false
+  data.visibleFrom = null
   getCurrentAccount.mockReset()
   getCurrentAccount.mockResolvedValue(ctx)
 })
@@ -423,5 +435,134 @@ describe('GET /api/orders/confirmed/access', () => {
     expect(await (await ACCESS()).json()).toEqual({ enabled: false, allowed: false })
     getCurrentAccount.mockRejectedValue(new Error('Unauthorized'))
     expect((await ACCESS()).status).toBe(401)
+  })
+})
+
+describe('GET /api/orders/confirmed: account-scoped historical visibility cutoff', () => {
+  const cutoff = '2026-11-29T05:00:00+00:00' // 29 Nov midnight America/Lima
+
+  it('applies account cutoff before pagination without mutating orders', async () => {
+    data.visibleFrom = cutoff
+    const res = await get('?limit=1&status=held')
+    expect(res.status).toBe(200)
+    expect(listCall().eq).toContainEqual(['account_id', 'acc-1'])
+    expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+    expect(listCall().order).toEqual([['confirmed_at', false], ['id', false]])
+    expect(listCall().limit).toBe(2)
+  })
+
+  it('keeps the 29 Nov boundary and all future confirmed orders, and never deletes old records', async () => {
+    data.visibleFrom = cutoff
+    const beforeCutoffId = ORDER_A
+    const atCutoffId = ORDER_B
+    const laterId = '44444444-4444-4444-8444-444444444444'
+    data.orders = [
+      row({ id: beforeCutoffId, confirmed_at: '2026-11-29T04:59:59+00:00' }), // 28 Nov 23:59:59 Lima
+      row({ id: atCutoffId, confirmed_at: '2026-11-29T05:00:00+00:00' }), // 29 Nov 00:00:00 Lima
+      row({ id: laterId, confirmed_at: '2027-03-01T16:00:00+00:00' }), // a future month
+    ]
+    const snapshot = structuredClone(data.orders)
+    const response = await get()
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.orders.map((order: { id: string }) => order.id)).toEqual([atCutoffId, laterId])
+    expect(data.orders).toEqual(snapshot) // visibility only; original rows remain intact
+    expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+  })
+
+  it('does not filter an account without the cutoff', async () => {
+    data.visibleFrom = null
+    await get()
+    expect(listCall().gte).toEqual([])
+  })
+
+  it('ignores browser-provided cutoff', async () => {
+    await get('?visibleFrom=2099-01-01&confirmed_orders_visible_from=2099-01-01')
+    expect(listCall().gte).toEqual([])
+  })
+
+  it('applies the cutoff on top of the `state` read-model branch too', async () => {
+    data.visibleFrom = cutoff
+    const res = await get('?state=processed')
+    expect(res.status).toBe(200)
+    expect(rpcCalls.map((c) => c.name)).toEqual(['confirmed_orders_by_ui_status'])
+    expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+  })
+
+  const NEW_30 = '55555555-5555-4555-8555-555555555555'
+  const NEW_29 = '66666666-6666-4666-8666-666666666666'
+  const OLD_28 = '77777777-7777-4777-8777-777777777777'
+  const FUTURE = '88888888-8888-4888-8888-888888888888'
+  // newest first, as the database returns them
+  const around = () => [
+    row({ id: FUTURE, confirmed_at: '2027-03-15T17:00:00+00:00' }),
+    row({ id: NEW_30, confirmed_at: '2026-11-30T17:00:00+00:00' }),
+    row({ id: NEW_29, confirmed_at: '2026-11-29T05:00:00+00:00' }),
+    row({ id: OLD_28, confirmed_at: '2026-11-29T04:59:59.999999+00:00' }),
+  ]
+  const ids = async (res: Response) => ((await res.json()) as { orders: Array<{ id: string }> }).orders.map((order) => order.id)
+
+  it.each(['', '?state=confirmed'])('hides 28 Nov and keeps 29 Nov, 30 Nov and months later (query "%s")', async (qs) => {
+    data.visibleFrom = cutoff
+    data.orders = around()
+    expect(await ids(await get(qs))).toEqual([FUTURE, NEW_30, NEW_29])
+  })
+
+  it.each(['balance', 'unpaid', 'partially_paid', 'paid'])('keeps the cutoff and the Cobranza filter=%s on the table query', async (value) => {
+    data.visibleFrom = cutoff
+    expect((await get(`?financial=${value}`)).status).toBe(200)
+    expect(rpcCalls).toHaveLength(0)
+    expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+    expect(listCall().eq).toContainEqual(['account_id', 'acc-1'])
+    expect(listCall().select).toContain('order_financials!inner(financial_status)')
+    if (value === 'balance') expect(listCall().in).toContainEqual(['order_financials.financial_status', ['unpaid', 'partially_paid']])
+    else expect(listCall().eq).toContainEqual(['order_financials.financial_status', value])
+  })
+
+  it.each(['confirmed', 'processed', 'in_transit', 'at_destination', 'not_found', 'finalized'])('keeps the cutoff on the Estado RPC state=%s, with and without Cobranza', async (value) => {
+    data.visibleFrom = cutoff
+    for (const financial of [null, 'balance', 'unpaid', 'partially_paid', 'paid']) {
+      calls.length = 0
+      rpcCalls.length = 0
+      expect((await get(`?state=${value}${financial ? `&financial=${financial}` : ''}`)).status).toBe(200)
+      expect(rpcCalls).toEqual([{ name: 'confirmed_orders_by_ui_status', args: { p_account_id: 'acc-1', p_status: value, p_financial: financial } }])
+      expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+      expect(listCall().eq).toContainEqual(['account_id', 'acc-1'])
+    }
+  })
+
+  it.each(['', '&state=processed'])('keeps the cutoff next to the search and the delivery status filter (extra "%s")', async (extra) => {
+    data.visibleFrom = cutoff
+    for (const q of ['juan', 'b5479c55']) {
+      calls.length = 0
+      expect((await get(`?q=${q}&status=held${extra}`)).status).toBe(200)
+      expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+      expect(listCall().eq).toContainEqual(['delivery_status', 'held'])
+      expect(listCall().or).toHaveLength(1)
+      expect(listCall().or[0]).toContain(`customer_name.ilike.*${q}*`)
+    }
+  })
+
+  it.each(['', '&state=processed'])('paginates only over visible orders and keeps the cutoff on the next page (extra "%s")', async (extra) => {
+    data.visibleFrom = cutoff
+    data.orders = around()
+    // the three visible rows fill the page exactly: the hidden one must not create a phantom next page
+    const whole = (await (await get(`?limit=3${extra}`)).json()) as { next_cursor: string | null }
+    expect(whole.next_cursor).toBeNull()
+    const first = (await (await get(`?limit=1${extra}`)).json()) as { next_cursor: string }
+    expect(first.next_cursor).toBeTruthy()
+    calls.length = 0
+    await get(`?limit=1&cursor=${encodeURIComponent(first.next_cursor)}${extra}`)
+    expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+    expect(listCall().or).toEqual([`confirmed_at.lt.2027-03-15T17:00:00+00:00,and(confirmed_at.eq.2027-03-15T17:00:00+00:00,id.lt.${FUTURE})`])
+  })
+
+  it.each(['', '?state=confirmed'])('leaves another account untouched while acc-1 has a cutoff (query "%s")', async (qs) => {
+    data.visibleFrom = cutoff
+    data.orders = around()
+    getCurrentAccount.mockResolvedValue({ ...ctx, accountId: 'acc-2' })
+    expect(await ids(await get(qs))).toEqual([FUTURE, NEW_30, NEW_29, OLD_28])
+    expect(listCall().gte).toEqual([])
+    expect(listCall().eq).toContainEqual(['account_id', 'acc-2'])
   })
 })
