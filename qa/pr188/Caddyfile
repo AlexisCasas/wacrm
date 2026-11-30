@@ -1,0 +1,39 @@
+{
+	auto_https off
+	admin off
+}
+
+(upstream) {
+	reverse_proxy {args[0]} {
+		header_down Access-Control-Allow-Origin "{http.request.header.Origin}"
+		header_down Access-Control-Allow-Credentials "true"
+		header_down Access-Control-Expose-Headers "Content-Range, Content-Profile"
+	}
+}
+
+:8000 {
+	@preflight method OPTIONS
+	handle @preflight {
+		header Access-Control-Allow-Origin "{http.request.header.Origin}"
+		header Access-Control-Allow-Credentials "true"
+		header Access-Control-Allow-Methods "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"
+		header Access-Control-Allow-Headers "{http.request.header.Access-Control-Request-Headers}"
+		respond 204
+	}
+	handle /qa-health {
+		respond 200
+	}
+	handle_path /auth/v1/* {
+		import upstream auth:9999
+	}
+	handle_path /rest/v1/* {
+		import upstream rest:3000
+	}
+	handle_path /storage/v1/* {
+		import upstream storage:5000
+	}
+	# Realtime is not part of this version and is NOT validated.
+	handle {
+		respond 503
+	}
+}

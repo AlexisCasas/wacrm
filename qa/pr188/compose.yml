@@ -1,0 +1,137 @@
+# One internal network, no published ports, no named volumes, no Docker socket. Versions follow the ones observed in the audit.
+name: qapr188
+
+networks:
+  qa:
+    internal: true
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: qaorders0
+    ipam:
+      config:
+        - subnet: 172.31.250.0/24
+
+services:
+  db:
+    image: supabase/postgres:17.6.1.136
+    environment:
+      POSTGRES_PASSWORD: ${QA_PG_PASSWORD:?}
+      JWT_SECRET: ${QA_JWT_SECRET:?}
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -h, localhost]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+    networks: [qa]
+  auth:
+    image: supabase/gotrue:v2.189.0
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://gw:8000
+      GOTRUE_SITE_URL: http://app:3000
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${QA_PG_PASSWORD:?}@db:5432/postgres
+      GOTRUE_JWT_SECRET: ${QA_JWT_SECRET:?}
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_JWT_ISSUER: http://gw:8000
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+    healthcheck:
+      test: [CMD, wget, --no-verbose, --tries=1, --spider, "http://localhost:9999/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    networks: [qa]
+  rest:
+    image: postgrest/postgrest:v14.12
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${QA_PG_PASSWORD:?}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_MAX_ROWS: "1000" # the Inbox pages by 1000; without the cap the paging tests prove nothing
+      PGRST_JWT_SECRET: ${QA_JWT_SECRET:?}
+      # No container healthcheck (the image is not assumed to have a shell or a --ready flag): up.sh polls /ready.
+      PGRST_ADMIN_SERVER_PORT: "3001"
+      PGRST_ADMIN_SERVER_HOST: 0.0.0.0 # reachable only inside the internal network
+    networks: [qa]
+  storage:
+    image: supabase/storage-api:v1.60.4
+    environment:
+      ANON_KEY: ${QA_ANON_KEY:?}
+      SERVICE_KEY: ${QA_SERVICE_KEY:?}
+      PGRST_JWT_SECRET: ${QA_JWT_SECRET:?}
+      AUTH_JWT_SECRET: ${QA_JWT_SECRET:?}
+      POSTGREST_URL: http://rest:3000
+      DATABASE_URL: postgres://supabase_storage_admin:${QA_PG_PASSWORD:?}@db:5432/postgres
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      FILE_SIZE_LIMIT: "52428800"
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+      TENANT_ID: qa
+      REGION: local
+      GLOBAL_S3_BUCKET: qa
+    tmpfs: [/var/lib/storage]
+    healthcheck:
+      # The image is Node based; node is certain to exist.
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5000/status').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 10s
+    networks: [qa]
+  gw:
+    image: caddy:2-alpine
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+    healthcheck:
+      test: [CMD, wget, --no-verbose, --tries=1, --spider, "http://127.0.0.1:8000/qa-health"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    networks: [qa]
+  app:
+    image: qa-pr188-app:cand
+    env_file: ["${QA_DIR:?}/app.env"]
+    volumes: ["./probe.mjs:/qa/probe.mjs:ro"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/login').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    networks: [qa]
+  appbase:
+    image: qa-pr188-app:base
+    env_file: ["${QA_DIR:?}/appbase.env"]
+    volumes: ["./probe.mjs:/qa/probe.mjs:ro"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/login').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    networks: [qa]
+  runner:
+    image: qa-orders-runner:run
+    command: [sleep, infinity]
+    shm_size: 1gb
+    security_opt: [no-new-privileges:true]
+    environment:
+      QA_PASSWORD: ${QA_PASSWORD:?}
+      QA_ANON_KEY: ${QA_ANON_KEY:?}
+      QA_SERVICE_KEY: ${QA_SERVICE_KEY:?}
+      QA_DB_URL: postgres://postgres:${QA_PG_PASSWORD:?}@db:5432/postgres
+    volumes:
+      - ./e2e:/qa/e2e:ro
+      - ./users.mjs:/qa/users.mjs:ro
+      - ./probe.mjs:/qa/probe.mjs:ro
+      - ${QA_DIR:?}/raw:/qa/out
+    networks: [qa]

@@ -1,0 +1,67 @@
+name: PR188 integration QA (real PostgreSQL + PostgREST, disposable)
+
+# PUBLISHING THE BRANCH RUNS THIS WORKFLOW. GitHub-hosted runner only: no repository secrets, no environment, no deployment,
+# no production database or VPS. Synthetic data, one-run keys, internal Docker network with the host firewall closed.
+on:
+  push:
+    branches: [qa/pr188-integration-20261130]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr188-integration-qa
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: PostgreSQL + PostgREST integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      BASE_SHA: 086d311e58b26478667a07be1a56d68a89953baf
+      CANDIDATE_SHA: 62973a82db74b758cb2c464023afe12f984f3c23
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The branch adds QA files only on top of PR #188
+        run: |
+          git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
+          git diff --exit-code --stat "$CANDIDATE_SHA" HEAD -- . ':!qa/pr188' ':!.github/workflows/pr188-integration-qa.yml'
+      - name: "B0 prepare (network open, no credentials): images and both builds"
+        id: prepare
+        run: bash qa/pr188/prepare.sh
+      - name: "B0b seal: one-run keys (no network)"
+        id: seal
+        run: bash qa/pr188/seal.sh
+      - name: "B2 close the network and prove it"
+        run: |
+          bash qa/pr188/isolate.sh
+          bash qa/pr188/run.sh security
+      - name: "B3 Auth and Storage"
+        run: bash qa/pr188/run.sh services
+      - name: "B4 migrations of production (without 20261207000000)"
+        run: bash qa/pr188/run.sh migrations
+      - name: "B5 PostgREST, gateway, base and candidate applications; isolation proofs"
+        run: bash qa/pr188/run.sh app
+      - name: "B6 synthetic users and data"
+        run: bash qa/pr188/run.sh data
+      - name: "Scenarios: pre-migration, NULL, active, rollback, writes"
+        run: bash qa/pr188/run.sh scenarios
+      - name: Collect redacted evidence
+        id: evidence
+        if: always() && steps.seal.outcome == 'success'
+        run: bash qa/pr188/evidence.sh
+      - name: Upload evidence
+        if: always() && steps.evidence.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pr188-integration-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qa-pr188/evidence/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Cleanup
+        if: always() && steps.prepare.outcome == 'success'
+        run: bash qa/pr188/down.sh
