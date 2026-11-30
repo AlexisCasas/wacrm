@@ -1,0 +1,44 @@
+name: PR188 kit rollback on real Docker (disposable runner)
+
+# PUBLISHING THE BRANCH RUNS THIS WORKFLOW. GitHub-hosted runner only: no repository secrets, no environment, no deployment,
+# no connection to any server. Synthetic data; both application images are built here from their exact commits.
+on:
+  push:
+    branches: [qa/pr188-rollback-20261130]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr188-rollback-qa
+  cancel-in-progress: true
+
+jobs:
+  rollback-lab:
+    name: kit rollback with a real Docker engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASE_SHA: 086d311e58b26478667a07be1a56d68a89953baf
+      CANDIDATE_SHA: 62973a82db74b758cb2c464023afe12f984f3c23
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The branch adds QA files only, and the kit under test is the audited one
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD
+          git diff --exit-code --stat "$CANDIDATE_SHA" HEAD -- . ':!qa/pr188-rollback' ':!.github/workflows/pr188-rollback-qa.yml'
+          (cd qa/pr188-rollback/kit && sha256sum -c ../kit-under-test.sha256)
+      - name: Lab
+        run: python3 -u qa/pr188-rollback/lab.py
+      - name: Upload evidence (synthetic only)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pr188-rollback-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rblab/evidence/
+          retention-days: 14
+          if-no-files-found: warn
