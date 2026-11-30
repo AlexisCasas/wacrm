@@ -137,3 +137,14 @@ jobs:
 
       - name: Race logistics incident functions across PostgreSQL sessions (F3-01A)
         run: bash supabase/ci/logistics-incidents-concurrency.sh
+
+      - name: Verify logistics detection - rules, false positives, idempotency, reappearance, security (F3-01B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261209000000_logistics_incident_detection.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-test.sql
+
+      - name: Race logistics detectors against each other and against people (F3-01B)
+        run: bash supabase/ci/logistics-detection-concurrency.sh

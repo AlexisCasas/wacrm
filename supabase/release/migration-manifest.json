@@ -552,6 +552,25 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-01A: logistics incidents (catalogue AUD-01..14, per-account switch OFF by default, incidents, append-only history and evidence, management RPCs). Additive only; no existing object or row changes. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261209000000",
+      "new_file": "20261209000000_logistics_incident_detection.sql",
+      "sha256": "a2e3c60e67c33f2d772e995dee83cde9db239a933f65e951b6469f12e46936dc",
+      "depends_on": [
+        "20261208000000",
+        "20261204000015",
+        "20261204000017",
+        "20261204000018",
+        "20261204000021",
+        "20261205000003",
+        "20261205000004",
+        "20261205000008",
+        "20261206000000",
+        "20261206000002"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01B: logistics detection engine (rules off by default, detection ledger, service-role run function). Reads existing sources only, writes only logistics_incident* tables; no cron, trigger or application caller. Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
