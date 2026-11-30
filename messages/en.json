@@ -138,7 +138,8 @@
     "menuSettings": "Settings",
     "menuSignOut": "Sign out",
     "confirmedOrders": "Confirmed orders",
-    "audioGuide": "Audios by product"
+    "audioGuide": "Audios by product",
+    "logisticsAudit": "Logistics audit"
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -157,7 +158,8 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Profile",
     "menuSettings": "Settings",
-    "menuSignOut": "Sign out"
+    "menuSignOut": "Sign out",
+    "logisticsAudit": "Logistics audit"
   },
   "ModeToggle": {
     "switchMode": "Switch to {mode} mode"
@@ -3593,5 +3595,136 @@
       "internal_error": "Internal error, try again"
     },
     "chipCancelled": "Cancelled"
+  },
+  "LogisticsIncidents": {
+    "title": "Logistics audit",
+    "subtitle": "Order and voucher incidents that need attention",
+    "searchLabel": "Order reference",
+    "searchPlaceholder": "Order reference (8 characters or more)",
+    "search": "Search",
+    "invalidSearch": "Type the order reference: at least 8 characters (0-9, a-f).",
+    "statusFilter": "Status",
+    "typeFilter": "Incident type",
+    "priorityFilter": "Priority",
+    "assigneeFilter": "Responsible",
+    "allStatuses": "All statuses",
+    "allTypes": "All types",
+    "allPriorities": "All priorities",
+    "allAssignees": "Everyone",
+    "mine": "Mine",
+    "unassigned": "Unassigned",
+    "clearFilters": "Clear filters",
+    "loading": "Loading",
+    "retry": "Retry",
+    "error": "The incidents could not be loaded.",
+    "disabled": "Logistics audit is not enabled for this account.",
+    "forbidden": "You do not have permission to see the logistics audit.",
+    "empty": "There are no incidents.",
+    "emptyFiltered": "No incident matches the filters.",
+    "loadMore": "Load more",
+    "colType": "Type",
+    "colDescription": "Description",
+    "colOrder": "Order",
+    "colPriority": "Priority",
+    "colStatus": "Status",
+    "colAssignee": "Responsible",
+    "colDetected": "Detected",
+    "colUpdated": "Updated",
+    "open": "View",
+    "openIncident": "View incident {code} {ref}",
+    "orderNotVisible": "Order not available",
+    "voucherWithoutOrder": "Voucher without order {ref}",
+    "detailTitle": "Incident",
+    "closeDetail": "Close detail",
+    "detailError": "The incident could not be loaded.",
+    "plannedAction": "Action",
+    "resolution": "Resolution",
+    "orderTitle": "Related order",
+    "viewOrder": "Open order {ref}",
+    "noOrder": "No related order",
+    "actionsTitle": "Actions",
+    "take": "Take",
+    "assign": "Assign",
+    "assignTo": "Assign to",
+    "resolve": "Resolve",
+    "reopen": "Reopen",
+    "addEvidence": "Add evidence",
+    "resolutionLabel": "How it was resolved",
+    "reasonLabel": "Why it is reopened",
+    "evidenceNote": "Evidence note",
+    "evidenceNoteOptional": "Evidence note (optional)",
+    "evidenceDocument": "Order document",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "refresh": "Refresh data",
+    "historyTitle": "History",
+    "system": "System",
+    "previousResolution": "Previous resolution",
+    "viewFile": "View file",
+    "fileUnavailable": "The file cannot be opened.",
+    "status": {
+      "detected": "Detected",
+      "in_progress": "In progress",
+      "resolved": "Resolved"
+    },
+    "priority": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    },
+    "area": {
+      "commercial": "Commercial",
+      "logistics": "Logistics",
+      "supervisor": "Supervisor"
+    },
+    "event": {
+      "created": "Detected",
+      "assigned": "Taken",
+      "reassigned": "Reassigned",
+      "resolved": "Resolved",
+      "reopened": "Reopened",
+      "evidence_added": "Evidence added"
+    },
+    "trigger": {
+      "new_instance": "A new attempt was detected",
+      "returned": "The condition came back"
+    },
+    "evidenceKind": {
+      "note": "Note",
+      "order_document": "Document",
+      "message": "Message",
+      "logistics_event": "Logistics event",
+      "shipment_event": "Shipment event",
+      "payment": "Payment"
+    },
+    "documentKind": {
+      "voucher": "Voucher",
+      "evidence": "Packing evidence"
+    },
+    "done": {
+      "take": "Incident taken.",
+      "assign": "Responsible assigned.",
+      "resolve": "Incident resolved.",
+      "reopen": "Incident reopened.",
+      "evidence": "Evidence added."
+    },
+    "errors": {
+      "stale_version": "The incident changed while you were looking at it. Refresh and decide again.",
+      "resolved": "The incident is already resolved.",
+      "supervisor_required": "Only a Supervisor can do this.",
+      "invalid_assignee": "That person cannot be responsible.",
+      "not_in_progress": "The incident is not in progress.",
+      "not_resolved": "The incident is not resolved.",
+      "active_duplicate": "Another open incident exists for the same cause.",
+      "forbidden": "You do not have permission for this action.",
+      "feature_disabled": "Logistics audit is disabled.",
+      "operational_role_required": "Your area does not allow this action.",
+      "invalid_evidence": "The evidence does not belong to this incident.",
+      "evidence_required": "Evidence is required.",
+      "resolution_required": "An explanation is required.",
+      "reason_required": "A reason is required.",
+      "network": "No answer. You can press again: it will not be applied twice.",
+      "generic": "The action could not be completed."
+    }
   }
 }
