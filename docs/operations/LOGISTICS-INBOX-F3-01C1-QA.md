@@ -1,6 +1,6 @@
 # Logistics inbox — F3-01C.1 · real integration QA
 
-Tests only; no application, permission or migration change.
+Integration tests, their CI workflow and one bounded fix (CSRF-1). No permission or migration change.
 
 - Test: `src/lib/orders/incidents/inbox.qa.test.ts` (skipped unless a local stack and app are configured).
 - Workflow: `.github/workflows/f3-inbox-integration.yml`.
@@ -16,20 +16,27 @@ Outbound network is not blocked; the exercised routes call nothing external and 
 
 ## Findings
 
-### CSRF-1 — POST routes check neither origin nor content type
+### CSRF-1 — fixed in this increment, effective behaviour pending CI
 
-`POST /api/orders/incidents/[id]/actions` parses the body with `request.json()` whatever the `Content-Type`, and no route compares `Origin` or
-`Sec-Fetch-Site`. The only barrier is the browser's `SameSite=Lax` on the session cookie.
+`POST /api/orders/incidents/[id]/actions` parsed the body whatever the `Content-Type` and compared no `Origin`; only `SameSite=Lax` stood in the
+way, which does not stop another origin of the same site. Impact: an incident action performed as the signed-in logistics user (incident id and,
+except for evidence, its version required). No order, payment or shipment can change through this route.
 
-- `SameSite=Lax` stops cross-**site** POSTs. It does not stop a page on the same site but another origin (a sibling subdomain, or a script injected
-  there), which can send a `text/plain` form without preflight.
-- Impact here: an incident action performed as the signed-in logistics user. It needs the incident id (a random UUID) and, except for adding
-  evidence, its current version. No order, payment or shipment can change through this route.
-- The same pattern is used by the existing order routes (not tested here).
-- Proposed bounded fix (not applied): in this route, require `Content-Type: application/json` and reject a request whose `Origin` (or
-  `Sec-Fetch-Site`) is not the application's own, before reading the body.
+**Policy** (`src/lib/orders/incidents/same-origin.ts`, applied before the session is read):
 
-Found by reading the code; the test records the effective server behaviour. Browser enforcement of SameSite is not exercised.
+| Request | Answer |
+|---|---|
+| no usable `NEXT_PUBLIC_SITE_URL` at runtime | 403 `origin_not_configured` |
+| `Origin` absent, `null` or not exactly the site's origin | 403 `cross_origin_refused` |
+| `Sec-Fetch-Site` present and not `same-origin` | 403 `cross_origin_refused` |
+| `Sec-Fetch-Site` absent, everything else right | accepted |
+| `Content-Type` not `application/json` (parameters allowed) | 415 `json_required` |
+
+`Host`, `X-Forwarded-Host` and `Referer` are never consulted. Consequences: actions work only from the configured public address (an alias, an IP
+or a preview address is refused), a non-browser client must send `Origin`, and local development needs `NEXT_PUBLIC_SITE_URL`.
+
+**Not covered:** the other state-changing routes of the application (existing order routes included) keep the old behaviour; a script injected in
+the application's own origin passes any origin check.
 
 ### Session cookie flags
 

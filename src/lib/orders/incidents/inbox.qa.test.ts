@@ -5,6 +5,7 @@
 //   LOCAL_URL=http://127.0.0.1:55321  LOCAL_ANON  LOCAL_SERVICE  APP_URL=http://127.0.0.1:3000
 // Synthetic data only. Never print a key, a cookie or a token.
 import { randomUUID, createHash } from 'node:crypto'
+import { request as httpRequest } from 'node:http'
 
 import { createServerClient } from '@supabase/ssr'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -48,21 +49,43 @@ async function signIn(actor: QaActor): Promise<Cookie> {
   return { header: [...jar].map(([name, value]) => `${name}=${value}`).join('; '), options }
 }
 
-async function api(actor: QaActor | null, method: 'GET' | 'POST' | 'OPTIONS', path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
-  const res = await fetch(`${APP}${path}`, {
-    method,
-    redirect: 'manual',
-    headers: { ...(actor ? { cookie: sessions.get(actor.id)!.header } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+/**
+ * A POST with EXACTLY these headers. node:http adds no Origin and no Fetch Metadata of its own (fetch might), so "header absent" really is absent.
+ */
+function post(path: string, headers: Record<string, string>, payload: string): Promise<{ status: number; text: string; headers: Headers }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(`${APP}${path}`, { method: 'POST', headers: { ...headers, 'content-length': String(Buffer.byteLength(payload)) } }, (res) => {
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', (chunk) => (text += chunk))
+      res.on('end', () => {
+        const out = new Headers()
+        for (const [key, value] of Object.entries(res.headers)) if (typeof value === 'string') out.set(key, value)
+        resolve({ status: res.statusCode ?? 0, text, headers: out })
+      })
+    })
+    req.on('error', reject)
+    req.end(payload)
   })
-  const text = await res.text()
-  let json: Reply['body'] = {}
+}
+
+const parse = (text: string): Reply['body'] => {
   try {
-    json = JSON.parse(text)
+    return JSON.parse(text)
   } catch {
-    /* not JSON (page, preflight) */
+    return {} // a page or a preflight
   }
-  return { status: res.status, body: json, headers: res.headers }
+}
+
+/** What the application's own screen sends: the session cookie and, on a POST, its own origin and a JSON body. */
+async function api(actor: QaActor | null, method: 'GET' | 'POST' | 'OPTIONS', path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
+  const cookie: Record<string, string> = actor ? { cookie: sessions.get(actor.id)!.header } : {}
+  if (method === 'POST') {
+    const res = await post(path, { ...cookie, origin: APP, 'content-type': 'application/json', ...headers }, JSON.stringify(body))
+    return { status: res.status, body: parse(res.text), headers: res.headers }
+  }
+  const res = await fetch(`${APP}${path}`, { method, redirect: 'manual', headers: { ...cookie, ...headers } })
+  return { status: res.status, body: parse(await res.text()), headers: res.headers }
 }
 
 const BASE = '/api/orders/incidents'
@@ -445,13 +468,13 @@ describe.skipIf(!ENABLED)('F3-01C.1 · incidents inbox against a real stack', { 
 
   // ---------------------------------------------------------------- F. web security: EFFECTIVE behaviour
   describe('F. cookies, cross-origin requests and headers', () => {
+    const json = { 'content-type': 'application/json' }
     const evil = { origin: 'https://attacker.example', 'sec-fetch-site': 'cross-site' }
-    const raw = (id: string, headers: Record<string, string>, who: QaActor | null = w.sup) =>
-      fetch(`${APP}${BASE}/${id}/actions`, {
-        method: 'POST',
-        headers: { ...(who ? { cookie: sessions.get(who.id)!.header } : {}), ...headers },
-        body: JSON.stringify({ action: 'evidence', request_key: randomUUID(), evidence: [{ kind: 'note', note: 'cross-origin probe' }] }),
-      })
+    const probe = () => JSON.stringify({ action: 'evidence', request_key: randomUUID(), evidence: [{ kind: 'note', note: 'origin probe' }] })
+    /** The request with the real session cookie of a Supervisor (who IS allowed to act) and exactly these headers. */
+    const attempt = (headers: Record<string, string>, who: QaActor | null = w.sup) =>
+      post(`${BASE}/${ids.csrf}/actions`, { ...(who ? { cookie: sessions.get(who.id)!.header } : {}), ...headers }, probe())
+    const snapshot = async () => ({ row: await row(ids.csrf), events: (await history(ids.csrf)).length, evidence: await evidenceCount(ids.csrf) })
 
     it('the session cookie is SameSite=Lax, readable by scripts and without an explicit Secure flag (library defaults)', () => {
       for (const options of sessions.get(w.sup.id)!.options) {
@@ -461,17 +484,45 @@ describe.skipIf(!ENABLED)('F3-01C.1 · incidents inbox against a real stack', { 
       }
     })
 
-    // CURRENT BEHAVIOUR, finding CSRF-1 (docs/operations/LOGISTICS-INBOX-F3-01C1-QA.md): the server checks neither Origin nor Content-Type.
-    // Only the browser's SameSite rule stands in the way, and that cannot be exercised from here. When it is fixed, turn this into a 403.
-    it('CSRF-1: a cross-origin text/plain POST that carries the cookie IS accepted by the server', async () => {
-      const before = await evidenceCount(ids.csrf)
-      const res = await raw(ids.csrf, { ...evil, 'content-type': 'text/plain' })
-      expect(res.status).toBe(200)
-      expect(await evidenceCount(ids.csrf)).toBe((before ?? 0) + 1)
+    it.each([
+      ['the application itself, as a browser sends it', () => ({ origin: APP, 'content-type': 'application/json; charset=utf-8', 'sec-fetch-site': 'same-origin' })],
+      ['the application from a browser without Fetch Metadata', () => ({ origin: APP, ...json })],
+    ])('accepts %s', async (_name, headers) => {
+      const before = await snapshot()
+      expect((await attempt(headers())).status).toBe(200)
+      const after = await snapshot()
+      expect([after.events, after.evidence, after.row.row_version]).toEqual([before.events + 1, (before.evidence ?? 0) + 1, before.row.row_version + 1])
     })
 
-    it('without the cookie it is refused, and no response opens CORS to another origin', async () => {
-      expect((await raw(ids.csrf, { ...evil, 'content-type': 'text/plain' }, null)).status).toBe(401)
+    it.each<[string, () => Record<string, string>, number]>([
+      ['another domain', () => ({ ...json, origin: 'https://attacker.example' }), 403],
+      ['the same site on another port', () => ({ ...json, origin: 'http://127.0.0.1:3001' }), 403],
+      ['another host name for the same server', () => ({ ...json, origin: 'http://localhost:3000' }), 403],
+      ['a suffix trick', () => ({ ...json, origin: `${APP}.attacker.example` }), 403],
+      ['an opaque origin', () => ({ ...json, origin: 'null' }), 403],
+      ['a forged X-Forwarded-Host', () => ({ ...json, origin: 'https://attacker.example', 'x-forwarded-host': 'attacker.example' }), 403],
+      ['neither Origin nor Fetch Metadata', () => ({ ...json }), 403],
+      ['no Origin although Fetch Metadata says same-origin', () => ({ ...json, 'sec-fetch-site': 'same-origin' }), 403],
+      ['Fetch Metadata cross-site', () => ({ ...json, origin: APP, 'sec-fetch-site': 'cross-site' }), 403],
+      ['Fetch Metadata same-site from another origin', () => ({ ...json, origin: 'http://127.0.0.1:3001', 'sec-fetch-site': 'same-site' }), 403],
+      ['text/plain carrying JSON', () => ({ origin: APP, 'content-type': 'text/plain' }), 415],
+      ['text/plain from another origin (the original finding)', () => ({ ...evil, 'content-type': 'text/plain' }), 403],
+      ['a form encoding', () => ({ origin: APP, 'content-type': 'application/x-www-form-urlencoded' }), 415],
+      ['no Content-Type', () => ({ origin: APP }), 415],
+    ])('refuses %s and changes nothing', async (_name, headers, status) => {
+      const before = await snapshot()
+      expect((await attempt(headers())).status).toBe(status)
+      expect(await snapshot()).toEqual(before)
+    })
+
+    it('without a session: 401 from our origin, 403 from another, and nothing changes', async () => {
+      const before = await snapshot()
+      expect((await attempt({ ...json, origin: APP }, null)).status).toBe(401)
+      expect((await attempt({ ...json, ...evil }, null)).status).toBe(403)
+      expect(await snapshot()).toEqual(before)
+    })
+
+    it('no response opens CORS to another origin', async () => {
       const preflight = await api(null, 'OPTIONS', `${BASE}/${ids.csrf}/actions`, undefined, { ...evil, 'access-control-request-method': 'POST' })
       expect(preflight.headers.get('access-control-allow-origin')).toBeNull()
       const read = await api(w.sup, 'GET', BASE, undefined, evil)
