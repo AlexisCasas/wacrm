@@ -536,6 +536,22 @@
       ],
       "status": "pending",
       "note": "States and collections read models for Confirmed Orders and authorized Logistics/Supervisor Inbox. Additive SECURITY INVOKER functions; no table or data changes, no historical backfill; requires separate QA and production deployment approval."
+    },
+    {
+      "new_version": "20261208000000",
+      "new_file": "20261208000000_logistics_incidents.sql",
+      "sha256": "72e070d8bd615b5a5339b4fd84bfc82557256d1772efd27fd4ea10d730e90688",
+      "depends_on": [
+        "20261101000000",
+        "20261105000000",
+        "20261121000000",
+        "20261204000003",
+        "20261204000004",
+        "20261204000010",
+        "20261204000018"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01A: logistics incidents (catalogue AUD-01..14, per-account switch OFF by default, incidents, append-only history and evidence, management RPCs). Additive only; no existing object or row changes. Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
