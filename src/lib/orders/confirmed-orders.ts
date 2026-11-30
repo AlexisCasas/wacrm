@@ -30,7 +30,7 @@ export const MAX_SEARCH_LENGTH = 80
 export type ConfirmedOrdersAccess =
   | { kind: 'disabled' }
   | { kind: 'forbidden' }
-  | { kind: 'ok'; operationalRole: ConfirmedOrdersRole }
+  | { kind: 'ok'; operationalRole: ConfirmedOrdersRole; visibleFrom: string | null }
 
 /** Operational areas that work the post-confirmation (logistics) stage. Commercial hands the order over and has NO access to this section. */
 export type ConfirmedOrdersRole = Extract<OperationalRole, 'supervisor' | 'logistics'>
@@ -48,7 +48,7 @@ export function canViewConfirmedOrders(role: unknown): role is ConfirmedOrdersRo
 export async function resolveConfirmedOrdersAccess(ctx: { supabase: SupabaseClient; userId: string; accountId: string }): Promise<ConfirmedOrdersAccess> {
   const { data: settings, error: settingsError } = await supabaseAdmin()
     .from('order_integration_settings')
-    .select('logistics_mvp_enabled')
+    .select('logistics_mvp_enabled, confirmed_orders_visible_from')
     .eq('account_id', ctx.accountId)
     .maybeSingle()
   if (settingsError) throw new Error('settings_lookup_failed')
@@ -64,7 +64,7 @@ export async function resolveConfirmedOrdersAccess(ctx: { supabase: SupabaseClie
 
   const role = profile?.operational_role
   if (!canViewConfirmedOrders(role)) return { kind: 'forbidden' }
-  return { kind: 'ok', operationalRole: role }
+  return { kind: 'ok', operationalRole: role, visibleFrom: settings.confirmed_orders_visible_from ?? null }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------

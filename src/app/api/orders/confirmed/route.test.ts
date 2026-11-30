@@ -5,26 +5,29 @@ interface Call {
   table: string
   select?: string
   eq: Array<[string, unknown]>
+  gte: Array<[string, unknown]>
   or: string[]
   in: Array<[string, unknown[]]>
   order: Array<[string, boolean]>
   limit?: number
 }
 const calls: Call[] = []
-const data: { orders: Record<string, unknown>[]; items: Record<string, unknown>[]; profileRole: string | null; flag: unknown; flagError: boolean } = {
+const data: { orders: Record<string, unknown>[]; items: Record<string, unknown>[]; profileRole: string | null; flag: unknown; flagError: boolean; visibleFrom: string | null } = {
   orders: [],
   items: [],
   profileRole: null,
   flag: true,
   flagError: false,
+  visibleFrom: null,
 }
 
 function builder(table: string) {
-  const call: Call = { table, eq: [], or: [], in: [], order: [] }
+  const call: Call = { table, eq: [], gte: [], or: [], in: [], order: [] }
   calls.push(call)
   const b: Record<string, unknown> = {
     select: (s: string) => ((call.select = s), b),
     eq: (c: string, v: unknown) => (call.eq.push([c, v]), b),
+    gte: (c: string, v: unknown) => (call.gte.push([c, v]), b),
     or: (f: string) => (call.or.push(f), b),
     in: (c: string, v: unknown[]) => (call.in.push([c, v]), b),
     order: (c: string, o: { ascending: boolean }) => (call.order.push([c, o.ascending]), b),
@@ -34,7 +37,14 @@ function builder(table: string) {
       return { data: null, error: null }
     },
     then: (resolve: (v: unknown) => unknown) => {
-      if (table === 'order_confirmations') return resolve({ data: data.orders.slice(0, call.limit), error: null })
+      if (table === 'order_confirmations') {
+        const filtered = data.orders.filter((order) =>
+          call.gte.every(([column, value]) =>
+            column !== 'confirmed_at' || Date.parse(String(order.confirmed_at)) >= Date.parse(String(value)),
+          ),
+        )
+        return resolve({ data: filtered.slice(0, call.limit), error: null })
+      }
       if (table === 'order_confirmation_items') return resolve({ data: data.items, error: null })
       return resolve({ data: [], error: null })
     },
@@ -53,7 +63,7 @@ vi.mock('@/lib/flows/admin-client', () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
-          maybeSingle: async () => (data.flagError ? { data: null, error: { message: 'boom' } } : { data: data.flag === null ? null : { logistics_mvp_enabled: data.flag }, error: null }),
+          maybeSingle: async () => (data.flagError ? { data: null, error: { message: 'boom' } } : { data: data.flag === null ? null : { logistics_mvp_enabled: data.flag, confirmed_orders_visible_from: data.visibleFrom }, error: null }),
         }),
       }),
     }),
@@ -95,6 +105,7 @@ beforeEach(() => {
   data.profileRole = 'supervisor'
   data.flag = true
   data.flagError = false
+  data.visibleFrom = null
   getCurrentAccount.mockReset()
   getCurrentAccount.mockResolvedValue(ctx)
 })
@@ -335,5 +346,50 @@ describe('GET /api/orders/confirmed/access', () => {
     expect(await (await ACCESS()).json()).toEqual({ enabled: false, allowed: false })
     getCurrentAccount.mockRejectedValue(new Error('Unauthorized'))
     expect((await ACCESS()).status).toBe(401)
+  })
+})
+
+
+describe('GET /api/orders/confirmed: account-scoped historical visibility cutoff', () => {
+  const cutoff = '2026-11-29T05:00:00+00:00' // 29 Nov midnight America/Lima
+
+  it('applies account cutoff before pagination without mutating orders', async () => {
+    data.visibleFrom = cutoff
+    const res = await get('?limit=1&status=held')
+    expect(res.status).toBe(200)
+    expect(listCall().eq).toContainEqual(['account_id', 'acc-1'])
+    expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+    expect(listCall().order).toEqual([['confirmed_at', false], ['id', false]])
+    expect(listCall().limit).toBe(2)
+  })
+
+  it('keeps the 29 Nov boundary and all future confirmed orders, and never deletes old records', async () => {
+    data.visibleFrom = cutoff
+    const beforeCutoffId = ORDER_A
+    const atCutoffId = ORDER_B
+    const laterId = '44444444-4444-4444-8444-444444444444'
+    data.orders = [
+      row({ id: beforeCutoffId, confirmed_at: '2026-11-29T04:59:59+00:00' }), // 28 Nov 23:59:59 Lima
+      row({ id: atCutoffId, confirmed_at: '2026-11-29T05:00:00+00:00' }), // 29 Nov 00:00:00 Lima
+      row({ id: laterId, confirmed_at: '2027-03-01T16:00:00+00:00' }), // a future month
+    ]
+    const snapshot = structuredClone(data.orders)
+    const response = await get()
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.orders.map((order: { id: string }) => order.id)).toEqual([atCutoffId, laterId])
+    expect(data.orders).toEqual(snapshot) // visibility only; original rows remain intact
+    expect(listCall().gte).toEqual([['confirmed_at', cutoff]])
+  })
+
+  it('does not filter an account without the cutoff', async () => {
+    data.visibleFrom = null
+    await get()
+    expect(listCall().gte).toEqual([])
+  })
+
+  it('ignores browser-provided cutoff', async () => {
+    await get('?visibleFrom=2099-01-01&confirmed_orders_visible_from=2099-01-01')
+    expect(listCall().gte).toEqual([])
   })
 })

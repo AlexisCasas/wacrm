@@ -60,6 +60,8 @@ export async function GET(request: Request) {
       ? `${CONFIRMED_ORDER_COLUMNS},order_financials!inner(financial_status)`
       : CONFIRMED_ORDER_COLUMNS
     let query = ctx.supabase.from('order_confirmations').select(select).eq('account_id', ctx.accountId)
+    // One-time, account-scoped visibility cleanup. Never changes underlying orders.
+    if (access.visibleFrom) query = query.gte('confirmed_at', access.visibleFrom)
     if (status) query = query.eq('delivery_status', status)
     if (financial === 'balance') query = query.in('order_financials.financial_status', ['unpaid', 'partially_paid'])
     else if (financial) query = query.eq('order_financials.financial_status', financial)
