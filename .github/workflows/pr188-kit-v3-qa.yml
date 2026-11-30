@@ -1,0 +1,49 @@
+name: PR188 kit V3 (disposable runner)
+
+# PUBLISHING THE BRANCH RUNS THIS WORKFLOW. GitHub-hosted runner only: no secrets, no environment, no server connection.
+on:
+  push:
+    branches: [qa/pr188-kit-v3-20261130]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr188-kit-v3-qa
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    name: what docker save really writes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CANDIDATE_SHA: 62973a82db74b758cb2c464023afe12f984f3c23
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the candidate like the image workflow does, save and describe
+        run: |
+          set -euo pipefail
+          docker version --format 'client={{.Client.Version}} server={{.Server.Version}}'
+          docker info --format 'driver={{.Driver}} status={{.DriverStatus}}'
+          mkdir -p src out
+          git archive "$CANDIDATE_SHA" | tar -x -C src
+          docker build --provenance=false --platform linux/amd64 \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL=http://gw:8000 --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=synthetic \
+            --build-arg NEXT_PUBLIC_SITE_URL=http://app:3000 --build-arg NEXT_PUBLIC_APP_LOCALE=es \
+            --label "org.opencontainers.image.revision=$CANDIDATE_SHA" \
+            --label "io.wacrm.source-tree=$(git rev-parse "$CANDIDATE_SHA^{tree}")" \
+            -t wacrm-app:pr188-62973a82 src
+          docker image inspect -f 'image_id={{.Id}}' wacrm-app:pr188-62973a82 | tee out/ids.txt
+          docker version --format '{{.Server.Version}}' >> out/ids.txt
+          docker save wacrm-app:pr188-62973a82 | gzip -1 > image.tar.gz
+          python3 -I qa/pr188-v3/inventory.py image.tar.gz out/save-inventory.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: save-inventory
+          path: out/
+          retention-days: 14
