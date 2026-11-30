@@ -20,13 +20,19 @@ q() { psql "$db_url" -X -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 q "INSERT INTO auth.users (id, email) VALUES ('$sup','inc-race-a@example.invalid'), ('$sup2','inc-race-b@example.invalid')"
 account="$(q "SELECT account_id FROM public.profiles WHERE user_id='$sup'")"
 [[ -n "$account" ]] || fail "no fixture"
-q "UPDATE public.profiles SET account_id='$account', account_role='agent', operational_role='supervisor' WHERE user_id='$sup2';
+# Two statements for the second supervisor: moving a profile to another account clears its operational_role
+# (trigger clear_operational_role_on_account_change), so the area can only be set after the move.
+q "UPDATE public.profiles SET account_id='$account', account_role='agent' WHERE user_id='$sup2';
+   UPDATE public.profiles SET operational_role='supervisor' WHERE user_id='$sup2';
    UPDATE public.profiles SET operational_role='supervisor' WHERE user_id='$sup';
    INSERT INTO public.order_integration_settings (account_id, confirm_enabled, logistics_mvp_enabled) VALUES ('$account', TRUE, TRUE)
      ON CONFLICT (account_id) DO UPDATE SET logistics_mvp_enabled = TRUE;
    INSERT INTO public.logistics_incident_settings (account_id, enabled) VALUES ('$account', TRUE);
    INSERT INTO public.order_confirmations (id, account_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
      VALUES ('$order','$account','Race','900000000','Prod',1,10,'Lima','Seller','Seller','INC-RACE','held')"
+enabled="$(q "SELECT count(*) FROM public.profiles WHERE user_id IN ('$sup','$sup2') AND account_id='$account' AND operational_role='supervisor' AND account_role IN ('owner','admin','agent')")"
+[[ "$enabled" == "2" ]] || fail "fixture: $enabled of 2 supervisors enabled in the account"
+echo "PASS both supervisors enabled in the same account"
 
 create_sql() { # actor request_key type
   echo "SELECT public.create_logistics_incident('$account','$1','$2','$3','order','$order')::text"
