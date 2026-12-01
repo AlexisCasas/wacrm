@@ -596,6 +596,18 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-02A: first Shalom arrival history (captured by a new AFTER trigger on order_shipments as soon as it is applied, with backfill) and AUD-10 no-pickup detection (off by default, day criterion unset, explicit service-role call only; no notification, message, cron or route). Requires green disposable-PostgreSQL CI, verification of the real Shalom date format and separate production approval."
+    },
+    {
+      "new_version": "20261212000000",
+      "new_file": "20261212000000_shalom_pickup_advisor_notice.sql",
+      "sha256": "24290ef7b208a2663325cba899f1943e986ffb8a8f0724574a1172f68331066f",
+      "depends_on": [
+        "20261204000009",
+        "20261204000012",
+        "20261211000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02B: internal no-pickup notice to the commercial advisor (own switch off, explicit service-role call only; no WhatsApp, cron, route or new access). Widens notifications_type_check (brief ACCESS EXCLUSIVE lock on notifications). Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
