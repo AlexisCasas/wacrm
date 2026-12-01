@@ -1,12 +1,12 @@
 # ORD-STATUS-UI-01 - Estados y filtros de Pedidos confirmados
 
-Estado: implementado en rama propia. **No desplegado.** Sin migraciones ni cambios de base de datos. Base: `62973a82` (revisión productiva comprobada el 2026-12-01).
+Estado: implementado. **No desplegado.** La opción B añade la migración `20261207000002` (solo funciones de lectura). Base: `62973a82` (revisión productiva comprobada el 2026-12-01).
 
 ## Qué cambia
 - Se quita el selector técnico de entrega («Todos los estados»). Los valores técnicos, su etiqueta en la fila y el parámetro `status` de la API siguen igual.
 - El selector «Estado» empieza en **Confirmados** y «Limpiar filtros» vuelve a Confirmados. «Todos» sigue disponible.
 - La etiqueta principal muestra el estado calculado, en el listado y en el detalle, en lugar del texto guardado «Pedido confirmado».
-- El listado devuelve `ui_status` por fila, calculado con `deriveOrderUiStatus()` (misma precedencia que `public.order_ui_status()`) a partir de `order_logistics` y `order_shipments`, leídos con el cliente del usuario. No se llama a Shalom.
+- El listado devuelve `ui_status` por fila, calculado por `public.order_ui_states()` con el cliente del usuario. No se llama a Shalom.
 
 ## Estados y colores
 | Estado | Regla actual (primera que cumple) | Color |
@@ -15,7 +15,7 @@ Estado: implementado en rama propia. **No desplegado.** Sin migraciones ni cambi
 | No encontrado | seguimiento `requires_attention` con error de pedido `not_found` u `order_not_available` | Rojo |
 | En destino | envío `at_destination` | Turquesa |
 | En tránsito | envío `in_transit` | Azul |
-| Procesado | envío `at_origin`, o logística `voucher_validated`, `packing` o `ready_for_dispatch` | Ámbar |
+| Procesado | envío `at_origin`, o logística `voucher_validated` / `packing` / `ready_for_dispatch` **con la plantilla de voucher enviada** | Ámbar |
 | Confirmado | cualquier otro caso | Verde |
 
 Si la lectura falla, no se muestra estado: nunca se supone «Confirmado».
@@ -31,14 +31,33 @@ Si la lectura falla, no se muestra estado: nunca se supone «Confirmado».
 | Registrar la guía (exige `ready_for_dispatch`) | se crea el envío | Según Shalom |
 | Aviso con el PDF del voucher Shalom (manual, requiere guía) | ninguno | sin cambio |
 
-### BLOCKED - diferencia con lo pedido (pendiente de aprobación, no implementado)
-Lo esperado es que el pedido pase a Procesado tras registrar el voucher **y enviar la plantilla de voucher**. Hoy pasa a Procesado **al validar el voucher**, sin envío alguno.
+### Regla aprobada (opción B, 2026-12-01) e implementada
+Por el eje de logística un pedido es **Procesado** solo si se cumplen las dos:
+1. su voucher actual está validado (`order_logistics.voucher_document_id` apunta a un voucher `validated`), y
+2. la plantilla de voucher al cliente («Enviar voucher», `order_customer_template_dispatches`, `kind = 'voucher'`) consta como enviada **para ese mismo documento**.
 
-Antes de decidir hay que precisar qué plantilla es «la plantilla de voucher»:
-- **(a)** la plantilla «voucher» al cliente. Cambio mínimo: que `order_ui_status` exija además un envío `sent` de tipo `voucher`. Hoy ese envío es opcional y no mueve nada.
-- **(b)** la plantilla operativa de embalaje. Cambio mínimo: que Procesado empiece en `ready_for_dispatch` y no en `voucher_validated`.
+Es la plantilla elegida porque es la única de voucher que se envía antes de la guía y queda registrada por pedido: la de embalaje no es de voucher y el aviso con el PDF de Shalom exige una guía ya registrada.
 
-Ambas requieren migración de funciones usadas también por los **chips y filtros del Inbox**, y harían volver a «Confirmado» pedidos que hoy se ven «Procesados». Mientras no se decida, la etiqueta refleja la regla vigente.
+| Estado del envío | ¿Cuenta? |
+|---|---|
+| `claimed`, `sending` (en curso) | No |
+| `failed` | No (se puede reintentar; el reintento usa el mismo registro) |
+| `uncertain` | No, hasta que una persona lo resuelva |
+| `sent` (aceptado por WhatsApp y guardado, o confirmado por una persona) | Sí |
+| `sent` con el mensaje luego informado `failed` | No |
+| Enviado para un voucher reemplazado | No: el nuevo necesita su envío |
+
+- El orden de los hechos no importa en el cálculo. La función de envío exige hoy un voucher validado, así que en la práctica se valida y luego se envía.
+- Una sola fuente: `order_state_logistics()` aplica la regla y la usan el filtro, las etiquetas (`order_ui_states()`) y el Inbox. `deriveOrderUiStatus()` la refleja en TypeScript.
+- Los estados del transportista no cambian. `at_origin` sigue siendo Procesado aunque no conste el envío, porque es información real de Shalom.
+- No se escribe, rellena ni envía nada. Los estados logísticos reales (`packing`, `ready_for_dispatch`) no cambian: solo la etiqueta.
+
+### Impacto sobre pedidos existentes
+Conteo de solo lectura en producción el 2026-12-01 (6 pedidos con logística o envío): **4 pasarían de Procesado a Confirmado** (2 en `voucher_validated`, 2 en `packing`); 1 en `packing` con envío sigue Procesado; 1 sigue «No encontrado». Los demás pedidos no cambian. La cifra puede variar hasta el despliegue.
+- Un pedido vuelve a Procesado enviando la plantilla por el botón existente. **Eso envía un mensaje real al cliente**: no hacerlo en bloque ni solo para corregir la etiqueta.
+- La plantilla exige DNI, número y código de Shalom revisados en el voucher, saldo disponible y plantilla aprobada. Un pedido que no los tenga no llegará a Procesado por logística (solo por el transportista).
+- Una cuenta sin esa plantilla configurada nunca llega a Procesado por logística.
+- Vuelta atrás: la aplicación anterior seguiría usando la regla nueva en filtros e Inbox; para volver del todo, `docs/ops/sql/restore-order-state-read-models.sql` con autorización.
 
 ## Auditoría: estados de Shalom
 - El estado sale de lo ya sincronizado en `order_shipments`. Normalización existente: `entregado` -> `delivered`; `destino` completo o con fecha -> `at_destination`; `transito` completo -> `in_transit`; `origen` o `registrado` -> `at_origin`.
@@ -58,7 +77,7 @@ Ambas requieren migración de funciones usadas también por los **chips y filtro
 ## Observaciones sin cambiar
 - Las tarjetas de resumen se calculan sobre lo cargado: ahora, por defecto, solo Confirmados.
 - La vista inicial usa la función de lectura por estado (una petición RPC) en vez de la consulta directa. En las estadísticas de producción es bastante más lenta (decenas a cientos de ms frente a ~1 ms, con muy pocas muestras) y las peticiones RPC no se reintentan solas ante un 503. Debe medirse antes de desplegar.
-- Cada página añade dos lecturas (`order_logistics`, `order_shipments`).
+- Cada página añade una llamada (`order_ui_states`).
 
 ## No verificado
 Navegador y contraste de colores en tema claro; rendimiento con volumen; envío real de plantillas (no se envía nada en pruebas).

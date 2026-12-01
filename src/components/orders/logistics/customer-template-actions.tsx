@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
 import { Button } from "@/components/ui/button";
-import { postJson, type CustomerTemplateDispatchView, type DocumentView } from "@/components/orders/logistics/api";
+import { notifyLogisticsChanged, postJson, type CustomerTemplateDispatchView, type DocumentView } from "@/components/orders/logistics/api";
 import { useErrorText } from "@/components/orders/logistics/shared";
 
 type Kind = "summary" | "voucher";
@@ -57,6 +57,7 @@ export function CustomerTemplateActions({
     else if (r.body.error === "send_uncertain" || r.body.error === "uncertain") toast.warning(t("customerSendUncertain"));
     else toast.error(errorText(r.body.error));
     onChanged();
+    notifyLogisticsChanged(orderId);
   };
 
   const resolve = async (dispatch: CustomerTemplateDispatchView, resolution: "confirmed_sent" | "confirmed_not_sent") => {
@@ -69,6 +70,7 @@ export function CustomerTemplateActions({
     setBusy(null);
     if (!r.ok) toast.error(errorText(r.body.error));
     onChanged();
+    notifyLogisticsChanged(orderId);
   };
 
   const isStaleInFlight = (d: CustomerTemplateDispatchView | null) => {

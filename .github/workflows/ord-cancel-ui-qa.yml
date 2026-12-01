@@ -4,7 +4,7 @@ name: ORD-CANCEL-UI-01 synthetic QA
 on:
   pull_request:
     paths:
-      - 'supabase/migrations/20261207000001_confirmed_order_list_exclusions.sql'
+      - 'supabase/migrations/20261207*.sql'
       - 'src/app/api/orders/confirmed/**'
       - 'src/lib/orders/**'
       - 'scripts/qa/ord-cancel-ui/**'

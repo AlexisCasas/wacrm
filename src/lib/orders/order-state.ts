@@ -35,6 +35,8 @@ export interface OrderStateInput {
   shipmentTrackingState?: string | null
   shipmentErrorKind?: string | null
   shipmentErrorCode?: string | null
+  /** The customer voucher template was sent for the CURRENT validated voucher (public.order_voucher_notice_sent). */
+  voucherNoticeSent?: boolean | null
 }
 
 const NOT_FOUND_CODES = ['not_found', 'order_not_available']
@@ -42,7 +44,7 @@ const PROCESSED_LOGISTICS = ['voucher_validated', 'packing', 'ready_for_dispatch
 
 /** Same precedence as public.order_ui_status(): finalized > not_found > at_destination > in_transit > processed > confirmed. */
 export function deriveOrderUiStatus(input: OrderStateInput): OrderUiStatus {
-  const { logisticsStatus, shipmentLogisticStatus, shipmentTrackingState, shipmentErrorKind, shipmentErrorCode } = input
+  const { logisticsStatus, shipmentLogisticStatus, shipmentTrackingState, shipmentErrorKind, shipmentErrorCode, voucherNoticeSent } = input
   if (shipmentLogisticStatus === 'delivered' || shipmentTrackingState === 'delivered') return 'finalized'
   if (
     shipmentTrackingState === 'requires_attention' &&
@@ -54,7 +56,8 @@ export function deriveOrderUiStatus(input: OrderStateInput): OrderUiStatus {
   }
   if (shipmentLogisticStatus === 'at_destination') return 'at_destination'
   if (shipmentLogisticStatus === 'in_transit') return 'in_transit'
-  if (shipmentLogisticStatus === 'at_origin' || (logisticsStatus != null && PROCESSED_LOGISTICS.includes(logisticsStatus))) return 'processed'
+  // through logistics: voucher validated (or later) AND its template sent; the carrier's "at origin" is processed on its own
+  if (shipmentLogisticStatus === 'at_origin' || (voucherNoticeSent === true && logisticsStatus != null && PROCESSED_LOGISTICS.includes(logisticsStatus))) return 'processed'
   return 'confirmed'
 }
 

@@ -558,6 +558,18 @@
       ],
       "status": "pending",
       "note": "ORD-CANCEL-UI-01: new table of orders hidden from the Confirmed Orders list only, plus the same exclusion inside confirmed_orders_by_ui_status. No data change. Apply BEFORE the app that reads it; requires separate production approval."
+    },
+    {
+      "new_version": "20261207000002",
+      "new_file": "20261207000002_processed_requires_voucher_notice.sql",
+      "sha256": "73f61e386723cbbd4b81f5ed1a083927c020a43fd4e71b77c98f7ebfbc2d52fc",
+      "depends_on": [
+        "20261205000008",
+        "20261206000002",
+        "20261207000001"
+      ],
+      "status": "pending",
+      "note": "Processed through logistics requires a validated voucher AND the customer voucher template sent for it. Read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
     }
   ]
 }

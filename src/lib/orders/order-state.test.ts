@@ -20,8 +20,11 @@ describe('order state mapping', () => {
     expect(deriveOrderUiStatus({ logisticsStatus: 'pending_voucher' })).toBe('confirmed')
   })
 
-  it.each(['voucher_validated', 'packing', 'ready_for_dispatch'])('Procesados: logistics %s without a shipment', (logisticsStatus) => {
-    expect(deriveOrderUiStatus({ logisticsStatus })).toBe('processed')
+  it.each(['voucher_validated', 'packing', 'ready_for_dispatch'])('Procesados: logistics %s without a shipment needs the voucher template sent', (logisticsStatus) => {
+    expect(deriveOrderUiStatus({ logisticsStatus, voucherNoticeSent: true })).toBe('processed')
+    expect(deriveOrderUiStatus({ logisticsStatus, voucherNoticeSent: false })).toBe('confirmed')
+    expect(deriveOrderUiStatus({ logisticsStatus })).toBe('confirmed')
+    expect(deriveOrderUiStatus({ logisticsStatus: 'pending_voucher', voucherNoticeSent: true })).toBe('confirmed')
   })
 
   it('Procesados: shipment at_origin (even with no logistics row)', () => {
@@ -50,7 +53,7 @@ describe('order state mapping', () => {
   })
 
   it('requires_attention for any OTHER reason is not "not found"', () => {
-    expect(deriveOrderUiStatus({ shipmentTrackingState: 'requires_attention', shipmentErrorKind: 'credentials', shipmentErrorCode: 'credentials', logisticsStatus: 'packing' })).toBe('processed')
+    expect(deriveOrderUiStatus({ shipmentTrackingState: 'requires_attention', shipmentErrorKind: 'credentials', shipmentErrorCode: 'credentials', logisticsStatus: 'packing', voucherNoticeSent: true })).toBe('processed')
     expect(deriveOrderUiStatus({ shipmentTrackingState: 'requires_attention', shipmentErrorKind: 'order', shipmentErrorCode: 'invalid_identifier' })).toBe('confirmed')
     expect(deriveOrderUiStatus({ shipmentTrackingState: 'requires_attention', shipmentErrorKind: 'integration', shipmentErrorCode: 'not_found' })).toBe('confirmed')
     expect(deriveOrderUiStatus({ shipmentTrackingState: 'active', shipmentErrorKind: 'order', shipmentErrorCode: 'not_found' })).toBe('confirmed')
