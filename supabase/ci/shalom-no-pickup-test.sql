@@ -45,12 +45,16 @@ BEGIN
     VALUES (v_order, pg_temp.uid(p_acc), '12345678', 'AB12', pg_temp.uid(p_user));
 END $$;
 
--- One Shalom answer applied through the REAL function the poller uses.
+-- One Shalom answer applied through the REAL function the poller uses. p_dest is what the application parsed; p_raw->>'destino_fecha' the text
+-- received. A date without explicit raw stands for the usual ISO text with zone.
 CREATE FUNCTION pg_temp.poll(p_key text, p_at timestamptz, p_status text, p_dest timestamptz DEFAULT NULL, p_raw jsonb DEFAULT '{}'::jsonb,
                              p_outcome text DEFAULT 'ok', p_acc text DEFAULT 'acc') RETURNS void LANGUAGE plpgsql AS $$
 DECLARE j jsonb; v_version int;
 BEGIN
   SELECT identifier_version INTO v_version FROM order_shipments WHERE order_id = pg_temp.uid(p_key);
+  IF p_dest IS NOT NULL AND p_raw = '{}'::jsonb THEN
+    p_raw := jsonb_build_object('destino_fecha', to_char(p_dest AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'));
+  END IF;
   j := public.apply_shipment_poll(pg_temp.uid(p_acc), pg_temp.uid(p_key), NULL, v_version, p_at, p_at, 'cron', p_outcome,
                                   CASE WHEN p_outcome = 'ok' THEN 200 END, 10, CASE WHEN p_outcome = 'ok' THEN p_status END, p_raw, 'h',
                                   p_dest, NULL, FALSE, NULL, p_at);
@@ -134,7 +138,7 @@ CREATE FUNCTION pg_temp.outcome(p_key text, p_now timestamptz) RETURNS text LANG
   SELECT outcome FROM public.shalom_no_pickup_evaluate(pg_temp.uid('acc'), 16, p_now) WHERE order_id = pg_temp.uid(p_key)
 $$;
 CREATE FUNCTION pg_temp.arrivals(p_key text) RETURNS text LANGUAGE sql AS $$
-  SELECT string_agg(identifier_version || ':' || arrival_date || ':' || entered_source || ':' || date_ambiguous || ':' || captured_by, ',' ORDER BY identifier_version)
+  SELECT string_agg(identifier_version || ':' || COALESCE(arrival_date::text, '-') || ':' || date_basis || ':' || captured_by, ',' ORDER BY identifier_version)
     FROM order_shipment_arrivals WHERE order_id = pg_temp.uid(p_key)
 $$;
 CREATE FUNCTION pg_temp.det(p_key text) RETURNS text LANGUAGE sql AS $$
@@ -147,8 +151,9 @@ $$;
 
 DO $$
 DECLARE
-  k text; r jsonb; v_inc uuid; v_ver int; v_alerts text; v_notes text;
-  v_all text[] := ARRAY['o_main','o_pick','o_cancel','o_manual','o_corr','o_late','o_dateonly','o_amb','o_err','o_multi','o_two','o_regress','o_old','o_noarr'];
+  k text; r jsonb; v_inc uuid; v_alerts text; v_notes text; v_row text;
+  v_all text[] := ARRAY['o_main','o_pick','o_cancel','o_manual','o_corr','o_late','o_dateonly','o_amb','o_err','o_multi','o_two','o_regress','o_old','o_noarr',
+                         'o_fix','o_offset','o_slash','o_local','o_bad','o_impossible'];
 BEGIN
   FOREACH k IN ARRAY v_all LOOP PERFORM pg_temp.mk_order(k); END LOOP;
   PERFORM pg_temp.mk_order('o_b', 'accb', 'foreign');
@@ -158,23 +163,47 @@ BEGIN
     PERFORM pg_temp.poll(k, '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T15:00:00Z');
   END LOOP;
   PERFORM pg_temp.poll('o_late', '2026-07-02T15:00:00Z', 'at_destination');
-  PERFORM pg_temp.poll('o_dateonly', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T00:00:00Z');
+  PERFORM pg_temp.poll('o_dateonly', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T00:00:00Z', '{"destino_fecha":"2026-07-02"}');
   PERFORM pg_temp.poll('o_old', '2026-07-02T15:00:00Z', 'at_destination', '2026-06-20T15:00:00Z');
   PERFORM pg_temp.poll('o_noarr', '2026-07-02T15:00:00Z', 'in_transit');
   PERFORM pg_temp.poll('o_b', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T15:00:00Z', '{}', 'ok', 'accb');
+  -- an offset: 2 July at 22:00 in Lima is already 3 July in UTC
+  PERFORM pg_temp.poll('o_offset', '2026-07-03T15:00:00Z', 'at_destination', '2026-07-03T03:00:00Z', '{"destino_fecha":"2026-07-02T22:00:00-05:00"}');
+  -- what Date.parse makes of texts that are not unambiguous (the application stores the instant, the database refuses to trust it)
+  PERFORM pg_temp.poll('o_slash', '2026-07-02T15:00:00Z', 'at_destination', '2026-05-07T00:00:00Z', '{"destino_fecha":"05/07/2026"}');
+  PERFORM pg_temp.poll('o_local', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T10:00:00Z', '{"destino_fecha":"2026-07-02 10:00:00"}');
+  PERFORM pg_temp.poll('o_bad', '2026-07-02T15:00:00Z', 'at_destination', NULL, '{"destino_fecha":"13/07/2026"}');
+  -- a text with the right shape and an impossible date: the cast fails inside the trigger and the Shalom answer is still applied
+  PERFORM pg_temp.poll('o_impossible', '2026-07-02T15:00:00Z', 'at_destination', '2026-03-02T00:00:00Z', '{"destino_fecha":"2026-02-30"}');
+  -- a guide corrected BEFORE anything arrived
+  PERFORM pg_temp.poll('o_fix', '2026-07-01T15:00:00Z', 'in_transit');
+  r := public.correct_order_shipment_identifier(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('o_fix'), '12345678', 'CD34', NULL, '2026-07-01T16:00:00Z');
+  PERFORM pg_temp.poll('o_fix', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T15:00:00Z');
 
-  PERFORM pg_temp.expect('arrival captured from the Shalom date', pg_temp.arrivals('o_main'), '1:2026-07-02:shalom:false:trigger');
-  PERFORM pg_temp.expect('no Shalom date: first observation, labelled', pg_temp.arrivals('o_late'), '1:2026-07-02:observed:false:trigger');
-  PERFORM pg_temp.expect('date without time keeps the written day, labelled', pg_temp.arrivals('o_dateonly'), '1:2026-07-02:shalom:true:trigger');
+  PERFORM pg_temp.expect('ISO with zone', pg_temp.arrivals('o_main'), '1:2026-07-02:zoned_timestamp:trigger');
+  PERFORM pg_temp.expect('the offset is applied: Lima day', pg_temp.arrivals('o_offset'), '1:2026-07-02:zoned_timestamp:trigger');
+  PERFORM pg_temp.expect('calendar date: the written day', pg_temp.arrivals('o_dateonly'), '1:2026-07-02:calendar_date:trigger');
+  PERFORM pg_temp.expect('no Shalom date: first observation, labelled', pg_temp.arrivals('o_late'), '1:2026-07-02:first_observation:trigger');
+  PERFORM pg_temp.expect('05/07/2026 gives no day', pg_temp.arrivals('o_slash'), '1:-:unrecognized:trigger');
+  PERFORM pg_temp.expect('local time without zone gives no day', pg_temp.arrivals('o_local'), '1:-:unrecognized:trigger');
+  PERFORM pg_temp.expect('an unreadable text is not turned into an observation', pg_temp.arrivals('o_bad'), '1:-:unrecognized:trigger');
+  PERFORM pg_temp.expect('an impossible date gives no day', pg_temp.arrivals('o_impossible'), '1:-:unrecognized:trigger');
+  PERFORM pg_temp.expect('and does not break the Shalom answer', (SELECT logistic_status FROM order_shipments WHERE order_id = pg_temp.uid('o_impossible')), 'at_destination');
+  PERFORM pg_temp.expect('the received text is kept', (SELECT date_raw FROM order_shipment_arrivals WHERE order_id = pg_temp.uid('o_slash')), '05/07/2026');
   PERFORM pg_temp.expect('never at destination: no arrival', COALESCE(pg_temp.arrivals('o_noarr'), 'none'), 'none');
+  PERFORM pg_temp.expect('corrected before arriving: its own arrival', pg_temp.arrivals('o_fix'), '2:2026-07-02:zoned_timestamp:trigger');
 
-  -- repeated updates and a regression of the same guide never move the first arrival
+  -- repeated answers, a regression and direct rewrites of the shipment never touch the first arrival row
+  SELECT ctid::text || '/' || xmin::text INTO v_row FROM order_shipment_arrivals WHERE order_id = pg_temp.uid('o_multi');
   PERFORM pg_temp.poll('o_multi', '2026-07-03T15:00:00Z', 'at_destination', '2026-07-09T15:00:00Z');
   PERFORM pg_temp.poll('o_multi', '2026-07-04T15:00:00Z', 'at_destination', '2026-07-10T15:00:00Z');
-  PERFORM pg_temp.expect('several updates: one arrival, the first', pg_temp.arrivals('o_multi'), '1:2026-07-02:shalom:false:trigger');
+  UPDATE order_shipments SET destination_entered_at = '2026-07-09T15:00:00Z' WHERE order_id = pg_temp.uid('o_multi');
+  UPDATE order_shipments SET destination_entered_at = '2026-07-02T15:00:00Z' WHERE order_id = pg_temp.uid('o_multi');
+  PERFORM pg_temp.expect('several updates: one arrival, the first', pg_temp.arrivals('o_multi'), '1:2026-07-02:zoned_timestamp:trigger');
+  PERFORM pg_temp.expect('and the row was never rewritten', (SELECT ctid::text || '/' || xmin::text FROM order_shipment_arrivals WHERE order_id = pg_temp.uid('o_multi')), v_row);
   PERFORM pg_temp.poll('o_regress', '2026-07-03T15:00:00Z', 'in_transit');
   PERFORM pg_temp.expect('a regression is ignored', (SELECT logistic_status FROM order_shipments WHERE order_id = pg_temp.uid('o_regress')), 'at_destination');
-  PERFORM pg_temp.expect('and does not move the arrival', pg_temp.arrivals('o_regress'), '1:2026-07-02:shalom:false:trigger');
+  PERFORM pg_temp.expect('and does not move the arrival', pg_temp.arrivals('o_regress'), '1:2026-07-02:zoned_timestamp:trigger');
 
   -- ---------------- everything off by default ----------------
   PERFORM pg_temp.expect('no settings: nothing runs', pg_temp.detect('2026-08-01T12:00:00Z'), 'no:disabled');
@@ -202,7 +231,8 @@ BEGIN
   PERFORM public.evaluate_pickup_day15('2026-07-17T17:00:00Z', 15);
   PERFORM pg_temp.expect('existing alert fires on D+15', (SELECT due_date::text FROM order_shipment_alerts WHERE order_id = pg_temp.uid('o_main')), '2026-07-17');
   PERFORM pg_temp.expect('KNOWN: the existing alert reads a date without time one day earlier', (SELECT due_date::text FROM order_shipment_alerts WHERE order_id = pg_temp.uid('o_dateonly')), '2026-07-16');
-  FOREACH k IN ARRAY ARRAY['o_main','o_late','o_dateonly','o_multi','o_two','o_regress','o_old','o_pick','o_cancel','o_manual','o_corr','o_amb','o_err'] LOOP
+  FOREACH k IN ARRAY ARRAY['o_main','o_late','o_dateonly','o_multi','o_two','o_regress','o_old','o_pick','o_cancel','o_manual','o_corr','o_amb','o_err',
+                           'o_fix','o_offset','o_slash','o_local','o_bad','o_impossible'] LOOP
     PERFORM pg_temp.poll(k, '2026-07-17T17:30:00Z', 'at_destination');
   END LOOP;
   PERFORM pg_temp.expect('day 15: not eligible', pg_temp.outcome('o_main', '2026-07-17T18:00:00Z'), 'not_due');
@@ -212,7 +242,8 @@ BEGIN
   PERFORM pg_temp.expect('first second of day 16: due, but Shalom has not answered today', pg_temp.outcome('o_main', '2026-07-18T05:00:00Z'), 'awaiting_confirmation');
 
   -- ---------------- what happened on day 16 ----------------
-  FOREACH k IN ARRAY ARRAY['o_main','o_late','o_dateonly','o_multi','o_two','o_regress','o_old','o_cancel','o_manual','o_corr'] LOOP
+  FOREACH k IN ARRAY ARRAY['o_main','o_late','o_dateonly','o_multi','o_two','o_regress','o_old','o_cancel','o_manual','o_corr',
+                           'o_fix','o_offset','o_slash','o_local','o_bad','o_impossible'] LOOP
     PERFORM pg_temp.poll(k, '2026-07-18T13:00:00Z', 'at_destination');
   END LOOP;
   PERFORM pg_temp.poll('o_pick', '2026-07-18T13:00:00Z', 'delivered');
@@ -224,7 +255,10 @@ BEGIN
   r := public.correct_order_shipment_identifier(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('o_corr'), '87654321', 'ZZ99', NULL, '2026-07-18T13:30:00Z');
   PERFORM pg_temp.expect('guide corrected', r->>'changed', 'true');
   PERFORM pg_temp.expect('the correction erased the date on the shipment', (SELECT COALESCE(destination_entered_at::text, 'erased') FROM order_shipments WHERE order_id = pg_temp.uid('o_corr')), 'erased');
-  PERFORM pg_temp.expect('but the arrival of the first guide survives', pg_temp.arrivals('o_corr'), '1:2026-07-02:shalom:false:trigger');
+  PERFORM pg_temp.expect('but the arrival of the first guide survives', pg_temp.arrivals('o_corr'), '1:2026-07-02:zoned_timestamp:trigger');
+  -- the guide entered after the arrival reaches destination: correction or new shipment, the data cannot tell
+  PERFORM pg_temp.poll('o_corr', '2026-07-18T13:45:00Z', 'at_destination', '2026-07-18T13:40:00Z');
+  PERFORM pg_temp.expect('both guides keep their evidence', pg_temp.arrivals('o_corr'), '1:2026-07-02:zoned_timestamp:trigger,2:2026-07-18:zoned_timestamp:trigger');
 
   PERFORM pg_temp.expect('day 16: eligible', pg_temp.outcome('o_main', '2026-07-18T14:00:00Z'), 'eligible');
   PERFORM pg_temp.expect('observed-only arrival: eligible', pg_temp.outcome('o_late', '2026-07-18T14:00:00Z'), 'eligible');
@@ -232,7 +266,14 @@ BEGIN
   PERFORM pg_temp.expect('picked up at Shalom', pg_temp.outcome('o_pick', '2026-07-18T14:00:00Z'), 'picked_up');
   PERFORM pg_temp.expect('delivered by hand', pg_temp.outcome('o_manual', '2026-07-18T14:00:00Z'), 'picked_up');
   PERFORM pg_temp.expect('cancelled order', pg_temp.outcome('o_cancel', '2026-07-18T14:00:00Z'), 'cancelled');
-  PERFORM pg_temp.expect('corrected guide not seen yet', pg_temp.outcome('o_corr', '2026-07-18T14:00:00Z'), 'not_at_destination');
+  PERFORM pg_temp.expect('guide modified after an arrival: excluded', pg_temp.outcome('o_corr', '2026-07-18T14:00:00Z'), 'guide_change_ambiguous');
+  PERFORM pg_temp.expect('and stays excluded: no new term', pg_temp.outcome('o_corr', '2026-09-30T14:00:00Z'), 'guide_change_ambiguous');
+  PERFORM pg_temp.expect('guide corrected before any arrival: normal term', pg_temp.outcome('o_fix', '2026-07-18T14:00:00Z'), 'eligible');
+  PERFORM pg_temp.expect('offset date: eligible', pg_temp.outcome('o_offset', '2026-07-18T14:00:00Z'), 'eligible');
+  PERFORM pg_temp.expect('05/07/2026: never eligible', pg_temp.outcome('o_slash', '2026-09-30T14:00:00Z'), 'no_reliable_date');
+  PERFORM pg_temp.expect('local time: never eligible', pg_temp.outcome('o_local', '2026-07-18T14:00:00Z'), 'no_reliable_date');
+  PERFORM pg_temp.expect('unreadable text: never eligible', pg_temp.outcome('o_bad', '2026-07-18T14:00:00Z'), 'no_reliable_date');
+  PERFORM pg_temp.expect('impossible date: never eligible', pg_temp.outcome('o_impossible', '2026-07-18T14:00:00Z'), 'no_reliable_date');
   PERFORM pg_temp.expect('dated delivery without the flag: not claimed', pg_temp.outcome('o_amb', '2026-07-18T14:00:00Z'), 'delivery_ambiguous');
   PERFORM pg_temp.expect('failing tracking: not claimed', pg_temp.outcome('o_err', '2026-07-18T14:00:00Z'), 'awaiting_confirmation');
   PERFORM pg_temp.expect('never arrived', pg_temp.outcome('o_noarr', '2026-07-18T14:00:00Z'), 'not_at_destination');
@@ -241,10 +282,10 @@ BEGIN
   SELECT string_agg(to_jsonb(x)::text, ',' ORDER BY x.id) INTO v_alerts FROM order_shipment_alerts x;
   SELECT count(*)::text INTO v_notes FROM notifications;
   PERFORM pg_temp.expect('bounded run says there is more', pg_temp.detect('2026-07-18T14:00:00Z', 2), 'd=2 back=0 x=0 ic=0 il=0 more=true');
-  PERFORM pg_temp.expect('the rest', pg_temp.detect('2026-07-18T14:00:00Z'), 'd=4 back=0 x=0 ic=0 il=0 more=false');
+  PERFORM pg_temp.expect('the rest', pg_temp.detect('2026-07-18T14:00:00Z'), 'd=6 back=0 x=0 ic=0 il=0 more=false');
   PERFORM pg_temp.expect('repeated run: nothing new', pg_temp.detect('2026-07-18T14:00:00Z'), 'd=0 back=0 x=0 ic=0 il=0 more=false');
   PERFORM pg_temp.expect('exactly the expected orders', (SELECT string_agg(m.k, ',' ORDER BY m.k) FROM shalom_no_pickup_detections d JOIN ids m ON m.v = d.order_id WHERE d.account_id = pg_temp.uid('acc')),
-    'o_dateonly,o_late,o_main,o_multi,o_regress,o_two');
+    'o_dateonly,o_fix,o_late,o_main,o_multi,o_offset,o_regress,o_two');
   PERFORM pg_temp.expect('detection traces arrival and due date', pg_temp.det('o_main'), '1:2026-07-02:2026-07-18:open');
   PERFORM pg_temp.expect('and the guide, masked', (SELECT guide_masked FROM shalom_no_pickup_detections WHERE order_id = pg_temp.uid('o_main')), '*****678');
   PERFORM pg_temp.expect('and references the existing alert', (SELECT (d.existing_alert_id = a.id)::text FROM shalom_no_pickup_detections d JOIN order_shipment_alerts a ON a.order_id = d.order_id WHERE d.order_id = pg_temp.uid('o_main')), 'true');
@@ -258,12 +299,12 @@ BEGIN
   INSERT INTO logistics_incident_settings (account_id, enabled) VALUES (pg_temp.uid('acc'), TRUE);
   r := pg_temp.svc(format('select public.create_logistics_incident(%L,%L,%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'), 'np-manual', 'AUD-10', 'order', pg_temp.uid('o_regress')));
   PERFORM pg_temp.expect('a person already opened one', r->>'created', 'true');
-  PERFORM pg_temp.expect('incidents: created and linked', pg_temp.detect('2026-07-18T14:00:00Z'), 'd=0 back=0 x=0 ic=5 il=1 more=false');
+  PERFORM pg_temp.expect('incidents: created and linked', pg_temp.detect('2026-07-18T14:00:00Z'), 'd=0 back=0 x=0 ic=7 il=1 more=false');
   PERFORM pg_temp.expect('once', pg_temp.detect('2026-07-18T14:00:00Z'), 'd=0 back=0 x=0 ic=0 il=0 more=false');
   PERFORM pg_temp.expect('one AUD-10 per order, the manual one reused', pg_temp.incidents('o_regress'), '1:detected');
   PERFORM pg_temp.expect('commercial area, high priority', (SELECT area || ':' || priority FROM logistics_incidents WHERE subject_id = pg_temp.uid('o_main')), 'commercial:high');
   PERFORM pg_temp.expect('evidence names the arrival and the existing alert',
-    (SELECT (e.note LIKE 'guide=*****678 arrival=2026-07-02 due=2026-07-18 date_source=shalom alert=%')::text FROM logistics_incident_evidence e
+    (SELECT (e.note LIKE 'guide=*****678 arrival=2026-07-02 due=2026-07-18 date_basis=zoned_timestamp alert=%')::text FROM logistics_incident_evidence e
        JOIN logistics_incidents i ON i.id = e.incident_id WHERE i.subject_id = pg_temp.uid('o_main')), 'true');
 
   SELECT id INTO v_inc FROM logistics_incidents WHERE type_code = 'AUD-10' AND subject_id = pg_temp.uid('o_main');
@@ -284,25 +325,21 @@ BEGIN
   PERFORM pg_temp.expect('doubtful stays open', pg_temp.det('o_dateonly'), '1:2026-07-02:2026-07-18:open');
   PERFORM pg_temp.expect('the incident is left to people', pg_temp.incidents('o_late'), '1:detected');
 
-  -- ---------------- two guides of one order ----------------
-  -- BLOCKED for activation: a corrected guide and a new shipment are the same operation, so these checks describe the CURRENT behaviour
-  -- (each guide has its own term), not an approved rule. See the document, section "Bloqueo".
+  -- ---------------- a guide changed after the arrival: correction or new shipment, indistinguishable ----------------
   r := public.correct_order_shipment_identifier(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('o_two'), '87654321', 'ZZ99', NULL, '2026-07-27T12:00:00Z');
-  PERFORM pg_temp.expect('the detection of the wrong guide is cleared', pg_temp.detect('2026-07-27T12:30:00Z'), 'd=0 back=0 x=1 ic=0 il=0 more=false');
+  PERFORM pg_temp.expect('the detection of the replaced guide is cleared', pg_temp.detect('2026-07-27T12:30:00Z'), 'd=0 back=0 x=1 ic=0 il=0 more=false');
   PERFORM pg_temp.poll('o_two', '2026-07-27T15:00:00Z', 'at_destination', '2026-07-27T15:00:00Z');
-  PERFORM pg_temp.expect('each guide keeps its own first arrival', pg_temp.arrivals('o_two'), '1:2026-07-02:shalom:false:trigger,2:2026-07-27:shalom:false:trigger');
-  PERFORM pg_temp.expect('the new guide starts its own term', pg_temp.outcome('o_two', '2026-07-28T14:00:00Z'), 'not_due');
+  PERFORM pg_temp.expect('each guide keeps its own evidence', pg_temp.arrivals('o_two'), '1:2026-07-02:zoned_timestamp:trigger,2:2026-07-27:zoned_timestamp:trigger');
   PERFORM pg_temp.poll('o_two', '2026-08-12T13:00:00Z', 'at_destination');
-  PERFORM pg_temp.expect('second guide detected, linked to the open incident', pg_temp.detect('2026-08-12T14:00:00Z'), 'd=1 back=0 x=0 ic=0 il=1 more=false');
-  PERFORM pg_temp.expect('two detections', pg_temp.det('o_two'), '1:2026-07-02:2026-07-18:guide_changed,2:2026-07-27:2026-08-12:open');
-  PERFORM pg_temp.expect('still one incident', pg_temp.incidents('o_two'), '1:detected');
-  -- back to the first guide: its FIRST arrival still counts, not the date of the last status
+  PERFORM pg_temp.expect('no term is interpreted for it', pg_temp.outcome('o_two', '2026-08-12T14:00:00Z'), 'guide_change_ambiguous');
+  PERFORM pg_temp.expect('nothing detected', pg_temp.detect('2026-08-12T14:00:00Z'), 'd=0 back=0 x=0 ic=0 il=0 more=false');
+  PERFORM pg_temp.expect('the original detection is kept', pg_temp.det('o_two'), '1:2026-07-02:2026-07-18:guide_changed');
+  PERFORM pg_temp.expect('the incident is left to people', pg_temp.incidents('o_two'), '1:detected');
+  -- back to the first guide: still a change after an arrival
   r := public.correct_order_shipment_identifier(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('o_two'), '12345678', 'AB12', NULL, '2026-08-13T12:00:00Z');
-  PERFORM pg_temp.expect('second guide cleared', pg_temp.detect('2026-08-13T12:30:00Z'), 'd=0 back=0 x=1 ic=0 il=0 more=false');
   PERFORM pg_temp.poll('o_two', '2026-08-14T15:00:00Z', 'at_destination', '2026-08-14T15:00:00Z');
-  PERFORM pg_temp.expect('first arrival of that guide, not the last status', (SELECT arrival_date::text FROM public.shalom_no_pickup_evaluate(pg_temp.uid('acc'), 16, '2026-08-14T16:00:00Z') WHERE order_id = pg_temp.uid('o_two')), '2026-07-02');
-  PERFORM pg_temp.expect('the same detection returns; nothing is duplicated', pg_temp.detect('2026-08-14T16:00:00Z'), 'd=0 back=1 x=0 ic=0 il=0 more=false');
-  PERFORM pg_temp.expect('one incident after everything', pg_temp.incidents('o_two'), '1:detected');
+  PERFORM pg_temp.expect('going back does not restore the term', pg_temp.outcome('o_two', '2026-08-14T16:00:00Z'), 'guide_change_ambiguous');
+  PERFORM pg_temp.expect('nor detects it again', pg_temp.detect('2026-08-14T16:00:00Z'), 'd=0 back=0 x=0 ic=0 il=0 more=false');
 
   -- ---------------- isolation and permissions ----------------
   PERFORM pg_temp.expect('other account: off, untouched', pg_temp.detect('2026-08-14T16:00:00Z', 100, 'accb'), 'no:disabled');
@@ -323,12 +360,16 @@ END $$;
 ALTER TABLE order_shipments DISABLE TRIGGER order_shipments_capture_arrival;
 SELECT pg_temp.mk_order('o_back');
 SELECT pg_temp.poll('o_back', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T15:00:00Z');
+SELECT pg_temp.mk_order('o_back2');
+SELECT pg_temp.poll('o_back2', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T15:00:00Z');
+SELECT pg_temp.poll('o_back2', '2026-07-03T15:00:00Z', 'at_destination');
 SELECT pg_temp.expect('without a recorded arrival nothing is assumed', pg_temp.outcome('o_back', '2026-07-30T14:00:00Z'), 'no_reliable_date');
 -- re-applying the migration backfills and re-enables the trigger (it must also be re-runnable)
 \i supabase/migrations/20261211000000_shalom_no_pickup_detection.sql
-SELECT pg_temp.expect('backfilled from the shipment, labelled', pg_temp.arrivals('o_back'), '1:2026-07-02:shalom:false:backfill');
-SELECT pg_temp.expect('backfill does not rewrite what was captured', pg_temp.arrivals('o_main'), '1:2026-07-02:shalom:false:trigger');
-SELECT pg_temp.expect('backfill recovers nothing erased by a correction', pg_temp.arrivals('o_corr'), '1:2026-07-02:shalom:false:trigger');
+SELECT pg_temp.expect('backfilled from the shipment, labelled', pg_temp.arrivals('o_back'), '1:2026-07-02:zoned_timestamp:backfill');
+SELECT pg_temp.expect('backfill that cannot verify the text gives no day', pg_temp.arrivals('o_back2'), '1:-:unrecognized:backfill');
+SELECT pg_temp.expect('backfill does not rewrite what was captured', pg_temp.arrivals('o_main'), '1:2026-07-02:zoned_timestamp:trigger');
+SELECT pg_temp.expect('backfill adds nothing to a corrected order', pg_temp.arrivals('o_corr'), '1:2026-07-02:zoned_timestamp:trigger,2:2026-07-18:zoned_timestamp:trigger');
 
 SELECT 'SHALOM_NO_PICKUP=PASS (' || n || ' checks)' AS result FROM counted;
 ROLLBACK;

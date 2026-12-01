@@ -28,13 +28,13 @@ q "UPDATE public.profiles SET operational_role='supervisor' WHERE user_id='$sup'
    INSERT INTO public.shalom_no_pickup_settings (account_id, enabled, due_offset_days, detect_from, open_incidents)
      VALUES ('$account', TRUE, 16, '2020-01-01T00:00:00Z', TRUE)"
 
-# an order whose shipment arrived 30 days ago and was confirmed still waiting just now
+# an order whose shipment was first observed at destination 30 days ago and was confirmed still waiting just now
 waiting() { # order key
   q "INSERT INTO public.order_confirmations (id, account_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
        VALUES ('$1','$account','NP race','900000000','Prod',1,10,'Lima','Seller','Seller','NP-RACE-$2','held');
      INSERT INTO public.order_shipments (order_id, account_id, tracking_number, tracking_code, logistic_status, tracking_state, destination_episode,
                                          destination_entered_at, destination_entered_source, last_success_at, created_by)
-       VALUES ('$1','$account','12345678','AB12','at_destination','active',1, now() - interval '30 days','shalom', now(), '$sup')"
+       VALUES ('$1','$account','12345678','AB12','at_destination','active',1, now() - interval '30 days','observed', now(), '$sup')"
 }
 detect="SELECT public.run_shalom_no_pickup_detection('$account')::text"
 detections() { q "SELECT count(*) FROM public.shalom_no_pickup_detections WHERE order_id='$1'"; }

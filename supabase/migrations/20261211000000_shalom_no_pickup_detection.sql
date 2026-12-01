@@ -15,6 +15,9 @@
 --        D = Lima calendar date of the first arrival; due from 00:00 of D+16, after 15 complete calendar days (D+1 .. D+15).
 --        D+15 (the day of the existing alert) is never eligible.
 --
+-- Conservative exclusions: (a) the guide was modified after an earlier guide of the order had been seen at destination (a correction and a
+-- new shipment are the same operation, so no term is restarted or carried over); (b) the arrival date is not in an unambiguous format.
+--
 -- It never changes an order, payment, shipment, alert or message, and never resolves or reopens an incident.
 -- ============================================================
 
@@ -44,16 +47,20 @@ CREATE TABLE IF NOT EXISTS public.order_shipment_arrivals (
   entered_at TIMESTAMPTZ NOT NULL,
   -- 'shalom' = date reported by Shalom; 'observed' = first time WACRM saw it at destination (never earlier than the real arrival).
   entered_source TEXT NOT NULL,
-  arrival_date DATE NOT NULL,
-  -- Shalom sent what looks like a date without a time: the later of the two possible calendar days was taken.
-  date_ambiguous BOOLEAN NOT NULL,
+  -- How the Lima arrival day is known. 'unrecognized' keeps the evidence and gives NO day (never eligible).
+  date_basis TEXT NOT NULL,
+  arrival_date DATE,
+  -- status.destino.fecha as received (the app keeps at most 40 characters). Original evidence.
+  date_raw TEXT,
   captured_by TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   CONSTRAINT order_shipment_arrivals_order_fk FOREIGN KEY (order_id, account_id)
     REFERENCES public.order_confirmations (id, account_id) ON DELETE CASCADE,
   CONSTRAINT order_shipment_arrivals_once UNIQUE (order_id, identifier_version, destination_episode),
   CONSTRAINT order_shipment_arrivals_source CHECK (entered_source IN ('shalom', 'observed')),
-  CONSTRAINT order_shipment_arrivals_captured CHECK (captured_by IN ('trigger', 'backfill'))
+  CONSTRAINT order_shipment_arrivals_captured CHECK (captured_by IN ('trigger', 'backfill')),
+  CONSTRAINT order_shipment_arrivals_basis CHECK (date_basis IN ('zoned_timestamp', 'calendar_date', 'first_observation', 'unrecognized')),
+  CONSTRAINT order_shipment_arrivals_date CHECK ((arrival_date IS NULL) = (date_basis = 'unrecognized'))
 );
 CREATE INDEX IF NOT EXISTS order_shipment_arrivals_guide_idx ON public.order_shipment_arrivals (account_id, order_id, guide_hash, arrival_date);
 
@@ -69,7 +76,7 @@ CREATE TABLE IF NOT EXISTS public.shalom_no_pickup_detections (
   due_date DATE NOT NULL,
   offset_days SMALLINT NOT NULL,
   entered_source TEXT NOT NULL,
-  date_ambiguous BOOLEAN NOT NULL,
+  date_basis TEXT NOT NULL,
   -- The existing day-15 alert of the episode, if there was one: a reference, never a second alert.
   existing_alert_id UUID,
   incident_id UUID,
@@ -107,22 +114,48 @@ CREATE TRIGGER order_shipment_arrivals_guard BEFORE UPDATE OR DELETE ON public.o
   FOR EACH ROW EXECUTE FUNCTION public.order_shipments_append_only_guard();
 
 -- ---------------------------------------------------------------
--- Dates. A Shalom value at exactly 00:00:00 UTC is what a date without time becomes when parsed; read in Lima it would fall on the PREVIOUS
--- day. In that case the written date is used (never earlier than the Lima reading, so never an earlier detection).
+-- Dates. The application parses status.destino.fecha with Date.parse, which also accepts ambiguous and local forms, so the stored instant is
+-- only trusted when the text received is unambiguous AND agrees with it:
+--   zoned_timestamp    ISO 8601 date-time with Z or a numeric offset; the day is the Lima day of that instant
+--   calendar_date      ISO date YYYY-MM-DD; the day is the one written, no time zone is applied
+--   first_observation  no date received; the day WACRM first saw it at destination (never earlier than the real arrival)
+--   unrecognized       anything else (05/07/2026, local time without zone, impossible or future date): no day, never eligible
+-- No error can escape: this runs inside the transaction that applies the Shalom answer.
 -- ---------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.shalom_arrival_date_ambiguous(p_entered TIMESTAMPTZ, p_source TEXT)
-RETURNS BOOLEAN LANGUAGE sql STABLE SET search_path = public AS $$
-  SELECT p_source = 'shalom' AND (p_entered AT TIME ZONE 'UTC')::time = TIME '00:00:00'
-$$;
-CREATE OR REPLACE FUNCTION public.shalom_arrival_date(p_entered TIMESTAMPTZ, p_source TEXT)
-RETURNS DATE LANGUAGE sql STABLE SET search_path = public AS $$
-  SELECT CASE WHEN public.shalom_arrival_date_ambiguous(p_entered, p_source) THEN (p_entered AT TIME ZONE 'UTC')::date
-              ELSE (p_entered AT TIME ZONE 'America/Lima')::date END
-$$;
-ALTER FUNCTION public.shalom_arrival_date_ambiguous(TIMESTAMPTZ, TEXT) OWNER TO postgres;
-ALTER FUNCTION public.shalom_arrival_date(TIMESTAMPTZ, TEXT) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.shalom_arrival_date_ambiguous(TIMESTAMPTZ, TEXT) FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION public.shalom_arrival_date(TIMESTAMPTZ, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+CREATE OR REPLACE FUNCTION public.shalom_arrival_basis(p_entered TIMESTAMPTZ, p_source TEXT, p_raw TEXT)
+RETURNS TABLE (date_basis TEXT, arrival_date DATE)
+LANGUAGE plpgsql
+STABLE
+SET search_path = public
+AS $$
+DECLARE
+  v_raw TEXT := NULLIF(btrim(p_raw), '');
+BEGIN
+  date_basis := 'unrecognized';
+  arrival_date := NULL;
+  BEGIN
+    IF p_source = 'observed' AND v_raw IS NULL THEN
+      date_basis := 'first_observation';
+      arrival_date := (p_entered AT TIME ZONE 'America/Lima')::date;
+    ELSIF p_source = 'shalom' AND v_raw ~ '^\d{4}-\d{2}-\d{2}$' THEN
+      IF ((v_raw::date)::timestamp AT TIME ZONE 'UTC') = p_entered THEN
+        date_basis := 'calendar_date';
+        arrival_date := v_raw::date;
+      END IF;
+    ELSIF p_source = 'shalom' AND v_raw ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})$' THEN
+      IF date_trunc('milliseconds', v_raw::timestamptz) = p_entered THEN
+        date_basis := 'zoned_timestamp';
+        arrival_date := (p_entered AT TIME ZONE 'America/Lima')::date;
+      END IF;
+    END IF;
+  EXCEPTION WHEN data_exception THEN
+    date_basis := 'unrecognized';
+    arrival_date := NULL;
+  END;
+  RETURN NEXT;
+END; $$;
+ALTER FUNCTION public.shalom_arrival_basis(TIMESTAMPTZ, TEXT, TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.shalom_arrival_basis(TIMESTAMPTZ, TEXT, TEXT) FROM PUBLIC, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------
 -- Capture. Runs inside the transaction that applies the Shalom answer; it only inserts, and does nothing if the episode is already recorded.
@@ -136,15 +169,15 @@ AS $$
 BEGIN
   IF NEW.logistic_status = 'at_destination' AND NEW.destination_entered_at IS NOT NULL THEN
     INSERT INTO public.order_shipment_arrivals
-      (account_id, order_id, identifier_version, destination_episode, guide_hash, guide_masked, entered_at, entered_source, arrival_date,
-       date_ambiguous, captured_by)
-    VALUES
-      (NEW.account_id, NEW.order_id, NEW.identifier_version, NEW.destination_episode,
+      (account_id, order_id, identifier_version, destination_episode, guide_hash, guide_masked, entered_at, entered_source, date_basis,
+       arrival_date, date_raw, captured_by)
+    SELECT
+       NEW.account_id, NEW.order_id, NEW.identifier_version, NEW.destination_episode,
        left(md5(NEW.tracking_number || '|' || NEW.tracking_code), 12), public.order_shipments_mask(NEW.tracking_number),
-       NEW.destination_entered_at, COALESCE(NEW.destination_entered_source, 'observed'),
-       public.shalom_arrival_date(NEW.destination_entered_at, COALESCE(NEW.destination_entered_source, 'observed')),
-       public.shalom_arrival_date_ambiguous(NEW.destination_entered_at, COALESCE(NEW.destination_entered_source, 'observed')),
-       'trigger')
+       NEW.destination_entered_at, COALESCE(NEW.destination_entered_source, 'observed'), b.date_basis, b.arrival_date,
+       left(NEW.last_raw ->> 'destino_fecha', 40), 'trigger'
+      FROM public.shalom_arrival_basis(NEW.destination_entered_at, COALESCE(NEW.destination_entered_source, 'observed'),
+                                       NEW.last_raw ->> 'destino_fecha') b
     ON CONFLICT (order_id, identifier_version, destination_episode) DO NOTHING;
   END IF;
   RETURN NULL;
@@ -157,27 +190,29 @@ CREATE TRIGGER order_shipments_capture_arrival AFTER INSERT OR UPDATE OF logisti
   FOR EACH ROW EXECUTE FUNCTION public.order_shipments_capture_arrival();
 
 -- Shipments whose arrival is still on the row. Arrivals already erased by an earlier guide correction cannot be recovered and are not guessed.
+-- The text available here is that of the LATEST answer: if it does not agree with the stored instant, the date stays unrecognized.
 INSERT INTO public.order_shipment_arrivals
-  (account_id, order_id, identifier_version, destination_episode, guide_hash, guide_masked, entered_at, entered_source, arrival_date,
-   date_ambiguous, captured_by)
+  (account_id, order_id, identifier_version, destination_episode, guide_hash, guide_masked, entered_at, entered_source, date_basis,
+   arrival_date, date_raw, captured_by)
 SELECT s.account_id, s.order_id, s.identifier_version, s.destination_episode,
        left(md5(s.tracking_number || '|' || s.tracking_code), 12), public.order_shipments_mask(s.tracking_number),
-       s.destination_entered_at, COALESCE(s.destination_entered_source, 'observed'),
-       public.shalom_arrival_date(s.destination_entered_at, COALESCE(s.destination_entered_source, 'observed')),
-       public.shalom_arrival_date_ambiguous(s.destination_entered_at, COALESCE(s.destination_entered_source, 'observed')),
-       'backfill'
+       s.destination_entered_at, COALESCE(s.destination_entered_source, 'observed'), b.date_basis, b.arrival_date,
+       left(s.last_raw ->> 'destino_fecha', 40), 'backfill'
   FROM public.order_shipments s
+ CROSS JOIN LATERAL public.shalom_arrival_basis(s.destination_entered_at, COALESCE(s.destination_entered_source, 'observed'),
+                                                s.last_raw ->> 'destino_fecha') b
  WHERE s.destination_entered_at IS NOT NULL AND s.destination_episode >= 1
 ON CONFLICT (order_id, identifier_version, destination_episode) DO NOTHING;
 
 -- ---------------------------------------------------------------
 -- Eligibility of every shipment of one account, for a given criterion. Read-only. Exactly one outcome per shipment, first match wins.
 -- The arrival is the FIRST one recorded for the CURRENT guide, never the date of a later status change.
+-- A guide modified after an earlier version had reached destination (per the append-only shipment history) is never evaluated.
 -- ---------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.shalom_no_pickup_evaluate(p_account UUID, p_offset INTEGER, p_now TIMESTAMPTZ DEFAULT now())
 RETURNS TABLE (
   order_id UUID, identifier_version INTEGER, guide_hash TEXT, guide_masked TEXT, arrival_id UUID, arrival_date DATE, entered_at TIMESTAMPTZ,
-  entered_source TEXT, date_ambiguous BOOLEAN, destination_episode INTEGER, due_date DATE, outcome TEXT
+  entered_source TEXT, date_basis TEXT, destination_episode INTEGER, due_date DATE, outcome TEXT
 )
 LANGUAGE sql
 STABLE
@@ -185,15 +220,19 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
   SELECT s.order_id, s.identifier_version, g.hash, public.order_shipments_mask(s.tracking_number), a.id, a.arrival_date, a.entered_at,
-         a.entered_source, a.date_ambiguous, a.destination_episode, a.arrival_date + p_offset,
+         a.entered_source, a.date_basis, a.destination_episode, a.arrival_date + p_offset,
          CASE
            WHEN EXISTS (SELECT 1 FROM public.order_cancellations c WHERE c.account_id = p_account AND c.order_id = s.order_id) THEN 'cancelled'
            WHEN s.logistic_status = 'delivered' OR s.tracking_state = 'delivered'
              OR EXISTS (SELECT 1 FROM public.order_manual_deliveries m WHERE m.account_id = p_account AND m.order_id = s.order_id) THEN 'picked_up'
            WHEN s.tracking_state = 'stopped'
              OR EXISTS (SELECT 1 FROM public.order_finalizations f WHERE f.account_id = p_account AND f.order_id = s.order_id AND f.cleared_at IS NULL) THEN 'closed'
+           WHEN s.identifier_version > 1 AND EXISTS (
+                  SELECT 1 FROM public.order_shipment_events ev
+                   WHERE ev.account_id = p_account AND ev.order_id = s.order_id AND ev.event_type = 'status_changed'
+                     AND ev.to_status = 'at_destination' AND ev.identifier_version < s.identifier_version) THEN 'guide_change_ambiguous'
            WHEN s.logistic_status IS DISTINCT FROM 'at_destination' THEN 'not_at_destination'
-           WHEN a.id IS NULL THEN 'no_reliable_date'
+           WHEN a.arrival_date IS NULL THEN 'no_reliable_date'
            -- Shalom sometimes dates a delivery without flagging the order as delivered (pending confirmation with Shalom): not claimed either way.
            WHEN s.last_raw ->> 'entregado' = '[obj]' THEN 'delivery_ambiguous'
            WHEN s.tracking_state <> 'active' THEN 'tracking_attention'
@@ -208,7 +247,7 @@ AS $$
     LEFT JOIN LATERAL (
       SELECT x.* FROM public.order_shipment_arrivals x
        WHERE x.account_id = p_account AND x.order_id = s.order_id AND x.guide_hash = g.hash
-       ORDER BY x.arrival_date, x.entered_at, x.created_at, x.id
+       ORDER BY x.identifier_version, x.destination_episode, x.created_at, x.id
        LIMIT 1
     ) a ON TRUE
    WHERE s.account_id = p_account AND p_offset = 16
@@ -299,10 +338,10 @@ BEGIN
     ELSE
       INSERT INTO public.shalom_no_pickup_detections
         (account_id, order_id, guide_hash, guide_masked, identifier_version, arrival_id, arrival_date, due_date, offset_days, entered_source,
-         date_ambiguous, existing_alert_id, detected_at)
+         date_basis, existing_alert_id, detected_at)
       VALUES
         (p_account, c.order_id, c.guide_hash, c.guide_masked, c.identifier_version, c.arrival_id, c.arrival_date, c.due_date,
-         v_cfg.due_offset_days, c.entered_source, c.date_ambiguous,
+         v_cfg.due_offset_days, c.entered_source, c.date_basis,
          (SELECT al.id FROM public.order_shipment_alerts al
            WHERE al.account_id = p_account AND al.order_id = c.order_id AND al.destination_episode = c.destination_episode
              AND al.kind = 'destination_15d'),
@@ -359,8 +398,7 @@ BEGIN
         RETURNING id INTO v_event;
         PERFORM public.logistics_incidents_add_evidence_rows(p_account, v_incident.id, v_event, v_system,
           jsonb_build_array(jsonb_build_object('kind', 'note', 'note',
-            'guide=' || c.guide_masked || ' arrival=' || c.arrival_date || ' due=' || c.due_date || ' date_source=' || c.entered_source
-            || CASE WHEN c.date_ambiguous THEN ' date_without_time' ELSE '' END
+            'guide=' || c.guide_masked || ' arrival=' || c.arrival_date || ' due=' || c.due_date || ' date_basis=' || c.date_basis
             || CASE WHEN c.existing_alert_id IS NOT NULL THEN ' alert=' || c.existing_alert_id ELSE '' END)));
         v_created := v_created + 1;
       END IF;

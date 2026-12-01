@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+import { minimizeSuccessBody } from './http-provider'
 import { extractDestinationDate, summarizeRaw } from './normalize'
 
 // F3-02A · static and pure guards. The BEHAVIOUR of the detector (dates, exclusions, idempotency, isolation) is proven against PostgreSQL by
@@ -41,6 +42,11 @@ describe('F3-02A migration: off by default, additive, silent', () => {
     expect(new Set(altered)).toEqual(new Set(['shalom_no_pickup_settings', 'order_shipment_arrivals', 'shalom_no_pickup_detections']))
   })
 
+  it('excludes a guide modified after an arrival, from the append-only history, without touching the correction or the alert', () => {
+    expect(code).toMatch(/ev\.event_type = 'status_changed'[\s\S]{0,120}ev\.identifier_version < s\.identifier_version\) THEN 'guide_change_ambiguous'/)
+    expect(code).not.toMatch(/FUNCTION public\.(correct_order_shipment_identifier|evaluate_destination_alerts|evaluate_pickup_day15|apply_shipment_poll)/)
+  })
+
   it('PL/pgSQL conditions that start with CASE are parenthesised', () => {
     expect(code).not.toMatch(/\bIF\s+CASE\b/)
   })
@@ -65,4 +71,39 @@ describe('what the database rules rely on from the Shalom adapter', () => {
     expect(parsed).toBe('2026-07-02T00:00:00.000Z')
     expect(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date(parsed!))).toBe('2026-07-01')
   })
+
+  it('an offset is applied by the parser', () => {
+    expect(extractDestinationDate({ status: { destino: { fecha: '2026-07-02T22:00:00-05:00' } }, order: {} })).toBe('2026-07-03T03:00:00.000Z')
+  })
+
+  it.each(['05/07/2026', '2026-07-02 10:00:00', '13/07/2026', '2026-07-02', '2026-07-02T10:00:00-05:00'])(
+    'the text received reaches last_raw.destino_fecha untouched: %s',
+    (fecha) => {
+      const body = minimizeSuccessBody({ status: { destino: { completo: true, fecha } }, order: {} })
+      expect(summarizeRaw(body).destino_fecha).toBe(fecha)
+    },
+  )
+})
+
+// The two patterns the database uses to trust a text, read from the migration. This checks the patterns only, not the SQL around them.
+describe('which date texts the database may trust', () => {
+  const patterns = [...sql.matchAll(/v_raw ~ '([^']+)'/g)].map((m) => new RegExp(m[1]))
+  const [calendar, zoned] = patterns
+
+  it('has exactly a calendar-date and a zoned-timestamp pattern', () => expect(patterns).toHaveLength(2))
+
+  it.each(['2026-07-02'])('calendar date: %s', (t) => {
+    expect(calendar.test(t)).toBe(true)
+    expect(zoned.test(t)).toBe(false)
+  })
+
+  it.each(['2026-07-02T15:00:00Z', '2026-07-02T22:00:00-05:00', '2026-07-02T22:00-0500', '2026-07-02T15:00:00.123Z'])('with zone: %s', (t) => {
+    expect(zoned.test(t)).toBe(true)
+    expect(calendar.test(t)).toBe(false)
+  })
+
+  it.each(['05/07/2026', '5-7-2026', '2026/07/02', '2026-07-02 10:00:00', '2026-07-02T10:00:00', '2026-07-02 15:00:00Z', 'July 2, 2026', '2026', '1783000000', '[obj]'])(
+    'neither: %s',
+    (t) => expect(patterns.some((p) => p.test(t))).toBe(false),
+  )
 })

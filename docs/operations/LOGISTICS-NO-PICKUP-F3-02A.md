@@ -2,7 +2,7 @@
 
 Detección de pedidos que siguen sin recoger en la agencia Shalom (incidencia `AUD-10`). Migración `supabase/migrations/20261211000000_shalom_no_pickup_detection.sql`.
 
-**Estado: BLOQUEADA para activar (ver «Bloqueo») y no aplicada en ningún sitio.** El comportamiento SQL solo quedará probado cuando el workflow `Migrations` esté en verde.
+**Estado: no aplicada en ningún sitio.** El comportamiento SQL solo quedará probado cuando el workflow `Migrations` esté en verde.
 **Nada se ejecuta solo** (sin cron, ruta ni llamada desde la aplicación) **y nada se envía** (ni notificaciones ni mensajes).
 
 ## 1. Fuentes
@@ -13,7 +13,7 @@ Detección de pedidos que siguen sin recoger en la agencia Shalom (incidencia `A
 | Primera llegada confirmada | **Nueva** `order_shipment_arrivals` | La fila del envío solo guarda el episodio actual y **corregir la guía la borra** |
 | Historial previo | `order_shipment_events` (append-only) | Registra el cambio a destino, pero **no la fecha de llegada**. `order_shipment_polls` se purga a los 30 días |
 | Retroceso | `regression_ignored` | El estado nunca retrocede por sí solo; la fecha no cambia |
-| Corrección de guía | `correct_order_shipment_identifier` | Estado, fecha y episodio actual se reinician; la guía nueva tiene su propio plazo |
+| Corrección de guía | `correct_order_shipment_identifier` | Estado, fecha y episodio actual se reinician; tras una llegada, el detector excluye el pedido |
 | Recogido | `logistic_status` / `tracking_state` = `delivered`; `order_manual_deliveries` | `status.entregado` con fecha pero sin la bandera de entrega **no** se considera entrega (pendiente de confirmar con Shalom) |
 | Anulado | `order_cancellations` (además detiene el seguimiento) | |
 | Cerrado | `tracking_state = 'stopped'`; `order_finalizations` sin anular | |
@@ -54,41 +54,39 @@ Además:
 - **Cambios posteriores y reintentos** de seguimiento no mueven `D`.
 - **Confirmación:** solo es elegible con una respuesta correcta de Shalom desde las 00:00 del día de vencimiento. Con error, estado desconocido, guía
   no encontrada o entrega ambigua no se afirma nada.
-- **Sin fecha de Shalom:** se usa la primera observación, marcada `observed` (solo puede retrasar la detección).
-- **Fecha sin hora:** un valor a las 00:00:00 UTC se toma como el día escrito y se marca `date_without_time`. La alerta existente lo lee un día antes.
 - **Sin ninguna llegada registrada** para la guía actual: no elegible (`no_reliable_date`).
 
-## Bloqueo: corrección de guía frente a envío nuevo
+## Cambios de guía (política conservadora)
 
-Una corrección administrativa **no debe** reiniciar el plazo; un envío nuevo sí tiene el suyo. **El esquema no los distingue:** hay una fila
-por pedido, `register_order_shipment` rechaza una segunda guía (`already_registered`) y ambos casos pasan por
-`correct_order_shipment_identifier`, que solo recibe número, código y versión (sin motivo). La auditoría guarda valores enmascarados y hash.
+Corregir una guía y registrar la de un envío nuevo son la misma operación (`correct_order_shipment_identifier`, una fila por pedido, sin
+motivo). No se interpreta cuál fue:
 
-**Comportamiento actual (no cumple la regla):** cada guía distinta tiene su propio plazo, así que una corrección con llegada previa lo
-reinicia. Sin llegada previa no hay diferencia práctica. La alerta existente del día 15 también reinicia.
-
-| Alternativa | Efecto | Coste |
+| Situación | Evidencia | Resultado |
 |---|---|---|
-| A. No detectar pedidos con llegada registrada bajo otra guía | nunca reinicia ni arrastra por error; esos pedidos quedan para revisión manual | solo el detector |
-| B. Pedir el motivo al corregir («mismo envío» / «envío nuevo») | exacto en adelante; las correcciones anteriores quedan sin clasificar | RPC, API y pantalla de Shalom |
-| C. Contar siempre desde la primera llegada del pedido | puede detectar un envío nuevo antes de tiempo | no recomendado |
+| Guía cambiada **antes** de que alguna llegara a destino | ningún `status_changed → at_destination` de una versión anterior | plazo normal con la llegada de la guía actual |
+| Guía cambiada **después** de una llegada | ese evento, con `identifier_version` menor que la actual | `guide_change_ambiguous`: no se detecta, ni reinicia ni arrastra plazo |
+| Volver a la guía original después | igual | sigue excluido |
 
-Recomendación: A ahora y B antes de depender de la detección.
+La evidencia sale de `order_shipment_events` (append-only, anterior a esta migración). Las llegadas de cada guía se conservan; una detección ya
+abierta se cierra como `guide_changed` y su incidencia queda para una persona. La función de corrección y la alerta del día 15 no cambian
+(la alerta sigue contando desde la guía nueva). Distinguir ambos casos requiere un dato que no existe: **el motivo del cambio** en la
+corrección (por ejemplo `change_kind`: mismo envío / envío nuevo).
 
-## Fecha de llegada: riesgo abierto
+## Fechas de llegada
 
-La aplicación interpreta `status.destino.fecha` con `Date.parse` y el formato real de Shalom no está documentado. Con `TZ=UTC`:
+**No hay evidencia del formato real de `status.destino.fecha`:** la documentación solo nombra el campo y las fechas del repositorio son
+sintéticas (ISO 8601 con `Z` y `YYYY-MM-DD`). El parser global no se modificó. La base de datos clasifica el texto recibido
+(`last_raw.destino_fecha`) y exige que coincida con el instante guardado:
 
-| Texto | Día en Lima resultante |
-|---|---|
-| `2026-07-05T10:00:00-05:00` | 5 jul (correcto) |
-| `05/07/2026` (si significa 5 de julio) | **6 may**: dos meses antes, elegible de inmediato |
-| `2026-07-05 02:00:00` | 4 jul |
-| `13/07/2026` | sin fecha: se usa la observación |
+| `date_basis` | Texto | Día |
+|---|---|---|
+| `zoned_timestamp` | `2026-07-02T22:00:00-05:00`, `…Z` | día en Lima del instante |
+| `calendar_date` | `2026-07-02` | el escrito |
+| `first_observation` | sin texto | día en que WACRM lo vio en destino (nunca anterior a la llegada real) |
+| `unrecognized` | `05/07/2026`, hora sin zona, fecha imposible o futura, otro | **ninguno: no elegible** |
 
-El detector confía hoy en cualquier valor interpretable y también en la observación propia (`observed`). Antes de activar: verificar el formato
-con respuestas reales; decidir qué es «fecha confiable» (por ejemplo, solo ISO 8601 con zona, leído del texto crudo que ya está en
-`last_raw.destino_fecha` al capturar) y si `observed` cuenta.
+Si el formato real resultara otro, esos envíos quedarán sin detectar hasta confirmarlo. Un fallo al interpretar la fecha no interrumpe la
+aplicación de la respuesta de Shalom. El texto recibido se guarda en `date_raw`. La alerta del día 15 sigue usando su propio cálculo.
 
 ## 4. Arquitectura
 
@@ -105,7 +103,7 @@ llamada explícita: run_shalom_no_pickup_detection(cuenta, límite)
 - **La captura de la llegada no depende del interruptor:** empieza al aplicar la migración (y rellena lo que aún está en el envío). Si se
   condicionara, una corrección borraría la fecha. Es el único efecto sobre un flujo existente: una inserción más al aplicar una respuesta de Shalom.
 - **Idempotencia:** candado por cuenta, unicidad `(cuenta, pedido, guía)`, mismo candado de causa que las funciones humanas de incidencias.
-- **Resultados:** `eligible`, `not_due`, `awaiting_confirmation`, `tracking_attention`, `delivery_ambiguous`, `no_reliable_date`,
+- **Resultados:** `eligible`, `not_due`, `guide_change_ambiguous`, `awaiting_confirmation`, `tracking_attention`, `delivery_ambiguous`, `no_reliable_date`,
   `not_at_destination`, `picked_up`, `cancelled`, `closed`.
 - **Fin de la condición:** se anota `cleared_reason` (`picked_up`, `cancelled`, `closed`, `guide_changed`, `left_destination`). Un estado dudoso no
   cierra nada. La incidencia la resuelve una persona.
@@ -135,7 +133,7 @@ comercial, pero la bandeja de F3-01C solo admite Logística y Supervisor.
 |---|---|---|
 | 1–4 | antes, día 15, día 16 (límite al segundo), después | `supabase/ci/shalom-no-pickup-test.sql` |
 | 5–6 | recogido (Shalom y manual), anulado | idem |
-| 7–10 | regresión y corrección, sin fecha, varias actualizaciones, dos guías | idem |
+| 7–10 | regresión; cambio de guía antes y después de llegar; formatos de fecha; sin fecha; respuestas repetidas | idem |
 | 11 | idempotencia y carreras | idem y `shalom-no-pickup-concurrency.sh` |
 | 12 | cuentas, roles, permisos directos | `shalom-no-pickup-test.sql` |
 | 13 | alerta existente: mismas filas antes y después; referencia | idem |
@@ -143,12 +141,11 @@ comercial, pero la bandeja de F3-01C solo admite Logística y Supervisor.
 
 ## 7. Decisiones pendientes
 
-1. **Corrección frente a envío nuevo** (A, B o C) y qué es una fecha confiable.
+1. ¿Pedir el motivo al cambiar la guía, para dejar de excluir? ¿Debe contar `first_observation`?
 2. **Desde cuándo** examinar llegadas (`detect_from`).
 3. ¿Exigir la confirmación de Shalom del día de vencimiento (implementado así)?
 4. ¿Qué significa `status.entregado` con fecha sin la bandera? (consulta a Shalom)
-5. **Formato real** de `status.destino.fecha`: no está documentado. Una hora local sin zona se leería como UTC y podría adelantar un día; hay que
-   verificarlo con respuestas reales antes de activar.
+5. **Formato real** de `status.destino.fecha`: verificarlo con respuestas reales (solo formas, sin datos de clientes).
 6. El plazo vence a las 00:00, pero la detección espera la respuesta de Shalom de ese día (consulta cada 12 h en destino).
 7. ¿Reabrir una incidencia resuelta si la misma guía vuelve a quedar sin recoger?
 8. Aviso al asesor y acceso del área comercial a la incidencia.
@@ -156,7 +153,9 @@ comercial, pero la bandeja de F3-01C solo admite Logística y Supervisor.
 
 ## 8. Límites
 
+- Los pedidos excluidos solo se ven llamando a `shalom_no_pickup_evaluate`: no hay lista para revisarlos a mano.
 - Las llegadas borradas por una corrección anterior a la migración no se recuperan.
+- El relleno inicial solo dispone del texto de la última respuesta; si no coincide, queda sin día.
 - Una entrega que llegue mientras corre el detector puede dejar una incidencia abierta; la detección se cierra en la corrida siguiente.
 - Reabrir a mano una incidencia de otra guía justo durante una corrida puede dejar dos activas.
 - Si fallara la inserción del historial, fallaría la aplicación de esa respuesta de Shalom (misma transacción).
