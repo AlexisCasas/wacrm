@@ -184,6 +184,19 @@ jobs:
       - name: Race late-cancellation requests against each other, cancellation and delivery (F3-03A)
         run: bash supabase/ci/late-cancellation-concurrency.sh
 
+      - name: Verify recovery candidates - rules, exclusions, supersession, idempotency, isolation, no business effects (F3-04A)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261214000000_recovery_candidates.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261214000000_recovery_candidates.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/recovery-candidates-test.sql
+
+      - name: Race recovery-candidate identifications against each other, cancellation and delivery (F3-04A)
+        run: bash supabase/ci/recovery-candidates-concurrency.sh
+
       - name: Measure detection query plans before and after hardening on synthetic volume (F3-01B.1)
         run: |
           set -euo pipefail
