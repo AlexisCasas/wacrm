@@ -56,8 +56,8 @@ export function deriveOrderUiStatus(input: OrderStateInput): OrderUiStatus {
   }
   if (shipmentLogisticStatus === 'at_destination') return 'at_destination'
   if (shipmentLogisticStatus === 'in_transit') return 'in_transit'
-  // through logistics: voucher validated (or later) AND its template sent; the carrier's "at origin" is processed on its own
-  if (shipmentLogisticStatus === 'at_origin' || (voucherNoticeSent === true && logisticsStatus != null && PROCESSED_LOGISTICS.includes(logisticsStatus))) return 'processed'
+  // processed = voucher validated (or later) AND its template sent; the carrier's "registered" / "at origin" alone never makes it processed
+  if (voucherNoticeSent === true && logisticsStatus != null && PROCESSED_LOGISTICS.includes(logisticsStatus)) return 'processed'
   return 'confirmed'
 }
 

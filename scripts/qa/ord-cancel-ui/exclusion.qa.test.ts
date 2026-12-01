@@ -389,14 +389,22 @@ describe('processed = voucher validated AND voucher template sent for it', () =>
     expect(sql(`select count(*) from public.order_customer_template_dispatches where order_id = '${target}'`)).toBe('1')
   })
 
-  it('carrier states keep their precedence without any template; "at origin" stays processed', async () => {
+  it('carrier "at origin" alone is not processed (with both conditions it is); later carrier states keep their precedence', async () => {
     sql(`insert into public.order_shipment_settings (account_id, shalom_tracking_enabled) values ('${outsider.accountId}', true) on conflict (account_id) do update set shalom_tracking_enabled = true;
          alter table public.order_shipments disable trigger user;
          insert into public.order_shipments (order_id, account_id, tracking_number, tracking_code, logistic_status, tracking_state, created_by) values
            ('${orders.readyWithout}', '${outsider.accountId}', '7654321', 'QAB1', 'at_origin', 'active', '${outsider.userId}'),
-           ('${orders.packingWithout}', '${outsider.accountId}', '7654322', 'QAB2', 'in_transit', 'active', '${outsider.userId}');
+           ('${orders.packingWithout}', '${outsider.accountId}', '7654322', 'QAB2', 'in_transit', 'active', '${outsider.userId}'),
+           ('${orders.packingWith}', '${outsider.accountId}', '7654323', 'QAB3', 'at_origin', 'active', '${outsider.userId}'),
+           ('${orders.validatedOnly}', '${outsider.accountId}', '7654324', 'QAB4', 'at_origin', 'active', '${outsider.userId}');
          alter table public.order_shipments enable trigger user`)
     const got = await labels(outsider)
-    expect([got.readyWithout, got.packingWithout]).toEqual(['processed', 'in_transit'])
+    expect([got.readyWithout, got.validatedOnly, got.packingWith, got.packingWithout]).toEqual(['confirmed', 'confirmed', 'processed', 'in_transit'])
+    // the filter agrees with the labels
+    for (const state of ['confirmed', 'processed']) {
+      const { data } = await outsider.supabase.rpc('confirmed_orders_by_ui_status', { p_account_id: outsider.accountId, p_status: state, p_financial: null }).select('id')
+      const ids_ = new Set((data as Array<{ id: string }>).map((r) => r.id))
+      expect([ids_.has(orders.readyWithout), ids_.has(orders.packingWith)]).toEqual(state === 'confirmed' ? [true, false] : [false, true])
+    }
   })
 })

@@ -15,7 +15,7 @@ Estado: implementado. **No desplegado.** La opción B añade la migración `2026
 | No encontrado | seguimiento `requires_attention` con error de pedido `not_found` u `order_not_available` | Rojo |
 | En destino | envío `at_destination` | Turquesa |
 | En tránsito | envío `in_transit` | Azul |
-| Procesado | envío `at_origin`, o logística `voucher_validated` / `packing` / `ready_for_dispatch` **con la plantilla de voucher enviada** | Ámbar |
+| Procesado | logística `voucher_validated` / `packing` / `ready_for_dispatch` **con la plantilla de voucher enviada** | Ámbar |
 | Confirmado | cualquier otro caso | Verde |
 
 Si la lectura falla, no se muestra estado: nunca se supone «Confirmado».
@@ -49,7 +49,8 @@ Es la plantilla elegida porque es la única de voucher que se envía antes de la
 
 - El orden de los hechos no importa en el cálculo. La función de envío exige hoy un voucher validado, así que en la práctica se valida y luego se envía.
 - Una sola fuente: `order_state_logistics()` aplica la regla y la usan el filtro, las etiquetas (`order_ui_states()`) y el Inbox. `deriveOrderUiStatus()` la refleja en TypeScript.
-- Los estados del transportista no cambian. `at_origin` sigue siendo Procesado aunque no conste el envío, porque es información real de Shalom.
+- **Regla definitiva (2026-12-01):** el `at_origin` del transportista ya no hace Procesado por sí solo. En tránsito, En destino, No encontrado y Finalizado conservan precedencia y reglas.
+- Shalom: sus indicadores `registrado` y `origen` se traducen ambos como `at_origin` (`mapShalomStatus`, sin cambios). La fila sigue mostrando «En origen», o «Esperando la primera consulta» antes de la primera respuesta, en su indicador independiente; «Guía registrada» es el aviso y el evento del historial.
 - No se escribe, rellena ni envía nada. Los estados logísticos reales (`packing`, `ready_for_dispatch`) no cambian: solo la etiqueta.
 
 ### Impacto sobre pedidos existentes
@@ -60,7 +61,7 @@ Conteo de solo lectura en producción el 2026-12-01 (6 pedidos con logística o 
 - Vuelta atrás: la aplicación anterior seguiría usando la regla nueva en filtros e Inbox; para volver del todo, `docs/ops/sql/restore-order-state-read-models.sql` con autorización.
 
 ## Auditoría: estados de Shalom
-- El estado sale de lo ya sincronizado en `order_shipments`. Normalización existente: `entregado` -> `delivered`; `destino` completo o con fecha -> `at_destination`; `transito` completo -> `in_transit`; `origen` o `registrado` -> `at_origin`.
+- El estado sale de lo ya sincronizado en `order_shipments`. Normalización existente: `entregado` -> `delivered`; `destino` completo o con fecha -> `at_destination`; `transito` completo -> `in_transit`; `origen` o `registrado` -> `at_origin` (que ya no cuenta como Procesado).
 - Una guía registrada sin respuesta todavía no cambia el estado: se usa el de logística.
 - `not_found` requiere que el error sea del pedido; un fallo de integración o credenciales no marca «No encontrado».
 - Los pagos, la entrega marcada a mano y la **anulación** no intervienen en la función de estado: un pedido anulado conserva su estado logístico (por ejemplo «Confirmado»). El detalle sigue mostrando la anulación. No se cambia.
