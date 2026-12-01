@@ -581,6 +581,21 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-01B.1: detection hardening (partial indexes on failed rows of existing tables, one evaluation per run, in-progress is not solved, history on new instances). No rule switch changes. CREATE INDEX blocks writes while building. Requires green disposable-PostgreSQL CI, review of the measured plans and separate production approval."
+    },
+    {
+      "new_version": "20261211000000",
+      "new_file": "20261211000000_shalom_no_pickup_detection.sql",
+      "sha256": "f47a63a6ee8cc138e7edab96de82ff294f17a0437f973b3e6534dac5a346bcc2",
+      "depends_on": [
+        "20261204000011",
+        "20261204000013",
+        "20261204000015",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02A: first Shalom arrival history (captured by a new AFTER trigger on order_shipments as soon as it is applied, with backfill) and AUD-10 no-pickup detection (off by default, day criterion unset, explicit service-role call only; no notification, message, cron or route). Requires green disposable-PostgreSQL CI, business approval of the day criterion and separate production approval."
     }
   ]
 }
