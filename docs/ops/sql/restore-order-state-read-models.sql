@@ -1,6 +1,30 @@
 -- ONLY with explicit authorisation, when returning to an application older than option B: restores the two read models as they were after
 -- 20261207000001. The new functions stay (unused) and no data is involved.
 begin;
+create or replace function public.order_ui_status(
+  p_logistics_status text,
+  p_shipment_logistic_status text,
+  p_shipment_tracking_state text,
+  p_shipment_error_kind text,
+  p_shipment_error_code text
+) returns text
+language sql
+immutable
+parallel safe
+as $$
+  select case
+    when p_shipment_logistic_status = 'delivered' or p_shipment_tracking_state = 'delivered' then 'finalized'
+    when p_shipment_tracking_state = 'requires_attention'
+         and p_shipment_error_kind = 'order'
+         and p_shipment_error_code in ('not_found', 'order_not_available') then 'not_found'
+    when p_shipment_logistic_status = 'at_destination' then 'at_destination'
+    when p_shipment_logistic_status = 'in_transit' then 'in_transit'
+    when p_shipment_logistic_status = 'at_origin'
+         or p_logistics_status in ('voucher_validated', 'packing', 'ready_for_dispatch') then 'processed'
+    else 'confirmed'
+  end
+$$;
+
 create or replace function public.confirmed_orders_by_ui_status(p_account_id uuid, p_status text, p_financial text default null)
 returns setof public.order_confirmations
 language sql

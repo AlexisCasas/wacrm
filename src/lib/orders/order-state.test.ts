@@ -27,9 +27,11 @@ describe('order state mapping', () => {
     expect(deriveOrderUiStatus({ logisticsStatus: 'pending_voucher', voucherNoticeSent: true })).toBe('confirmed')
   })
 
-  it('Procesados: shipment at_origin (even with no logistics row)', () => {
-    expect(deriveOrderUiStatus({ shipmentLogisticStatus: 'at_origin', shipmentTrackingState: 'active' })).toBe('processed')
-    expect(deriveOrderUiStatus({ logisticsStatus: 'pending_voucher', shipmentLogisticStatus: 'at_origin' })).toBe('processed')
+  it('the carrier\'s "at origin" alone is not processed; with both conditions it is', () => {
+    expect(deriveOrderUiStatus({ shipmentLogisticStatus: 'at_origin', shipmentTrackingState: 'active' })).toBe('confirmed')
+    expect(deriveOrderUiStatus({ logisticsStatus: 'pending_voucher', shipmentLogisticStatus: 'at_origin' })).toBe('confirmed')
+    expect(deriveOrderUiStatus({ logisticsStatus: 'ready_for_dispatch', shipmentLogisticStatus: 'at_origin', voucherNoticeSent: false })).toBe('confirmed')
+    expect(deriveOrderUiStatus({ logisticsStatus: 'ready_for_dispatch', shipmentLogisticStatus: 'at_origin', voucherNoticeSent: true })).toBe('processed')
   })
 
   it('a registered shipment that Shalom has not classified yet stays at its logistics state', () => {
@@ -136,5 +138,20 @@ describe('the SQL function says the same thing', () => {
   })
   it('is immutable (a pure mapping, safe to index / inline)', () => {
     expect(body).toMatch(/\bimmutable\b/)
+  })
+})
+
+describe('the mapping after option B (20261207000002)', () => {
+  const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20261207000002_processed_requires_voucher_notice.sql'), 'utf8')
+  const start = sql.indexOf('create or replace function public.order_ui_status(')
+  const body = sql.slice(start, sql.indexOf('$$;', start))
+
+  it('keeps the precedence and no longer treats the carrier\'s at-origin as processed', () => {
+    const order = ["then 'finalized'", "then 'not_found'", "then 'at_destination'", "then 'in_transit'", "then 'processed'", "else 'confirmed'"]
+    const positions = order.map((needle) => body.indexOf(needle))
+    expect(positions.every((p) => p > 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+    expect(body).not.toContain("'at_origin'")
+    expect(body).toContain("when p_logistics_status in ('voucher_validated', 'packing', 'ready_for_dispatch') then 'processed'")
   })
 })

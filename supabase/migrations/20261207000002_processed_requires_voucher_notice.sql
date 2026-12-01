@@ -3,8 +3,9 @@
 --   2. the customer voucher template (order_customer_template_dispatches, kind 'voucher') was sent successfully FOR THAT SAME voucher document.
 -- "Sent" = the dispatch is 'sent' (accepted by WhatsApp and saved, or confirmed by a person after an uncertain send) and its message is not
 -- reported 'failed' afterwards. claimed / sending / failed / uncertain do not count. A replaced voucher needs its own send.
--- Carrier states are unchanged (finalized > not_found > at_destination > in_transit > at_origin = processed). Nothing is stored or backfilled:
--- no table, row, trigger or logistics status is touched, and nothing is sent. Only read models change.
+-- Final rule (2026-12-01): the carrier's "registered" / "at origin" does NOT make an order processed by itself; it stays visible in the carrier
+-- indicator. finalized > not_found > at_destination > in_transit keep their precedence and rules. Nothing is stored or backfilled: no table, row,
+-- trigger or logistics status is touched, and nothing is sent. Only the mapping and the read models change.
 
 begin;
 
@@ -59,6 +60,30 @@ as $$
    where oc.account_id = p_account_id
      and oc.id = any (p_order_ids)
      and public.order_logistics_access(p_account_id)
+$$;
+
+-- The mapping, without the carrier's at-origin branch (p_logistics_status arrives already filtered by order_state_logistics). Grants are kept.
+create or replace function public.order_ui_status(
+  p_logistics_status text,
+  p_shipment_logistic_status text,
+  p_shipment_tracking_state text,
+  p_shipment_error_kind text,
+  p_shipment_error_code text
+) returns text
+language sql
+immutable
+parallel safe
+as $$
+  select case
+    when p_shipment_logistic_status = 'delivered' or p_shipment_tracking_state = 'delivered' then 'finalized'
+    when p_shipment_tracking_state = 'requires_attention'
+         and p_shipment_error_kind = 'order'
+         and p_shipment_error_code in ('not_found', 'order_not_available') then 'not_found'
+    when p_shipment_logistic_status = 'at_destination' then 'at_destination'
+    when p_shipment_logistic_status = 'in_transit' then 'in_transit'
+    when p_logistics_status in ('voucher_validated', 'packing', 'ready_for_dispatch') then 'processed'
+    else 'confirmed'
+  end
 $$;
 
 -- Same read models as before, with the rule applied. Grants are kept by REPLACE.
