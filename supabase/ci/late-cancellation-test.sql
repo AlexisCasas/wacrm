@@ -29,8 +29,8 @@ BEGIN
   INSERT INTO order_integration_settings (account_id, confirm_enabled, logistics_mvp_enabled)
     SELECT v, TRUE, TRUE FROM ids WHERE k IN ('acc','accb') ON CONFLICT (account_id) DO UPDATE SET logistics_mvp_enabled = TRUE;
   -- payments BEFORE the orders, so every order gets its financial row
-  INSERT INTO order_payment_settings (account_id, order_payments_enabled) SELECT v, TRUE FROM ids WHERE k IN ('acc','accb');
-  INSERT INTO order_shipment_settings (account_id, shalom_tracking_enabled) SELECT v, TRUE FROM ids WHERE k IN ('acc','accb');
+  INSERT INTO order_payment_settings (account_id, order_payments_enabled) SELECT v, TRUE FROM ids WHERE ids.k IN ('acc','accb');
+  INSERT INTO order_shipment_settings (account_id, shalom_tracking_enabled) SELECT v, TRUE FROM ids WHERE ids.k IN ('acc','accb');
 END $$;
 
 CREATE FUNCTION pg_temp.mk_order(p_key text, p_acc text DEFAULT 'acc', p_user text DEFAULT 'sup') RETURNS void LANGUAGE plpgsql AS $$
@@ -174,7 +174,7 @@ BEGIN
 
   -- ---------------- off by default ----------------
   PERFORM pg_temp.expect('incidents off: refused', pg_temp.ask('o_transit', 'k0'), 'ERR:42501');
-  INSERT INTO logistics_incident_settings (account_id, enabled) SELECT v, TRUE FROM ids WHERE k IN ('acc','accb');
+  INSERT INTO logistics_incident_settings (account_id, enabled) SELECT v, TRUE FROM ids WHERE ids.k IN ('acc','accb');
   PERFORM pg_temp.expect('no settings: disabled', pg_temp.ask('o_transit', 'k0'), 'no:disabled');
   INSERT INTO late_cancellation_settings (account_id) VALUES (pg_temp.uid('acc'));
   PERFORM pg_temp.expect('switched off by default', pg_temp.ask('o_transit', 'k0'), 'no:disabled');
