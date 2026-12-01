@@ -14,6 +14,7 @@ import {
   PackageCheck,
   Package,
   Search,
+  Trash2,
   Truck,
   User,
   X,
@@ -21,6 +22,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DELIVERY_STATUSES, INTEGRATION_PENDING_STATUSES, type ConfirmedOrder } from "@/lib/orders/confirmed-orders-types";
@@ -36,11 +38,23 @@ import { PaymentChip } from "@/components/orders/payments/payment-indicator";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
 import { PaymentsSection } from "@/components/orders/payments/payments-section";
 
-// "Pedidos confirmados" workspace. READ-ONLY consultation of the orders already confirmed in WACRM: it never edits an order, never changes a
-// delivery status and never sends anything. What each user sees is decided by the server (GET /api/orders/confirmed); this screen only renders.
+// "Pedidos confirmados" workspace. Consultation of the orders already confirmed in WACRM: it never edits an order, never changes a delivery
+// status and never sends anything. The one write of the list itself is "remove from this list" (not a cancellation). What each user sees is decided by the server (GET /api/orders/confirmed); this screen only renders.
 // DNI and phone are not part of the payload, so they cannot be shown here.
 
 const ALL = "__all__";
+/** The view the screen opens with and "Clear filters" returns to. */
+const DEFAULT_STATE: OrderUiStatus = "confirmed";
+
+/** Badge of the calculated order state on this screen (the Inbox keeps its own tones). */
+const STATE_BADGE: Record<OrderUiStatus, string> = {
+  confirmed: "border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400",
+  processed: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  in_transit: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300",
+  at_destination: "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
+  finalized: "border-emerald-600 bg-emerald-600 text-white",
+  not_found: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300",
+};
 const FINANCIAL_FILTERS = ["balance", "unpaid", "partially_paid", "paid"] as const;
 type FinancialFilter = typeof ALL | (typeof FINANCIAL_FILTERS)[number];
 const SEARCH_DEBOUNCE_MS = 300;
@@ -48,7 +62,7 @@ const MAX_NAMES_IN_ROW = 3;
 
 /** Desktop column template of the list (and its header). Below md every row stacks instead. */
 const COLUMNS =
-  "md:grid-cols-[minmax(150px,2fr)_minmax(110px,1.5fr)_minmax(66px,0.7fr)_minmax(78px,0.95fr)_minmax(112px,1.15fr)_minmax(118px,1.25fr)_minmax(80px,1fr)_96px]";
+  "md:grid-cols-[minmax(150px,2fr)_minmax(110px,1.5fr)_minmax(66px,0.7fr)_minmax(78px,0.95fr)_minmax(112px,1.15fr)_minmax(118px,1.25fr)_minmax(80px,1fr)_128px]";
 
 const DOT: Record<StatusTone, string> = {
   neutral: "bg-muted-foreground",
@@ -101,13 +115,14 @@ function IntegrationBadge({ status }: { status: string }) {
   );
 }
 
-/** Order status badge. The only status that exists today is "Pedido confirmado" (green); anything else reads neutral. */
-function OrderStatusBadge({ status }: { status: string }) {
-  const tone: StatusTone = status === "Pedido confirmado" ? "green" : "neutral";
+/** The calculated state of the order. It comes from the server with each order: never from the filter in use. Unknown = a neutral dash. */
+function OrderStateBadge({ state }: { state?: OrderUiStatus | null }) {
+  const t = useTranslations("ConfirmedOrders");
+  if (!state) return <span className="text-[11px] text-muted-foreground">{t("none")}</span>;
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${BADGE[tone]}`}>
+    <span data-state={state} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATE_BADGE[state]}`}>
       <CircleCheck className="size-3" aria-hidden />
-      {status}
+      {t(`stateBadge.${state}`)}
     </span>
   );
 }
@@ -137,7 +152,6 @@ export function ConfirmedOrdersWorkspace() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>("loading");
   const [loadingMore, setLoadingMore] = useState(false);
-  const [status, setStatus] = useState<string>(ALL);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -150,10 +164,21 @@ export function ConfirmedOrdersWorkspace() {
   // pagination remains correct even when matches are on later pages.
   const [financialFilter, setFinancialFilter] = useState<FinancialFilter>(ALL);
   // "Estado" (logistics + Shalom): resolved server-side from public.order_ui_status() before the page is cut, independent of the Cobranza filter.
-  const [stateFilter, setStateFilter] = useState<typeof ALL | OrderUiStatus>(ALL);
+  const [stateFilter, setStateFilter] = useState<typeof ALL | OrderUiStatus>(DEFAULT_STATE);
+  // The open order when it is no longer part of the view because ITS state just changed (e.g. its voucher was validated): the drawer stays on it.
+  const [detached, setDetached] = useState<ConfirmedOrder | null>(null);
+  // "En abandono" switched the default view to "all" and must give it back.
+  const stateBeforeAbandoned = useRef(false);
   const requestSeq = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  // "Remove from this list": the order waiting for confirmation and the ids the server already accepted (a page requested before the write
+  // finished must not bring a removed row back).
+  const [removal, setRemoval] = useState<ConfirmedOrder | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removalFailed, setRemovalFailed] = useState(false);
+  const [removedIds, setRemovedIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const removalInFlight = useRef(false);
 
   // Debounce the free-text search so typing does not fire one request per keystroke.
   useEffect(() => {
@@ -186,7 +211,6 @@ export function ConfirmedOrdersWorkspace() {
   const fetchPage = useCallback(
     async (after: string | null): Promise<{ kind: "ok"; body: ListResponse } | { kind: Exclude<LoadState, "loading" | "ready"> }> => {
       const params = new URLSearchParams();
-      if (status !== ALL) params.set("status", status);
       if (financialFilter !== ALL) params.set("financial", financialFilter);
       if (stateFilter !== ALL) params.set("state", stateFilter);
       if (search) params.set("q", search);
@@ -204,7 +228,7 @@ export function ConfirmedOrdersWorkspace() {
         return { kind: "error" };
       }
     },
-    [status, financialFilter, stateFilter, search],
+    [financialFilter, stateFilter, search],
   );
 
   // First page: reruns whenever a filter changes (or the user retries). A stale answer (older request) is ignored.
@@ -212,6 +236,7 @@ export function ConfirmedOrdersWorkspace() {
     const seq = ++requestSeq.current;
     void (async () => {
       setState("loading");
+      setDetached(null);
       const result = await fetchPage(null);
       if (seq !== requestSeq.current) return;
       if (result.kind !== "ok") {
@@ -260,11 +285,72 @@ export function ConfirmedOrdersWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, state, cursor, loadingMore]);
 
+  // A logistics / Shalom / payment action changed something: read the first page again WITHOUT blanking the screen. If the open order left the view
+  // because of that change, it is read by its own id so the drawer (and the work being done in it) stays on the same order with its new state.
+  const selectedId = useRef<string | null>(null);
+  useEffect(() => {
+    selectedId.current = selected?.id ?? null;
+  }, [selected]);
+  const refreshInPlace = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    const result = await fetchPage(null);
+    if (seq !== requestSeq.current) return;
+    setLoadingMore(false);
+    if (result.kind !== "ok") {
+      setState(result.kind);
+      return;
+    }
+    const next = result.body.orders ?? [];
+    const open = selectedId.current;
+    let kept: ConfirmedOrder | null = null;
+    if (open && !next.some((o) => o.id === open)) {
+      try {
+        const res = await fetch(`/api/orders/confirmed?q=${encodeURIComponent(open)}`, { cache: "no-store" });
+        if (res.ok) kept = ((await res.json()) as ListResponse).orders?.find((o) => o.id === open) ?? null;
+      } catch {
+        kept = null;
+      }
+      if (seq !== requestSeq.current) return;
+    }
+    setOrders(next);
+    setCursor(result.body.next_cursor ?? null);
+    setDetached(kept);
+    setState("ready");
+  }, [fetchPage]);
+
+  // Deep link: an alert can point at an order in any state, so it opens the view with every state.
+  useEffect(() => {
+    if (deepLink.current) setStateFilter(ALL);
+  }, []);
+
+  const toggleAbandoned = () => {
+    const on = !abandonedOnly;
+    // Abandoned orders are not "confirmed": the default view would hide all of them. A state the user chose is left alone.
+    // When the view changes, drop the old page cursor at once: the "keep paging" effect must not continue the previous view's pages.
+    const switchView = (next: typeof ALL | OrderUiStatus) => {
+      setState("loading");
+      setCursor(null);
+      setStateFilter(next);
+    };
+    if (on && stateFilter === DEFAULT_STATE) {
+      stateBeforeAbandoned.current = true;
+      switchView(ALL);
+    } else if (!on && stateBeforeAbandoned.current) {
+      stateBeforeAbandoned.current = false;
+      if (stateFilter === ALL) switchView(DEFAULT_STATE);
+    }
+    setAbandonedOnly(on);
+  };
+
   const open = (order: ConfirmedOrder, trigger: HTMLElement | null) => {
+    if (detached && detached.id !== order.id) setDetached(null);
     if (!selected) opener.current = trigger;
     setSelected(order);
   };
-  const close = () => setSelected(null);
+  const close = () => {
+    setSelected(null);
+    setDetached(null);
+  };
 
   // Drawer: focus moves to its close button when it opens, Escape closes it, and focus returns to the "Ver pedido" button that opened it.
   useEffect(() => {
@@ -281,10 +367,37 @@ export function ConfirmedOrdersWorkspace() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selected]);
 
-  const shown = abandonedOnly && abandonedIds ? orders.filter((o) => abandonedIds.includes(o.id)) : orders;
+  const askRemoval = (order: ConfirmedOrder) => {
+    setRemovalFailed(false);
+    setRemoval(order);
+  };
+
+  const confirmRemoval = async () => {
+    if (!removal || removalInFlight.current) return;
+    const id = removal.id;
+    removalInFlight.current = true;
+    setRemoving(true);
+    setRemovalFailed(false);
+    let ok = false;
+    try {
+      ok = (await fetch(`/api/orders/confirmed/${encodeURIComponent(id)}/exclusion`, { method: "POST" })).ok;
+    } catch {
+      ok = false;
+    }
+    removalInFlight.current = false;
+    setRemoving(false);
+    if (!ok) return setRemovalFailed(true); // the row stays: only the server decides
+    setRemovedIds((prev) => new Set(prev).add(id));
+    setRemoval(null);
+    // The last loaded row went away while more pages exist: reload, so the list never reads as empty.
+    if (cursor && listed.every((o) => o.id === id)) setReloadKey((k) => k + 1);
+  };
+
+  const listed = removedIds.size > 0 ? orders.filter((o) => !removedIds.has(o.id)) : orders;
+  const shown = abandonedOnly && abandonedIds ? listed.filter((o) => abandonedIds.includes(o.id)) : listed;
   // The drawer always shows the order the operator is looking at: the selected order as it is in the CURRENT list. When a search / filter /
   // reload takes it out of the list the selection is dropped, so the drawer (and the voucher upload inside it) can never keep another order's data.
-  const current = selected ? shown.find((o) => o.id === selected.id) ?? null : null;
+  const current = selected ? shown.find((o) => o.id === selected.id) ?? (detached?.id === selected.id ? detached : null) : null;
   useEffect(() => {
     if (selected && state === "ready" && !current) setSelected(null);
   }, [selected, state, current]);
@@ -298,12 +411,10 @@ export function ConfirmedOrdersWorkspace() {
 
   useEffect(() => {
     const onPaymentsChanged = () => {
-      if (financialFilter !== ALL) setReloadKey((k) => k + 1);
+      if (financialFilter !== ALL) void refreshInPlace();
     };
-    // The state filter depends on logistics and Shalom: reload only while it is active (no polling, no extra request otherwise).
-    const onStateChanged = () => {
-      if (stateFilter !== ALL) setReloadKey((k) => k + 1);
-    };
+    // Every row shows its state, which depends on logistics and Shalom: read again after such a change (no polling).
+    const onStateChanged = () => void refreshInPlace();
     window.addEventListener(PAYMENTS_CHANGED_EVENT, onPaymentsChanged);
     window.addEventListener(LOGISTICS_CHANGED_EVENT, onStateChanged);
     window.addEventListener(SHIPMENT_CHANGED_EVENT, onStateChanged);
@@ -312,14 +423,14 @@ export function ConfirmedOrdersWorkspace() {
       window.removeEventListener(LOGISTICS_CHANGED_EVENT, onStateChanged);
       window.removeEventListener(SHIPMENT_CHANGED_EVENT, onStateChanged);
     };
-  }, [financialFilter, stateFilter]);
+  }, [financialFilter, refreshInPlace]);
 
-  const filtering = status !== ALL || financialFilter !== ALL || stateFilter !== ALL || search !== "" || searchInput !== "" || abandonedOnly;
+  const filtering = financialFilter !== ALL || stateFilter !== DEFAULT_STATE || search !== "" || searchInput !== "" || abandonedOnly;
   const clearFilters = () => {
     setAbandonedOnly(false);
     setFinancialFilter(ALL);
-    setStateFilter(ALL);
-    setStatus(ALL);
+    stateBeforeAbandoned.current = false;
+    setStateFilter(DEFAULT_STATE);
     setSearchInput("");
     setSearch("");
   };
@@ -328,11 +439,11 @@ export function ConfirmedOrdersWorkspace() {
   // counts show a "+" and every card says it only covers the loaded orders, so no figure ever claims to be the account total.
   // "Pending integration" is a TECHNICAL state (delivery_status), not a logistics one.
   const partial = cursor !== null;
-  const pending = orders.filter((o) => INTEGRATION_PENDING_STATUSES.includes(o.delivery_status)).length;
-  const amount = orders.reduce((sum, o) => sum + o.total, 0);
+  const pending = listed.filter((o) => INTEGRATION_PENDING_STATUSES.includes(o.delivery_status)).length;
+  const amount = listed.reduce((sum, o) => sum + o.total, 0);
 
   return (
-    <section className={`space-y-4 transition-[margin] ${selected ? "2xl:mr-[404px]" : ""}`} aria-labelledby="confirmed-orders-title">
+    <section className={`space-y-4 transition-[margin] ${selected ? "xl:mr-[404px]" : ""}`} aria-labelledby="confirmed-orders-title">
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden>
           <PackageCheck className="size-5" />
@@ -348,15 +459,15 @@ export function ConfirmedOrdersWorkspace() {
 
       {state === "ready" && (
         <div className="grid gap-3 sm:grid-cols-3">
-          <StatCard icon={PackageCheck} label={t("statOrders")} value={`${orders.length}${partial ? "+" : ""}`} caption={partial ? t("statPartial") : undefined} />
+          <StatCard icon={PackageCheck} label={t("statOrders")} value={`${listed.length}${partial ? "+" : ""}`} caption={partial ? t("statPartial") : undefined} />
           <StatCard icon={Clock} label={t("statPending")} value={`${pending}${partial ? "+" : ""}`} caption={partial ? t("statPartial") : undefined} />
           <StatCard icon={Coins} label={t("statAmount")} value={formatPrice(amount)} caption={partial ? t("statPartial") : undefined} />
         </div>
       )}
 
       {state !== "disabled" && state !== "forbidden" && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative flex-1 sm:min-w-[220px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
               value={searchInput}
@@ -367,19 +478,6 @@ export function ConfirmedOrdersWorkspace() {
               className="h-10 rounded-lg pl-9"
             />
           </div>
-          <Select value={status} onValueChange={(v) => v && setStatus(v)}>
-            <SelectTrigger aria-label={t("statusFilter")} className="h-10 w-full rounded-lg sm:w-56">
-              <SelectValue>{status === ALL ? t("allStatuses") : t(`delivery.${deliveryKey(status)}`)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>{t("allStatuses")}</SelectItem>
-              {DELIVERY_STATUSES.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {t(`delivery.${s}`)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           {abandonedIds !== null ? (
             <Button
               type="button"
@@ -387,7 +485,7 @@ export function ConfirmedOrdersWorkspace() {
               size="sm"
               aria-pressed={abandonedOnly}
               title={t("abandonedFilterHint")}
-              onClick={() => setAbandonedOnly((v) => !v)}
+              onClick={toggleAbandoned}
               className="h-10"
             >
               {t("abandonedFilter")} ({abandonedIds.length})
@@ -453,7 +551,7 @@ export function ConfirmedOrdersWorkspace() {
       {state === "ready" && shown.length > 0 && (
         <Card className="gap-0 overflow-hidden rounded-xl py-0">
           <CardContent className="overflow-x-auto p-0">
-            <div className="md:min-w-[880px]">
+            <div className="md:min-w-[912px]">
             <div className={`hidden gap-x-3 border-b border-border px-4 py-2.5 text-xs font-medium text-muted-foreground md:grid ${COLUMNS}`} aria-hidden>
               <span>{t("colCustomerDate")}</span>
               <span>{t("colProduct")}</span>
@@ -462,7 +560,7 @@ export function ConfirmedOrdersWorkspace() {
               <span>{t("colOrderStatus")}</span>
               <span>{t("colIntegration")}</span>
               <span>{t("colSeller")}</span>
-              <span className="text-right">{t("colAction")}</span>
+              <span className="text-right md:sticky md:right-0 md:bg-card md:pl-2">{t("colAction")}</span>
             </div>
             <ul className="divide-y divide-border">
               {shown.map((o) => {
@@ -522,7 +620,7 @@ export function ConfirmedOrdersWorkspace() {
                     </div>
 
                     <div>
-                      <OrderStatusBadge status={o.order_status} />
+                      <OrderStateBadge state={o.ui_status} />
                       <DerivedLogisticsIndicator orderId={o.id} />
                       <PaymentChip orderId={o.id} />
                     </div>
@@ -535,7 +633,7 @@ export function ConfirmedOrdersWorkspace() {
                       <span className="break-words leading-tight">{o.seller_name}</span>
                     </div>
 
-                    <div className="md:flex md:justify-end">
+                    <div data-row-actions className="flex items-center gap-1.5 md:sticky md:right-0 md:justify-end md:self-stretch md:bg-card md:pl-2">
                       <Button
                         type="button"
                         size="sm"
@@ -550,6 +648,20 @@ export function ConfirmedOrdersWorkspace() {
                       >
                         {t("viewOrder")}
                         <ArrowRight className="size-3.5" aria-hidden />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={t("removeFromList", { customer: o.customer_name })}
+                        title={t("removeTitle")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          askRemoval(o);
+                        }}
+                        className="size-7 shrink-0 text-red-500 hover:bg-red-500/10 hover:text-red-500"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden />
                       </Button>
                     </div>
                   </li>
@@ -580,6 +692,29 @@ export function ConfirmedOrdersWorkspace() {
         closeRef={closeRef}
         onOpenChat={(conversationId) => router.push(`/inbox?c=${encodeURIComponent(conversationId)}`)}
       />
+
+      <Dialog open={removal !== null} onOpenChange={(next) => !next && !removing && setRemoval(null)}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>{t("removeTitle")}</DialogTitle>
+            <DialogDescription>{t("removeDescription", { customer: removal?.customer_name ?? "" })}</DialogDescription>
+          </DialogHeader>
+          {removalFailed ? (
+            <p className="text-sm text-destructive" role="alert">
+              {t("removeError")}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setRemoval(null)} disabled={removing}>
+              {t("removeCancel")}
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => void confirmRemoval()} disabled={removing}>
+              {removing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+              {t("removeConfirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
@@ -656,7 +791,7 @@ function OrderDrawer({
           </dd>
           <dt className="text-muted-foreground">{t("colOrderStatus")}</dt>
           <dd>
-            <OrderStatusBadge status={order.order_status} />
+            <OrderStateBadge state={order.ui_status} />
           </dd>
           <dt className="text-muted-foreground">{t("colIntegration")}</dt>
           <dd>

@@ -84,32 +84,11 @@ describe('OrderAdminSection', () => {
     expect(f).not.toHaveBeenCalled()
   })
 
-  it('cancel an unpaid order: reason required, confirm dialog, posts cancel_order', async () => {
-    const f = stubPost(200, { changed: true })
-    const onChanged = vi.fn(async () => {})
-    render(<OrderAdminSection orderId={ORDER} panel={base as never} onChanged={onChanged} />)
-    fireEvent.click(screen.getByText('cancelOrder'))
-    expect((screen.getByText('confirmCancel') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.change(screen.getByLabelText('reason'), { target: { value: 'desistió' } })
-    fireEvent.click(screen.getByText('confirmCancel'))
-    await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    expect(sent(f)).toEqual([{ action: 'cancel_order', reason: 'desistió', acknowledge_paid: false }])
-  })
-
-  it('paid order: logistics cannot cancel; a supervisor must acknowledge the refund first', () => {
-    const paid = { ...base, paid_confirmed: 40 }
-    const a = render(<OrderAdminSection orderId={ORDER} panel={paid as never} onChanged={async () => {}} />)
-    fireEvent.click(screen.getByText('cancelOrder'))
-    expect(screen.getByText(/cancelNeedsSupervisor/)).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('reason'), { target: { value: 'x' } })
-    expect((screen.getByText('confirmCancel') as HTMLButtonElement).disabled).toBe(true)
-    a.unmount()
-    render(<OrderAdminSection orderId={ORDER} panel={{ ...paid, is_supervisor: true } as never} onChanged={async () => {}} />)
-    fireEvent.click(screen.getByText('cancelOrder'))
-    fireEvent.change(screen.getByLabelText('reason'), { target: { value: 'x' } })
-    expect((screen.getByText('confirmCancel') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByRole('checkbox'))
-    expect((screen.getByText('confirmCancel') as HTMLButtonElement).disabled).toBe(false)
+  it('offers no cancel control (removed from this screen), whatever the paid amount or role', () => {
+    const { container } = render(<OrderAdminSection orderId={ORDER} panel={{ ...base, paid_confirmed: 40, is_supervisor: true } as never} onChanged={async () => {}} />)
+    expect(screen.queryByText('cancelOrder')).toBeNull()
+    expect(screen.queryByText('confirmCancel')).toBeNull()
+    expect(container.querySelectorAll('form')).toHaveLength(0)
   })
 
   it('a cancelled order shows the cancellation and the refund, and offers no more actions; delivered orders offer none either', () => {

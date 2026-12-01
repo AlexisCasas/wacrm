@@ -8,6 +8,7 @@ interface Call {
   gte: Array<[string, unknown]>
   or: string[]
   in: Array<[string, unknown[]]>
+  is: Array<[string, unknown]>
   order: Array<[string, boolean]>
   limit?: number
 }
@@ -22,13 +23,17 @@ const data: { orders: Record<string, unknown>[]; items: Record<string, unknown>[
   visibleFrom: null,
 }
 
+const listState: { rows: Array<{ order_id: string; ui_status: string }>; error: boolean } = { rows: [], error: false }
+const stateCalls: Array<Record<string, unknown>> = []
+
 function builder(table: string) {
-  const call: Call = { table, eq: [], gte: [], or: [], in: [], order: [] }
+  const call: Call = { table, eq: [], gte: [], or: [], in: [], is: [], order: [] }
   calls.push(call)
   const b: Record<string, unknown> = {
     select: (s: string) => ((call.select = s), b),
     eq: (c: string, v: unknown) => (call.eq.push([c, v]), b),
     gte: (c: string, v: unknown) => (call.gte.push([c, v]), b),
+    is: (c: string, v: unknown) => (call.is.push([c, v]), b),
     or: (f: string) => (call.or.push(f), b),
     in: (c: string, v: unknown[]) => (call.in.push([c, v]), b),
     order: (c: string, o: { ascending: boolean }) => (call.order.push([c, o.ascending]), b),
@@ -57,7 +62,14 @@ const ctx = {
   supabase: {
     from: (t: string) => builder(t),
     // read-model functions return whole order rows: the same builder keeps every filter / order / limit working on top of them
-    rpc: (name: string, args: Record<string, unknown>) => (rpcCalls.push({ name, args }), builder('order_confirmations')),
+    rpc: (name: string, args: Record<string, unknown>): unknown => {
+      if (name === 'order_ui_states') {
+        stateCalls.push(args)
+        return Promise.resolve(listState.error ? { data: null, error: { code: 'X' } } : { data: listState.rows, error: null })
+      }
+      rpcCalls.push({ name, args })
+      return builder('order_confirmations')
+    },
   },
   userId: 'user-1',
   accountId: 'acc-1',
@@ -564,5 +576,77 @@ describe('GET /api/orders/confirmed: account-scoped historical visibility cutoff
     expect(await ids(await get(qs))).toEqual([FUTURE, NEW_30, NEW_29, OLD_28])
     expect(listCall().gte).toEqual([])
     expect(listCall().eq).toContainEqual(['account_id', 'acc-2'])
+  })
+})
+
+describe('GET /api/orders/confirmed: calculated state of each row (ORD-STATUS-UI-01)', () => {
+  beforeEach(() => {
+    calls.length = 0
+    rpcCalls.length = 0
+    stateCalls.length = 0
+    data.orders = [row()]
+    data.items = []
+    data.profileRole = 'logistics'
+    data.flag = true
+    data.flagError = false
+    data.visibleFrom = null
+    Object.assign(listState, { rows: [], error: false })
+    getCurrentAccount.mockResolvedValue(ctx)
+  })
+  const stateOf = async (qs = '') => (await (await get(qs)).json()).orders[0].ui_status
+
+  it('is the one the database function reports for the page ids of the session account, whatever the filter', async () => {
+    listState.rows = [{ order_id: ORDER_A, ui_status: 'processed' }]
+    expect(await stateOf()).toBe('processed')
+    expect(await stateOf('?state=confirmed')).toBe('processed')
+    expect(stateCalls[0]).toEqual({ p_account_id: 'acc-1', p_order_ids: [ORDER_A] })
+  })
+
+  it.each([
+    ['no row for the order', []],
+    ['a row of another order', [{ order_id: ORDER_B, ui_status: 'processed' }]],
+    ['an unknown value', [{ order_id: ORDER_A, ui_status: 'whatever' }]],
+  ])('%s: no state, never "confirmed"', async (_name, rows) => {
+    listState.rows = rows
+    expect(await stateOf()).toBeNull()
+  })
+
+  it('a failed read gives no state', async () => {
+    listState.error = true
+    expect(await stateOf()).toBeNull()
+  })
+})
+
+describe('GET /api/orders/confirmed: orders removed from the list (ORD-CANCEL-UI-01)', () => {
+  beforeEach(() => {
+    calls.length = 0
+    rpcCalls.length = 0
+    data.orders = [row()]
+    data.items = []
+    data.profileRole = 'logistics'
+    data.flag = true
+    data.flagError = false
+    data.visibleFrom = null
+    getCurrentAccount.mockResolvedValue(ctx)
+  })
+
+  it.each(['', '?financial=balance', '?financial=paid&status=held', '?q=uno'])('table path %j: anti-join in the query, before the limit', async (qs) => {
+    expect((await get(qs)).status).toBe(200)
+    expect(listCall().select).toContain('confirmed_order_list_exclusions!left(order_id)')
+    expect(listCall().is).toEqual([['confirmed_order_list_exclusions', null]])
+    expect(listCall().limit).toBe(26)
+  })
+
+  it('state path: the read-model function excludes in SQL, so no embed or filter is added', async () => {
+    expect((await get('?state=confirmed')).status).toBe(200)
+    expect(rpcCalls.map((c) => c.name)).toEqual(['confirmed_orders_by_ui_status'])
+    expect(listCall().select).not.toContain('confirmed_order_list_exclusions')
+    expect(listCall().is).toEqual([])
+  })
+
+  it('the response never carries the embed', async () => {
+    data.orders = [row({ confirmed_order_list_exclusions: null })]
+    const body = await (await get()).json()
+    expect(Object.keys(body.orders[0])).not.toContain('confirmed_order_list_exclusions')
   })
 })

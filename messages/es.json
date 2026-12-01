@@ -2784,6 +2784,13 @@
     "derivedBy": "Derivada a Comercial por {name} · {when}"
   },
   "ConfirmedOrders": {
+    "removeFromList": "Quitar de la lista el pedido de {customer}",
+    "removeTitle": "¿Quitar pedido de la lista?",
+    "removeDescription": "El pedido de {customer} dejará de mostrarse en Pedidos confirmados. No se anula: pedido, pagos y logística se conservan. Desde esta pantalla no se puede deshacer ni gestionar después.",
+    "removeCancel": "Cancelar",
+    "removeConfirm": "Quitar de la lista",
+    "removeError": "No se pudo quitar el pedido. Sigue en la lista; inténtalo de nuevo.",
+    "stateBadge": {"confirmed": "Confirmado", "processed": "Procesado", "in_transit": "En tránsito", "at_destination": "En destino", "finalized": "Finalizado", "not_found": "No encontrado"},
     "title": "Pedidos confirmados",
     "subtitle": "Pedidos confirmados listos para gestión logística.",
     "statOrders": "Pedidos cargados",
@@ -2856,7 +2863,7 @@
     "stateFilterPrefix": "Estado",
     "stateAll": "Todos",
     "state": {
-      "confirmed": "Confirmado",
+      "confirmed": "Confirmados",
       "processed": "Procesados",
       "in_transit": "En tránsito",
       "at_destination": "En destino",

@@ -1,6 +1,8 @@
 // Client-safe types/constants of the "Pedidos confirmados" workspace (PR-02). Kept apart from confirmed-orders.ts, which imports the service-role
 // client and must never end up in the browser bundle.
 
+import type { OrderUiStatus } from '@/lib/orders/order-state'
+
 /** Delivery states that exist in the DB check constraint. Used to validate the filter (an unknown filter is a 400, never a SQL fragment). */
 export const DELIVERY_STATUSES = ['held', 'pending', 'sending', 'sent', 'acknowledged', 'failed', 'dead'] as const
 
@@ -33,6 +35,8 @@ export interface ConfirmedOrder {
   /** Real items when the order has rows in order_confirmation_items, otherwise ONE line built from the legacy snapshot. Never both. */
   lines: ConfirmedOrderLine[]
   is_multiproduct: boolean
+  /** Calculated state (public.order_ui_status), set by the list endpoint only. null = it could not be read: show no state, never a guess. */
+  ui_status?: OrderUiStatus | null
 }
 
 /**

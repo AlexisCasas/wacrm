@@ -546,6 +546,30 @@
       ],
       "status": "pending",
       "note": "Confirmed-orders list only: nullable account-scoped historical visible-from cutoff, NULL by default. No order deletion or data changes; activation only after verifying Inkaclick account and date."
+    },
+    {
+      "new_version": "20261207000001",
+      "new_file": "20261207000001_confirmed_order_list_exclusions.sql",
+      "sha256": "952ac8c43ad6415c67a6db982fc81c34d2d737768a4764007aa0c21c063bfd76",
+      "depends_on": [
+        "20261101000000",
+        "20261206000000",
+        "20261206000002"
+      ],
+      "status": "pending",
+      "note": "ORD-CANCEL-UI-01: new table of orders hidden from the Confirmed Orders list only, plus the same exclusion inside confirmed_orders_by_ui_status. No data change. Apply BEFORE the app that reads it; requires separate production approval."
+    },
+    {
+      "new_version": "20261207000002",
+      "new_file": "20261207000002_processed_requires_voucher_notice.sql",
+      "sha256": "5015ee8be8b30a2032acbe85216037e00cb3e9b2273fa7caaf4cb36db09e5359",
+      "depends_on": [
+        "20261205000008",
+        "20261206000002",
+        "20261207000001"
+      ],
+      "status": "pending",
+      "note": "Processed requires a validated voucher AND the customer voucher template sent for it; the carrier's at-origin alone no longer counts. Mapping and read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
     }
   ]
 }
