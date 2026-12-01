@@ -14,6 +14,7 @@ vi.mock('@/lib/auth/account', () => ({
 
 import { GET } from '@/app/api/orders/confirmed/route'
 import { POST } from '@/app/api/orders/confirmed/[orderId]/exclusion/route'
+import { GET as CONVERSATION_FINANCIALS } from '@/app/api/orders/payments/conversation/route'
 
 const URL_ = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const DB = process.env.QA_DB_URL!
@@ -93,11 +94,15 @@ const newestFirst = (indexes: number[]) => [...indexes].sort((a, b) => b - a).ma
 const remaining = (indexes: number[]) => newestFirst(indexes.filter((i) => !EXCLUDED.includes(i)))
 const oldId = randomUUID()
 const otherAccountId = randomUUID()
+// a chat linked to the newest order (one of the removed ones): the Inbox must keep seeing it
+const contactId = randomUUID()
+const conversationId = randomUUID()
 let logistics: Caller, commercial: Caller, outsider: Caller
 
-const order = (id: string, accountId: string, confirmedAt: string, n: number) =>
-  `insert into public.order_confirmations (id, account_id, confirmed_at, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
-   values ('${id}', '${accountId}', '${confirmedAt}', 'Cliente ${n}', '900000000', 'Producto QA', 1, 100, 'Lima', 'Vendedor QA', 'QA', '${id}', 'held')`
+const order = (id: string, accountId: string, confirmedAt: string, n: number, chat?: { contactId: string; conversationId: string }) =>
+  `insert into public.order_confirmations (id, account_id, confirmed_at, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status, contact_id, conversation_id)
+   values ('${id}', '${accountId}', '${confirmedAt}', 'Cliente ${n}', '900000000', 'Producto QA', 1, 100, 'Lima', 'Vendedor QA', 'QA', '${id}', 'held',
+   ${chat ? `'${chat.contactId}', '${chat.conversationId}'` : 'null, null'})`
 
 beforeAll(async () => {
   logistics = await user('logistics-a')
@@ -108,11 +113,15 @@ beforeAll(async () => {
   for (const account of [logistics.accountId, outsider.accountId]) {
     sql(`insert into public.order_integration_settings (account_id, logistics_mvp_enabled) values ('${account}', true)
          on conflict (account_id) do update set logistics_mvp_enabled = true`)
+    // Payments on: only then are order_financials rows created (insert trigger) and readable (row-level policy).
+    sql(`insert into public.order_payment_settings (account_id, order_payments_enabled) values ('${account}', true)`)
   }
   sql(`update public.order_integration_settings set confirmed_orders_visible_from = '2026-11-29T05:00:00Z' where account_id = '${logistics.accountId}'`)
   sql(`update public.profiles set operational_role = 'logistics' where user_id in ('${logistics.userId}', '${outsider.userId}')`)
   sql(`update public.profiles set operational_role = 'commercial' where user_id = '${commercial.userId}'`)
-  ids.forEach((id, i) => sql(order(id, logistics.accountId, `2026-11-30T1${i}:00:00Z`, i)))
+  sql(`insert into public.contacts (id, user_id, account_id, phone, name) values ('${contactId}', '${logistics.userId}', '${logistics.accountId}', '900000000', 'Cliente 7');
+       insert into public.conversations (id, user_id, account_id, contact_id) values ('${conversationId}', '${logistics.userId}', '${logistics.accountId}', '${contactId}')`)
+  ids.forEach((id, i) => sql(order(id, logistics.accountId, `2026-11-30T1${i}:00:00Z`, i, i === 7 ? { contactId, conversationId } : undefined)))
   // Disposable database only: the states are forced directly, skipping the business triggers and the document requirement of 'packing'.
   const list_ = (indexes: number[]) => indexes.map((i) => `'${ids[i]}'`).join(',')
   sql(`alter table public.order_logistics drop constraint order_logistics_status_shape;
@@ -125,6 +134,8 @@ beforeAll(async () => {
        alter table public.order_financials enable trigger user`)
   sql(order(oldId, logistics.accountId, '2026-11-01T10:00:00Z', 90))
   sql(order(otherAccountId, outsider.accountId, '2026-11-30T10:00:00Z', 91))
+  // guard against vacuous checks: every order has its collections row
+  expect(sql('select count(*) from public.order_financials')).toBe('10')
 })
 
 describe('before any exclusion', () => {
@@ -146,6 +157,15 @@ describe('exclusion', () => {
   it('is idempotent and changes nothing else in the database, Inbox order states included', async () => {
     const inbox = async () => (await logistics.supabase.rpc('inbox_conversation_order_states', { p_account_id: logistics.accountId })).data
     const inboxBefore = await inbox()
+    const chatFinancials = async () => {
+      session.current = logistics
+      const res = await CONVERSATION_FINANCIALS(new Request(`http://x/api/orders/payments/conversation?conversation_id=${conversationId}`))
+      expect(res.status).toBe(200)
+      return ((await res.json()) as { orders: Array<{ order_id: string }> }).orders
+    }
+    const chatBefore = await chatFinancials()
+    expect(inboxBefore).toHaveLength(1)
+    expect(chatBefore.map((o) => o.order_id)).toEqual([ids[7]])
     const before = fingerprint()
     // the newest, ones around page boundaries and the oldest visible one
     for (const i of EXCLUDED) expect(await exclude(logistics, ids[i])).toBe(200)
@@ -156,6 +176,7 @@ describe('exclusion', () => {
     expect(sql('select count(*) from public.confirmed_order_list_exclusions')).toBe('4')
     expect(fingerprint()).toBe(before)
     expect(await inbox()).toEqual(inboxBefore)
+    expect(await chatFinancials()).toEqual(chatBefore)
   })
 
   it.each(VIEWS)('view %j: excluded before the page is cut (full pages, no gaps)', async (view, matching) => {
