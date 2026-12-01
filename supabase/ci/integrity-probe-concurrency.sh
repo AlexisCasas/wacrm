@@ -47,9 +47,11 @@ recorded_payment() { # order key amount -> payment id
 packed() { # order key: ready_for_dispatch, built the way the F3-03A fixture builds it
   local contact conv msg evid disp voucher
   contact="$(new_id)"; conv="$(new_id)"; msg="$(new_id)"; evid="$(new_id)"; disp="$(new_id)"; voucher="$(new_id)"
-  order_row "$1" "$2"
+  # the order carries its conversation: an evidence document taken from a message must belong to the conversation of the order
   q "INSERT INTO public.contacts (id, user_id, account_id, phone, name) VALUES ('$contact','$sup','$account','5190$((RANDOM * 1000 + RANDOM))','IP $2');
      INSERT INTO public.conversations (id, user_id, account_id, contact_id) VALUES ('$conv','$sup','$account','$contact');
+     INSERT INTO public.order_confirmations (id, account_id, conversation_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
+       VALUES ('$1','$account','$conv','IP race','900000000','Prod',1,10,'Lima','Seller','Seller','IP-RACE-$2','held');
      INSERT INTO public.messages (id, conversation_id, sender_type, content_type, content_text) VALUES ('$msg','$conv','customer','text','synthetic');
      INSERT INTO public.order_documents (id, account_id, order_id, kind, status, association, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source, uploaded_by)
        VALUES ('$voucher','$account','$1','voucher','pending_review','direct','IP-v-$2','account-$account/orders/x/vouchers/$voucher/v.pdf','v.pdf','application/pdf',10,encode(sha256(convert_to('v-$2','UTF8')),'hex'),'upload','$sup');
