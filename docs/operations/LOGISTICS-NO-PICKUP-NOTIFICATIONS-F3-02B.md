@@ -1,7 +1,8 @@
-# Notificaciones de no recojo en Shalom — Fase 3 · F3-02B (auditoría y diseño)
+# Notificaciones de no recojo en Shalom — Fase 3 · F3-02B
 
-Base `6e75e10b` (F3-02A, sin aplicar). **Solo documento: no hay código, migración, envío ni activación.** Lo marcado «confirmado» se leyó en el código;
-no se consultó producción, así que no se sabe qué interruptores, plantillas o cron están activos allí.
+Base `6e75e10b` (F3-02A, sin aplicar). **Implementado solo el aviso interno al asesor comercial** (`20261212000000`, sección 4); no está
+aplicado en ningún sitio, no se ejecuta solo y no envía WhatsApp. El SQL solo quedará probado cuando `Migrations` esté en verde. Las
+secciones 1 a 3 describen lo que ya existía, leído en el código; no se consultó producción.
 
 ## 1. Capacidades existentes (confirmado)
 
@@ -51,19 +52,19 @@ pantalla navega a la conversación o al pedido si la fila los trae.
 **AUD-10 (F3-02A).** Incidencia del área comercial, visible solo para Logística y Supervisor. `shalom_no_pickup_evaluate` es de solo lectura,
 no depende del interruptor del detector y excluye fechas no fiables, cambios de guía tras una llegada y entregas dudosas.
 
-## 2. Matriz propuesta (**nada aprobado**)
+## 2. Matriz (aprobado e implementado solo C; A, B y D sin cambios)
 
 | | A. Logística | B. Supervisor | C. Comercial | D. Cliente |
 |---|---|---|---|---|
 | Disparador | alerta `D+15` existente | la misma | pedido `eligible` según `shalom_no_pickup_evaluate` (`D+16`) | recordatorio `D+15` existente |
 | Destinatario | área `logistics` | área `supervisor` | `seller_user_id` vigente y miembro de la cuenta | conversación del pedido |
 | Canal | interno | interno | interno, **sin enlace** | WhatsApp |
-| Contenido | el actual | el actual | «El pedido de {cliente} sigue sin recoger en la agencia Shalom. Coordina con Logística.» Sin teléfono ni DNI | plantilla configurada de la cuenta |
+| Contenido | el actual | el actual | «El pedido de {cliente} llegó a la agencia el {fecha} y sigue sin recoger. Coordina con Logística.» | plantilla configurada de la cuenta |
 | Momento | sin cambio | sin cambio | primera evaluación elegible | sin cambio |
 | Exclusión | la actual | la actual | recogido, anulado, cerrado, guía ambigua, fecha no fiable, entrega dudosa, sin respuesta del día, sin asesor | la actual |
 | Idempotencia | `(pedido, episodio, tipo)` | idem | `(cuenta, pedido, guía, destinatario, canal)` | `(pedido, episodio, kind)` |
 | Evidencia | alerta + notificación | idem | registro propio + `notification_id` + `read_at` | ledger + `wamid` + estado en `messages` |
-| Aprobación | ninguna nueva | ninguna nueva | **sí** | **sí** para cualquier cambio; sin plantilla `D+16` |
+| Aprobación | ninguna nueva | ninguna nueva | dada (solo interno) | **sí** para cualquier cambio; sin plantilla `D+16` |
 
 A y B: **reutilizar**; un segundo aviso en `D+16` duplicaría. Si Supervisor necesita escalar, el candidato sería `D+20`, hoy sin aviso.
 
@@ -78,40 +79,43 @@ A y B: **reutilizar**; un segundo aviso en `D+16` duplicaría. Si Supervisor nec
    puede pedir recoger antes de tiempo o un pedido ya recogido.
 7. Convivencia con InkaClick: no verificado si envía avisos equivalentes sobre las mismas guías.
 
-## 4. Arquitectura propuesta (para C; sin implementar)
+## 4. Arquitectura implementada (solo C)
 
 ```
-llamada explícita (service_role) ──► shalom_no_pickup_evaluate (solo lectura) ──► eligible
-   └─ una transacción por pedido: vuelve a comprobar, resuelve el asesor,
-      INSERT en shalom_pickup_notices (ON CONFLICT DO NOTHING) + INSERT en notifications
+select run_shalom_pickup_advisor_notices(cuenta, límite)        -- solo service_role, sin cron ni ruta
+  interruptores → candado por cuenta → candidatos `eligible` → candado de envío y fila del pedido → SEGUNDA lectura
+  → shalom_pickup_advisor_notices (evidencia, única)  +  notifications (tipo shalom_pickup_advisor)   en la misma transacción
 ```
 
-- **Interruptor propio por cuenta**, apagado por defecto; sin cron, ruta ni llamada desde la aplicación.
-- **Funciona con el detector F3-02A apagado**, pero **requiere su migración aplicada** (historial de llegadas).
-- **Registro** `shalom_pickup_notices`: evento, guía (hash), destinatario, canal, `sent | skipped`, motivo (`no_advisor`, `not_member`…),
-  `notification_id`. Único por `(cuenta, pedido, evento, guía, destinatario, canal)`. Un cambio de asesor genera aviso al nuevo, una vez.
-- **Sin cola para el canal interno:** registro y notificación se escriben juntos, así no hay pendientes que cancelar ni envíos dudosos. Si la
-  inserción falla, no queda nada y la siguiente ejecución reintenta. `skipped` por falta de asesor puede pasar a `sent` más tarde.
-- Una notificación ya entregada no se borra cuando cambia la condición.
-- Un canal externo futuro reutilizaría el patrón de `order_shipment_messages` (claim, lease, `uncertain`).
-- Cambios necesarios: migración (dos tablas, función, nuevo tipo en `notifications`), tipo en `src/types` e icono en la pantalla.
+- **Interruptores:** `shalom_pickup_advisor_settings.enabled` (apagado) y `notify_from` (sin valor: no se avisa nada, para no volcar el
+  histórico), además de `logistics_mvp_enabled` y `shalom_tracking_enabled`. No depende del interruptor del detector F3-02A; sí de su
+  migración.
+- **Elegibilidad:** exactamente `eligible` de `shalom_no_pickup_evaluate` (fecha Shalom con zona o `AAAA-MM-DD`, desde `D+16`, respuesta
+  correcta de ese día, sin guía ambigua, sin recoger, anular ni cerrar, sin entrega dudosa).
+- **Destinatario:** `seller_user_id` que sea miembro de la misma cuenta, rol `agent` o superior y **área `commercial`**. Si no, queda
+  `skipped` (`no_advisor`, `not_member`, `not_commercial`) y no se avisa a nadie; si luego es válido, se avisa una vez.
+- **Contrato reutilizado:** `notifications` (`account_id`, `user_id`, `type`, `title`, `body`, `read_at`), su RLS por destinatario y la
+  pantalla existente. Sin `conversation_id`, `contact_id`, `order_id` ni actor (lo exige un `CHECK`): el clic solo marca como leída.
+- **Idempotencia:** evento `no_pickup_d16:<pedido>:<hash de guía>`; índice único `(cuenta, evento, destinatario, canal)` para lo enviado
+  y `(cuenta, evento, motivo, canal)` para lo omitido. Si falla la escritura, se deshace toda la corrida y se puede repetir.
+- **Datos:** nombre del cliente y fecha de llegada. Sin teléfono, DNI, guía ni importes.
+- **Permisos:** ninguno nuevo. La evidencia la leen Logística y Supervisor.
 
-## 5. Decisiones pendientes
+## 5. Decisiones y límites
 
-| # | Decisión | Alternativas | Recomendación |
-|---|---|---|---|
-| 1 | ¿Hay aviso al asesor comercial? | sí / no | sí, solo interno |
-| 2 | ¿Cuándo? | (a) junto a la alerta `D+15`: independiente de F3-02A, hereda fechas y guías ambiguas · (b) elegibilidad `D+16`: estricta · (c) `D+20` | (b) |
-| 3 | Sin asesor válido | nadie y queda registrado · avisar al Supervisor | nadie y registrado |
-| 4 | Contenido | con nombre del cliente · sin datos del cliente | con nombre, como la alerta actual |
-| 5 | Acceso del asesor | sin enlace · acceso de lectura al pedido | sin enlace |
-| 6 | Supervisor en `D+20` | nuevo aviso · nada | nada por ahora |
-| 7 | Cliente: guías corregidas y fechas dudosas en `D+15` (riesgos 5 y 6) | mantener · aplicar las exclusiones de F3-02A | tratarlo como cambio aparte y prioritario |
-| 8 | Quién ejecuta y cuándo | manual · cron (etapa posterior) | manual |
+- Un cambio de asesor después del aviso genera uno al nuevo asesor (una vez).
+- Un asesor sin área `commercial` no recibe nada: confirmar que los vendedores la tienen asignada.
+- La notificación incluye el nombre del cliente y no se borra: seguiría visible para su destinatario aunque deje la cuenta (la lectura de
+  `notifications` es solo por usuario) o aunque el pedido se recoja después.
+- El área `commercial` no puede abrir el pedido desde el aviso: se coordina con Logística.
+- La corrida evalúa todos los envíos de la cuenta dos veces; rendimiento sin medir. Mantiene candados de los pedidos tratados hasta
+  terminar (`p_limit`, 100 por defecto).
+- Pendiente aparte: el recordatorio `D+15` al cliente se repite con guías corregidas e ignora la fiabilidad de la fecha (riesgos 5 y 6);
+  Supervisor en `D+20`; cron.
 
-## 6. Escenarios de prueba (preparados, sin implementar para C)
+## 6. Escenarios de prueba
 
-| Escenario | Esperado para C | Cobertura actual de A/B/D |
+| Escenario | Esperado para C (en `shalom-pickup-advisor-test.sql` o `-concurrency.sh`) | Cobertura existente de A/B/D |
 |---|---|---|
 | Un aviso por evento y destinatario | una fila y una notificación | `customer-message.qa`, `shipments-db.qa` |
 | Reintentos | repetir no crea nada | idem |
@@ -120,7 +124,7 @@ llamada explícita (service_role) ──► shalom_no_pickup_evaluate (solo lect
 | Cambio ambiguo de guía | nada | **hoy genera un mensaje nuevo** (`customer-message.qa`) |
 | Comercial sin asesor | `skipped: no_advisor`, nadie avisado | no aplica |
 | Función apagada | ninguna escritura | `customer-message.qa`, `poller-messaging-gate` |
-| Fallo de envío | transacción deshecha; reintento posible | `customer-message.qa` (`failed`, `uncertain`) |
+| Fallo de escritura | transacción deshecha; reintento posible | `customer-message.qa` (`failed`, `uncertain`) |
 | Aislamiento entre cuentas | un asesor de otra cuenta nunca recibe | `customer-message.qa` (RLS) |
 | Sin comunicaciones reales | ninguna fila en `order_shipment_messages` ni `messages` | simulador de Meta |
 
