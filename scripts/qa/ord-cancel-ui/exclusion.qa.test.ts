@@ -120,7 +120,9 @@ beforeAll(async () => {
   sql(`update public.profiles set operational_role = 'logistics' where user_id in ('${logistics.userId}', '${outsider.userId}')`)
   sql(`update public.profiles set operational_role = 'commercial' where user_id = '${commercial.userId}'`)
   sql(`insert into public.contacts (id, user_id, account_id, phone, name) values ('${contactId}', '${logistics.userId}', '${logistics.accountId}', '900000000', 'Cliente 7');
-       insert into public.conversations (id, user_id, account_id, contact_id) values ('${conversationId}', '${logistics.userId}', '${logistics.accountId}', '${contactId}')`)
+       insert into public.conversations (id, user_id, account_id, contact_id) values ('${conversationId}', '${logistics.userId}', '${logistics.accountId}', '${contactId}');
+       -- a confirmed order hands its chat to Logistics; without a routing row it is "commercial" and Logistics cannot see it
+       insert into public.conversation_routing (conversation_id, account_id, stage) values ('${conversationId}', '${logistics.accountId}', 'logistics')`)
   ids.forEach((id, i) => sql(order(id, logistics.accountId, `2026-11-30T1${i}:00:00Z`, i, i === 7 ? { contactId, conversationId } : undefined)))
   // Disposable database only: the states are forced directly, skipping the business triggers and the document requirement of 'packing'.
   const list_ = (indexes: number[]) => indexes.map((i) => `'${ids[i]}'`).join(',')
