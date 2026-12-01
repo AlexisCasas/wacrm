@@ -50,7 +50,7 @@ const rows = async () => {
   return out.join(',')
 }
 const choose = async (option) => {
-  await page.getByLabel('Filtrar por estado').click()
+  await page.getByLabel('Filtrar por estado').filter({ hasText: 'Estado:' }).click()
   await page.getByRole('option', { name: option, exact: true }).click()
 }
 try {
