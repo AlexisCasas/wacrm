@@ -104,6 +104,23 @@ const order = (id: string, accountId: string, confirmedAt: string, n: number, ch
    values ('${id}', '${accountId}', '${confirmedAt}', 'Cliente ${n}', '900000000', 'Producto QA', 1, 100, 'Lima', 'Vendedor QA', 'QA', '${id}', 'held',
    ${chat ? `'${chat.contactId}', '${chat.conversationId}'` : 'null, null'})`
 
+/** A voucher document (made the order's current one) and, optionally, a dispatch of the customer voucher template for it. Disposable data. */
+function voucherAndNotice(orderId: string, who: Caller, document: 'validated' | 'pending_review', dispatch: string | null, kind = 'voucher', messageId: string | null = null) {
+  const doc = randomUUID()
+  const validated = document === 'validated'
+  const parts = [
+    `insert into public.order_documents (id, account_id, order_id, kind, status, association, version, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source, reviewed_data, validated_by, validated_at, uploaded_by)
+     values ('${doc}', '${who.accountId}', '${orderId}', 'voucher', '${document}', 'direct', ${validated ? `(select coalesce(max(version), 0) + 1 from public.order_documents where order_id = '${orderId}')` : 'null'}, '${doc}', 'account-${who.accountId}/${doc}.pdf', 'qa.pdf', 'application/pdf', 10, '${'0'.repeat(64)}', 'upload',
+     ${validated ? `'{}'::jsonb, '${who.userId}', now()` : 'null, null, null'}, '${who.userId}')`,
+    `update public.order_logistics set voucher_document_id = '${doc}' where order_id = '${orderId}'`,
+  ]
+  if (dispatch) {
+    parts.push(`insert into public.order_customer_template_dispatches (account_id, order_id, voucher_document_id, kind, status, conversation_id, template_name, template_language, actor_user_id, message_row_id)
+      values ('${who.accountId}', '${orderId}', '${doc}', '${kind}', '${dispatch}', '${conversationId}', 'qa_voucher', 'es', '${who.userId}', ${messageId ? `'${messageId}'` : 'null'})`)
+  }
+  return parts.join(';\n')
+}
+
 beforeAll(async () => {
   logistics = await user('logistics-a')
   commercial = await user('commercial-a')
@@ -129,6 +146,9 @@ beforeAll(async () => {
   sql(`alter table public.order_logistics drop constraint order_logistics_status_shape;
        alter table public.order_logistics disable trigger user;
        insert into public.order_logistics (order_id, account_id, status) select id, account_id, 'packing' from public.order_confirmations where id in (${list_(PROCESSED)});
+       alter table public.order_documents disable trigger user;
+       ${PROCESSED.map((i) => voucherAndNotice(ids[i], logistics, 'validated', 'sent')).join(';\n')};
+       alter table public.order_documents enable trigger user;
        alter table public.order_logistics enable trigger user;
        alter table public.order_financials disable trigger user;
        update public.order_financials set financial_status = 'partially_paid', paid_confirmed = 40 where order_id in (${list_(PARTIAL)});
@@ -253,5 +273,130 @@ describe('calculated state of each row', () => {
          ${shipment(6, null, 'requires_attention', "'order', 'not_found', 0, null")};
          alter table public.order_shipments enable trigger user`)
     expect(await everyRowIsLabelled()).toEqual({ [ids[1]]: 'in_transit', [ids[2]]: 'at_destination', [ids[4]]: 'finalized', [ids[6]]: 'not_found' })
+  })
+})
+
+// Option B: processed only with a validated voucher AND its template sent. Account B, which no list assertion above enumerates any more.
+describe('processed = voucher validated AND voucher template sent for it', () => {
+  const orders: Record<string, string> = {}
+  const labels = async (who: Caller) => {
+    const { data, error } = await who.supabase.rpc('order_ui_states', { p_account_id: who.accountId, p_order_ids: Object.values(orders) })
+    expect(error).toBeNull()
+    const byId = new Map((data as Array<{ order_id: string; ui_status: string }>).map((r) => [r.order_id, r.ui_status]))
+    return Object.fromEntries(Object.entries(orders).map(([name, id]) => [name, byId.get(id)]))
+  }
+  const logisticsRow = (id: string, status: string) => `insert into public.order_logistics (order_id, account_id, status) values ('${id}', '${outsider.accountId}', '${status}')`
+  const contact = randomUUID()
+  const chat = randomUUID()
+  const add = (name: string, n: number, linked = false) => {
+    orders[name] = randomUUID()
+    sql(order(orders[name], outsider.accountId, `2026-11-30T12:${n}:00Z`, 200 + n, linked ? { contactId: contact, conversationId: chat } : undefined))
+  }
+
+  beforeAll(() => {
+    const message = randomUUID()
+    const delivered = randomUUID()
+    sql(`insert into public.contacts (id, user_id, account_id, phone, name) values ('${contact}', '${outsider.userId}', '${outsider.accountId}', '911111111', 'Cliente QA B');
+         insert into public.conversations (id, user_id, account_id, contact_id) values ('${chat}', '${outsider.userId}', '${outsider.accountId}', '${contact}');
+         insert into public.conversation_routing (conversation_id, account_id, stage) values ('${chat}', '${outsider.accountId}', 'logistics');
+         insert into public.messages (id, conversation_id, sender_type, content_type, status) values ('${message}', '${chat}', 'agent', 'template', 'failed'), ('${delivered}', '${chat}', 'agent', 'template', 'delivered')`)
+    const names = ['validatedOnly', 'sentOnly', 'both', 'failed', 'claimed', 'sending', 'uncertain', 'personConfirmed', 'deliveryFailed', 'delivered', 'summaryOnly', 'packingWithout', 'packingWith', 'readyWithout', 'oldVoucher', 'sameContactSent', 'sameContactOther']
+    names.forEach((name, n) => add(name, 10 + n, name.startsWith('sameContact')))
+    sql(`alter table public.order_logistics disable trigger user; alter table public.order_documents disable trigger user`)
+    const seed = (name: string, status: string, document: 'validated' | 'pending_review', dispatch: string | null, kind = 'voucher', messageId: string | null = null) =>
+      sql(`${logisticsRow(orders[name], status)}; ${voucherAndNotice(orders[name], outsider, document, dispatch, kind, messageId)}`)
+    seed('validatedOnly', 'voucher_validated', 'validated', null)
+    seed('sentOnly', 'pending_voucher', 'pending_review', 'sent')
+    seed('both', 'voucher_validated', 'validated', 'sent')
+    for (const status of ['failed', 'claimed', 'sending', 'uncertain']) seed(status, 'voucher_validated', 'validated', status)
+    seed('personConfirmed', 'voucher_validated', 'validated', 'sent')
+    seed('deliveryFailed', 'voucher_validated', 'validated', 'sent', 'voucher', message)
+    seed('delivered', 'voucher_validated', 'validated', 'sent', 'voucher', delivered)
+    seed('summaryOnly', 'voucher_validated', 'validated', 'sent', 'summary')
+    seed('packingWithout', 'packing', 'validated', null)
+    seed('packingWith', 'packing', 'validated', 'sent')
+    seed('readyWithout', 'ready_for_dispatch', 'validated', null)
+    // sent for a voucher that was later replaced by a new validated one
+    seed('oldVoucher', 'voucher_validated', 'validated', 'sent')
+    sql(`update public.order_documents set status = 'superseded' where order_id = '${orders.oldVoucher}'; ${voucherAndNotice(orders.oldVoucher, outsider, 'validated', null)}`)
+    seed('sameContactSent', 'voucher_validated', 'validated', 'sent')
+    seed('sameContactOther', 'voucher_validated', 'validated', null)
+    sql(`alter table public.order_logistics enable trigger user; alter table public.order_documents enable trigger user`)
+  })
+
+  const EXPECTED = {
+    validatedOnly: 'confirmed', sentOnly: 'confirmed', both: 'processed', failed: 'confirmed', claimed: 'confirmed', sending: 'confirmed', uncertain: 'confirmed',
+    personConfirmed: 'processed', deliveryFailed: 'confirmed', delivered: 'processed', summaryOnly: 'confirmed', packingWithout: 'confirmed', packingWith: 'processed',
+    readyWithout: 'confirmed', oldVoucher: 'confirmed', sameContactSent: 'processed', sameContactOther: 'confirmed',
+  }
+
+  it('labels follow both conditions, per order', async () => {
+    expect(await labels(outsider)).toEqual(EXPECTED)
+  })
+
+  it('the filter and the Inbox agree with the labels', async () => {
+    for (const state of ['confirmed', 'processed']) {
+      const { data } = await outsider.supabase.rpc('confirmed_orders_by_ui_status', { p_account_id: outsider.accountId, p_status: state, p_financial: null }).select('id')
+      const got = new Set((data as Array<{ id: string }>).map((r) => r.id))
+      for (const [name, expected] of Object.entries(EXPECTED)) expect([name, got.has(orders[name])]).toEqual([name, expected === state])
+    }
+    const inbox = await outsider.supabase.rpc('inbox_conversation_order_states', { p_account_id: outsider.accountId, p_conversation_ids: [chat] })
+    const representative = (inbox.data as Array<{ ui_status: string }>)[0]
+    expect(representative.ui_status).toBe(EXPECTED.sameContactOther) // the newest of the two orders of that chat
+  })
+
+  it('the other account and a person without the area get nothing', async () => {
+    const foreign = await logistics.supabase.rpc('order_ui_states', { p_account_id: outsider.accountId, p_order_ids: Object.values(orders) })
+    expect(foreign.data).toEqual([])
+    const probe = await logistics.supabase.rpc('order_voucher_notice_sent', { p_account_id: outsider.accountId, p_order_id: orders.both })
+    expect(probe.data).toBe(false)
+    const own = await commercial.supabase.rpc('order_voucher_notice_sent', { p_account_id: commercial.accountId, p_order_id: ids[1] })
+    expect(own.data).toBe(false)
+  })
+
+  it('send first, validate later; and the real send functions: failure, retry, success, repeat', async () => {
+    // order of events does not matter: the voucher of "sentOnly" gets validated now
+    sql(`alter table public.order_logistics disable trigger user; alter table public.order_documents disable trigger user;
+         update public.order_documents set status = 'validated', version = 1, reviewed_data = '{}'::jsonb, validated_by = '${outsider.userId}', validated_at = now() where order_id = '${orders.sentOnly}';
+         update public.order_logistics set status = 'voucher_validated' where order_id = '${orders.sentOnly}';
+         alter table public.order_logistics enable trigger user; alter table public.order_documents enable trigger user`)
+    expect((await labels(outsider)).sentOnly).toBe('processed')
+
+    sql(`insert into public.order_logistics_settings (account_id, voucher_customer_template_name, voucher_customer_template_language) values ('${outsider.accountId}', 'qa_voucher', 'es')
+         on conflict (account_id) do update set voucher_customer_template_name = 'qa_voucher', voucher_customer_template_language = 'es'`)
+    const target = orders.sameContactOther
+    const base = { p_account: outsider.accountId, p_actor: outsider.userId }
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const { data, error } = await admin.rpc(name, { ...base, ...args })
+      expect(error).toBeNull()
+      return data as { ok: boolean; dispatch_id: string; reason?: string; attempt?: number }
+    }
+    const attempt = async (outcome: 'failed' | 'sent') => {
+      const claim = await call('begin_order_customer_template', { p_order: target, p_kind: 'voucher' })
+      expect(claim.ok).toBe(true)
+      expect((await labels(outsider)).sameContactOther).toBe('confirmed') // claimed is not sent
+      await call('mark_order_customer_template_sending', { p_dispatch: claim.dispatch_id })
+      expect((await labels(outsider)).sameContactOther).toBe('confirmed') // sending is not sent
+      await call('finish_order_customer_template', { p_dispatch: claim.dispatch_id, p_outcome: outcome })
+      return claim
+    }
+    await attempt('failed')
+    expect((await labels(outsider)).sameContactOther).toBe('confirmed')
+    expect((await attempt('sent')).attempt).toBe(2)
+    expect((await labels(outsider)).sameContactOther).toBe('processed')
+    const repeat = await call('begin_order_customer_template', { p_order: target, p_kind: 'voucher' })
+    expect([repeat.ok, repeat.reason]).toEqual([false, 'already_sent'])
+    expect(sql(`select count(*) from public.order_customer_template_dispatches where order_id = '${target}'`)).toBe('1')
+  })
+
+  it('carrier states keep their precedence without any template; "at origin" stays processed', async () => {
+    sql(`insert into public.order_shipment_settings (account_id, shalom_tracking_enabled) values ('${outsider.accountId}', true) on conflict (account_id) do update set shalom_tracking_enabled = true;
+         alter table public.order_shipments disable trigger user;
+         insert into public.order_shipments (order_id, account_id, tracking_number, tracking_code, logistic_status, tracking_state, created_by) values
+           ('${orders.readyWithout}', '${outsider.accountId}', '7654321', 'QAB1', 'at_origin', 'active', '${outsider.userId}'),
+           ('${orders.packingWithout}', '${outsider.accountId}', '7654322', 'QAB2', 'in_transit', 'active', '${outsider.userId}');
+         alter table public.order_shipments enable trigger user`)
+    const got = await labels(outsider)
+    expect([got.readyWithout, got.packingWithout]).toEqual(['processed', 'in_transit'])
   })
 })
