@@ -1,0 +1,96 @@
+name: WACRM ORD-CANCEL-UI-01 image (artifact only)
+on:
+  push:
+    branches: [qa/ordcancel-image-20261201]
+    paths: ['.github/workflows/ordcancel-image.yml']
+permissions:
+  contents: read
+  pull-requests: read
+concurrency:
+  group: wacrm-ordcancel-image
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CANDIDATE_SHA: 382a850399b42835fb58f109d91c4655412784ea
+      CANDIDATE_TREE: ce24fa6367b1096c2668243b89f0ad6beb9e2330
+      TAG: wacrm-app:ordcancel-382a8503
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+    steps:
+      - name: Gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "$(gh api repos/AlexisCasas/wacrm/pulls/193 --jq '.head.sha')" = "$CANDIDATE_SHA" ] || { echo "PR 193 HEAD drift"; exit 1; }
+          [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "Missing public anon build key"; exit 1; }
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Missing HTTPS public Supabase URL"; exit 1 ;; esac
+          case "$NEXT_PUBLIC_SITE_URL" in https://*) ;; *) echo "Missing HTTPS public site URL"; exit 1 ;; esac
+          # the only secret given to the build MUST be the public anon key (it ends up in the browser bundle)
+          python3 - <<'PY'
+          import base64, json, os, sys
+          key = os.environ['NEXT_PUBLIC_SUPABASE_ANON_KEY']
+          try:
+              part = key.split('.')[1]
+              role = json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4))).get('role')
+          except Exception:
+              role = None
+          if role != 'anon':
+              sys.exit('ABORT: the build key is not an anon key')
+          print('ANON_KEY_GATE=PASS')
+          PY
+      - name: Checkout the scanner (this QA branch)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Checkout the exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 382a850399b42835fb58f109d91c4655412784ea
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Build
+        run: |
+          set -euo pipefail
+          [ "$(git -C candidate rev-parse HEAD)" = "$CANDIDATE_SHA" ]
+          [ "$(git -C candidate rev-parse 'HEAD^{tree}')" = "$CANDIDATE_TREE" ]
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --label "org.opencontainers.image.revision=$CANDIDATE_SHA" \
+            --label "io.wacrm.source-tree=$CANDIDATE_TREE" \
+            --label "io.wacrm.release=ordcancel" \
+            --provenance=false \
+            -t "$TAG" candidate
+      - name: Archive with checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          docker save "$TAG" | gzip -1 > release/image.tar.gz
+          export IMAGE_ID="$(docker image inspect -f '{{.Id}}' "$TAG")"
+          # fails the job (nothing is uploaded) on any non-anon token, private key or env file
+          python3 -I qa/ordcancel-image/scan_image.py release/image.tar.gz release/scan-report.json
+          python3 - <<'PY'
+          import os, json, hashlib
+          from pathlib import Path
+          Path('release/manifest.json').write_text(json.dumps({
+              'source_sha': os.environ['CANDIDATE_SHA'], 'source_tree': os.environ['CANDIDATE_TREE'],
+              'image_id': os.environ['IMAGE_ID'], 'tag': os.environ['TAG'], 'platform': 'linux/amd64', 'deployed': False,
+              # public addresses in clear; the (public) anon key only as a digest
+              'build_config': {'supabase_url': os.environ['NEXT_PUBLIC_SUPABASE_URL'], 'site_url': os.environ['NEXT_PUBLIC_SITE_URL'],
+                               'app_locale': os.environ['NEXT_PUBLIC_APP_LOCALE'],
+                               'anon_key_sha256': hashlib.sha256(os.environ['NEXT_PUBLIC_SUPABASE_ANON_KEY'].encode()).hexdigest()}}, indent=2) + '\n')
+          PY
+          (cd release && sha256sum image.tar.gz manifest.json scan-report.json > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: wacrm-ordcancel-image-382a8503
+          path: release/
+          retention-days: 7
+          if-no-files-found: error
