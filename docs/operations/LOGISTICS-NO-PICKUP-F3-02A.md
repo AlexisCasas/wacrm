@@ -2,7 +2,7 @@
 
 Detección de pedidos que siguen sin recoger en la agencia Shalom (incidencia `AUD-10`). Migración `supabase/migrations/20261211000000_shalom_no_pickup_detection.sql`.
 
-**Estado: no aplicada en ningún sitio.** El comportamiento SQL solo quedará probado cuando el workflow `Migrations` esté en verde.
+**Estado: BLOQUEADA para activar (ver «Bloqueo») y no aplicada en ningún sitio.** El comportamiento SQL solo quedará probado cuando el workflow `Migrations` esté en verde.
 **Nada se ejecuta solo** (sin cron, ruta ni llamada desde la aplicación) **y nada se envía** (ni notificaciones ni mensajes).
 
 ## 1. Fuentes
@@ -33,18 +33,14 @@ Con `D` = fecha en Lima de `destination_entered_at`, en cada tick del cron de Sh
 
 No exige que Shalom haya respondido después del plazo y no mira la entrega con fecha sin bandera.
 
-## 3. Regla propuesta (**pendiente de aprobación**)
+## 3. Regla D+16
 
-`D` es el día de la **primera** llegada registrada de la **guía actual**. El día de llegada no cuenta como día completo.
-
-> Elegible desde las 00:00 (America/Lima) de `D+16`, cuando ya pasaron completos `D+1 … D+15`.
-
-Ambigüedad: «día 15» significa `D+15` en la alerta existente (llegada = día 0). Si la llegada se contara como día 1, el «día 16» caería también en
-`D+15`. Por eso `due_offset_days` no tiene valor por defecto: `15` (igual que la alerta) o `16` (propuesto). Sin elegirlo no se detecta nada.
+`D` (D+0) es el día en Lima de la **primera** llegada registrada de la guía. El plazo vence a las 00:00 (America/Lima) de `D+16`, completos
+`D+1 … D+15`. `D+15` no es elegible. `due_offset_days` solo admite `16` y no tiene valor por defecto: sin fijarlo no se detecta nada.
 
 Ejemplo con llegada el **2 de julio** (cualquier hora en Lima):
 
-| Fecha en Lima | Con 16 (propuesto) | Alerta existente |
+| Fecha en Lima | Detector | Alerta existente |
 |---|---|---|
 | 2 jul (llegada, día 0) | no | — |
 | 10 jul | no | — |
@@ -61,6 +57,38 @@ Además:
 - **Sin fecha de Shalom:** se usa la primera observación, marcada `observed` (solo puede retrasar la detección).
 - **Fecha sin hora:** un valor a las 00:00:00 UTC se toma como el día escrito y se marca `date_without_time`. La alerta existente lo lee un día antes.
 - **Sin ninguna llegada registrada** para la guía actual: no elegible (`no_reliable_date`).
+
+## Bloqueo: corrección de guía frente a envío nuevo
+
+Una corrección administrativa **no debe** reiniciar el plazo; un envío nuevo sí tiene el suyo. **El esquema no los distingue:** hay una fila
+por pedido, `register_order_shipment` rechaza una segunda guía (`already_registered`) y ambos casos pasan por
+`correct_order_shipment_identifier`, que solo recibe número, código y versión (sin motivo). La auditoría guarda valores enmascarados y hash.
+
+**Comportamiento actual (no cumple la regla):** cada guía distinta tiene su propio plazo, así que una corrección con llegada previa lo
+reinicia. Sin llegada previa no hay diferencia práctica. La alerta existente del día 15 también reinicia.
+
+| Alternativa | Efecto | Coste |
+|---|---|---|
+| A. No detectar pedidos con llegada registrada bajo otra guía | nunca reinicia ni arrastra por error; esos pedidos quedan para revisión manual | solo el detector |
+| B. Pedir el motivo al corregir («mismo envío» / «envío nuevo») | exacto en adelante; las correcciones anteriores quedan sin clasificar | RPC, API y pantalla de Shalom |
+| C. Contar siempre desde la primera llegada del pedido | puede detectar un envío nuevo antes de tiempo | no recomendado |
+
+Recomendación: A ahora y B antes de depender de la detección.
+
+## Fecha de llegada: riesgo abierto
+
+La aplicación interpreta `status.destino.fecha` con `Date.parse` y el formato real de Shalom no está documentado. Con `TZ=UTC`:
+
+| Texto | Día en Lima resultante |
+|---|---|
+| `2026-07-05T10:00:00-05:00` | 5 jul (correcto) |
+| `05/07/2026` (si significa 5 de julio) | **6 may**: dos meses antes, elegible de inmediato |
+| `2026-07-05 02:00:00` | 4 jul |
+| `13/07/2026` | sin fecha: se usa la observación |
+
+El detector confía hoy en cualquier valor interpretable y también en la observación propia (`observed`). Antes de activar: verificar el formato
+con respuestas reales; decidir qué es «fecha confiable» (por ejemplo, solo ISO 8601 con zona, leído del texto crudo que ya está en
+`last_raw.destino_fecha` al capturar) y si `observed` cuenta.
 
 ## 4. Arquitectura
 
@@ -115,13 +143,13 @@ comercial, pero la bandeja de F3-01C solo admite Logística y Supervisor.
 
 ## 7. Decisiones pendientes
 
-1. **15 o 16.**
+1. **Corrección frente a envío nuevo** (A, B o C) y qué es una fecha confiable.
 2. **Desde cuándo** examinar llegadas (`detect_from`).
 3. ¿Exigir la confirmación de Shalom del día de vencimiento (implementado así)?
 4. ¿Qué significa `status.entregado` con fecha sin la bandera? (consulta a Shalom)
 5. **Formato real** de `status.destino.fecha`: no está documentado. Una hora local sin zona se leería como UTC y podría adelantar un día; hay que
    verificarlo con respuestas reales antes de activar.
-6. ¿Una guía corregida reinicia el plazo (implementado así) o cuenta desde la primera llegada del pedido?
+6. El plazo vence a las 00:00, pero la detección espera la respuesta de Shalom de ese día (consulta cada 12 h en destino).
 7. ¿Reabrir una incidencia resuelta si la misma guía vuelve a quedar sin recoger?
 8. Aviso al asesor y acceso del área comercial a la incidencia.
 9. Cuándo se ejecutará el detector (hoy: solo a mano).
@@ -129,7 +157,11 @@ comercial, pero la bandeja de F3-01C solo admite Logística y Supervisor.
 ## 8. Límites
 
 - Las llegadas borradas por una corrección anterior a la migración no se recuperan.
+- Una entrega que llegue mientras corre el detector puede dejar una incidencia abierta; la detección se cierra en la corrida siguiente.
+- Reabrir a mano una incidencia de otra guía justo durante una corrida puede dejar dos activas.
+- Si fallara la inserción del historial, fallaría la aplicación de esa respuesta de Shalom (misma transacción).
+- Una detección que vuelve conserva la versión de guía y la alerta de la primera vez.
+- Aplicar la migración toma candados breves sobre `order_shipments`, `order_confirmations` y `accounts`; usar `lock_timeout`.
 - Cada corrida evalúa todos los envíos de la cuenta; rendimiento sin medir.
 - `p_limit` acota lo que se abre, no lo que se lee.
-- El `CREATE TRIGGER` toma un candado breve sobre `order_shipments`; planificar la aplicación.
 - Fuera de alcance: cancelaciones, penalidades, devoluciones y reventa.

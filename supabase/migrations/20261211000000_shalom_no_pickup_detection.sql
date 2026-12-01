@@ -11,10 +11,9 @@
 --      erases it. order_shipment_arrivals keeps it, append-only. It is a record; it triggers nothing.
 --   2. DETECTION (off by default): runs only on an explicit call to run_shalom_no_pickup_detection(account). There is no cron, route or
 --      application caller. It needs ALL of: logistics_mvp_enabled, shalom_tracking_enabled, the detection switch, detect_from and the
---      DAY CRITERION (due_offset_days), which has NO DEFAULT because the business has not approved it:
---        D = Lima calendar date of the first arrival
---        15 -> due on D+15 (same day as the existing alert)
---        16 -> due on D+16, after 15 complete calendar days (D+1 .. D+15)   <- proposed
+--      day criterion (due_offset_days), which has NO DEFAULT and only accepts 16:
+--        D = Lima calendar date of the first arrival; due from 00:00 of D+16, after 15 complete calendar days (D+1 .. D+15).
+--        D+15 (the day of the existing alert) is never eligible.
 --
 -- It never changes an order, payment, shipment, alert or message, and never resolves or reopens an incident.
 -- ============================================================
@@ -22,7 +21,7 @@
 CREATE TABLE IF NOT EXISTS public.shalom_no_pickup_settings (
   account_id UUID PRIMARY KEY REFERENCES public.accounts(id) ON DELETE CASCADE,
   enabled BOOLEAN NOT NULL DEFAULT FALSE,
-  -- NULL = criterion not approved: nothing is detected.
+  -- NULL = criterion not set: nothing is detected.
   due_offset_days SMALLINT,
   -- Arrivals before this are not examined. NULL = nothing is detected.
   detect_from TIMESTAMPTZ,
@@ -30,7 +29,7 @@ CREATE TABLE IF NOT EXISTS public.shalom_no_pickup_settings (
   open_incidents BOOLEAN NOT NULL DEFAULT FALSE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_by UUID,
-  CONSTRAINT shalom_no_pickup_settings_offset CHECK (due_offset_days IS NULL OR due_offset_days IN (15, 16))
+  CONSTRAINT shalom_no_pickup_settings_offset CHECK (due_offset_days IS NULL OR due_offset_days = 16)
 );
 
 CREATE TABLE IF NOT EXISTS public.order_shipment_arrivals (
@@ -212,7 +211,7 @@ AS $$
        ORDER BY x.arrival_date, x.entered_at, x.created_at, x.id
        LIMIT 1
     ) a ON TRUE
-   WHERE s.account_id = p_account AND p_offset IN (15, 16)
+   WHERE s.account_id = p_account AND p_offset = 16
 $$;
 ALTER FUNCTION public.shalom_no_pickup_evaluate(UUID, INTEGER, TIMESTAMPTZ) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.shalom_no_pickup_evaluate(UUID, INTEGER, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;

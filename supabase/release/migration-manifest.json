@@ -585,7 +585,7 @@
     {
       "new_version": "20261211000000",
       "new_file": "20261211000000_shalom_no_pickup_detection.sql",
-      "sha256": "f47a63a6ee8cc138e7edab96de82ff294f17a0437f973b3e6534dac5a346bcc2",
+      "sha256": "f715a10a5d6ac38e74c63229bc5d5d2da9870aa9388e104cc69018caabd8a09e",
       "depends_on": [
         "20261204000011",
         "20261204000013",
@@ -595,7 +595,7 @@
         "20261208000000"
       ],
       "status": "pending",
-      "note": "Fase 3 F3-02A: first Shalom arrival history (captured by a new AFTER trigger on order_shipments as soon as it is applied, with backfill) and AUD-10 no-pickup detection (off by default, day criterion unset, explicit service-role call only; no notification, message, cron or route). Requires green disposable-PostgreSQL CI, business approval of the day criterion and separate production approval."
+      "note": "Fase 3 F3-02A: first Shalom arrival history (captured by a new AFTER trigger on order_shipments as soon as it is applied, with backfill) and AUD-10 no-pickup detection (off by default, day criterion unset, explicit service-role call only; no notification, message, cron or route). Requires green disposable-PostgreSQL CI, resolution of the guide-correction and arrival-date blockers and separate production approval."
     }
   ]
 }

@@ -2,7 +2,7 @@
 -- migrations applied:   psql -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-no-pickup-test.sql
 -- One transaction that ends in ROLLBACK, synthetic data only. The clock is always explicit.
 --
--- Calendar used below (America/Lima = UTC-5): first arrival D = 2026-07-02; D+15 = 07-17 (existing alert); D+16 = 07-18 (proposed).
+-- Calendar used below (America/Lima = UTC-5): first arrival D = 2026-07-02; D+15 = 07-17 (existing alert); D+16 = 07-18 (due).
 \set ON_ERROR_STOP on
 BEGIN;
 
@@ -130,8 +130,8 @@ BEGIN
   RETURN format('d=%s back=%s x=%s ic=%s il=%s more=%s', j->>'detected', j->>'returned', j->>'cleared', j->>'incidents_created', j->>'incidents_linked', j->>'has_more');
 END $$;
 
-CREATE FUNCTION pg_temp.outcome(p_key text, p_now timestamptz, p_offset int DEFAULT 16) RETURNS text LANGUAGE sql AS $$
-  SELECT outcome FROM public.shalom_no_pickup_evaluate(pg_temp.uid('acc'), p_offset, p_now) WHERE order_id = pg_temp.uid(p_key)
+CREATE FUNCTION pg_temp.outcome(p_key text, p_now timestamptz) RETURNS text LANGUAGE sql AS $$
+  SELECT outcome FROM public.shalom_no_pickup_evaluate(pg_temp.uid('acc'), 16, p_now) WHERE order_id = pg_temp.uid(p_key)
 $$;
 CREATE FUNCTION pg_temp.arrivals(p_key text) RETURNS text LANGUAGE sql AS $$
   SELECT string_agg(identifier_version || ':' || arrival_date || ':' || entered_source || ':' || date_ambiguous || ':' || captured_by, ',' ORDER BY identifier_version)
@@ -182,8 +182,8 @@ BEGIN
   PERFORM pg_temp.expect('switched off by default', pg_temp.detect('2026-08-01T12:00:00Z'), 'no:disabled');
   PERFORM pg_temp.expect('incidents off by default', (SELECT open_incidents::text FROM shalom_no_pickup_settings WHERE account_id = pg_temp.uid('acc')), 'false');
   UPDATE shalom_no_pickup_settings SET enabled = TRUE WHERE account_id = pg_temp.uid('acc');
-  PERFORM pg_temp.expect('no day criterion approved: nothing runs', pg_temp.detect('2026-08-01T12:00:00Z'), 'no:criterion_not_approved');
-  PERFORM pg_temp.expect('only 15 or 16 can be approved', pg_temp.own(format('update shalom_no_pickup_settings set due_offset_days = 14 where account_id = %L', pg_temp.uid('acc'))), 'ERR:23514');
+  PERFORM pg_temp.expect('no day criterion set: nothing runs', pg_temp.detect('2026-08-01T12:00:00Z'), 'no:criterion_not_approved');
+  PERFORM pg_temp.expect('D+15 cannot be configured', pg_temp.own(format('update shalom_no_pickup_settings set due_offset_days = 15 where account_id = %L', pg_temp.uid('acc'))), 'ERR:23514');
   UPDATE shalom_no_pickup_settings SET due_offset_days = 16 WHERE account_id = pg_temp.uid('acc');
   PERFORM pg_temp.expect('the history window must be chosen', pg_temp.detect('2026-08-01T12:00:00Z'), 'no:detect_from_required');
   UPDATE shalom_no_pickup_settings SET detect_from = '2026-07-01T00:00:00Z' WHERE account_id = pg_temp.uid('acc');
@@ -205,9 +205,9 @@ BEGIN
   FOREACH k IN ARRAY ARRAY['o_main','o_late','o_dateonly','o_multi','o_two','o_regress','o_old','o_pick','o_cancel','o_manual','o_corr','o_amb','o_err'] LOOP
     PERFORM pg_temp.poll(k, '2026-07-17T17:30:00Z', 'at_destination');
   END LOOP;
-  PERFORM pg_temp.expect('day 15, criterion 16: not yet', pg_temp.outcome('o_main', '2026-07-17T18:00:00Z', 16), 'not_due');
-  PERFORM pg_temp.expect('day 15, criterion 15: would be due', pg_temp.outcome('o_main', '2026-07-17T18:00:00Z', 15), 'eligible');
-  PERFORM pg_temp.expect('day 15: nothing detected with criterion 16', pg_temp.detect('2026-07-17T18:00:00Z'), 'd=0 back=0 x=0 ic=0 il=0 more=false');
+  PERFORM pg_temp.expect('day 15: not eligible', pg_temp.outcome('o_main', '2026-07-17T18:00:00Z'), 'not_due');
+  PERFORM pg_temp.expect('the evaluation answers nothing for another criterion', (SELECT count(*)::text FROM public.shalom_no_pickup_evaluate(pg_temp.uid('acc'), 15, '2026-07-17T18:00:00Z')), '0');
+  PERFORM pg_temp.expect('day 15: nothing detected', pg_temp.detect('2026-07-17T18:00:00Z'), 'd=0 back=0 x=0 ic=0 il=0 more=false');
   PERFORM pg_temp.expect('last second of day 15 in Lima', pg_temp.outcome('o_main', '2026-07-18T04:59:59Z'), 'not_due');
   PERFORM pg_temp.expect('first second of day 16: due, but Shalom has not answered today', pg_temp.outcome('o_main', '2026-07-18T05:00:00Z'), 'awaiting_confirmation');
 
@@ -285,6 +285,8 @@ BEGIN
   PERFORM pg_temp.expect('the incident is left to people', pg_temp.incidents('o_late'), '1:detected');
 
   -- ---------------- two guides of one order ----------------
+  -- BLOCKED for activation: a corrected guide and a new shipment are the same operation, so these checks describe the CURRENT behaviour
+  -- (each guide has its own term), not an approved rule. See the document, section "Bloqueo".
   r := public.correct_order_shipment_identifier(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('o_two'), '87654321', 'ZZ99', NULL, '2026-07-27T12:00:00Z');
   PERFORM pg_temp.expect('the detection of the wrong guide is cleared', pg_temp.detect('2026-07-27T12:30:00Z'), 'd=0 back=0 x=1 ic=0 il=0 more=false');
   PERFORM pg_temp.poll('o_two', '2026-07-27T15:00:00Z', 'at_destination', '2026-07-27T15:00:00Z');
