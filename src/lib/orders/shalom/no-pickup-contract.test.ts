@@ -58,8 +58,10 @@ describe('F3-02A migration: off by default, additive, silent', () => {
   })
 
   it('nothing in the application or the scheduled scripts runs the detector', () => {
+    // every executable file of src and scripts is inspected; only test files (*.test.ts, *.test.tsx, *.spec.ts, *.spec.tsx) are skipped, because
+    // contract tests legitimately name the SQL objects they check
     const callers = [...files('src'), ...files('scripts')]
-      .filter((f) => /\.(ts|tsx|js|cjs|mjs|sh|d)$/.test(f) && !f.endsWith('no-pickup-contract.test.ts'))
+      .filter((f) => /\.(ts|tsx|js|cjs|mjs|sh|d)$/.test(f) && !/\.(test|spec)\.(ts|tsx)$/.test(f))
       .filter((f) => /shalom_no_pickup/.test(readFileSync(f, 'utf8')))
     expect(callers).toEqual([])
   })
