@@ -312,18 +312,23 @@ export function ConfirmedOrdersWorkspace() {
   // Deep link: an alert can point at an order in any state, so it opens the view with every state.
   useEffect(() => {
     if (deepLink.current) setStateFilter(ALL);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleAbandoned = () => {
     const on = !abandonedOnly;
     // Abandoned orders are not "confirmed": the default view would hide all of them. A state the user chose is left alone.
+    // When the view changes, drop the old page cursor at once: the "keep paging" effect must not continue the previous view's pages.
+    const switchView = (next: typeof ALL | OrderUiStatus) => {
+      setState("loading");
+      setCursor(null);
+      setStateFilter(next);
+    };
     if (on && stateFilter === DEFAULT_STATE) {
       stateBeforeAbandoned.current = true;
-      setStateFilter(ALL);
+      switchView(ALL);
     } else if (!on && stateBeforeAbandoned.current) {
       stateBeforeAbandoned.current = false;
-      if (stateFilter === ALL) setStateFilter(DEFAULT_STATE);
+      if (stateFilter === ALL) switchView(DEFAULT_STATE);
     }
     setAbandonedOnly(on);
   };

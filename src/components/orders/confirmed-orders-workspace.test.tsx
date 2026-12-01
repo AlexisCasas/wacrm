@@ -162,8 +162,9 @@ describe('ConfirmedOrdersWorkspace: list', () => {
 
   it('PR-05B: the "En abandono" chip appears only when the server grants the list, narrows the loaded orders (loading more pages to find them) and clears with the filters', async () => {
     const second = order({ id: '44444444-4444-4444-8444-444444444444', customer_name: 'Cliente Dos' })
-    const pages = [{ orders: [order()], next_cursor: 'CUR1' }, { orders: [second], next_cursor: null }]
-    const f = vi.fn(async (url: string) => (String(url).includes('/api/orders/payments/') ? new Response('{}', { status: 403 }) : String(url).includes('/api/orders/shalom/abandoned') ? new Response(JSON.stringify({ order_ids: [second.id] })) : new Response(JSON.stringify(pages.shift()))))
+    // answered by what is asked (the chip switches the default view to "all", which reads the first page again)
+    const page = (url: string) => (url.includes('cursor=') ? { orders: [second], next_cursor: null } : { orders: [order()], next_cursor: 'CUR1' })
+    const f = vi.fn(async (url: string) => (String(url).includes('/api/orders/payments/') ? new Response('{}', { status: 403 }) : String(url).includes('/api/orders/shalom/abandoned') ? new Response(JSON.stringify({ order_ids: [second.id] })) : new Response(JSON.stringify(page(String(url))))))
     vi.stubGlobal('fetch', f)
     render(<ConfirmedOrdersWorkspace />)
     const chip = await screen.findByRole('button', { name: /abandonedFilter/ })
@@ -173,6 +174,8 @@ describe('ConfirmedOrdersWorkspace: list', () => {
     await screen.findByText('Cliente Dos')
     await waitFor(() => expect(screen.queryByText('Cliente Uno')).toBeNull())
     expect(chip.getAttribute('aria-pressed')).toBe('true')
+    // the next page is always asked with the same view as the first one (never the previous view's cursor)
+    expect(f.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('cursor=')).every((u) => !u.includes('state='))).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'clearFilters' }))
     await screen.findByText('Cliente Uno')
     expect(chip.getAttribute('aria-pressed')).toBe('false')
@@ -276,7 +279,7 @@ describe('ConfirmedOrdersWorkspace: Estado (logistics + Shalom) filter', () => {
     const f = answer({ orders: [order()], next_cursor: null })
     render(<ConfirmedOrdersWorkspace />)
     await screen.findByText('Cliente Uno')
-    expect(calls(f)[0]).toContain('state=confirmed')
+    expect(calls(f).filter((u) => u.startsWith('/api/orders/confirmed?'))[0]).toContain('state=confirmed')
     await chooseSelect('stateFilter', 'state.at_destination')
     await waitFor(() => expect(last(f)).toContain('state=at_destination'))
     expect(last(f)).not.toContain('financial=')
