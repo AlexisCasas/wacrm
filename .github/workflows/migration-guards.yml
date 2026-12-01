@@ -1,0 +1,38 @@
+name: Migration guards rehearsal (disposable)
+
+# QA-only branch on top of the release SHA. Disposable Postgres on the runner, synthetic, no secrets. Does not touch any real system.
+on:
+  push:
+    branches: [qa/ordersui-migration-guards-20261201]
+
+permissions:
+  contents: read
+
+jobs:
+  guards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Production-like schema (every migration up to 20261207000000; the two release migrations are held back)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          cp supabase/migrations/20261207000001_confirmed_order_list_exclusions.sql supabase/migrations/20261207000002_processed_requires_voucher_notice.sql "$RUNNER_TEMP/release/"
+          rm supabase/migrations/20261207000001_confirmed_order_list_exclusions.sql supabase/migrations/20261207000002_processed_requires_voucher_notice.sql
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase db start
+          supabase db reset --local --no-seed
+          eval "$(supabase status -o env)"
+          echo "DB_URL=$DB_URL" >> "$GITHUB_ENV"
+      - name: Ensure the PostgreSQL client is available
+        run: command -v psql >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+      - name: Rehearse
+        run: |
+          bash scripts/qa/migration-guards/run.sh \
+            "$RUNNER_TEMP/release/20261207000001_confirmed_order_list_exclusions.sql" \
+            "$RUNNER_TEMP/release/20261207000002_processed_requires_voucher_notice.sql" \
+            scripts/qa/migration-guards/restore-read-models-62973a82.sql
