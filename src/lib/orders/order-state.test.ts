@@ -33,7 +33,8 @@ describe('order state mapping', () => {
   })
 
   it('a registered shipment that Shalom has not classified yet stays at its logistics state', () => {
-    expect(deriveOrderUiStatus({ logisticsStatus: 'ready_for_dispatch', shipmentLogisticStatus: null, shipmentTrackingState: 'active' })).toBe('processed')
+    expect(deriveOrderUiStatus({ logisticsStatus: 'ready_for_dispatch', voucherNoticeSent: true, shipmentLogisticStatus: null, shipmentTrackingState: 'active' })).toBe('processed')
+    expect(deriveOrderUiStatus({ logisticsStatus: 'ready_for_dispatch', shipmentLogisticStatus: null, shipmentTrackingState: 'active' })).toBe('confirmed')
   })
 
   it('En tránsito / En destino', () => {
