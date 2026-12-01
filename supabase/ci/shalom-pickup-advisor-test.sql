@@ -2,7 +2,13 @@
 -- migrations applied:   psql -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-advisor-test.sql
 -- One transaction that ends in ROLLBACK, synthetic data only, explicit clock. Arrival D = 2026-07-02; D+15 = 07-17; D+16 = 07-18 (Lima).
 \set ON_ERROR_STOP on
+-- what `authenticated` holds before the test, to prove below that the grant of the transaction does not survive it
+SELECT has_table_privilege('authenticated', 'public.notifications', 'SELECT') AS grant_before \gset
 BEGIN;
+
+-- The application reads notifications with the user's session and relies on the project's default privileges for SELECT, which this CI stack does
+-- not grant. Given here ONLY inside this transaction (it ends in ROLLBACK); row-level security stays on and decides who sees each row.
+GRANT SELECT ON public.notifications TO authenticated;
 
 CREATE TEMP TABLE ids (k text PRIMARY KEY, v uuid NOT NULL);
 CREATE TEMP TABLE counted (n integer NOT NULL);
@@ -13,7 +19,7 @@ CREATE FUNCTION pg_temp.uid(p text) RETURNS uuid LANGUAGE sql AS $$ SELECT v FRO
 DO $$
 DECLARE kk text; u uuid;
 BEGIN
-  FOREACH kk IN ARRAY ARRAY['sup','logi','comm','gone','foreign'] LOOP
+  FOREACH kk IN ARRAY ARRAY['sup','logi','comm','comm2','gone','foreign'] LOOP
     u := gen_random_uuid();
     INSERT INTO auth.users (id, email) VALUES (u, 'adv-' || kk || '@example.invalid');
     INSERT INTO ids VALUES (kk, u);
@@ -21,10 +27,10 @@ BEGIN
   INSERT INTO ids SELECT 'acc', account_id FROM profiles WHERE user_id = pg_temp.uid('sup');
   INSERT INTO ids SELECT 'accb', account_id FROM profiles WHERE user_id = pg_temp.uid('foreign');
   -- the account first, the operational area in a later statement (a move clears it)
-  UPDATE profiles SET account_id = pg_temp.uid('acc'), account_role = 'agent' WHERE user_id IN (pg_temp.uid('logi'), pg_temp.uid('comm'), pg_temp.uid('gone'));
+  UPDATE profiles SET account_id = pg_temp.uid('acc'), account_role = 'agent' WHERE user_id IN (pg_temp.uid('logi'), pg_temp.uid('comm'), pg_temp.uid('comm2'), pg_temp.uid('gone'));
   UPDATE profiles SET operational_role = 'supervisor' WHERE user_id IN (pg_temp.uid('sup'), pg_temp.uid('foreign'));
   UPDATE profiles SET operational_role = 'logistics' WHERE user_id = pg_temp.uid('logi');
-  UPDATE profiles SET operational_role = 'commercial' WHERE user_id IN (pg_temp.uid('comm'), pg_temp.uid('gone'));
+  UPDATE profiles SET operational_role = 'commercial' WHERE user_id IN (pg_temp.uid('comm'), pg_temp.uid('comm2'), pg_temp.uid('gone'));
   INSERT INTO order_integration_settings (account_id, confirm_enabled, logistics_mvp_enabled)
     SELECT v, TRUE, TRUE FROM ids WHERE k IN ('acc','accb') ON CONFLICT (account_id) DO UPDATE SET logistics_mvp_enabled = TRUE;
   INSERT INTO order_shipment_settings (account_id, shalom_tracking_enabled) SELECT v, TRUE FROM ids WHERE k IN ('acc','accb');
@@ -235,6 +241,22 @@ BEGIN
   -- ---------------- permissions: the commercial area gains nothing ----------------
   PERFORM pg_temp.expect('the advisor reads their notification', pg_temp.run('comm', 'select count(*) from notifications where type = ''shalom_pickup_advisor'''), '1');
   PERFORM pg_temp.expect('nobody else reads it', pg_temp.run('logi', 'select count(*) from notifications where type = ''shalom_pickup_advisor'''), '0');
+  PERFORM pg_temp.expect('the supervisor does not read it', pg_temp.run('sup', 'select count(*) from notifications where type = ''shalom_pickup_advisor'''), '0');
+  PERFORM pg_temp.expect('another advisor of the account does not read it', pg_temp.run('comm2', 'select count(*) from notifications where type = ''shalom_pickup_advisor'''), '0');
+  PERFORM pg_temp.expect('a user of another account does not read it', pg_temp.run('foreign', 'select count(*) from notifications where type = ''shalom_pickup_advisor'''), '0');
+  PERFORM pg_temp.expect('row-level security is on', (SELECT relrowsecurity::text FROM pg_class WHERE oid = 'public.notifications'::regclass), 'true');
+  PERFORM pg_temp.expect('and the user role cannot bypass it', (SELECT rolbypassrls::text FROM pg_roles WHERE rolname = 'authenticated'), 'false');
+  -- no INSERT or DELETE policy exists: with RLS on, those are refused whatever table privileges a project grants
+  PERFORM pg_temp.expect('the only policies are read own and mark own', (SELECT string_agg(cmd, ',' ORDER BY cmd) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'notifications'), 'SELECT,UPDATE');
+  PERFORM pg_temp.expect('a user cannot insert a notification', pg_temp.run('comm', format('insert into notifications (account_id, user_id, type, title) values (%L, %L, ''conversation_assigned'', ''forged'') returning 1', pg_temp.uid('acc'), pg_temp.uid('comm'))), 'ERR:42501');
+  PERFORM pg_temp.expect('nothing was inserted', (SELECT count(*)::text FROM notifications WHERE title = 'forged'), '0');
+  PERFORM pg_temp.expect('not even the recipient rewrites the text', pg_temp.run('comm', 'update notifications set title = ''changed'' where type = ''shalom_pickup_advisor'' returning 1'), 'ERR:42501');
+  PERFORM pg_temp.expect('another user cannot mark it read', COALESCE(pg_temp.run('sup', 'update notifications set read_at = now() where type = ''shalom_pickup_advisor'' returning 1'), 'no row'), 'no row');
+  PERFORM pg_temp.expect('it is still unread', (SELECT (read_at IS NULL)::text FROM notifications WHERE type = 'shalom_pickup_advisor'), 'true');
+  PERFORM pg_temp.run('comm', 'delete from notifications where type = ''shalom_pickup_advisor'' returning 1');
+  PERFORM pg_temp.expect('not even the recipient deletes it', pg_temp.notices(), '1');
+  PERFORM pg_temp.expect('the recipient marks it read', pg_temp.run('comm', 'update notifications set read_at = now() where type = ''shalom_pickup_advisor'' returning 1'), '1');
+  PERFORM pg_temp.expect('the advisor cannot run the privileged function', pg_temp.run('comm', format('select public.run_shalom_pickup_advisor_notices(%L)', pg_temp.uid('acc'))), 'ERR:42501');
   PERFORM pg_temp.expect('the advisor reads no evidence', pg_temp.run('comm', 'select count(*) from shalom_pickup_advisor_notices'), '0');
   PERFORM pg_temp.expect('no shipment access', pg_temp.run('comm', format('select public.order_shipments_access(%L)::text', pg_temp.uid('acc'))), 'false');
   PERFORM pg_temp.expect('no incident inbox access', pg_temp.run('comm', format('select public.logistics_incidents_access(%L)::text', pg_temp.uid('acc'))), 'false');
@@ -262,3 +284,11 @@ END $$;
 
 SELECT 'SHALOM_PICKUP_ADVISOR=PASS (' || n || ' checks)' AS result FROM counted;
 ROLLBACK;
+
+SELECT has_table_privilege('authenticated', 'public.notifications', 'SELECT') = :'grant_before'::boolean AS grant_reverted \gset
+\if :grant_reverted
+  \echo SHALOM_PICKUP_ADVISOR_GRANT_REVERTED=PASS
+\else
+  \echo SHALOM_PICKUP_ADVISOR_GRANT_REVERTED=FAIL
+  SELECT 1 / 0;
+\endif
