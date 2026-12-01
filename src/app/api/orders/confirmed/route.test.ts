@@ -22,6 +22,8 @@ const data: { orders: Record<string, unknown>[]; items: Record<string, unknown>[
   visibleFrom: null,
 }
 
+const listState: { logistics: Record<string, unknown>[]; shipments: Record<string, unknown>[]; error: boolean } = { logistics: [], shipments: [], error: false }
+
 function builder(table: string) {
   const call: Call = { table, eq: [], gte: [], or: [], in: [], order: [] }
   calls.push(call)
@@ -47,6 +49,8 @@ function builder(table: string) {
         return resolve({ data: filtered.slice(0, call.limit), error: null })
       }
       if (table === 'order_confirmation_items') return resolve({ data: data.items, error: null })
+      if (table === 'order_logistics') return resolve(listState.error ? { data: null, error: { code: 'X' } } : { data: listState.logistics, error: null })
+      if (table === 'order_shipments') return resolve({ data: listState.shipments, error: null })
       return resolve({ data: [], error: null })
     },
   }
@@ -564,5 +568,58 @@ describe('GET /api/orders/confirmed: account-scoped historical visibility cutoff
     expect(await ids(await get(qs))).toEqual([FUTURE, NEW_30, NEW_29, OLD_28])
     expect(listCall().gte).toEqual([])
     expect(listCall().eq).toContainEqual(['account_id', 'acc-2'])
+  })
+})
+
+describe('GET /api/orders/confirmed: calculated state of each row (ORD-STATUS-UI-01)', () => {
+  beforeEach(() => {
+    calls.length = 0
+    rpcCalls.length = 0
+    data.orders = [row()]
+    data.items = []
+    data.profileRole = 'logistics'
+    data.flag = true
+    data.flagError = false
+    data.visibleFrom = null
+    Object.assign(listState, { logistics: [], shipments: [], error: false })
+    getCurrentAccount.mockResolvedValue(ctx)
+  })
+  const stateOf = async (qs = '') => (await (await get(qs)).json()).orders[0].ui_status
+  const shipment = (over: Record<string, unknown>) => ({ order_id: ORDER_A, logistic_status: null, tracking_state: 'active', last_error_kind: null, last_error_code: null, ...over })
+
+  it.each([
+    ['no logistics and no shipment', [], [], 'confirmed'],
+    ['voucher not validated yet', [{ order_id: ORDER_A, status: 'pending_voucher' }], [], 'confirmed'],
+    ['voucher validated', [{ order_id: ORDER_A, status: 'voucher_validated' }], [], 'processed'],
+    ['packing', [{ order_id: ORDER_A, status: 'packing' }], [], 'processed'],
+    ['ready for dispatch', [{ order_id: ORDER_A, status: 'ready_for_dispatch' }], [], 'processed'],
+    ['guide at origin', [], [shipment({ logistic_status: 'at_origin' })], 'processed'],
+    ['in transit', [{ order_id: ORDER_A, status: 'ready_for_dispatch' }], [shipment({ logistic_status: 'in_transit' })], 'in_transit'],
+    ['at destination', [], [shipment({ logistic_status: 'at_destination' })], 'at_destination'],
+    ['delivered', [], [shipment({ logistic_status: 'delivered', tracking_state: 'delivered' })], 'finalized'],
+    ['not found at the carrier', [], [shipment({ tracking_state: 'requires_attention', last_error_kind: 'order', last_error_code: 'not_found' })], 'not_found'],
+    ['an integration error is not "not found"', [], [shipment({ tracking_state: 'requires_attention', last_error_kind: 'integration', last_error_code: 'not_found' })], 'confirmed'],
+  ])('%s -> %s', async (_name, logistics, shipments, expected) => {
+    Object.assign(listState, { logistics, shipments })
+    expect(await stateOf()).toBe(expected)
+  })
+
+  it('does not depend on the filter that was asked for', async () => {
+    Object.assign(listState, { logistics: [], shipments: [] })
+    expect(await stateOf('?state=processed')).toBe('confirmed') // the fake returns the row anyway: the label still comes from the rows
+  })
+
+  it('reads both tables for the page ids and the session account only', async () => {
+    await get()
+    for (const table of ['order_logistics', 'order_shipments']) {
+      const call = calls.find((c) => c.table === table)!
+      expect(call.eq).toEqual([['account_id', 'acc-1']])
+      expect(call.in).toEqual([['order_id', [ORDER_A]]])
+    }
+  })
+
+  it('a failed read gives no state, never "confirmed"', async () => {
+    listState.error = true
+    expect(await stateOf()).toBeNull()
   })
 })
