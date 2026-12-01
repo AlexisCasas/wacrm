@@ -562,14 +562,14 @@
     {
       "new_version": "20261207000002",
       "new_file": "20261207000002_processed_requires_voucher_notice.sql",
-      "sha256": "73f61e386723cbbd4b81f5ed1a083927c020a43fd4e71b77c98f7ebfbc2d52fc",
+      "sha256": "5015ee8be8b30a2032acbe85216037e00cb3e9b2273fa7caaf4cb36db09e5359",
       "depends_on": [
         "20261205000008",
         "20261206000002",
         "20261207000001"
       ],
       "status": "pending",
-      "note": "Processed through logistics requires a validated voucher AND the customer voucher template sent for it. Read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
+      "note": "Processed requires a validated voucher AND the customer voucher template sent for it; the carrier's at-origin alone no longer counts. Mapping and read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
     }
   ]
 }
