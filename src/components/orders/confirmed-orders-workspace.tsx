@@ -443,7 +443,7 @@ export function ConfirmedOrdersWorkspace() {
   const amount = listed.reduce((sum, o) => sum + o.total, 0);
 
   return (
-    <section className={`space-y-4 transition-[margin] ${selected ? "2xl:mr-[404px]" : ""}`} aria-labelledby="confirmed-orders-title">
+    <section className={`space-y-4 transition-[margin] ${selected ? "xl:mr-[404px]" : ""}`} aria-labelledby="confirmed-orders-title">
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden>
           <PackageCheck className="size-5" />
@@ -466,8 +466,8 @@ export function ConfirmedOrdersWorkspace() {
       )}
 
       {state !== "disabled" && state !== "forbidden" && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="relative flex-1 sm:min-w-[220px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
               value={searchInput}
@@ -560,7 +560,7 @@ export function ConfirmedOrdersWorkspace() {
               <span>{t("colOrderStatus")}</span>
               <span>{t("colIntegration")}</span>
               <span>{t("colSeller")}</span>
-              <span className="text-right">{t("colAction")}</span>
+              <span className="text-right md:sticky md:right-0 md:bg-card md:pl-2">{t("colAction")}</span>
             </div>
             <ul className="divide-y divide-border">
               {shown.map((o) => {
@@ -633,7 +633,7 @@ export function ConfirmedOrdersWorkspace() {
                       <span className="break-words leading-tight">{o.seller_name}</span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 md:justify-end">
+                    <div data-row-actions className="flex items-center gap-1.5 md:sticky md:right-0 md:justify-end md:self-stretch md:bg-card md:pl-2">
                       <Button
                         type="button"
                         size="sm"
