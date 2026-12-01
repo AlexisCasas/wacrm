@@ -47,6 +47,12 @@ describe('F3-02A migration: off by default, additive, silent', () => {
     expect(code).not.toMatch(/FUNCTION public\.(correct_order_shipment_identifier|evaluate_destination_alerts|evaluate_pickup_day15|apply_shipment_poll)/)
   })
 
+  it('only a Shalom date can be eligible; a WACRM observation is stored and nothing more', () => {
+    expect(code).toMatch(/a\.date_basis IS NULL OR a\.date_basis NOT IN \('zoned_timestamp', 'calendar_date'\) THEN 'no_reliable_date'/)
+    expect(code).toMatch(/shalom_no_pickup_detections_basis CHECK \(date_basis IN \('zoned_timestamp', 'calendar_date'\)\)/)
+    expect(code).toMatch(/order_shipment_arrivals_basis CHECK \(date_basis IN \('zoned_timestamp', 'calendar_date', 'first_observation', 'unrecognized'\)\)/)
+  })
+
   it('PL/pgSQL conditions that start with CASE are parenthesised', () => {
     expect(code).not.toMatch(/\bIF\s+CASE\b/)
   })

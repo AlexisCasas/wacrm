@@ -16,7 +16,8 @@
 --        D+15 (the day of the existing alert) is never eligible.
 --
 -- Conservative exclusions: (a) the guide was modified after an earlier guide of the order had been seen at destination (a correction and a
--- new shipment are the same operation, so no term is restarted or carried over); (b) the arrival date is not in an unambiguous format.
+-- new shipment are the same operation, so no term is restarted or carried over); (b) the arrival date is not in an unambiguous format;
+-- (c) only WACRM's own observation exists: it is kept for audit and never starts a term by itself.
 --
 -- It never changes an order, payment, shipment, alert or message, and never resolves or reopens an incident.
 -- ============================================================
@@ -83,6 +84,7 @@ CREATE TABLE IF NOT EXISTS public.shalom_no_pickup_detections (
   detected_at TIMESTAMPTZ NOT NULL,
   cleared_at TIMESTAMPTZ,
   cleared_reason TEXT,
+  CONSTRAINT shalom_no_pickup_detections_basis CHECK (date_basis IN ('zoned_timestamp', 'calendar_date')),
   CONSTRAINT shalom_no_pickup_detections_order_fk FOREIGN KEY (order_id, account_id)
     REFERENCES public.order_confirmations (id, account_id) ON DELETE CASCADE,
   CONSTRAINT shalom_no_pickup_detections_incident_fk FOREIGN KEY (incident_id, account_id)
@@ -118,7 +120,7 @@ CREATE TRIGGER order_shipment_arrivals_guard BEFORE UPDATE OR DELETE ON public.o
 -- only trusted when the text received is unambiguous AND agrees with it:
 --   zoned_timestamp    ISO 8601 date-time with Z or a numeric offset; the day is the Lima day of that instant
 --   calendar_date      ISO date YYYY-MM-DD; the day is the one written, no time zone is applied
---   first_observation  no date received; the day WACRM first saw it at destination (never earlier than the real arrival)
+--   first_observation  no date received; the day WACRM first saw it at destination. Kept for audit only, never eligible
 --   unrecognized       anything else (05/07/2026, local time without zone, impossible or future date): no day, never eligible
 -- No error can escape: this runs inside the transaction that applies the Shalom answer.
 -- ---------------------------------------------------------------
@@ -232,7 +234,8 @@ AS $$
                    WHERE ev.account_id = p_account AND ev.order_id = s.order_id AND ev.event_type = 'status_changed'
                      AND ev.to_status = 'at_destination' AND ev.identifier_version < s.identifier_version) THEN 'guide_change_ambiguous'
            WHEN s.logistic_status IS DISTINCT FROM 'at_destination' THEN 'not_at_destination'
-           WHEN a.arrival_date IS NULL THEN 'no_reliable_date'
+           -- only a date Shalom gave in an unambiguous form can start the term
+           WHEN a.date_basis IS NULL OR a.date_basis NOT IN ('zoned_timestamp', 'calendar_date') THEN 'no_reliable_date'
            -- Shalom sometimes dates a delivery without flagging the order as delivered (pending confirmation with Shalom): not claimed either way.
            WHEN s.last_raw ->> 'entregado' = '[obj]' THEN 'delivery_ambiguous'
            WHEN s.tracking_state <> 'active' THEN 'tracking_attention'

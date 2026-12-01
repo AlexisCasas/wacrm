@@ -82,10 +82,11 @@ sintéticas (ISO 8601 con `Z` y `YYYY-MM-DD`). El parser global no se modificó.
 |---|---|---|
 | `zoned_timestamp` | `2026-07-02T22:00:00-05:00`, `…Z` | día en Lima del instante |
 | `calendar_date` | `2026-07-02` | el escrito |
-| `first_observation` | sin texto | día en que WACRM lo vio en destino (nunca anterior a la llegada real) |
+| `first_observation` | sin texto | se guarda el día en que WACRM lo vio en destino, **solo para auditoría: no elegible** |
 | `unrecognized` | `05/07/2026`, hora sin zona, fecha imposible o futura, otro | **ninguno: no elegible** |
 
-Si el formato real resultara otro, esos envíos quedarán sin detectar hasta confirmarlo. Un fallo al interpretar la fecha no interrumpe la
+Solo `zoned_timestamp` y `calendar_date` pueden generar una detección. La primera llegada no se reescribe: si la primera respuesta no traía
+fecha, el pedido no se detecta aunque Shalom la envíe después. Si el formato real resultara otro, esos envíos quedarán sin detectar hasta confirmarlo. Un fallo al interpretar la fecha no interrumpe la
 aplicación de la respuesta de Shalom. El texto recibido se guarda en `date_raw`. La alerta del día 15 sigue usando su propio cálculo.
 
 ## 4. Arquitectura
@@ -141,7 +142,7 @@ comercial, pero la bandeja de F3-01C solo admite Logística y Supervisor.
 
 ## 7. Decisiones pendientes
 
-1. ¿Pedir el motivo al cambiar la guía, para dejar de excluir? ¿Debe contar `first_observation`?
+1. ¿Pedir el motivo al cambiar la guía, para dejar de excluir?
 2. **Desde cuándo** examinar llegadas (`detect_from`).
 3. ¿Exigir la confirmación de Shalom del día de vencimiento (implementado así)?
 4. ¿Qué significa `status.entregado` con fecha sin la bandera? (consulta a Shalom)
@@ -153,6 +154,7 @@ comercial, pero la bandeja de F3-01C solo admite Logística y Supervisor.
 
 ## 8. Límites
 
+- Un pedido cuya primera respuesta en destino no traía fecha nunca se detecta; la alerta del día 15 sí lo cubre.
 - Los pedidos excluidos solo se ven llamando a `shalom_no_pickup_evaluate`: no hay lista para revisarlos a mano.
 - Las llegadas borradas por una corrección anterior a la migración no se recuperan.
 - El relleno inicial solo dispone del texto de la última respuesta; si no coincide, queda sin día.
