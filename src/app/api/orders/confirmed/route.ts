@@ -16,6 +16,7 @@ import {
   sanitizeSearch,
   toOrder,
 } from '@/lib/orders/confirmed-orders'
+import { readListUiStatus } from '@/lib/orders/list-ui-status'
 
 // GET /api/orders/confirmed   "Pedidos confirmados" workspace (PR-02). READ-ONLY: it never writes, never calls InkaClick/WhatsApp and never changes
 // a delivery status.
@@ -131,10 +132,12 @@ export async function GET(request: Request) {
       }
     }
 
+    const uiStatus = await readListUiStatus(ctx.supabase, ctx.accountId, page.map((r) => r.id))
+
     const last = page[page.length - 1]
     return NextResponse.json({
       enabled: true,
-      orders: page.map((row) => toOrder(row, itemsByOrder.get(row.id) ?? [])),
+      orders: page.map((row) => ({ ...toOrder(row, itemsByOrder.get(row.id) ?? []), ui_status: uiStatus.get(row.id) ?? null })),
       next_cursor: hasMore && last ? encodeCursor({ t: last.confirmed_at, id: last.id }) : null,
     })
   } catch (error) {

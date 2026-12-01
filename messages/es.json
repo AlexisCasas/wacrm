@@ -2790,6 +2790,7 @@
     "removeCancel": "Cancelar",
     "removeConfirm": "Quitar de la lista",
     "removeError": "No se pudo quitar el pedido. Sigue en la lista; inténtalo de nuevo.",
+    "stateBadge": {"confirmed": "Confirmado", "processed": "Procesado", "in_transit": "En tránsito", "at_destination": "En destino", "finalized": "Finalizado", "not_found": "No encontrado"},
     "title": "Pedidos confirmados",
     "subtitle": "Pedidos confirmados listos para gestión logística.",
     "statOrders": "Pedidos cargados",
@@ -2862,7 +2863,7 @@
     "stateFilterPrefix": "Estado",
     "stateAll": "Todos",
     "state": {
-      "confirmed": "Confirmado",
+      "confirmed": "Confirmados",
       "processed": "Procesados",
       "in_transit": "En tránsito",
       "at_destination": "En destino",

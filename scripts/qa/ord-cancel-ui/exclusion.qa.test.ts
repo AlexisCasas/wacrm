@@ -134,6 +134,7 @@ beforeAll(async () => {
        update public.order_financials set financial_status = 'partially_paid', paid_confirmed = 40 where order_id in (${list_(PARTIAL)});
        update public.order_financials set financial_status = 'paid', paid_confirmed = 100, paid_at = now() where order_id in (${list_(PAID)});
        alter table public.order_financials enable trigger user`)
+  sql(`insert into public.order_shipment_settings (account_id, shalom_tracking_enabled) values ('${logistics.accountId}', true)`)
   sql(order(oldId, logistics.accountId, '2026-11-01T10:00:00Z', 90))
   sql(order(otherAccountId, outsider.accountId, '2026-11-30T10:00:00Z', 91))
   // guard against vacuous checks: every order has its collections row
@@ -210,5 +211,47 @@ describe('exclusion', () => {
     expect((await logistics.supabase.from('confirmed_order_list_exclusions').insert(row)).error?.code).toBe('42501')
     expect((await logistics.supabase.from('confirmed_order_list_exclusions').delete().eq('account_id', logistics.accountId)).error?.code).toBe('42501')
     expect((await admin.from('order_confirmations').select('id, accounts(id)').limit(1)).error).toBeNull()
+  })
+})
+
+// ORD-STATUS-UI-01: the label sent with each row (TypeScript mapping over RLS reads) against the SQL state filter. Runs last: it writes shipments.
+describe('calculated state of each row', () => {
+  const STATES = ['confirmed', 'processed', 'in_transit', 'at_destination', 'not_found', 'finalized'] as const
+  const byState = async (state: string) => {
+    session.current = logistics
+    const res = await GET(new Request(`http://x/api/orders/confirmed?limit=50&state=${state}`))
+    expect(res.status).toBe(200)
+    return ((await res.json()) as { orders: Array<{ id: string; ui_status: string }> }).orders
+  }
+  const everyRowIsLabelled = async () => {
+    const seen: Record<string, string> = {}
+    for (const state of STATES) {
+      for (const row of await byState(state)) {
+        expect(row.ui_status).toBe(state)
+        seen[row.id] = state
+      }
+    }
+    session.current = logistics
+    const all = (await (await GET(new Request('http://x/api/orders/confirmed?limit=50'))).json()) as { orders: Array<{ id: string; ui_status: string }> }
+    expect(Object.fromEntries(all.orders.map((o) => [o.id, o.ui_status]))).toEqual(seen)
+    return seen
+  }
+
+  it('confirmed and processed (logistics only), removed orders still hidden', async () => {
+    expect(await everyRowIsLabelled()).toEqual({ [ids[1]]: 'processed', [ids[2]]: 'confirmed', [ids[4]]: 'processed', [ids[6]]: 'confirmed' })
+  })
+
+  it('carrier states take precedence over logistics', async () => {
+    // Disposable database only: shipment rows written directly, as the carrier poller would leave them.
+    const shipment = (i: number, logistic: string | null, tracking: string, extra = 'null, null, 0, null') =>
+      `('${ids[i]}', '${logistics.accountId}', '1234567${i}', 'QA${i}Z', ${logistic ? `'${logistic}'` : 'null'}, '${tracking}', ${extra}, '${logistics.userId}')`
+    sql(`alter table public.order_shipments disable trigger user;
+         insert into public.order_shipments (order_id, account_id, tracking_number, tracking_code, logistic_status, tracking_state, last_error_kind, last_error_code, destination_episode, destination_entered_at, created_by) values
+         ${shipment(1, 'in_transit', 'active')},
+         ${shipment(2, 'at_destination', 'active', 'null, null, 1, now()')},
+         ${shipment(4, 'delivered', 'delivered')},
+         ${shipment(6, null, 'requires_attention', "'order', 'not_found', 0, null")};
+         alter table public.order_shipments enable trigger user`)
+    expect(await everyRowIsLabelled()).toEqual({ [ids[1]]: 'in_transit', [ids[2]]: 'at_destination', [ids[4]]: 'finalized', [ids[6]]: 'not_found' })
   })
 })

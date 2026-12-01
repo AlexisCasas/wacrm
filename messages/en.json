@@ -2790,6 +2790,7 @@
     "removeCancel": "Cancel",
     "removeConfirm": "Remove from list",
     "removeError": "The order could not be removed. It is still in the list; try again.",
+    "stateBadge": {"confirmed": "Confirmed", "processed": "Processed", "in_transit": "In transit", "at_destination": "At destination", "finalized": "Completed", "not_found": "Not found"},
     "title": "Confirmed orders",
     "subtitle": "Confirmed orders ready for logistics management.",
     "statOrders": "Loaded orders",
