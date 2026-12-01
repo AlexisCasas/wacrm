@@ -1,0 +1,63 @@
+name: Orders UI browser QA (disposable)
+
+# QA-only branch. Disposable Supabase and application on the runner, synthetic data, no secrets, no real provider.
+on:
+  push:
+    branches: [qa/ordersui-browser-20261201]
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
+      NEXT_PUBLIC_APP_LOCALE: es
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: qa-dummy
+      NODE_OPTIONS: --experimental-websocket
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: npm ci
+      - name: Disposable stack
+        run: |
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "QA_DB_URL=$DB_URL"
+            echo "QA_APP_URL=http://127.0.0.1:3000"
+          } >> "$GITHUB_ENV"
+      - run: npm run build
+      - name: Browser
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Application and scenarios
+        run: |
+          set -euo pipefail
+          npx next start -H 127.0.0.1 -p 3000 > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3000/login && break; sleep 2; done
+          node scripts/qa/orders-ui-browser/run.mjs
+      - name: Application log tail
+        if: always()
+        run: tail -n 60 app.log | sed -E 's/eyJ[A-Za-z0-9_.-]{20,}/<key>/g' || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: orders-ui-browser-qa
+          path: qa-browser-out/
+          retention-days: 7
+          if-no-files-found: warn
