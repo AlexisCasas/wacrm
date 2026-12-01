@@ -23,7 +23,7 @@ sql(`insert into public.order_integration_settings (account_id, logistics_mvp_en
      insert into public.order_payment_settings (account_id, order_payments_enabled) values ('${account}', true);
      update public.profiles set operational_role = 'logistics', locale = 'es' where user_id = '${user}'`)
 const ids = {}
-for (const [i, name] of ['Alfa', 'Bravo', 'Oculto'].entries()) {
+for (const [i, name] of ['Alfa', 'Bravo', 'Oculto', 'India'].entries()) {
   ids[name] = randomUUID()
   sql(`insert into public.order_confirmations (id, account_id, confirmed_at, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
        values ('${ids[name]}', '${account}', now() - interval '${i + 1} minutes', 'Cliente ${name}', '900000000', 'Producto QA', 1, 100, 'Lima', 'Vendedor QA', 'QA', '${ids[name]}', 'held')`)
@@ -36,6 +36,11 @@ sql(`alter table public.order_logistics disable trigger user; alter table public
        values ('${doc}', '${account}', '${ids.Bravo}', 'voucher', 'validated', 'direct', 1, '${doc}', 'account-${account}/${doc}.pdf', 'q.pdf', 'application/pdf', 10, '${'0'.repeat(64)}', 'upload', '{}'::jsonb, '${user}', now(), '${user}');
      update public.order_logistics set voucher_document_id = '${doc}' where order_id = '${ids.Bravo}';
      alter table public.order_logistics enable trigger user; alter table public.order_documents enable trigger user;
+     update public.order_integration_settings set logistics_mvp_enabled = true where account_id = '${account}';
+     insert into public.order_shipment_settings (account_id, shalom_tracking_enabled) values ('${account}', true);
+     alter table public.order_shipments disable trigger user;
+     insert into public.order_shipments (order_id, account_id, tracking_number, tracking_code, logistic_status, tracking_state, created_by) values ('${ids.India}', '${account}', '1234567', 'QAX1', 'at_origin', 'active', '${user}');
+     alter table public.order_shipments enable trigger user;
      insert into public.confirmed_order_list_exclusions (account_id, order_id, excluded_by) values ('${account}', '${ids.Oculto}', '${user}')`)
 
 const browser = await chromium.launch()
@@ -65,22 +70,25 @@ try {
   }
   await open()
   let got = await rows()
-  check('old app + new schema: the list loads (it does not know about removed orders)', got === 'Alfa,Bravo,Oculto', got)
+  check('old app + new schema: the list loads (it does not know about removed orders)', got === 'Alfa,Bravo,Oculto,India', got)
   await choose('Procesados')
   got = await rows()
   check('old app + new schema: Procesados already follows the new rule', got === '', got)
   await choose('Confirmado')
   got = await rows()
-  check('old app + new schema: the Estado filter still hides the removed order', got === 'Alfa,Bravo', got)
+  check('old app + new schema: at origin is no longer processed and the removed order stays hidden in the Estado filter', got === 'Alfa,Bravo,India', got)
 
   sql(execFileSync('cat', [process.env.QA_RESTORE_SQL]).toString())
   await open()
   await choose('Procesados')
   got = await rows()
-  check('after restore: Procesados follows the previous rule again', got === 'Bravo', got)
+  check('after restore: Procesados follows the previous rule again (validated and at origin)', got === 'Bravo,India', got)
   await choose('Confirmado')
   got = await rows()
   check('after restore: the removed order is visible again in the Estado filter', got === 'Alfa,Oculto', got)
+  const md5 = (n) => sql(`select md5(regexp_replace(prosrc, '\\s+', '', 'g')) from pg_proc where proname = '${n}'`)
+  const production = { order_ui_status: '096417765bb0c0cc7bb0dc5f609b51e1', confirmed_orders_by_ui_status: '00058e66121bc03673f569c45645d839', inbox_conversation_order_states: '6b51a462dd7a679435a3fea972f9f992' }
+  for (const [n, want] of Object.entries(production)) check(`after restore: ${n} is byte-equivalent to production`, md5(n) === want, md5(n))
   check('no uncaught page errors', errors.length === 0, errors.slice(0, 3).join(' | '))
 } catch (error) {
   check('compat run completed', false, String(error.message ?? error).split('\n')[0])

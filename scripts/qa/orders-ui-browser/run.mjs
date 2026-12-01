@@ -43,6 +43,8 @@ const ORDERS = {
   Eco: [null, false, ['at_destination', 'active'], 'at_destination'],
   Foxtrot: [null, false, ['delivered', 'delivered'], 'finalized'],
   Golf: [null, false, [null, 'requires_attention'], 'not_found'],
+  India: [null, false, ['at_origin', 'active'], 'confirmed'],
+  Juliett: ['ready_for_dispatch', true, ['at_origin', 'active'], 'processed'],
 }
 sql(`alter table public.order_logistics drop constraint order_logistics_status_shape;
      alter table public.order_logistics disable trigger user; alter table public.order_documents disable trigger user; alter table public.order_shipments disable trigger user`)
@@ -112,7 +114,7 @@ try {
   await shot('01-default')
   check('state selector starts on Confirmados', (await stateSelect().innerText()).includes('Confirmados'))
   check('no technical selector', (await page.getByText('Todos los estados').count()) === 0)
-  await expectRows('default view shows only confirmed orders (validated without template included)', ['Alfa', 'Bravo'])
+  await expectRows('default view shows only confirmed orders (validated without template included)', ['Alfa', 'Bravo', 'India'])
   check('Alfa badge', (await badge('Alfa')).text === 'Confirmado')
   check('Bravo (voucher validated, no template) badge is Confirmado', (await badge('Bravo')).text === 'Confirmado')
 
@@ -125,10 +127,18 @@ try {
     ['No encontrado en Shalom', 'Golf', 'No encontrado'],
   ]) {
     await choose(option)
-    await expectRows(`filter ${option}`, [name])
+    await expectRows(`filter ${option}`, name === 'Charlie' ? ['Charlie', 'Juliett'] : [name])
     colours[name] = await badge(name)
     check(`badge ${text}`, colours[name].text === text, colours[name].text)
   }
+  await choose('Confirmados')
+  await view('India').waitFor({ timeout: 15_000 })
+  await page.locator('li', { has: view('India') }).getByText('En origen').waitFor({ timeout: 15_000 })
+  check('registered / at origin without both conditions: Confirmado, with the carrier indicator "En origen"', (await badge('India')).text === 'Confirmado' && (await page.locator('li', { has: view('India') }).getByText('En origen').count()) === 1)
+  await choose('Procesados')
+  await view('Juliett').waitFor({ timeout: 15_000 })
+  await page.locator('li', { has: view('Juliett') }).getByText('En origen').waitFor({ timeout: 15_000 })
+  check('at origin with both conditions: Procesado, indicator kept', (await badge('Juliett')).text === 'Procesado' && (await page.locator('li', { has: view('Juliett') }).getByText('En origen').count()) === 1)
   writeFileSync(`${OUT}/badge-colours.json`, JSON.stringify(colours, null, 2))
   check('six distinct badge colours', new Set(Object.values(colours).map((c) => `${c.color}|${c.background}`)).size === 6)
 
@@ -136,7 +146,7 @@ try {
   await expectRows('Todos shows every order', Object.keys(ORDERS))
   await shot('02-all-states')
   await page.getByRole('button', { name: 'Limpiar filtros' }).click()
-  await expectRows('Limpiar filtros returns to Confirmados', ['Alfa', 'Bravo'])
+  await expectRows('Limpiar filtros returns to Confirmados', ['Alfa', 'Bravo', 'India'])
 
   await page.getByLabel('Buscar pedidos').fill('Bravo')
   await expectRows('search inside the default view', ['Bravo'])
@@ -157,17 +167,17 @@ try {
   await dialog.waitFor()
   await shot('04-confirm-dialog')
   await dialog.getByRole('button', { name: 'Cancelar' }).click()
-  await expectRows('Cancelar changes nothing', ['Alfa', 'Bravo'])
+  await expectRows('Cancelar changes nothing', ['Alfa', 'Bravo', 'India'])
   check('nothing written on cancel', sql('select count(*) from public.confirmed_order_list_exclusions') === '0')
   await trash.click()
   await dialog.getByRole('button', { name: 'Quitar de la lista' }).click()
-  await expectRows('confirmed removal hides the row', ['Bravo'])
+  await expectRows('confirmed removal hides the row', ['Bravo', 'India'])
   await page.reload()
   await view('Bravo').waitFor({ timeout: 60_000 })
-  await expectRows('still hidden after reload', ['Bravo'])
+  await expectRows('still hidden after reload', ['Bravo', 'India'])
   await choose('Todos')
-  await expectRows('still hidden in Todos', ['Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrot', 'Golf'])
-  check('the order itself is intact', sql(`select count(*) from public.order_confirmations where account_id = '${account}'`) === '7')
+  await expectRows('still hidden in Todos', ['Bravo', 'Charlie', 'Delta', 'Eco', 'Foxtrot', 'Golf', 'India', 'Juliett'])
+  check('the order itself is intact', sql(`select count(*) from public.order_confirmations where account_id = '${account}'`) === '9')
 
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: 'Limpiar filtros' }).click()
