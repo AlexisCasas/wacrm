@@ -41,6 +41,18 @@ import { PaymentsSection } from "@/components/orders/payments/payments-section";
 // DNI and phone are not part of the payload, so they cannot be shown here.
 
 const ALL = "__all__";
+/** The view the screen opens with and "Clear filters" returns to. */
+const DEFAULT_STATE: OrderUiStatus = "confirmed";
+
+/** Badge of the calculated order state on this screen (the Inbox keeps its own tones). */
+const STATE_BADGE: Record<OrderUiStatus, string> = {
+  confirmed: "border-green-500/30 bg-green-500/10 text-green-600 dark:text-green-400",
+  processed: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  in_transit: "border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300",
+  at_destination: "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
+  finalized: "border-emerald-600 bg-emerald-600 text-white",
+  not_found: "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300",
+};
 const FINANCIAL_FILTERS = ["balance", "unpaid", "partially_paid", "paid"] as const;
 type FinancialFilter = typeof ALL | (typeof FINANCIAL_FILTERS)[number];
 const SEARCH_DEBOUNCE_MS = 300;
@@ -101,13 +113,14 @@ function IntegrationBadge({ status }: { status: string }) {
   );
 }
 
-/** Order status badge. The only status that exists today is "Pedido confirmado" (green); anything else reads neutral. */
-function OrderStatusBadge({ status }: { status: string }) {
-  const tone: StatusTone = status === "Pedido confirmado" ? "green" : "neutral";
+/** The calculated state of the order. It comes from the server with each order: never from the filter in use. Unknown = a neutral dash. */
+function OrderStateBadge({ state }: { state?: OrderUiStatus | null }) {
+  const t = useTranslations("ConfirmedOrders");
+  if (!state) return <span className="text-[11px] text-muted-foreground">{t("none")}</span>;
   return (
-    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${BADGE[tone]}`}>
+    <span data-state={state} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium ${STATE_BADGE[state]}`}>
       <CircleCheck className="size-3" aria-hidden />
-      {status}
+      {t(`stateBadge.${state}`)}
     </span>
   );
 }
@@ -137,7 +150,6 @@ export function ConfirmedOrdersWorkspace() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>("loading");
   const [loadingMore, setLoadingMore] = useState(false);
-  const [status, setStatus] = useState<string>(ALL);
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -150,7 +162,11 @@ export function ConfirmedOrdersWorkspace() {
   // pagination remains correct even when matches are on later pages.
   const [financialFilter, setFinancialFilter] = useState<FinancialFilter>(ALL);
   // "Estado" (logistics + Shalom): resolved server-side from public.order_ui_status() before the page is cut, independent of the Cobranza filter.
-  const [stateFilter, setStateFilter] = useState<typeof ALL | OrderUiStatus>(ALL);
+  const [stateFilter, setStateFilter] = useState<typeof ALL | OrderUiStatus>(DEFAULT_STATE);
+  // The open order when it is no longer part of the view because ITS state just changed (e.g. its voucher was validated): the drawer stays on it.
+  const [detached, setDetached] = useState<ConfirmedOrder | null>(null);
+  // "En abandono" switched the default view to "all" and must give it back.
+  const stateBeforeAbandoned = useRef(false);
   const requestSeq = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
@@ -186,7 +202,6 @@ export function ConfirmedOrdersWorkspace() {
   const fetchPage = useCallback(
     async (after: string | null): Promise<{ kind: "ok"; body: ListResponse } | { kind: Exclude<LoadState, "loading" | "ready"> }> => {
       const params = new URLSearchParams();
-      if (status !== ALL) params.set("status", status);
       if (financialFilter !== ALL) params.set("financial", financialFilter);
       if (stateFilter !== ALL) params.set("state", stateFilter);
       if (search) params.set("q", search);
@@ -204,7 +219,7 @@ export function ConfirmedOrdersWorkspace() {
         return { kind: "error" };
       }
     },
-    [status, financialFilter, stateFilter, search],
+    [financialFilter, stateFilter, search],
   );
 
   // First page: reruns whenever a filter changes (or the user retries). A stale answer (older request) is ignored.
@@ -212,6 +227,7 @@ export function ConfirmedOrdersWorkspace() {
     const seq = ++requestSeq.current;
     void (async () => {
       setState("loading");
+      setDetached(null);
       const result = await fetchPage(null);
       if (seq !== requestSeq.current) return;
       if (result.kind !== "ok") {
@@ -260,11 +276,72 @@ export function ConfirmedOrdersWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orders, state, cursor, loadingMore]);
 
+  // A logistics / Shalom / payment action changed something: read the first page again WITHOUT blanking the screen. If the open order left the view
+  // because of that change, it is read by its own id so the drawer (and the work being done in it) stays on the same order with its new state.
+  const selectedId = useRef<string | null>(null);
+  useEffect(() => {
+    selectedId.current = selected?.id ?? null;
+  }, [selected]);
+  const refreshInPlace = useCallback(async () => {
+    const seq = ++requestSeq.current;
+    const result = await fetchPage(null);
+    if (seq !== requestSeq.current) return;
+    setLoadingMore(false);
+    if (result.kind !== "ok") {
+      setState(result.kind);
+      return;
+    }
+    const next = result.body.orders ?? [];
+    const open = selectedId.current;
+    let kept: ConfirmedOrder | null = null;
+    if (open && !next.some((o) => o.id === open)) {
+      try {
+        const res = await fetch(`/api/orders/confirmed?q=${encodeURIComponent(open)}`, { cache: "no-store" });
+        if (res.ok) kept = ((await res.json()) as ListResponse).orders?.find((o) => o.id === open) ?? null;
+      } catch {
+        kept = null;
+      }
+      if (seq !== requestSeq.current) return;
+    }
+    setOrders(next);
+    setCursor(result.body.next_cursor ?? null);
+    setDetached(kept);
+    setState("ready");
+  }, [fetchPage]);
+
+  // Deep link: an alert can point at an order in any state, so it opens the view with every state.
+  useEffect(() => {
+    if (deepLink.current) setStateFilter(ALL);
+  }, []);
+
+  const toggleAbandoned = () => {
+    const on = !abandonedOnly;
+    // Abandoned orders are not "confirmed": the default view would hide all of them. A state the user chose is left alone.
+    // When the view changes, drop the old page cursor at once: the "keep paging" effect must not continue the previous view's pages.
+    const switchView = (next: typeof ALL | OrderUiStatus) => {
+      setState("loading");
+      setCursor(null);
+      setStateFilter(next);
+    };
+    if (on && stateFilter === DEFAULT_STATE) {
+      stateBeforeAbandoned.current = true;
+      switchView(ALL);
+    } else if (!on && stateBeforeAbandoned.current) {
+      stateBeforeAbandoned.current = false;
+      if (stateFilter === ALL) switchView(DEFAULT_STATE);
+    }
+    setAbandonedOnly(on);
+  };
+
   const open = (order: ConfirmedOrder, trigger: HTMLElement | null) => {
+    if (detached && detached.id !== order.id) setDetached(null);
     if (!selected) opener.current = trigger;
     setSelected(order);
   };
-  const close = () => setSelected(null);
+  const close = () => {
+    setSelected(null);
+    setDetached(null);
+  };
 
   // Drawer: focus moves to its close button when it opens, Escape closes it, and focus returns to the "Ver pedido" button that opened it.
   useEffect(() => {
@@ -284,7 +361,7 @@ export function ConfirmedOrdersWorkspace() {
   const shown = abandonedOnly && abandonedIds ? orders.filter((o) => abandonedIds.includes(o.id)) : orders;
   // The drawer always shows the order the operator is looking at: the selected order as it is in the CURRENT list. When a search / filter /
   // reload takes it out of the list the selection is dropped, so the drawer (and the voucher upload inside it) can never keep another order's data.
-  const current = selected ? shown.find((o) => o.id === selected.id) ?? null : null;
+  const current = selected ? shown.find((o) => o.id === selected.id) ?? (detached?.id === selected.id ? detached : null) : null;
   useEffect(() => {
     if (selected && state === "ready" && !current) setSelected(null);
   }, [selected, state, current]);
@@ -298,12 +375,10 @@ export function ConfirmedOrdersWorkspace() {
 
   useEffect(() => {
     const onPaymentsChanged = () => {
-      if (financialFilter !== ALL) setReloadKey((k) => k + 1);
+      if (financialFilter !== ALL) void refreshInPlace();
     };
-    // The state filter depends on logistics and Shalom: reload only while it is active (no polling, no extra request otherwise).
-    const onStateChanged = () => {
-      if (stateFilter !== ALL) setReloadKey((k) => k + 1);
-    };
+    // Every row shows its state, which depends on logistics and Shalom: read again after such a change (no polling).
+    const onStateChanged = () => void refreshInPlace();
     window.addEventListener(PAYMENTS_CHANGED_EVENT, onPaymentsChanged);
     window.addEventListener(LOGISTICS_CHANGED_EVENT, onStateChanged);
     window.addEventListener(SHIPMENT_CHANGED_EVENT, onStateChanged);
@@ -312,14 +387,14 @@ export function ConfirmedOrdersWorkspace() {
       window.removeEventListener(LOGISTICS_CHANGED_EVENT, onStateChanged);
       window.removeEventListener(SHIPMENT_CHANGED_EVENT, onStateChanged);
     };
-  }, [financialFilter, stateFilter]);
+  }, [financialFilter, refreshInPlace]);
 
-  const filtering = status !== ALL || financialFilter !== ALL || stateFilter !== ALL || search !== "" || searchInput !== "" || abandonedOnly;
+  const filtering = financialFilter !== ALL || stateFilter !== DEFAULT_STATE || search !== "" || searchInput !== "" || abandonedOnly;
   const clearFilters = () => {
     setAbandonedOnly(false);
     setFinancialFilter(ALL);
-    setStateFilter(ALL);
-    setStatus(ALL);
+    stateBeforeAbandoned.current = false;
+    setStateFilter(DEFAULT_STATE);
     setSearchInput("");
     setSearch("");
   };
@@ -367,19 +442,6 @@ export function ConfirmedOrdersWorkspace() {
               className="h-10 rounded-lg pl-9"
             />
           </div>
-          <Select value={status} onValueChange={(v) => v && setStatus(v)}>
-            <SelectTrigger aria-label={t("statusFilter")} className="h-10 w-full rounded-lg sm:w-56">
-              <SelectValue>{status === ALL ? t("allStatuses") : t(`delivery.${deliveryKey(status)}`)}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>{t("allStatuses")}</SelectItem>
-              {DELIVERY_STATUSES.map((s) => (
-                <SelectItem key={s} value={s}>
-                  {t(`delivery.${s}`)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           {abandonedIds !== null ? (
             <Button
               type="button"
@@ -387,7 +449,7 @@ export function ConfirmedOrdersWorkspace() {
               size="sm"
               aria-pressed={abandonedOnly}
               title={t("abandonedFilterHint")}
-              onClick={() => setAbandonedOnly((v) => !v)}
+              onClick={toggleAbandoned}
               className="h-10"
             >
               {t("abandonedFilter")} ({abandonedIds.length})
@@ -522,7 +584,7 @@ export function ConfirmedOrdersWorkspace() {
                     </div>
 
                     <div>
-                      <OrderStatusBadge status={o.order_status} />
+                      <OrderStateBadge state={o.ui_status} />
                       <DerivedLogisticsIndicator orderId={o.id} />
                       <PaymentChip orderId={o.id} />
                     </div>
@@ -656,7 +718,7 @@ function OrderDrawer({
           </dd>
           <dt className="text-muted-foreground">{t("colOrderStatus")}</dt>
           <dd>
-            <OrderStatusBadge status={order.order_status} />
+            <OrderStateBadge state={order.ui_status} />
           </dd>
           <dt className="text-muted-foreground">{t("colIntegration")}</dt>
           <dd>

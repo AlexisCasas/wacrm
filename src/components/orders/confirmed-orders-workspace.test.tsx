@@ -74,7 +74,7 @@ afterEach(() => {
 
 describe('ConfirmedOrdersWorkspace: list', () => {
   it('renders customer, date, product, total, destination, both badges and seller; never DNI or phone', async () => {
-    answer({ orders: [order()], next_cursor: null })
+    answer({ orders: [order({ ui_status: 'confirmed' })], next_cursor: null })
     const { container } = render(<ConfirmedOrdersWorkspace />)
     await screen.findByText('Cliente Uno')
     expect(screen.getByText('16 nov 2026 · 12:12')).toBeTruthy() // America/Lima
@@ -83,7 +83,8 @@ describe('ConfirmedOrdersWorkspace: list', () => {
     expect(screen.getAllByText('S/ 120.00').length).toBeGreaterThan(0)
     expect(screen.getByText('Lima', { selector: 'p' })).toBeTruthy()
     expect(screen.getByText('Shalom')).toBeTruthy()
-    expect(screen.getByText('Pedido confirmado')).toBeTruthy()
+    expect(screen.getByText('stateBadge.confirmed')).toBeTruthy()
+    expect(screen.queryByText('Pedido confirmado')).toBeNull() // the fixed stored label is no longer shown
     expect(screen.getByText('delivery.held')).toBeTruthy()
     expect(screen.getByText('Angelo Jesus')).toBeTruthy()
     expect(container.textContent).not.toMatch(/dni|phone|tel[eé]fono/i)
@@ -161,8 +162,9 @@ describe('ConfirmedOrdersWorkspace: list', () => {
 
   it('PR-05B: the "En abandono" chip appears only when the server grants the list, narrows the loaded orders (loading more pages to find them) and clears with the filters', async () => {
     const second = order({ id: '44444444-4444-4444-8444-444444444444', customer_name: 'Cliente Dos' })
-    const pages = [{ orders: [order()], next_cursor: 'CUR1' }, { orders: [second], next_cursor: null }]
-    const f = vi.fn(async (url: string) => (String(url).includes('/api/orders/payments/') ? new Response('{}', { status: 403 }) : String(url).includes('/api/orders/shalom/abandoned') ? new Response(JSON.stringify({ order_ids: [second.id] })) : new Response(JSON.stringify(pages.shift()))))
+    // answered by what is asked (the chip switches the default view to "all", which reads the first page again)
+    const page = (url: string) => (url.includes('cursor=') ? { orders: [second], next_cursor: null } : { orders: [order()], next_cursor: 'CUR1' })
+    const f = vi.fn(async (url: string) => (String(url).includes('/api/orders/payments/') ? new Response('{}', { status: 403 }) : String(url).includes('/api/orders/shalom/abandoned') ? new Response(JSON.stringify({ order_ids: [second.id] })) : new Response(JSON.stringify(page(String(url))))))
     vi.stubGlobal('fetch', f)
     render(<ConfirmedOrdersWorkspace />)
     const chip = await screen.findByRole('button', { name: /abandonedFilter/ })
@@ -172,6 +174,8 @@ describe('ConfirmedOrdersWorkspace: list', () => {
     await screen.findByText('Cliente Dos')
     await waitFor(() => expect(screen.queryByText('Cliente Uno')).toBeNull())
     expect(chip.getAttribute('aria-pressed')).toBe('true')
+    // the next page is always asked with the same view as the first one (never the previous view's cursor)
+    expect(f.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('cursor=')).every((u) => !u.includes('state='))).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'clearFilters' }))
     await screen.findByText('Cliente Uno')
     expect(chip.getAttribute('aria-pressed')).toBe('false')
@@ -271,11 +275,11 @@ describe('ConfirmedOrdersWorkspace: Estado (logistics + Shalom) filter', () => {
     await waitFor(() => expect(calls(f).some((u) => u.includes(`state=${value}`))).toBe(true))
   })
 
-  it('is independent of the Cobranza and the integration-status filters, and they combine', async () => {
+  it('starts on Confirmados, is independent of the Cobranza filter, and they combine', async () => {
     const f = answer({ orders: [order()], next_cursor: null })
     render(<ConfirmedOrdersWorkspace />)
     await screen.findByText('Cliente Uno')
-    expect(calls(f)[0]).not.toContain('state=')
+    expect(calls(f).filter((u) => u.startsWith('/api/orders/confirmed?'))[0]).toContain('state=confirmed')
     await chooseSelect('stateFilter', 'state.at_destination')
     await waitFor(() => expect(last(f)).toContain('state=at_destination'))
     expect(last(f)).not.toContain('financial=')
@@ -306,37 +310,37 @@ describe('ConfirmedOrdersWorkspace: Estado (logistics + Shalom) filter', () => {
     expect(last(f)).toContain('state=in_transit')
   })
 
-  it('"Clear filters" removes the state query', async () => {
+  it('"Clear filters" returns to Confirmados', async () => {
     const f = answer({ orders: [order()], next_cursor: null })
     render(<ConfirmedOrdersWorkspace />)
     await screen.findByText('Cliente Uno')
     await chooseSelect('stateFilter', 'state.finalized')
     await waitFor(() => expect(last(f)).toContain('state=finalized'))
     fireEvent.click(screen.getByRole('button', { name: 'clearFilters' }))
-    await waitFor(() => expect(last(f)).not.toContain('state='))
+    await waitFor(() => expect(last(f)).toContain('state=confirmed'))
   })
 
-  it.each(['wacrm:logistics-changed', 'wacrm:shipment-changed', 'wacrm:payments-changed'])('%s refreshes an active Estado view and only then', async (eventName) => {
+  it.each(['wacrm:logistics-changed', 'wacrm:shipment-changed'])('%s reads the list again in any view (every row shows its state)', async (eventName) => {
     const f = answer({ orders: [order()], next_cursor: null })
     render(<ConfirmedOrdersWorkspace />)
     await screen.findByText('Cliente Uno')
     // (the "En abandono" list has its own pre-existing refresh on shipment changes: only the order LIST requests count here)
     const listCalls = () => calls(f).filter((u) => u.startsWith('/api/orders/confirmed')).length
-    const idle = listCalls()
-    window.dispatchEvent(new CustomEvent(eventName, { detail: { orderId: order().id } }))
-    await new Promise((r) => setTimeout(r, 50))
-    expect(listCalls()).toBe(idle) // no filter active: nothing reloads
-    await chooseSelect('stateFilter', 'state.in_transit')
-    await waitFor(() => expect(last(f)).toContain('state=in_transit'))
     const before = listCalls()
     window.dispatchEvent(new CustomEvent(eventName, { detail: { orderId: order().id } }))
-    if (eventName === 'wacrm:payments-changed') {
-      // payments only refresh the Cobranza view
-      await new Promise((r) => setTimeout(r, 50))
-      expect(listCalls()).toBe(before)
-      return
-    }
     await waitFor(() => expect(listCalls()).toBeGreaterThan(before))
+    expect(screen.queryByRole('status', { name: 'loading' })).toBeNull() // refreshed in place, never blanked
+  })
+
+  it('a payment change refreshes only an active Cobranza view', async () => {
+    const f = answer({ orders: [order()], next_cursor: null })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    const listCalls = () => calls(f).filter((u) => u.startsWith('/api/orders/confirmed')).length
+    const idle = listCalls()
+    window.dispatchEvent(new CustomEvent('wacrm:payments-changed', { detail: { orderId: order().id } }))
+    await new Promise((r) => setTimeout(r, 50))
+    expect(listCalls()).toBe(idle)
   })
 })
 
@@ -394,5 +398,103 @@ describe('ConfirmedOrdersWorkspace: selection and drawer', () => {
     const drawer = await screen.findByRole('dialog')
     expect(within(drawer).getByText('Producto A')).toBeTruthy()
     expect(within(drawer).getAllByText('none').length).toBeGreaterThan(0)
+  })
+})
+
+// ORD-STATUS-UI-01
+describe('ConfirmedOrdersWorkspace: calculated state, default filter and what it must not break', () => {
+  const STATES = [
+    ['confirmed', /green-500/],
+    ['processed', /amber-500/],
+    ['in_transit', /blue-500/],
+    ['at_destination', /teal-500/],
+    ['finalized', /emerald-600/],
+    ['not_found', /red-500/],
+  ] as const
+  const listUrls = (f: ReturnType<typeof vi.fn>) => f.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/orders/confirmed?'))
+  const server = (byQuery: (url: URL) => unknown[], abandoned: string[] | null = null) => {
+    const f = vi.fn().mockImplementation(async (url: string) => {
+      if (url.startsWith('/api/orders/confirmed?')) return new Response(JSON.stringify({ orders: byQuery(new URL('http://x' + url)), next_cursor: null }))
+      if (abandoned && url === '/api/orders/shalom/abandoned') return new Response(JSON.stringify({ order_ids: abandoned }))
+      return new Response('{}', { status: 404 })
+    })
+    vi.stubGlobal('fetch', f)
+    return f
+  }
+
+  it('opens on Confirmados and has no technical (delivery) selector', async () => {
+    const f = server(() => [order({ ui_status: 'confirmed' })])
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    expect(listUrls(f)[0]).toBe('/api/orders/confirmed?state=confirmed')
+    expect(screen.queryByLabelText('statusFilter')).toBeNull()
+    expect(screen.queryByText('allStatuses')).toBeNull()
+    expect((screen.getByRole('button', { name: 'clearFilters' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByText('delivery.held')).toBeTruthy() // the integration label stays
+  })
+
+  it.each(STATES)('%s: its own colour in the row and the same badge in the detail, whatever the filter says', async (state, colour) => {
+    server(() => [order({ ui_status: state })]) // the filter still says "Confirmados"
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    const row = screen.getByText(`stateBadge.${state}`)
+    expect(row.className).toMatch(colour)
+    fireEvent.click(viewButtons()[0])
+    const drawer = await screen.findByRole('dialog', { name: 'detailTitle' })
+    expect(within(drawer).getByText(`stateBadge.${state}`).className).toBe(row.className)
+  })
+
+  it('an unknown state shows no state label (never a guess from the filter)', async () => {
+    server(() => [order({ ui_status: null })])
+    const { container } = render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    expect(container.querySelector('[data-state]')).toBeNull()
+  })
+
+  it('the open order stays open when its own state changes and it leaves the view; a new search still drops it', async () => {
+    let processed = false
+    server((url) => {
+      const q = url.searchParams.get('q')
+      if (q === order().id) return [order({ ui_status: 'processed' })]
+      if (q) return []
+      return processed ? [multi({ ui_status: 'confirmed' })] : [order({ ui_status: 'confirmed' }), multi({ ui_status: 'confirmed' })]
+    })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    fireEvent.click(viewButtons()[0])
+    await screen.findByRole('dialog', { name: 'detailTitle' })
+    processed = true
+    window.dispatchEvent(new CustomEvent('wacrm:logistics-changed', { detail: { orderId: order().id } }))
+    const drawer = () => screen.getByRole('dialog', { name: 'detailTitle' })
+    await waitFor(() => expect(within(drawer()).getByText('stateBadge.processed')).toBeTruthy())
+    expect(within(drawer()).getByText('Cliente Uno')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: /openOrder/ })).toHaveLength(1) // the row left Confirmados
+    fireEvent.change(screen.getByLabelText('searchLabel'), { target: { value: 'nadie' } })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'detailTitle' })).toBeNull(), { timeout: 3000 })
+  })
+
+  it('"En abandono" still finds orders that are not confirmed, and gives the default view back', async () => {
+    const abandoned = order({ ui_status: 'at_destination' })
+    const f = server((url) => (url.searchParams.get('state') === 'confirmed' ? [multi({ ui_status: 'confirmed' })] : [abandoned, multi({ ui_status: 'confirmed' })]), [abandoned.id as string])
+    render(<ConfirmedOrdersWorkspace />)
+    const chip = await screen.findByRole('button', { name: /abandonedFilter \(1\)/ })
+    fireEvent.click(chip)
+    expect(await screen.findByText('Cliente Uno')).toBeTruthy()
+    expect(listUrls(f).at(-1)).not.toContain('state=')
+    fireEvent.click(screen.getByRole('button', { name: /abandonedFilter \(1\)/ }))
+    await waitFor(() => expect(listUrls(f).at(-1)).toContain('state=confirmed'))
+  })
+
+  it('a deep link ?order=<id> (En destino alert) still opens an order that is not confirmed', async () => {
+    const target = order({ ui_status: 'at_destination' })
+    window.history.replaceState(null, '', `/confirmed-orders?order=${target.id}`)
+    try {
+      server((url) => (url.searchParams.get('state') === 'confirmed' ? [] : [target]))
+      render(<ConfirmedOrdersWorkspace />)
+      const drawer = await screen.findByRole('dialog', { name: 'detailTitle' })
+      expect(within(drawer).getByText('stateBadge.at_destination')).toBeTruthy()
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
   })
 })

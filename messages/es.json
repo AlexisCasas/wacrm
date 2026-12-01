@@ -2784,6 +2784,7 @@
     "derivedBy": "Derivada a Comercial por {name} · {when}"
   },
   "ConfirmedOrders": {
+    "stateBadge": {"confirmed": "Confirmado", "processed": "Procesado", "in_transit": "En tránsito", "at_destination": "En destino", "finalized": "Finalizado", "not_found": "No encontrado"},
     "title": "Pedidos confirmados",
     "subtitle": "Pedidos confirmados listos para gestión logística.",
     "statOrders": "Pedidos cargados",
@@ -2856,7 +2857,7 @@
     "stateFilterPrefix": "Estado",
     "stateAll": "Todos",
     "state": {
-      "confirmed": "Confirmado",
+      "confirmed": "Confirmados",
       "processed": "Procesados",
       "in_transit": "En tránsito",
       "at_destination": "En destino",
