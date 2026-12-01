@@ -197,6 +197,18 @@ jobs:
       - name: Race recovery-candidate identifications against each other, cancellation and delivery (F3-04A)
         run: bash supabase/ci/recovery-candidates-concurrency.sh
 
+      - name: Observe what the code allows after a cancellation - money, manual delivery, logistics (F3-05A, diagnostic only)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/integrity-probe.sql 2>&1 | tee "$RUNNER_TEMP/integrity-probe.log"
+          echo "---- summary"; grep -c 'PROBE ' "$RUNNER_TEMP/integrity-probe.log" || true
+          echo "fixture errors: $(grep -c 'FIXTURE_ERROR' "$RUNNER_TEMP/integrity-probe.log" || true)"
+
+      - name: Race the cancellation against a Shalom answer, a payment confirmation and a manual delivery (F3-05A, diagnostic only)
+        run: bash supabase/ci/integrity-probe-concurrency.sh
+
       - name: Measure detection query plans before and after hardening on synthetic volume (F3-01B.1)
         run: |
           set -euo pipefail
