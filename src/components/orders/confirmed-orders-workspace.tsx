@@ -14,6 +14,7 @@ import {
   PackageCheck,
   Package,
   Search,
+  Trash2,
   Truck,
   User,
   X,
@@ -21,6 +22,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DELIVERY_STATUSES, INTEGRATION_PENDING_STATUSES, type ConfirmedOrder } from "@/lib/orders/confirmed-orders-types";
@@ -36,8 +38,8 @@ import { PaymentChip } from "@/components/orders/payments/payment-indicator";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
 import { PaymentsSection } from "@/components/orders/payments/payments-section";
 
-// "Pedidos confirmados" workspace. READ-ONLY consultation of the orders already confirmed in WACRM: it never edits an order, never changes a
-// delivery status and never sends anything. What each user sees is decided by the server (GET /api/orders/confirmed); this screen only renders.
+// "Pedidos confirmados" workspace. Consultation of the orders already confirmed in WACRM: it never edits an order, never changes a delivery
+// status and never sends anything. The one write of the list itself is "remove from this list" (not a cancellation). What each user sees is decided by the server (GET /api/orders/confirmed); this screen only renders.
 // DNI and phone are not part of the payload, so they cannot be shown here.
 
 const ALL = "__all__";
@@ -48,7 +50,7 @@ const MAX_NAMES_IN_ROW = 3;
 
 /** Desktop column template of the list (and its header). Below md every row stacks instead. */
 const COLUMNS =
-  "md:grid-cols-[minmax(150px,2fr)_minmax(110px,1.5fr)_minmax(66px,0.7fr)_minmax(78px,0.95fr)_minmax(112px,1.15fr)_minmax(118px,1.25fr)_minmax(80px,1fr)_96px]";
+  "md:grid-cols-[minmax(150px,2fr)_minmax(110px,1.5fr)_minmax(66px,0.7fr)_minmax(78px,0.95fr)_minmax(112px,1.15fr)_minmax(118px,1.25fr)_minmax(80px,1fr)_128px]";
 
 const DOT: Record<StatusTone, string> = {
   neutral: "bg-muted-foreground",
@@ -154,6 +156,13 @@ export function ConfirmedOrdersWorkspace() {
   const requestSeq = useRef(0);
   const opener = useRef<HTMLElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  // "Remove from this list": the order waiting for confirmation and the ids the server already accepted (a page requested before the write
+  // finished must not bring a removed row back).
+  const [removal, setRemoval] = useState<ConfirmedOrder | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removalFailed, setRemovalFailed] = useState(false);
+  const [removedIds, setRemovedIds] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const removalInFlight = useRef(false);
 
   // Debounce the free-text search so typing does not fire one request per keystroke.
   useEffect(() => {
@@ -281,7 +290,34 @@ export function ConfirmedOrdersWorkspace() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selected]);
 
-  const shown = abandonedOnly && abandonedIds ? orders.filter((o) => abandonedIds.includes(o.id)) : orders;
+  const askRemoval = (order: ConfirmedOrder) => {
+    setRemovalFailed(false);
+    setRemoval(order);
+  };
+
+  const confirmRemoval = async () => {
+    if (!removal || removalInFlight.current) return;
+    const id = removal.id;
+    removalInFlight.current = true;
+    setRemoving(true);
+    setRemovalFailed(false);
+    let ok = false;
+    try {
+      ok = (await fetch(`/api/orders/confirmed/${encodeURIComponent(id)}/exclusion`, { method: "POST" })).ok;
+    } catch {
+      ok = false;
+    }
+    removalInFlight.current = false;
+    setRemoving(false);
+    if (!ok) return setRemovalFailed(true); // the row stays: only the server decides
+    setRemovedIds((prev) => new Set(prev).add(id));
+    setRemoval(null);
+    // The last loaded row went away while more pages exist: reload, so the list never reads as empty.
+    if (cursor && listed.every((o) => o.id === id)) setReloadKey((k) => k + 1);
+  };
+
+  const listed = removedIds.size > 0 ? orders.filter((o) => !removedIds.has(o.id)) : orders;
+  const shown = abandonedOnly && abandonedIds ? listed.filter((o) => abandonedIds.includes(o.id)) : listed;
   // The drawer always shows the order the operator is looking at: the selected order as it is in the CURRENT list. When a search / filter /
   // reload takes it out of the list the selection is dropped, so the drawer (and the voucher upload inside it) can never keep another order's data.
   const current = selected ? shown.find((o) => o.id === selected.id) ?? null : null;
@@ -328,8 +364,8 @@ export function ConfirmedOrdersWorkspace() {
   // counts show a "+" and every card says it only covers the loaded orders, so no figure ever claims to be the account total.
   // "Pending integration" is a TECHNICAL state (delivery_status), not a logistics one.
   const partial = cursor !== null;
-  const pending = orders.filter((o) => INTEGRATION_PENDING_STATUSES.includes(o.delivery_status)).length;
-  const amount = orders.reduce((sum, o) => sum + o.total, 0);
+  const pending = listed.filter((o) => INTEGRATION_PENDING_STATUSES.includes(o.delivery_status)).length;
+  const amount = listed.reduce((sum, o) => sum + o.total, 0);
 
   return (
     <section className={`space-y-4 transition-[margin] ${selected ? "2xl:mr-[404px]" : ""}`} aria-labelledby="confirmed-orders-title">
@@ -348,7 +384,7 @@ export function ConfirmedOrdersWorkspace() {
 
       {state === "ready" && (
         <div className="grid gap-3 sm:grid-cols-3">
-          <StatCard icon={PackageCheck} label={t("statOrders")} value={`${orders.length}${partial ? "+" : ""}`} caption={partial ? t("statPartial") : undefined} />
+          <StatCard icon={PackageCheck} label={t("statOrders")} value={`${listed.length}${partial ? "+" : ""}`} caption={partial ? t("statPartial") : undefined} />
           <StatCard icon={Clock} label={t("statPending")} value={`${pending}${partial ? "+" : ""}`} caption={partial ? t("statPartial") : undefined} />
           <StatCard icon={Coins} label={t("statAmount")} value={formatPrice(amount)} caption={partial ? t("statPartial") : undefined} />
         </div>
@@ -453,7 +489,7 @@ export function ConfirmedOrdersWorkspace() {
       {state === "ready" && shown.length > 0 && (
         <Card className="gap-0 overflow-hidden rounded-xl py-0">
           <CardContent className="overflow-x-auto p-0">
-            <div className="md:min-w-[880px]">
+            <div className="md:min-w-[912px]">
             <div className={`hidden gap-x-3 border-b border-border px-4 py-2.5 text-xs font-medium text-muted-foreground md:grid ${COLUMNS}`} aria-hidden>
               <span>{t("colCustomerDate")}</span>
               <span>{t("colProduct")}</span>
@@ -535,7 +571,7 @@ export function ConfirmedOrdersWorkspace() {
                       <span className="break-words leading-tight">{o.seller_name}</span>
                     </div>
 
-                    <div className="md:flex md:justify-end">
+                    <div className="flex items-center gap-1.5 md:justify-end">
                       <Button
                         type="button"
                         size="sm"
@@ -550,6 +586,20 @@ export function ConfirmedOrdersWorkspace() {
                       >
                         {t("viewOrder")}
                         <ArrowRight className="size-3.5" aria-hidden />
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={t("removeFromList", { customer: o.customer_name })}
+                        title={t("removeTitle")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          askRemoval(o);
+                        }}
+                        className="size-7 shrink-0 text-red-500 hover:bg-red-500/10 hover:text-red-500"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden />
                       </Button>
                     </div>
                   </li>
@@ -580,6 +630,29 @@ export function ConfirmedOrdersWorkspace() {
         closeRef={closeRef}
         onOpenChat={(conversationId) => router.push(`/inbox?c=${encodeURIComponent(conversationId)}`)}
       />
+
+      <Dialog open={removal !== null} onOpenChange={(next) => !next && !removing && setRemoval(null)}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>{t("removeTitle")}</DialogTitle>
+            <DialogDescription>{t("removeDescription", { customer: removal?.customer_name ?? "" })}</DialogDescription>
+          </DialogHeader>
+          {removalFailed ? (
+            <p className="text-sm text-destructive" role="alert">
+              {t("removeError")}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setRemoval(null)} disabled={removing}>
+              {t("removeCancel")}
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => void confirmRemoval()} disabled={removing}>
+              {removing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+              {t("removeConfirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
