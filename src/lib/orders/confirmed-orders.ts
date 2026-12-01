@@ -19,6 +19,10 @@ export const CONFIRMED_ORDER_COLUMNS =
 
 export const CONFIRMED_ITEM_COLUMNS = 'order_id, line_number, product_name, quantity, unit_price, subtotal' as const
 
+/** Orders hidden from the "Pedidos confirmados" list only (ORD-CANCEL-UI-01). Never a cancellation. */
+export const LIST_EXCLUSION_TABLE = 'confirmed_order_list_exclusions' as const
+export const LIST_EXCLUSION_EMBED = `${LIST_EXCLUSION_TABLE}!left(order_id)` as const
+
 export const DEFAULT_PAGE_SIZE = 25
 export const MAX_PAGE_SIZE = 50
 export const MAX_SEARCH_LENGTH = 80
@@ -77,7 +81,7 @@ export interface Cursor {
   id: string
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}(:?\d{2})?)$/
 
 export function encodeCursor(cursor: Cursor): string {

@@ -2784,6 +2784,12 @@
     "derivedBy": "Handed over to Commercial by {name} · {when}"
   },
   "ConfirmedOrders": {
+    "removeFromList": "Remove the order of {customer} from the list",
+    "removeTitle": "Remove order from the list?",
+    "removeDescription": "The order of {customer} will no longer appear in Confirmed orders. It is not cancelled: order, payments and logistics are kept. This screen cannot undo it or manage the order afterwards.",
+    "removeCancel": "Cancel",
+    "removeConfirm": "Remove from list",
+    "removeError": "The order could not be removed. It is still in the list; try again.",
     "title": "Confirmed orders",
     "subtitle": "Confirmed orders ready for logistics management.",
     "statOrders": "Loaded orders",

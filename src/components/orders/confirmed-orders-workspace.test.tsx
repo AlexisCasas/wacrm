@@ -396,3 +396,72 @@ describe('ConfirmedOrdersWorkspace: selection and drawer', () => {
     expect(within(drawer).getAllByText('none').length).toBeGreaterThan(0)
   })
 })
+
+describe('ConfirmedOrdersWorkspace: remove from this list (ORD-CANCEL-UI-01)', () => {
+  const trash = (name = 'Cliente Uno') => screen.getByRole('button', { name: `removeFromList:{"customer":"${name}"}` })
+  const server = (exclusion: () => Promise<Response> = async () => new Response('{"excluded":true}'), page: () => unknown = () => ({ orders: [order(), multi()], next_cursor: null })) => {
+    const f = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') return exclusion()
+      if (url.startsWith('/api/orders/confirmed?')) return new Response(JSON.stringify(page()))
+      return new Response('{}', { status: 404 })
+    })
+    vi.stubGlobal('fetch', f)
+    return f
+  }
+  const writes = (f: ReturnType<typeof vi.fn>) => f.mock.calls.filter((c) => c[1]?.method && c[1].method !== 'GET')
+
+  it('the trash button asks first, does not open the order, and Cancel writes nothing', async () => {
+    const f = server()
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    fireEvent.click(trash())
+    expect(await screen.findByText('removeTitle')).toBeTruthy()
+    expect(screen.queryByText('detailTitle')).toBeNull()
+    fireEvent.click(screen.getByText('removeCancel'))
+    await waitFor(() => expect(screen.queryByText('removeTitle')).toBeNull())
+    expect(writes(f)).toEqual([])
+    expect(screen.getByText('Cliente Uno')).toBeTruthy()
+  })
+
+  it('on server success only that row leaves; a double click writes once', async () => {
+    let release: (r: Response) => void = () => {}
+    const f = server(() => new Promise<Response>((resolve) => (release = resolve)))
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    fireEvent.click(trash())
+    const confirm = await screen.findByText('removeConfirm')
+    fireEvent.click(confirm)
+    fireEvent.click(confirm)
+    expect(screen.getByText('Cliente Uno')).toBeTruthy() // not removed before the server answers
+    release(new Response('{"excluded":true}'))
+    await waitFor(() => expect(screen.queryByText('Cliente Uno')).toBeNull())
+    expect(screen.getByText('Cliente Tres')).toBeTruthy()
+    expect(writes(f)).toEqual([['/api/orders/confirmed/11111111-1111-4111-8111-111111111111/exclusion', { method: 'POST' }]])
+  })
+
+  it.each([
+    ['server error', async () => new Response('{}', { status: 500 })],
+    ['forbidden', async () => new Response('{}', { status: 403 })],
+    ['network error', async () => Promise.reject(new Error('offline'))],
+  ])('%s: the row stays and the dialog says so', async (_name, exclusion) => {
+    server(exclusion)
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    fireEvent.click(trash())
+    fireEvent.click(await screen.findByText('removeConfirm'))
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    expect(screen.getByText('Cliente Uno')).toBeTruthy()
+  })
+
+  it('removing the last loaded row while more pages exist reloads the list', async () => {
+    const pages = [{ orders: [order()], next_cursor: 'abc' }, { orders: [multi()], next_cursor: null }]
+    let n = 0
+    server(undefined, () => pages[Math.min(n++, 1)])
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Uno')
+    fireEvent.click(trash())
+    fireEvent.click(await screen.findByText('removeConfirm'))
+    expect(await screen.findByText('Cliente Tres')).toBeTruthy()
+    expect(screen.queryByText('Cliente Uno')).toBeNull()
+  })
+})
