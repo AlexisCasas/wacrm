@@ -465,3 +465,44 @@ describe('ConfirmedOrdersWorkspace: remove from this list (ORD-CANCEL-UI-01)', (
     expect(screen.queryByText('Cliente Uno')).toBeNull()
   })
 })
+
+// Alerts that still point at an order removed from the list: the server no longer returns it (nothing else about it changes).
+describe('ConfirmedOrdersWorkspace: alerts that point at a removed order', () => {
+  const REMOVED = '99999999-9999-4999-8999-999999999999'
+  const server = (abandoned: string[]) => {
+    const f = vi.fn().mockImplementation(async (url: string) => {
+      if (url === '/api/orders/shalom/abandoned') return new Response(JSON.stringify({ order_ids: abandoned }))
+      if (url.startsWith('/api/orders/confirmed?')) {
+        return new Response(JSON.stringify(url.includes('cursor=') ? { orders: [multi()], next_cursor: null } : { orders: [order()], next_cursor: 'abc' }))
+      }
+      return new Response('{}', { status: 404 })
+    })
+    vi.stubGlobal('fetch', f)
+    return f
+  }
+  const pages = (f: ReturnType<typeof vi.fn>) => f.mock.calls.filter((c) => String(c[0]).startsWith('/api/orders/confirmed?')).length
+
+  it('deep link ?order=<removed>: reads to the end of the list once, opens nothing, shows no error', async () => {
+    window.history.replaceState(null, '', `/confirmed-orders?order=${REMOVED}`)
+    try {
+      const f = server([])
+      render(<ConfirmedOrdersWorkspace />)
+      expect(await screen.findByText('Cliente Tres')).toBeTruthy()
+      await new Promise((r) => setTimeout(r, 50))
+      expect(pages(f)).toBe(2)
+      expect(screen.queryByText('detailTitle')).toBeNull()
+      expect(screen.queryByText('error')).toBeNull()
+    } finally {
+      window.history.replaceState(null, '', '/')
+    }
+  })
+
+  it('"En abandono" with a removed order: pages to the end once and shows the empty notice, no error', async () => {
+    const f = server([REMOVED])
+    render(<ConfirmedOrdersWorkspace />)
+    fireEvent.click(await screen.findByRole('button', { name: /abandonedFilter \(1\)/ }))
+    expect(await screen.findByText('emptyFiltered')).toBeTruthy()
+    expect(pages(f)).toBe(2)
+    expect(screen.queryByText('error')).toBeNull()
+  })
+})

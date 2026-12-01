@@ -60,9 +60,37 @@ const allIds = async (who: Caller, query: string) => {
   } while (cursor)
   return seen
 }
-// every way the screen can ask for the list
-const VIEWS = ['', '&state=confirmed', '&financial=balance', '&state=confirmed&financial=balance', '&status=held', '&q=Cliente']
-const ids = Array.from({ length: 6 }, () => randomUUID())
+// Eight synthetic orders (index = age, 7 is the newest). Logistics state and Cobranza status are fixed per index.
+const PROCESSED = [1, 4, 5, 7] // the others are 'confirmed'
+const PARTIAL = [3, 4, 5]
+const PAID = [6, 7] // the others are 'unpaid'
+const EXCLUDED = [7, 5, 3, 0]
+const ids = Array.from({ length: 8 }, () => randomUUID())
+const all = ids.map((_, i) => i)
+const unpaid = all.filter((i) => !PARTIAL.includes(i) && !PAID.includes(i))
+const balance = all.filter((i) => !PAID.includes(i))
+const confirmed = all.filter((i) => !PROCESSED.includes(i))
+const both = (a: number[], b: number[]) => a.filter((i) => b.includes(i))
+// every way the screen can ask for the list, with the orders that match it BEFORE any exclusion
+const VIEWS: Array<[string, number[]]> = [
+  ['', all],
+  ['&status=held', all],
+  ['&state=confirmed', confirmed],
+  ['&state=processed', PROCESSED],
+  ['&state=in_transit', []],
+  ['&financial=balance', balance],
+  ['&financial=unpaid', unpaid],
+  ['&financial=partially_paid', PARTIAL],
+  ['&financial=paid', PAID],
+  ['&q=Cliente', all],
+  ['&q=Producto&financial=balance', balance],
+  ['&q=Cliente&state=processed', PROCESSED],
+  ['&state=confirmed&financial=balance', both(confirmed, balance)],
+  ['&state=processed&financial=paid', both(PROCESSED, PAID)],
+  ['&q=Cliente&state=processed&financial=partially_paid&status=held', both(PROCESSED, PARTIAL)],
+]
+const newestFirst = (indexes: number[]) => [...indexes].sort((a, b) => b - a).map((i) => ids[i])
+const remaining = (indexes: number[]) => newestFirst(indexes.filter((i) => !EXCLUDED.includes(i)))
 const oldId = randomUUID()
 const otherAccountId = randomUUID()
 let logistics: Caller, commercial: Caller, outsider: Caller
@@ -85,13 +113,23 @@ beforeAll(async () => {
   sql(`update public.profiles set operational_role = 'logistics' where user_id in ('${logistics.userId}', '${outsider.userId}')`)
   sql(`update public.profiles set operational_role = 'commercial' where user_id = '${commercial.userId}'`)
   ids.forEach((id, i) => sql(order(id, logistics.accountId, `2026-11-30T1${i}:00:00Z`, i)))
+  // Disposable database only: the states are forced directly, skipping the business triggers and the document requirement of 'packing'.
+  const list_ = (indexes: number[]) => indexes.map((i) => `'${ids[i]}'`).join(',')
+  sql(`alter table public.order_logistics drop constraint order_logistics_status_shape;
+       alter table public.order_logistics disable trigger user;
+       insert into public.order_logistics (order_id, account_id, status) select id, account_id, 'packing' from public.order_confirmations where id in (${list_(PROCESSED)});
+       alter table public.order_logistics enable trigger user;
+       alter table public.order_financials disable trigger user;
+       update public.order_financials set financial_status = 'partially_paid', paid_confirmed = 40 where order_id in (${list_(PARTIAL)});
+       update public.order_financials set financial_status = 'paid', paid_confirmed = 100, paid_at = now() where order_id in (${list_(PAID)});
+       alter table public.order_financials enable trigger user`)
   sql(order(oldId, logistics.accountId, '2026-11-01T10:00:00Z', 90))
   sql(order(otherAccountId, outsider.accountId, '2026-11-30T10:00:00Z', 91))
 })
 
 describe('before any exclusion', () => {
-  it.each(VIEWS)('view %j returns every visible order, newest first, cutoff applied', async (view) => {
-    expect(await allIds(logistics, view)).toEqual([...ids].reverse())
+  it.each(VIEWS)('view %j returns every matching order, newest first, cutoff applied', async (view, matching) => {
+    expect(await allIds(logistics, view)).toEqual(newestFirst(matching))
   })
 })
 
@@ -109,22 +147,29 @@ describe('exclusion', () => {
     const inbox = async () => (await logistics.supabase.rpc('inbox_conversation_order_states', { p_account_id: logistics.accountId })).data
     const inboxBefore = await inbox()
     const before = fingerprint()
-    // newest, one in the middle of a page boundary, and the oldest visible one
-    for (const id of [ids[5], ids[3], ids[0]]) expect(await exclude(logistics, id)).toBe(200)
-    const first = sql(`select excluded_by, excluded_at from public.confirmed_order_list_exclusions where order_id = '${ids[5]}'`)
-    expect(await exclude(logistics, ids[5])).toBe(200)
-    expect(sql(`select excluded_by, excluded_at from public.confirmed_order_list_exclusions where order_id = '${ids[5]}'`)).toBe(first)
+    // the newest, ones around page boundaries and the oldest visible one
+    for (const i of EXCLUDED) expect(await exclude(logistics, ids[i])).toBe(200)
+    const first = sql(`select excluded_by, excluded_at from public.confirmed_order_list_exclusions where order_id = '${ids[7]}'`)
+    expect(await exclude(logistics, ids[7])).toBe(200)
+    expect(sql(`select excluded_by, excluded_at from public.confirmed_order_list_exclusions where order_id = '${ids[7]}'`)).toBe(first)
     expect(first.startsWith(logistics.userId)).toBe(true)
-    expect(sql('select count(*) from public.confirmed_order_list_exclusions')).toBe('3')
+    expect(sql('select count(*) from public.confirmed_order_list_exclusions')).toBe('4')
     expect(fingerprint()).toBe(before)
     expect(await inbox()).toEqual(inboxBefore)
   })
 
-  it.each(VIEWS)('view %j: excluded before the page is cut (full pages, no gaps)', async (view) => {
-    expect(await allIds(logistics, view)).toEqual([ids[4], ids[2], ids[1]])
+  it.each(VIEWS)('view %j: excluded before the page is cut (full pages, no gaps)', async (view, matching) => {
+    const expected = remaining(matching)
+    expect(await allIds(logistics, view)).toEqual(expected)
     const page = await list(logistics, `?limit=2${view}`)
-    expect(page.body.orders).toHaveLength(2)
-    expect(page.body.next_cursor).not.toBeNull()
+    expect(page.body.orders.map((o) => o.id)).toEqual(expected.slice(0, 2))
+    expect(page.body.next_cursor !== null).toBe(expected.length > 2)
+  })
+
+  it('searching an excluded order by name or id finds nothing, with any filter', async () => {
+    for (const query of [`q=Cliente 7`, `q=${ids[7]}`, `q=${ids[7]}&state=processed&financial=paid`]) {
+      expect((await list(logistics, `?${query}`)).body.orders).toEqual([])
+    }
   })
 
   it('does not touch the other account', async () => {
@@ -133,8 +178,8 @@ describe('exclusion', () => {
   })
 
   it('the order stays whole and readable outside the list', async () => {
-    const { data } = await logistics.supabase.from('order_confirmations').select('id, order_status, delivery_status').eq('id', ids[5]).single()
-    expect(data).toEqual({ id: ids[5], order_status: 'Pedido confirmado', delivery_status: 'held' })
+    const { data } = await logistics.supabase.from('order_confirmations').select('id, order_status, delivery_status').eq('id', ids[7]).single()
+    expect(data).toEqual({ id: ids[7], order_status: 'Pedido confirmado', delivery_status: 'held' })
   })
 
   it('members cannot write the table directly; embeds towards accounts stay unambiguous', async () => {

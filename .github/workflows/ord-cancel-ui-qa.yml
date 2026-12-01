@@ -33,6 +33,9 @@ jobs:
           printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
           supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
       - name: Route, PostgREST, RLS and invariance checks
+        # The app image runs Node 20; supabase-js needs a global WebSocket there.
+        env:
+          NODE_OPTIONS: --experimental-websocket
         run: |
           set -euo pipefail
           eval "$(supabase status -o env)"
