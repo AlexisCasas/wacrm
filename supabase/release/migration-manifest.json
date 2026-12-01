@@ -608,6 +608,20 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-02B: internal no-pickup notice to the commercial advisor (own switch off, explicit service-role call only; no WhatsApp, cron, route or new access). Widens notifications_type_check (brief ACCESS EXCLUSIVE lock on notifications). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261213000000",
+      "new_file": "20261213000000_late_cancellation_requests.sql",
+      "sha256": "f3029596e388469a9fe962d4fe9843d93e9060ec2a4e4d59786a7c2a053f8c98",
+      "depends_on": [
+        "20261204000009",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000",
+        "20261212000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-03A: register a late-cancellation request and open its AUD-12 incident (off by default, service-role only; no route, cron, cancellation, money or message). Resolution is F3-03B (D03, D05). Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
