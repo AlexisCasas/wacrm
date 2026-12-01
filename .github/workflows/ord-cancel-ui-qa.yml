@@ -1,0 +1,43 @@
+name: ORD-CANCEL-UI-01 synthetic QA
+
+# Disposable Supabase on the runner, synthetic data only, no secrets. Never points at a real project.
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261207000001_confirmed_order_list_exclusions.sql'
+      - 'src/app/api/orders/confirmed/**'
+      - 'scripts/qa/ord-cancel-ui/**'
+      - '.github/workflows/ord-cancel-ui-qa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    name: List exclusion on a disposable Supabase
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: npm ci
+      - name: Start a disposable stack with every migration
+        run: |
+          # The live project grants the API roles on new public tables by default; a fresh CLI stack no longer does.
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Route, PostgREST, RLS and invariance checks
+        # The app image runs Node 20; supabase-js needs a global WebSocket there.
+        env:
+          NODE_OPTIONS: --experimental-websocket
+        run: |
+          set -euo pipefail
+          eval "$(supabase status -o env)"
+          NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" QA_DB_URL="$DB_URL" \
+            npx vitest run --config scripts/qa/ord-cancel-ui/vitest.config.ts

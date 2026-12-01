@@ -11,7 +11,8 @@ import { postJson } from "@/components/orders/logistics/api";
 import { limaDateTime } from "@/components/orders/logistics/shared";
 import { soles, type PaymentsPanelData } from "@/components/orders/payments/api";
 
-// Autonomous operation of a confirmed order: EDIT (buyer / recipient data, destination, agency, products, quantities, prices) and CANCEL (anulacion).
+// Autonomous operation of a confirmed order: EDIT (buyer / recipient data, destination, agency, products, quantities, prices). The CANCEL control was
+// removed from this screen (ORD-CANCEL-UI-01); the API and the database function are unchanged and an existing cancellation is still shown.
 // Every action is a POST to the payments endpoint; the database re-validates role, flags and order state and writes the audit. The browser never sends money as a balance:
 // the new total of an edit is derived from the lines by the database, and a cancellation never deletes a payment (it flags the refund).
 
@@ -22,10 +23,9 @@ type TextField = (typeof TEXT_FIELDS)[number];
 export function OrderAdminSection({ orderId, panel, onChanged }: { orderId: string; panel: PaymentsPanelData; onChanged: () => Promise<void> }) {
   const t = useTranslations("OrderAdmin");
   const locale = useLocale();
-  const [mode, setMode] = useState<null | "edit" | "cancel">(null);
+  const [mode, setMode] = useState<null | "edit">(null);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("");
-  const [ack, setAck] = useState(false);
   const [text, setText] = useState<Record<TextField, string>>({ customer_name: "", dni: "", phone: "", destination: "", agency: "", department: "", order_description: "" });
   const [product, setProduct] = useState("");
   const [quantity, setQuantity] = useState("");
@@ -39,6 +39,8 @@ export function OrderAdminSection({ orderId, panel, onChanged }: { orderId: stri
   const closed = panel.delivery.delivered || panel.finalization !== null;
   const paid = Number(panel.paid_confirmed);
   const hasItems = items.length > 0;
+  // Nothing to show (the edit entry is hidden and there is no cancellation, closing note or history): do not leave an empty card.
+  const empty = !cancelled && !closed && mode === null && (panel.edits ?? []).length === 0;
 
   const errText = (code: string) => (t.has(`err.${code}`) ? t(`err.${code}`) : t("err.generic"));
   const post = async (payload: unknown, ok: string) => {
@@ -52,7 +54,6 @@ export function OrderAdminSection({ orderId, panel, onChanged }: { orderId: stri
     toast.success(ok);
     setMode(null);
     setReason("");
-    setAck(false);
     await onChanged();
     return true;
   };
@@ -85,11 +86,9 @@ export function OrderAdminSection({ orderId, panel, onChanged }: { orderId: stri
   const linesValid = lines.length > 0 && lines.every((l) => l.product_name.trim() !== "" && /^\d{1,5}$/.test(l.quantity.trim()) && /^\d{1,7}([.,]\d{1,2})?$/.test(l.unit_price.trim()) && Number(l.unit_price.replace(",", ".")) > 0);
   const editValid = reason.trim() !== "" && text.customer_name.trim() !== "" && text.phone.trim() !== "" && text.destination.trim() !== "" && text.agency.trim() !== "" && (hasItems ? linesValid : product.trim() !== "" && /^\d{1,5}$/.test(quantity.trim()));
   const newTotal = hasItems && linesValid ? lines.reduce((sum, l) => sum + Number(l.quantity) * Number(l.unit_price.replace(",", ".")), 0) : null;
-  const cancelBlockedByRole = paid > 0 && !panel.is_supervisor;
-  const cancelValid = reason.trim() !== "" && !cancelBlockedByRole && (paid === 0 || ack);
 
   return (
-    <section className="space-y-3 rounded-xl border border-border p-4" aria-label={t("title")}>
+    <section className={empty ? "hidden" : "space-y-3 rounded-xl border border-border p-4"} aria-label={t("title")}>
       <h4 className="flex items-center gap-2 text-sm font-semibold text-foreground"><Pencil className="size-4 text-muted-foreground" aria-hidden />{t("title")}</h4>
 
       {cancelled ? (
@@ -105,9 +104,8 @@ export function OrderAdminSection({ orderId, panel, onChanged }: { orderId: stri
       ) : mode === null ? (
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="outline" className="hidden h-8 text-xs" onClick={openEdit}>{t("edit")}</Button>
-          <Button type="button" size="sm" variant="outline" className="h-8 border-red-500/40 text-xs text-red-300" onClick={() => { setReason(""); setAck(false); setMode("cancel"); }}>{t("cancelOrder")}</Button>
         </div>
-      ) : mode === "edit" ? (
+      ) : (
         <form className="space-y-2" aria-label={t("edit")} onSubmit={(e) => { e.preventDefault(); if (editValid) submitEdit(); }}>
           <div className="grid grid-cols-2 gap-2">
             {TEXT_FIELDS.map((k) => (
@@ -141,22 +139,6 @@ export function OrderAdminSection({ orderId, panel, onChanged }: { orderId: stri
           <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t("reason")} aria-label={t("reason")} maxLength={300} className="h-8 text-xs" />
           <div className="flex gap-2">
             <Button type="submit" size="sm" className="h-8 text-xs" disabled={!editValid || busy}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : null}{t("save")}</Button>
-            <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={() => setMode(null)}>{t("back")}</Button>
-          </div>
-        </form>
-      ) : (
-        <form className="space-y-2 rounded-lg border border-red-500/30 p-3" aria-label={t("cancelOrder")} onSubmit={(e) => { e.preventDefault(); if (cancelValid && window.confirm(t("cancelConfirm"))) void post({ action: "cancel_order", reason: reason.trim(), acknowledge_paid: ack }, t("cancelledToast")); }}>
-          <p className="text-[11px] text-muted-foreground">{t("cancelHint")}</p>
-          {paid > 0 ? (
-            cancelBlockedByRole ? (
-              <p className="text-[11px] font-medium text-amber-300">{t("cancelNeedsSupervisor", { paid: soles(paid) })}</p>
-            ) : (
-              <label className="flex items-start gap-2 text-[11px] text-amber-300"><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5" />{t("ackRefund", { paid: soles(paid) })}</label>
-            )
-          ) : null}
-          <Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder={t("reason")} aria-label={t("reason")} maxLength={300} className="h-8 text-xs" />
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" variant="destructive" className="h-8 text-xs" disabled={!cancelValid || busy}>{busy ? <Loader2 className="size-3.5 animate-spin" /> : null}{t("confirmCancel")}</Button>
             <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={() => setMode(null)}>{t("back")}</Button>
           </div>
         </form>

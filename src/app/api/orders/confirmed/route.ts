@@ -9,6 +9,8 @@ import {
   decodeCursor,
   encodeCursor,
   idPrefixRange,
+  LIST_EXCLUSION_EMBED,
+  LIST_EXCLUSION_TABLE,
   parseLimit,
   resolveConfirmedOrdersAccess,
   sanitizeSearch,
@@ -74,8 +76,14 @@ export async function GET(request: Request) {
           .eq('account_id', ctx.accountId)
       : ctx.supabase
           .from('order_confirmations')
-          .select(financial ? `${CONFIRMED_ORDER_COLUMNS},order_financials!inner(financial_status)` : CONFIRMED_ORDER_COLUMNS)
+          .select(
+            financial
+              ? `${CONFIRMED_ORDER_COLUMNS},${LIST_EXCLUSION_EMBED},order_financials!inner(financial_status)`
+              : `${CONFIRMED_ORDER_COLUMNS},${LIST_EXCLUSION_EMBED}`,
+          )
           .eq('account_id', ctx.accountId)
+          // Orders removed from THIS list (anti-join, so it applies before the page is cut). The read-model function does the same in SQL.
+          .is(LIST_EXCLUSION_TABLE, null)
     // Fixed per-account visibility cutoff (table and `state` read-model branches alike). Never changes underlying orders.
     if (access.visibleFrom) query = query.gte('confirmed_at', access.visibleFrom)
     if (status) query = query.eq('delivery_status', status)
