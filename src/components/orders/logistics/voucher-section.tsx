@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { FileText, Loader2, Upload } from "lucide-react";
@@ -35,6 +35,23 @@ export function VoucherSection({ orderId, status, vouchers, onChanged }: { order
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
   const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+  // A file dropped OUTSIDE a voucher zone must not make the browser open it (and lose the screen). Only file drags, never inside a zone or a native file input.
+  useEffect(() => {
+    if (locked) return;
+    const guard = (e: globalThis.DragEvent) => {
+      if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("[data-voucher-dropzone], input[type=file]")) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", guard);
+    window.addEventListener("drop", guard);
+    return () => {
+      window.removeEventListener("dragover", guard);
+      window.removeEventListener("drop", guard);
+    };
+  }, [locked]);
   const onDrag = (e: DragEvent) => {
     if (locked || !hasFiles(e)) return;
     e.preventDefault();
@@ -94,6 +111,7 @@ export function VoucherSection({ orderId, status, vouchers, onChanged }: { order
     <section
       className={`relative space-y-3 ${dragging ? "rounded-lg ring-2 ring-primary/60" : ""}`}
       aria-labelledby={`voucher-${orderId}`}
+      data-voucher-dropzone={locked ? undefined : ""}
       onDragEnter={onDrag}
       onDragOver={onDrag}
       onDragLeave={onDrag}

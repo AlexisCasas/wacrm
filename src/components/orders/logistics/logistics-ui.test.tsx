@@ -252,6 +252,25 @@ describe('VoucherSection · upload from the order', () => {
       expect(keys[1]).toBe(keys[0])
     })
 
+    it('a file dropped OUTSIDE the zone is cancelled (browser will not open it) and uploads nothing; text drags are untouched', () => {
+      const f = okFetch()
+      render(
+        <div>
+          <p>elsewhere</p>
+          <VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />
+        </div>,
+      )
+      const outside = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(outside, 'dataTransfer', { value: { types: ['Files'], files: [file()] } })
+      screen.getByText('elsewhere').dispatchEvent(outside)
+      expect(outside.defaultPrevented).toBe(true)
+      const text = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(text, 'dataTransfer', { value: { types: ['text/plain'], files: [] } })
+      screen.getByText('elsewhere').dispatchEvent(text)
+      expect(text.defaultPrevented).toBe(false)
+      expect(posts(f)).toHaveLength(0)
+    })
+
     it('once packaging started a drop does nothing', () => {
       const f = okFetch()
       render(<VoucherSection orderId={ORDER} status="packing" vouchers={[]} onChanged={() => undefined} />)
