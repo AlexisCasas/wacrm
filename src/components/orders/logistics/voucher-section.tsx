@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { FileText, Loader2, Upload } from "lucide-react";
@@ -31,6 +31,45 @@ export function VoucherSection({ orderId, status, vouchers, onChanged }: { order
   const [uploading, setUploading] = useState(false);
   const [reviewing, setReviewing] = useState<string | null>(null);
   const locked = status === "packing" || status === "ready_for_dispatch";
+  // Drag & drop reuses onPick/send (same key, same server validation and permissions). The counter absorbs enter/leave on child elements.
+  const [dragging, setDragging] = useState(false);
+  const depth = useRef(0);
+  const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+  // A file dropped OUTSIDE a voucher zone must not make the browser open it (and lose the screen). Only file drags, never inside a zone or a native file input.
+  useEffect(() => {
+    if (locked) return;
+    const guard = (e: globalThis.DragEvent) => {
+      if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("[data-voucher-dropzone], input[type=file]")) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", guard);
+    window.addEventListener("drop", guard);
+    return () => {
+      window.removeEventListener("dragover", guard);
+      window.removeEventListener("drop", guard);
+    };
+  }, [locked]);
+  const onDrag = (e: DragEvent) => {
+    if (locked || !hasFiles(e)) return;
+    e.preventDefault();
+    if (e.type === "dragenter") depth.current += 1;
+    if (e.type === "dragleave") depth.current = Math.max(0, depth.current - 1);
+    setDragging(e.type === "dragenter" || e.type === "dragover" || depth.current > 0);
+  };
+  const onDrop = (e: DragEvent) => {
+    if (locked || !hasFiles(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    depth.current = 0;
+    setDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    if (files.length !== 1) return void toast.error(t("dropOneFile"));
+    if (!ACCEPTED_FILES.split(",").includes(files[0].type)) return void toast.error(errorText("unsupported_file_type"));
+    onPick(files[0]);
+  };
 
   const send = async (file: File, key: string, allowDuplicate: boolean) => {
     setUploading(true);
@@ -69,7 +108,18 @@ export function VoucherSection({ orderId, status, vouchers, onChanged }: { order
   };
 
   return (
-    <section className="space-y-3" aria-labelledby={`voucher-${orderId}`}>
+    <section
+      className={`relative space-y-3 ${dragging ? "rounded-lg ring-2 ring-primary/60" : ""}`}
+      aria-labelledby={`voucher-${orderId}`}
+      data-voucher-dropzone={locked ? undefined : ""}
+      onDragEnter={onDrag}
+      onDragOver={onDrag}
+      onDragLeave={onDrag}
+      onDrop={onDrop}
+    >
+      {dragging ? (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-background/85 text-sm font-medium text-foreground">{t("dropHere")}</div>
+      ) : null}
       <div className="flex items-center justify-between gap-2">
         <h4 id={`voucher-${orderId}`} className="flex items-center gap-2 text-sm font-semibold text-foreground">
           <FileText className="size-4 text-muted-foreground" aria-hidden />

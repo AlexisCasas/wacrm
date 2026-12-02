@@ -2885,6 +2885,8 @@
     },
     "voucherTitle": "Voucher",
     "uploadVoucher": "Subir voucher",
+    "dropHere": "Suelta aquí para subir el voucher",
+    "dropOneFile": "Suelta un solo archivo a la vez.",
     "noVouchers": "Aún no hay vouchers para este pedido.",
     "vouchersClosed": "El embalaje ya empezó: no se pueden subir ni validar más vouchers.",
     "uploadedToast": "Voucher subido. Revísalo y valídalo.",
