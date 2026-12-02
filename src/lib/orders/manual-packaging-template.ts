@@ -4,6 +4,7 @@ import { CONFIRMED_ITEM_COLUMNS, CONFIRMED_ORDER_COLUMNS, toOrder } from '@/lib/
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { buildTemplateBodyParams } from '@/lib/orders/logistics/template-params'
+import { manualCarrierTemplateHasShalomContent } from '@/lib/orders/manual-carrier-template-safety'
 import { balanceErrorCode, formatSoles, readPaymentInstructions, resolveOrderBalance, type OrderBalance } from '@/lib/orders/payments/balance'
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
 import { extractVariableIndices } from '@/lib/whatsapp/template-validators'
@@ -71,8 +72,12 @@ export async function prepareManualPackagingTemplate(
   if (headerType === 'video' || (headerType === 'text' && extractVariableIndices(template.header_content ?? '').length > 0)) {
     return fail(409, 'template_header_unsupported')
   }
-  // Never manufacture a Shalom tracking number/code for an alternative carrier.
-  if (config.fields.includes('shalom_number') || config.fields.includes('shalom_code')) return fail(409, 'shalom_specific_template')
+  // Manual agencies must not send Shalom-only variables OR fixed carrier
+  // wording. Existing Shalom template selection and sender stay untouched.
+  if (manualCarrierTemplateHasShalomContent({
+    name: config.name, bodyText: template.body_text,
+    headerText: template.header_content, fields: config.fields,
+  })) return fail(409, 'shalom_specific_template')
 
   if (balance === null && config.fields.includes('pending_balance')) {
     balance = await resolveOrderBalance(admin, accountId, orderId)
