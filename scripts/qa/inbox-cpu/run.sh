@@ -61,6 +61,8 @@ for v in base 1b 1c both; do
     name=${u%%:*}; n=${u##*:}; acc=$A; [ $name = accountB ] && acc=$B; [ $name = accountC ] && acc=$C
     ms=$(bench "$v-$name" "$(U $n)" "$acc"); rows=$(visible "$(U $n)")
     echo "RESULT bench variant=$v user=$name median_ms=$ms visible=$rows"
+    case "$rows" in [0-9]*" "*) ;; *) fail "unreadable result $v/$name: $rows" ;; esac
+    case "$ms" in [0-9]*) ;; *) fail "no timing $v/$name" ;; esac
     if [ $v = base ]; then BASEV[$name]="$rows"; else [ "${BASEV[$name]}" = "$rows" ] && true || fail "equivalence $v/$name: ${BASEV[$name]} vs $rows"; fi
   done
 done

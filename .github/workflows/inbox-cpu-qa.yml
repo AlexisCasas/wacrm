@@ -17,6 +17,7 @@ jobs:
       - name: Production schema
         run: |
           set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
           supabase db start
           supabase db reset --local --no-seed
           eval "$(supabase status -o env)"
@@ -24,7 +25,9 @@ jobs:
       - name: Ensure psql
         run: command -v psql >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
       - name: Benchmark and equivalence
-        run: OUT="$RUNNER_TEMP/out" bash scripts/qa/inbox-cpu/run.sh 2>&1 | tee "$RUNNER_TEMP/run.log"
+        run: |
+          set -o pipefail
+          OUT="$RUNNER_TEMP/out" bash scripts/qa/inbox-cpu/run.sh 2>&1 | tee "$RUNNER_TEMP/run.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
