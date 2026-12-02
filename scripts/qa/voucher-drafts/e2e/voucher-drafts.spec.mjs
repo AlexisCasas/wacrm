@@ -25,7 +25,7 @@ async function login(page, email) {
 }
 async function openOrder(page) {
   await page.goto('/confirmed-orders')
-  await page.getByRole('button', { name: 'Ver pedido' }).first().click()
+  await page.getByText('Ver pedido', { exact: true }).first().click()
   await expect(page.getByRole('heading', { name: 'Voucher' })).toBeVisible({ timeout: 30_000 })
 }
 
@@ -58,7 +58,7 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
 
   // persists after a reload
   await page.reload()
-  await page.getByRole('button', { name: 'Ver pedido' }).first().click()
+  await page.getByText('Ver pedido', { exact: true }).first().click()
   await expect(page.getByText('Borrador', { exact: true })).toBeVisible({ timeout: 30_000 })
 
   // menu (mockup): send to review / edit detail / delete
