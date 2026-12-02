@@ -168,6 +168,7 @@ describe('sendPackagingTemplate · the claim decides', () => {
     ['evidence_required'],
     ['already_ready'],
     ['order_without_conversation'],
+    ['order_cancelled'],
   ])('database says %s -> 409 and NOTHING is sent', async (reason) => {
     const { r, f, names } = await send({ begin: { ok: false, reason, dispatch_id: DISPATCH } })
     expect(r).toMatchObject({ ok: false, status: 409, error: reason })
@@ -263,6 +264,14 @@ describe('sendPackagingTemplate · the send', () => {
     expect(f.sendMessage).toHaveBeenCalledTimes(1)
     expect(names.filter((n) => n === 'finish_template_dispatch')).toHaveLength(2) // one retry of the bookkeeping
     expect(f.rpcs.filter((x) => x.args.p_outcome === 'failed')).toHaveLength(0)
+  })
+
+  it('the order was cancelled between the claim and the send -> 409 order_cancelled, Meta is NEVER called, the dispatch is closed as failed (no retry)', async () => {
+    const { r, f, names } = await send({ mark: { ok: false, reason: 'order_cancelled' } })
+    expect(r).toMatchObject({ ok: false, status: 409, error: 'order_cancelled' })
+    expect(f.sendMessage).not.toHaveBeenCalled()
+    expect(names).toEqual(['begin_template_dispatch', 'mark_template_dispatch_sending', 'finish_template_dispatch'])
+    expect(f.rpcs[2].args).toMatchObject({ p_outcome: 'failed', p_error_code: 'order_cancelled' })
   })
 
   it('the claim was lost between claim and send (state changed) -> 409, nothing sent', async () => {

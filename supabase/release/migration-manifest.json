@@ -649,6 +649,19 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-05B.1 (R3): mark_order_delivered_manual refuses a cancelled order with order_cancelled, under the lock the cancellation takes; the function is otherwise byte for byte the one of 20261204000021 (no payment, cancellation or approval rule changes). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261216000000",
+      "new_file": "20261216000000_cancelled_order_dispatch_voucher_guards.sql",
+      "sha256": "a35a50a9428367c912a96b010fa362bcbbb5d82ebd477ddfb8d29507334dbb7f",
+      "depends_on": [
+        "20261204000004",
+        "20261204000007",
+        "20261204000019",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.3 (R6a-R6d): begin_template_dispatch, mark_template_dispatch_sending and review_order_document refuse a cancelled order with order_cancelled, under the lock the cancellation takes; each function is otherwise byte for byte its original. R6e (a send already in flight when the cancellation arrives) is NOT in this file. Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
