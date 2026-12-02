@@ -15,6 +15,7 @@ const output = path.resolve(process.env.RUNNER_TEMP || '/tmp', 'f3-browser-evide
 await fs.mkdir(output, { recursive: true })
 let w
 let browser
+let currentStage = 'startup'
 const routes = [
   { name: 'audit', path: '/logistics-audit', api: '/api/orders/incidents' },
   { name: 'no-pickup', path: '/logistics-audit/no-pickup', api: '/api/orders/incidents', type: 'AUD-10' },
@@ -44,11 +45,15 @@ async function contextFor(actor, width) {
 
 async function smoke(role, actor, width) {
   const ctx = await contextFor(actor, width)
+  const page = await ctx.newPage()
+  let activeRoute = 'initialization'
   try {
-    const page = await ctx.newPage()
     const errors = []
     page.on('pageerror', e => errors.push(e.message.slice(0, 220)))
     for (const route of routes) {
+      activeRoute = route.name
+      currentStage = role + '/' + width + '/' + route.name + '/navigate'
+      console.log('BROWSER_STAGE ' + currentStage)
       const responsePromise = page.waitForResponse(resp => {
         try {
           const u = new URL(resp.url())
@@ -60,21 +65,31 @@ async function smoke(role, actor, width) {
       }, { timeout: 35000 })
       const navigation = await page.goto(APP + route.path, { waitUntil: 'domcontentloaded', timeout: 35000 })
       ensure(navigation && navigation.status() === 200, role + ' ' + route.name + ': document status')
+      currentStage = role + '/' + width + '/' + route.name + '/api-response'
       const response = await responsePromise
       ensure(response.status() === 200, role + ' ' + route.name + ': API status ' + response.status())
-      ensure(new URL(page.url()).pathname === route.path, role + ' ' + route.name + ': redirected')
+      currentStage = role + '/' + width + '/' + route.name + '/route'
+      ensure(new URL(page.url()).pathname === route.path, role + ' ' + route.name + ': redirected to ' + new URL(page.url()).pathname)
       await page.waitForTimeout(500)
       ensure((await page.locator('body').innerText()).length > 50, role + ' ' + route.name + ': blank page')
+      currentStage = role + '/' + width + '/' + route.name + '/layout'
       const size = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: innerWidth }))
       ensure(size.scrollWidth <= size.innerWidth + 4, role + ' ' + route.name + ': horizontal overflow ' + JSON.stringify(size))
       await page.screenshot({ path: path.join(output, role + '-' + width + '-' + route.name + '.png'), fullPage: true, animations: 'disabled' })
       console.log('BROWSER_PASS role=' + role + ' viewport=' + width + ' route=' + route.path)
     }
     ensure(errors.length === 0, role + ' uncaught errors: ' + JSON.stringify(errors))
+  } catch (error) {
+    try {
+      await page.screenshot({ path: path.join(output, 'failure-' + role + '-' + width + '-' + activeRoute + '.png'), fullPage: true, animations: 'disabled', timeout: 5000 })
+    } catch { /* avoid masking the original failure */ }
+    throw error
   } finally { await ctx.close() }
 }
 
 async function denied(role, actor) {
+  currentStage = role + '/denied'
+  console.log('BROWSER_STAGE ' + currentStage)
   const ctx = await contextFor(actor, 1280)
   try {
     const page = await ctx.newPage()
@@ -90,6 +105,8 @@ async function denied(role, actor) {
 }
 
 try {
+  currentStage = 'create-synthetic-world'
+  console.log('BROWSER_STAGE ' + currentStage)
   w = await createWorld()
   for (const account_id of [w.acc, w.accForeign]) {
     const { error } = await w.admin.from('logistics_incident_settings').insert({ account_id, enabled: true })
@@ -101,12 +118,21 @@ try {
     p_type: 'AUD-10', p_subject_kind: 'order', p_subject_id: orderId, p_cause_key: 'visual_aud10',
   })
   if (error) throw new Error('synthetic AUD-10 seed failed: ' + error.code)
+  currentStage = 'launch-chromium'
+  console.log('BROWSER_STAGE ' + currentStage)
   browser = await chromium.launch({ headless: true })
   for (const [role, actor] of [['supervisor', w.sup], ['logistics', w.logi]]) {
     for (const width of [1440, 375]) await smoke(role, actor, width)
   }
   for (const [role, actor] of [['commercial', w.comm], ['viewer', w.viewer]]) await denied(role, actor)
   console.log('F3_BROWSER_SMOKE=PASS (browser only; business rules and hands-on review remain pending)')
+} catch (error) {
+  // Only a step identifier and diagnostic message; never store tokens or cookies.
+  const detail = 'F3_BROWSER_SMOKE=FAIL stage=' + currentStage + '\n' +
+    'error=' + String(error instanceof Error ? error.message : error).slice(0, 500) + '\n'
+  console.error(detail)
+  await fs.writeFile(path.join(output, 'failure-summary.txt'), detail)
+  throw error
 } finally {
   if (browser) await browser.close()
   if (w) await w.dispose()
