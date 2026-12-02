@@ -75,9 +75,9 @@ describe('what the screen, the routes and the service can do', () => {
   it('the service calls two functions only (the dismissal and a read-only blockers function), and never inserts, updates or deletes a table', () => {
     expect([...service.matchAll(/\.rpc\(\s*'([a-z_]+)'/g)].map((m) => m[1]).sort()).toEqual(['dismiss_recovery_candidate', 'recovery_candidate_blockers'])
     expect(service).not.toMatch(/\.(insert|update|upsert|delete)\(/)
-    // Only the reviewer lookup may use a privileged table client, for the exact closed_by in the session account.
-    expect([...service.matchAll(/admin\.from\('([a-z_]+)'\)/g)].map((m) => m[1])).toEqual(['profiles'])
-    expect(service).toMatch(/admin\.from\('profiles'\)\.select\('full_name, operational_role'\)\.eq\('account_id', ctx\.accountId\)\.eq\('user_id', row\.closed_by\)/)
+    // Restricted profiles are never queried through the service role.
+    expect(service).not.toMatch(/admin\.from\(/)
+    expect(service).not.toMatch(/\.select\('full_name, operational_role'\)/)
   })
 
   it('the service READS only these tables, with the caller\'s client', () => {

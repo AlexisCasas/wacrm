@@ -205,7 +205,7 @@ export async function getCandidateDetail(ctx: AccountContext, admin: SupabaseCli
   }
 
   const own = (table: string, columns: string) => ctx.supabase.from(table).select(columns).eq('account_id', ctx.accountId).eq('order_id', row.order_id)
-  const [order, shipment, logistics, vouchers, request, closer] = await Promise.all([
+  const [order, shipment, logistics, vouchers, request] = await Promise.all([
     ctx.supabase.from('order_confirmations').select('id, customer_name, product, destination').eq('account_id', ctx.accountId).eq('id', row.order_id).maybeSingle(),
     own('order_shipments', 'logistic_status, tracking_state, pickup_state').maybeSingle(),
     own('order_logistics', 'status').maybeSingle(),
@@ -218,11 +218,8 @@ export async function getCandidateDetail(ctx: AccountContext, admin: SupabaseCli
           .eq('id', row.late_cancellation_request_id)
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
-    row.closed_by && row.status === 'dismissed'
-      ? admin.from('profiles').select('full_name, operational_role').eq('account_id', ctx.accountId).eq('user_id', row.closed_by).maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
   ])
-  for (const [name, r] of [['order', order], ['shipment', shipment], ['logistics', logistics], ['vouchers', vouchers], ['request', request], ['reviewer', closer]] as const) {
+  for (const [name, r] of [['order', order], ['shipment', shipment], ['logistics', logistics], ['vouchers', vouchers], ['request', request]] as const) {
     if (r.error) return internal(`detail ${name}`, r.error.code)
   }
 
@@ -237,15 +234,15 @@ export async function getCandidateDetail(ctx: AccountContext, admin: SupabaseCli
   const o = order.data as { customer_name: string; product: string; destination: string } | null
   const s = shipment.data as { logistic_status: string | null; tracking_state: string | null; pickup_state: string | null } | null
   const q = request.data as { id: string; incident_id: string; situation: string; reason: string; requested_by_name: string; created_at: string } | null
-  const who = closer.data as { full_name: string | null; operational_role: string | null } | null
 
+  // The reviewer identity remains in closed_by for future authorised audit use. The screen does not query restricted profiles.
   const history: CandidateHistoryEntry[] = [{ kind: 'identified', at: row.identified_at, by_name: row.identified_by_name, by_role: row.identified_by_role, reason: null }]
   if (row.status !== 'identified' && row.closed_at) {
     history.push({
       kind: row.status,
       at: row.closed_at,
-      by_name: row.status === 'dismissed' ? (who?.full_name?.trim() || null) : null,
-      by_role: row.status === 'dismissed' ? (who?.operational_role ?? null) : null,
+      by_name: null,
+      by_role: null,
       reason: row.closed_reason,
     })
   }
