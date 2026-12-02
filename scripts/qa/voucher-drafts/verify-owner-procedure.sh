@@ -52,6 +52,16 @@ sa -1 -q < "$MIG" >/dev/null
 [ "$(q "select count(*) from pg_proc where proname in ('save_order_voucher_draft','submit_order_voucher_draft','discard_order_voucher_draft','order_voucher_draft_transition','order_documents_guard') and pg_get_userbyid(proowner)<>'postgres'")" = 0 ] && ok "functions are owned by postgres like the existing ones" || bad "function owner differs"
 app_roles_restricted "after migration as supabase_admin"
 
+echo "== 3b. isolate the behaviour test: verify-rollback.sh ran ROLLBACK.sql (which ends in COMMIT) inside the fixture transaction, so its synthetic rows are committed in this DISPOSABLE database"
+# The fixtures use fixed emails and global request_keys; stale copies would collide (users_email_partial_key). Remove them as the owner; db-url.sh already refused non-loopback.
+# Triggers are bypassed only for this cleanup (session_replication_role=replica, also disables the BEFORE TRUNCATE guards); every row below is synthetic.
+sa -q <<'SQL' >/dev/null
+SET session_replication_role = replica;
+TRUNCATE TABLE auth.users CASCADE;
+SQL
+[ "$(q "select count(*) from auth.users where email like 'olg-%@example.invalid'")" = 0 ] && [ "$(q "select count(*) from public.order_documents where request_key in ('dr-1','seed-1')")" = 0 ] \
+  && ok "stale synthetic fixtures removed (disposable database)" || bad "stale synthetic fixtures still present"
+
 echo "== 4. behaviour test with production-like ownership (SECURITY DEFINER owned by postgres acting on supabase_admin-owned tables)"
 bash scripts/qa/voucher-drafts/run-sql.sh >/tmp/voucher-owner-behaviour.log 2>&1 || { tail -15 /tmp/voucher-owner-behaviour.log; bad "behaviour test failed under production-like ownership"; }
 [ "$(grep -c 'NOTICE:  PASS' /tmp/voucher-owner-behaviour.log)" -ge 30 ] && ok "behaviour test: $(grep -c 'NOTICE:  PASS' /tmp/voucher-owner-behaviour.log) assertions PASS" || bad "behaviour test incomplete"
