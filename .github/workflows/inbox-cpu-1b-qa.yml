@@ -1,0 +1,53 @@
+name: INBOX-CPU-1B (disposable)
+# Disposable local Postgres on the runner, synthetic data, no secrets. Nothing touches a real system.
+on:
+  push:
+    branches: [perf/inbox-cpu-1b-20261202]
+  pull_request:
+    paths:
+      - 'scripts/qa/inbox-cpu-1b/**'
+      - 'supabase/migrations/20261208000001_*'
+      - '.github/workflows/inbox-cpu-1b-qa.yml'
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Ensure psql
+        run: command -v psql >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+      - name: Replay the full migration history, including 1B, with the CLI
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase db start
+          supabase db reset --local --no-seed
+          eval "$(supabase status -o env)"
+          state=$(psql "$DB_URL" -X -qAt -c "select case when i.indisvalid and i.indisready then 'valid' else 'INVALID' end from pg_index i join pg_class c on c.oid=i.indexrelid where c.relname='idx_conversations_account_last_message_id'")
+          echo "CLI replay: index state = $state"
+          test "$state" = valid
+      - name: Production-like schema WITHOUT 1B
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/rel"
+          cp supabase/migrations/20261208000001_inbox_cpu_1b_conversations_order_index.sql "$RUNNER_TEMP/rel/"
+          rm supabase/migrations/20261208000001_inbox_cpu_1b_conversations_order_index.sql
+          supabase db reset --local --no-seed
+          eval "$(supabase status -o env)"
+          echo "DB_URL=$DB_URL" >> "$GITHUB_ENV"
+      - name: Rehearsal
+        run: |
+          set -o pipefail
+          OUT="$RUNNER_TEMP/out" bash scripts/qa/inbox-cpu-1b/run.sh "$RUNNER_TEMP/rel/20261208000001_inbox_cpu_1b_conversations_order_index.sql" 2>&1 | tee "$RUNNER_TEMP/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inbox-cpu-1b
+          path: |
+            ${{ runner.temp }}/out
+            ${{ runner.temp }}/run.log
