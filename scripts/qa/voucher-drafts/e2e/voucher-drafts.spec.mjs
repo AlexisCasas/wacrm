@@ -48,8 +48,8 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
 
   await page.locator('input[type=file][aria-label="Guardar borrador"]').setInputFiles(file('document_draft_1.png', 'one'))
   await page.getByRole('dialog').last().getByRole('button', { name: 'Guardar borrador' }).click()
-  await expect(page.getByText('Borrador', { exact: true })).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByText(/El borrador no se envía/)).toBeVisible()
+  await expect(page.getByText('Borrador', { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText(/El borrador no se envía/).first()).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/03-draft-saved-badge.png` })
   let rows = await docs()
   expect(rows.map((r) => r.status)).toEqual(['draft'])
@@ -59,7 +59,7 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
   // persists after a reload
   await page.reload()
   await page.getByText('Ver pedido', { exact: true }).first().click()
-  await expect(page.getByText('Borrador', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('Borrador', { exact: true }).first()).toBeVisible({ timeout: 30_000 })
 
   // menu (mockup): send to review / edit detail / delete
   await page.getByRole('button', { name: 'Más acciones' }).first().click()
@@ -80,7 +80,7 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
   await page.getByRole('button', { name: 'Más acciones' }).first().click()
   await page.getByRole('menuitem', { name: 'Eliminar voucher' }).click()
   await page.getByRole('dialog').last().getByRole('button', { name: 'Eliminar', exact: true }).click()
-  await expect(page.getByText('Borrador', { exact: true })).toBeHidden({ timeout: 20_000 })
+  await expect(page.getByText('Borrador', { exact: true }).first()).toBeHidden({ timeout: 20_000 })
   rows = await docs()
   expect(rows.map((r) => r.status)).toEqual(['discarded'])
   const listed = await page.request.get(`/api/orders/logistics/documents?order_id=${seed.orderId}`)
@@ -90,7 +90,7 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
   // send to review: second draft -> "Enviar a revisión" -> En revisión (existing review flow, NOT validated)
   await page.locator('input[type=file][aria-label="Guardar borrador"]').setInputFiles(file('document_draft_2.png', 'two'))
   await page.getByRole('dialog').last().getByRole('button', { name: 'Guardar borrador' }).click()
-  await expect(page.getByText('Borrador', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText('Borrador', { exact: true }).first()).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: 'Más acciones' }).first().click()
   await page.getByRole('menuitem', { name: 'Enviar a revisión' }).click()
   await expect(page.getByText('En revisión', { exact: true }).first()).toBeVisible({ timeout: 20_000 })
