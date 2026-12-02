@@ -57,10 +57,18 @@ describe('F3-04A migration: identification only', () => {
     expect(code).not.toMatch(/\bINTERVAL\b|\+ *15\b|\+ *20\b/i)
   })
 
-  it('has no caller in the application or the scheduled scripts', () => {
-    const callers = [...files('src'), ...files('scripts')]
-      .filter((f) => /\.(ts|tsx|js|cjs|mjs|sh|d)$/.test(f) && !f.endsWith('recovery-candidates-contract.test.ts'))
-      .filter((f) => /identify_recovery_candidates|dismiss_recovery_candidate|recovery_candidates/.test(readFileSync(f, 'utf8')))
-    expect(callers).toEqual([])
+  it('has ONE application caller, the inbox service (F3-UI-02), which never identifies; and none in the scheduled scripts', () => {
+    const code = (f: string) => readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')
+    const callers = (dirs: string[], pattern: RegExp) =>
+      dirs
+        .flatMap((d) => files(d))
+        .filter((f) => /\.(ts|tsx|js|cjs|mjs|sh|d)$/.test(f) && !/\.(test|spec)\.(ts|tsx)$/.test(f))
+        .filter((f) => pattern.test(code(f)))
+        .map((f) => f.replace(/\\/g, '/').replace(/^.*?(src\/|scripts\/)/, '$1'))
+    // identification is never called from the application: no screen, route, cron or script creates candidates
+    expect(callers(['src', 'scripts'], /identify_recovery_candidates|recovery_candidates_add/)).toEqual([])
+    // the inbox reads the table and calls the dismissal and the read-only blockers function, from ONE service, and the dismissal is locked in code (see its contract test)
+    expect(callers(['src'], /dismiss_recovery_candidate|recovery_candidate_blockers|recovery_candidates/)).toEqual(['src/lib/orders/recovery-candidates/service.ts'])
+    expect(callers(['scripts'], /dismiss_recovery_candidate|recovery_candidate_blockers|recovery_candidates/)).toEqual([])
   })
 })
