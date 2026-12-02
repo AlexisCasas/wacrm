@@ -53,6 +53,7 @@ import {
   looksLikeOpusOgg,
   normalizeOggFile,
 } from "@/lib/media/ogg-opus";
+import { prepareCameraPhoto } from "@/lib/media/camera-photo";
 import { ReplyQuote, type ReplyQuoteData } from "./reply-quote";
 import { useTranslations } from "next-intl";
 import {
@@ -504,6 +505,34 @@ export function MessageComposer({
     [stageUpload],
   );
 
+  // Camera only: make the photo a JPEG/PNG under WhatsApp's 5 MB cap (re-encoding only
+  // when needed), then hand it to the SAME staging flow. It is never sent from here:
+  // the user still sees the preview and presses send.
+  const handleCameraPicked = useCallback(
+    async (file: File | undefined) => {
+      if (!file) return;
+      setBusy(true);
+      let prepared;
+      try {
+        prepared = await prepareCameraPhoto(file);
+      } finally {
+        setBusy(false);
+      }
+      if (!prepared.ok) {
+        toast.error(
+          prepared.reason === "unsupported_type"
+            ? t("cameraUnsupportedType")
+            : prepared.reason === "too_large"
+              ? t("cameraPhotoTooLarge")
+              : t("cameraPhotoFailed"),
+        );
+        return;
+      }
+      void stageUpload("image", prepared.file);
+    },
+    [stageUpload, t],
+  );
+
   // The Document picker doubles as an escape hatch for a client who
   // navigates to a voice memo via "All files" instead of the dedicated
   // "Upload voice note" entry (this is exactly what happened in the
@@ -708,7 +737,7 @@ export function MessageComposer({
         className="hidden"
         aria-label={t("takePhoto")}
         onChange={(e) => {
-          handlePicked("image", e.target.files?.[0]);
+          void handleCameraPicked(e.target.files?.[0]);
           e.target.value = "";
         }}
       />

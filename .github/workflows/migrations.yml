@@ -31,6 +31,8 @@ on:
     paths:
       - 'supabase/**'
       - '.github/workflows/migrations.yml'
+  # Manual run on any branch (e.g. when pull_request/push events are not delivered). Same jobs, same disposable resources.
+  workflow_dispatch:
 
 concurrency:
   group: migrations-${{ github.ref }}

@@ -7,6 +7,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Manual run on any branch (e.g. when pull_request/push events are not delivered). Same jobs, same disposable resources.
+  workflow_dispatch:
 
 # Cancel older CI runs for the same branch when a new commit arrives —
 # saves minutes when someone pushes a stack of fixes to one PR.

@@ -53,6 +53,21 @@ vi.mock("@/lib/storage/upload-media", () => ({
   },
 }));
 
+// Camera photo preparation: real by default (a small JPEG passes through untouched);
+// tests override it to simulate a re-encoded / refused photo (jsdom has no canvas).
+let prepareOverride: ((f: File) => Promise<unknown>) | null = null;
+const prepareCalls: File[] = [];
+vi.mock("@/lib/media/camera-photo", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/media/camera-photo")>();
+  return {
+    ...actual,
+    prepareCameraPhoto: (f: File, ...rest: unknown[]) => {
+      prepareCalls.push(f);
+      return prepareOverride ? prepareOverride(f) : (actual.prepareCameraPhoto as (...a: unknown[]) => Promise<unknown>)(f, ...rest);
+    },
+  };
+});
+
 // Controllable per test — see the file-level comment above for why this is
 // mocked rather than left real under jsdom.
 let mockIsOpus = true;
@@ -141,6 +156,8 @@ function findSendButton(): HTMLElement {
 }
 
 beforeEach(() => {
+  prepareOverride = null;
+  prepareCalls.length = 0;
   uploadCalls = [];
   lastRecorder = null;
   mockIsOpus = true;
@@ -188,6 +205,39 @@ describe("MessageComposer — direct camera capture", () => {
       voiceNote: false,
       mediaUrl: "https://cdn.test/camera.jpg",
     }));
+  });
+
+  it("uploads the re-encoded JPEG when the camera photo had to be prepared, and still never auto-sends", async () => {
+    const small = new File(["small"], "photo.jpg", { type: "image/jpeg" });
+    prepareOverride = async () => ({ ok: true, file: small, changed: true });
+    const onSendMedia = renderComposer();
+    fireEvent.change(cameraInput(), { target: { files: [new File(["huge"], "IMG_1.HEIC", { type: "image/heic" })] } });
+    await waitFor(() => expect(uploadCalls).toHaveLength(1));
+    expect(uploadCalls[0].file).toBe(small);
+    expect(onSendMedia).not.toHaveBeenCalled();
+  });
+
+  it("refuses a photo that cannot be prepared: message shown, nothing uploaded or sent", async () => {
+    for (const [reason, key] of [["too_large", "cameraPhotoTooLarge"], ["unsupported_type", "cameraUnsupportedType"], ["decode_failed", "cameraPhotoFailed"]] as const) {
+      toastError.mockClear();
+      prepareOverride = async () => ({ ok: false, reason });
+      const onSendMedia = renderComposer();
+      fireEvent.change(cameraInput(), { target: { files: [new File(["x"], "x.jpg", { type: "image/jpeg" })] } });
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith(key));
+      expect(uploadCalls).toHaveLength(0);
+      expect(onSendMedia).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it("does not touch the normal image picker: the gallery file is staged as-is, without camera preparation", async () => {
+    renderComposer();
+    const gallery = document.querySelector('input[type="file"][accept="image/png,image/jpeg,image/webp"]') as HTMLInputElement;
+    const f = new File(["webp"], "pic.webp", { type: "image/webp" });
+    fireEvent.change(gallery, { target: { files: [f] } });
+    await waitFor(() => expect(uploadCalls).toHaveLength(1));
+    expect(uploadCalls[0].file).toBe(f);
+    expect(prepareCalls).toHaveLength(0);
   });
 
   it("disables camera capture when the 24-hour session expires", () => {

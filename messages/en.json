@@ -383,6 +383,9 @@
     },
     "composer": {
       "takePhoto": "Take photo",
+      "cameraUnsupportedType": "The camera returned a file that is not an image.",
+      "cameraPhotoTooLarge": "The photo is too large even after resizing. Take another at a lower resolution.",
+      "cameraPhotoFailed": "The photo could not be prepared. Try again or attach it from the gallery.",
       "draftHint": "Tap the ✨ to draft a reply with AI — you can edit it before sending",
       "sessionExpiredHint": "24-hour session expired. Use a template to re-engage.",
       "contactBlockedHint": "This contact is blocked. Unblock them to send messages again.",
