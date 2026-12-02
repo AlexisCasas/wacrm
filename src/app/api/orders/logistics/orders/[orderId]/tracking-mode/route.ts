@@ -5,6 +5,7 @@ import { authorize } from '@/lib/orders/logistics/http'
 import { denyUnlessLogisticsInDatabase } from '@/lib/orders/logistics/access'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { resolveTrackingMode } from '@/lib/orders/tracking-mode'
+import { isValidTrackingModeRecord } from '@/lib/orders/tracking-mode-validation'
 
 // READ ONLY, unmounted by existing UI. No POST/PUT route until manual mode cannot
 // activate Shalom polling and packaging has its own validated manual pathway.
@@ -31,6 +32,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       .eq('account_id', auth.ctx.accountId).eq('order_id', orderId).maybeSingle()
     // Fail closed if the migration is absent or the read fails: no silent falsification.
     if (error) return NextResponse.json({ error: 'tracking_mode_unavailable' }, { status: 503 })
+    // A missing optional row means Shalom; a present but inconsistent row does not.
+    // Never expose Shalom actions for a broken manual-carrier record.
+    if (!isValidTrackingModeRecord(data)) {
+      return NextResponse.json({ error: 'tracking_mode_inconsistent' }, { status: 503 })
+    }
     return NextResponse.json(resolveTrackingMode(data), { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     return toErrorResponse(error)
