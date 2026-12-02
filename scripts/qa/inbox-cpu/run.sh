@@ -14,12 +14,15 @@ U() { echo "00000000-0000-4000-8000-00000000000$1"; }
 A=$(q "select account_id from profiles where user_id='$(U 1)'"); B=$(q "select account_id from profiles where user_id='$(U 5)'"); C=$(q "select account_id from profiles where user_id='$(U 6)'")
 [ -n "$A" ] && [ -n "$B" ] && [ -n "$C" ] && [ "$A" != "$B" ] || { echo "seed: accounts not created by the new-user trigger"; exit 3; }
 q "update profiles set account_id='$A', account_role='owner', operational_role='supervisor' where user_id='$(U 1)';
-   update profiles set account_id='$A', account_role='agent', operational_role='commercial' where user_id='$(U 2)';
-   update profiles set account_id='$A', account_role='agent', operational_role='logistics' where user_id='$(U 3)';
-   update profiles set account_id='$A', account_role='agent', operational_role=null where user_id='$(U 4)';
+   update profiles set account_id='$A', account_role='agent' where user_id='$(U 2)';
+   update profiles set account_id='$A', account_role='agent' where user_id='$(U 3)';
+   update profiles set account_id='$A', account_role='agent' where user_id='$(U 4)';
    update profiles set account_role='owner', operational_role=null where user_id='$(U 5)';
    update profiles set account_role='owner', operational_role=null where user_id='$(U 6)';
-   update profiles set account_id='$A', account_role='viewer', operational_role='supervisor' where user_id='$(U 7)';
+   update profiles set account_id='$A', account_role='viewer' where user_id='$(U 7)';
+   update profiles set operational_role='supervisor' where user_id in ('$(U 1)', '$(U 7)');
+   update profiles set operational_role='commercial' where user_id='$(U 2)';
+   update profiles set operational_role='logistics' where user_id='$(U 3)';
    insert into order_integration_settings (account_id, logistics_mvp_enabled) values ('$A', true) on conflict (account_id) do update set logistics_mvp_enabled = true"
 q "create temp table s as
      select gen_random_uuid() cid, gen_random_uuid() vid, n, a account_id, u user_id, off from (
