@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { api, notifyLogisticsChanged, postJson } from "@/components/orders/logistics/api";
+import { resolveCarrierUiGate } from "@/lib/orders/manual-carrier-ui-gate";
 
 // Standalone component for the EXISTING drawer, not mounted until manual
 // packaging, status, media and Shalom isolation are fully wired + QA passed.
@@ -35,17 +36,11 @@ export function ManualTrackingSelector({
     const res = await api<ModeView>(`/api/orders/logistics/orders/${orderId}/tracking-mode`);
     if (sequence.current !== run) return;
     if ([401, 403, 404].includes(res.status)) return void setState("hidden");
-    if (!res.ok) return void setState("error");
-    if (res.body.tracking_mode !== "shalom" && res.body.tracking_mode !== "manual") {
-      return void setState("error");
-    }
-    if (res.body.tracking_mode === "manual" &&
-        (typeof res.body.manual_agency_name !== "string" || !res.body.manual_agency_name.trim())) {
-      return void setState("error");
-    }
+    const gate = resolveCarrierUiGate(res.ok, res.body);
+    if (gate.kind === "blocked") return void setState("error");
     const fresh: ModeView = {
-      tracking_mode: res.body.tracking_mode,
-      manual_agency_name: res.body.tracking_mode === "manual" ? res.body.manual_agency_name : null,
+      tracking_mode: gate.kind,
+      manual_agency_name: gate.agencyName,
     };
     setMode(fresh);
     setSelected(fresh.tracking_mode);
