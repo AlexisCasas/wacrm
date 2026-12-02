@@ -638,6 +638,17 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-04A: identify orders for internal REVIEW as potential recovery/resale candidates (off by default, service-role only; no route, cron, reservation, resale, refund or message; a candidate is NOT a resellable product, there is no inventory). Needs D03, D04, D05 and D13 before anything further. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261215000000",
+      "new_file": "20261215000000_manual_delivery_cancelled_guard.sql",
+      "sha256": "0e9529fe71a305036d0c0ae26b07f33c52957ef0a16bc349fed155fd1c264f31",
+      "depends_on": [
+        "20261204000021",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.1 (R3): mark_order_delivered_manual refuses a cancelled order with order_cancelled, under the lock the cancellation takes; the function is otherwise byte for byte the one of 20261204000021 (no payment, cancellation or approval rule changes). Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
