@@ -1,0 +1,147 @@
+name: F3 inbox integration (disposable Supabase)
+
+# Real PostgreSQL + PostgREST + Auth on a GitHub-hosted runner, the built application, and synthetic users. No repository secret, no remote
+# database, no deploy. Everything dies with the runner.
+on:
+  pull_request:
+    paths:
+      - 'src/lib/orders/incidents/**'
+      - 'src/app/api/orders/incidents/**'
+      - 'src/components/orders/incidents/**'
+      - '.github/workflows/f3-inbox-integration.yml'
+      - 'scripts/qa/f3-browser-smoke.mjs'
+      - 'src/app/(dashboard)/logistics-audit/**'
+      - 'src/components/orders/late-cancellation/**'
+      - 'src/components/orders/recovery-candidates/**'
+      - 'supabase/migrations/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f3-inbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Inbox against real PostgREST, RLS and Auth
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
+        with:
+          version: 2.113.0
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Start a disposable Supabase
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          # Runner-only settings, never committed. The live project grants the API roles on new objects of `public` by default and older
+          # migrations rely on it; this CLI revokes those defaults unless told otherwise. The incident tables revoke and grant explicitly.
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          # the CLI prints the local keys: keep that output out of the log
+          if ! supabase start -x studio,imgproxy,edge-runtime,logflare,vector,postgres-meta,mailpit,supavisor,realtime >"$RUNNER_TEMP/start.log" 2>&1; then
+            sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+|postgres(ql)?:\/\/[^ ]+)/***/g' "$RUNNER_TEMP/start.log" | tail -n 60
+            exit 1
+          fi
+          supabase db reset --local --no-seed >"$RUNNER_TEMP/reset.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/reset.log"; exit 1; }
+          supabase status -o env >"$RUNNER_TEMP/supabase.env"
+
+      - name: Export the local keys (masked) for the next steps
+        run: |
+          set -euo pipefail
+          set -a; . "$RUNNER_TEMP/supabase.env"; set +a
+          : "${ANON_KEY:?}" "${SERVICE_ROLE_KEY:?}" "${API_URL:?}" "${DB_URL:?}"
+          # the stack must be the one inside this runner, nothing else
+          [[ "$API_URL" == http://127.0.0.1:55321* ]] || { echo "unexpected API address"; exit 1; }
+          [[ "$DB_URL" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "unexpected database address"; exit 1; }
+          ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          META_APP_SECRET="$(openssl rand -hex 24)"
+          for v in "$ANON_KEY" "$SERVICE_ROLE_KEY" "$ENCRYPTION_KEY" "$META_APP_SECRET"; do echo "::add-mask::$v"; done
+          {
+            echo "LOCAL_URL=http://127.0.0.1:55321"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:55321"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3000"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "ENCRYPTION_KEY=$ENCRYPTION_KEY"
+            echo "META_APP_SECRET=$META_APP_SECRET"
+          } >>"$GITHUB_ENV"
+          rm -f "$RUNNER_TEMP/supabase.env" "$RUNNER_TEMP/start.log"
+
+      - name: Build the application against the disposable stack
+        timeout-minutes: 12
+        run: npm run build
+
+      - name: Start the application
+        run: |
+          set -euo pipefail
+          cd .next/standalone
+          NODE_ENV=production PORT=3000 HOSTNAME=127.0.0.1 nohup node server.js >"$RUNNER_TEMP/app.log" 2>&1 &
+          for attempt in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:3000/api/orders/incidents/access || true)"
+            # 401 = the route is up and refuses a request without a session
+            if [ "$code" = 401 ]; then echo "app ready after $attempt attempts"; exit 0; fi
+            sleep 2
+          done
+          echo "app not ready (last status $code)"; tail -n 40 "$RUNNER_TEMP/app.log"; exit 1
+
+      - name: Run the integration tests (a skip is a failure)
+        timeout-minutes: 10
+        env:
+          APP_URL: http://127.0.0.1:3000
+          F3_QA_REQUIRED: '1'
+          NODE_OPTIONS: --experimental-websocket
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/orders/incidents/inbox.qa.test.ts --no-file-parallelism --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa.log"
+          if grep -qE "[0-9]+ (skipped|todo)" "$RUNNER_TEMP/qa.log"; then echo "integration tests were skipped"; exit 1; fi
+
+      # F3-QA-VISUAL-01. Same disposable stack, no separate workflow trigger.
+      # Browser tests only after the real integration tests PASS.
+      - name: Install isolated Chromium test tooling (runner only)
+        timeout-minutes: 8
+        run: |
+          npm install --no-save --package-lock=false playwright@1.55.1 tsx@4.20.5
+          npx playwright install --with-deps chromium
+
+      - name: Smoke test four F3 screens (synthetic actors only)
+        timeout-minutes: 12
+        env:
+          APP_URL: http://127.0.0.1:3000
+          F3_BROWSER_REQUIRED: '1'
+        run: node --import tsx scripts/qa/f3-browser-smoke.mjs
+
+      - name: Upload synthetic screenshots (short retention)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f3-browser-synthetic-screenshots
+          path: ${{ runner.temp }}/f3-browser-evidence/*
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Application log on failure
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP/app.log" 2>/dev/null | sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+)/***/g' || true
+
+      - name: Destroy the environment
+        if: always()
+        run: |
+          pkill -f 'node server.js' || true
+          supabase stop --no-backup >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP"/supabase.env "$RUNNER_TEMP"/start.log

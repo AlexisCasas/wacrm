@@ -56,6 +56,14 @@ describe('Notifications page (existing behaviour + the PR-05 channel)', () => {
     await waitFor(() => expect(updates).toEqual([{ id: 'n2' }]))
   })
 
+  it('the advisor notice (F3-02B) carries no link: a click only marks it read', async () => {
+    rows = [{ ...base, id: 'n3', type: 'shalom_pickup_advisor', title: 'Pedido sin recoger en Shalom' }]
+    render(<NotificationsPage />)
+    fireEvent.click(await screen.findByText('Pedido sin recoger en Shalom'))
+    await waitFor(() => expect(updates).toEqual([{ id: 'n3' }]))
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('both kinds are listed together; a notification with neither target only gets marked read', async () => {
     rows = [
       { ...base, id: 'n3', type: 'conversation_assigned', conversation_id: 'c3', title: 'Assigned' },

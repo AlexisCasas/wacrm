@@ -17,6 +17,8 @@ import { toast } from "sonner";
 const TYPE_ICON: Record<Notification["type"], typeof Bell> = {
   conversation_assigned: UserPlus,
   shipment_destination_alert: BellRing,
+  // F3-02B: informative notice to the commercial advisor; the row carries no link, so a click only marks it read
+  shalom_pickup_advisor: BellRing,
 };
 
 export default function NotificationsPage() {
