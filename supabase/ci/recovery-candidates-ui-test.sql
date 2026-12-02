@@ -158,7 +158,16 @@ BEGIN
   r := r || pg_temp.q(p_caller, 'select count(*) from (select status from order_logistics where account_id = ' || a || ' and order_id in (select order_id from recovery_candidates)) s') || '/';
   r := r || pg_temp.q(p_caller, 'select count(*) from (select id from order_documents where account_id = ' || a || ' and kind = ''voucher'' and status in (''pending_review'', ''validated'') and order_id in (select order_id from recovery_candidates)) s') || '/';
   r := r || pg_temp.q(p_caller, 'select count(*) from (select id, incident_id, situation, reason, requested_by_name, created_at from late_cancellation_requests where account_id = ' || a || ' and id in (select late_cancellation_request_id from recovery_candidates)) s') || '/';
-  r := r || pg_temp.q(p_caller, 'select count(*) from (select full_name, operational_role from profiles where account_id = ' || a || ' and user_id in (select closed_by from recovery_candidates where closed_by is not null)) s');
+  -- The application reads the reviewer's profile with service_role ONLY after a candidate
+  -- was visible through caller RLS, and only for its session account and closed_by id.
+  -- A caller with no visible candidates never reaches this privileged lookup.
+  IF p_caller IS NULL THEN
+    r := r || pg_temp.q(NULL, 'select count(*) from (select full_name, operational_role from profiles where account_id = ' || a || ' and user_id in (select closed_by from recovery_candidates where closed_by is not null)) s');
+  ELSIF pg_temp.q(p_caller, 'select count(*) from recovery_candidates where account_id = ' || a) = '0' THEN
+    r := r || '0';
+  ELSE
+    r := r || pg_temp.svc('select count(*) from (select full_name, operational_role from profiles where account_id = ' || a || ' and user_id in (select closed_by from recovery_candidates where account_id = ' || a || ' and closed_by is not null)) s')::text;
+  END IF;
   RETURN r;
 END $$;
 
@@ -213,6 +222,8 @@ BEGIN
   PERFORM pg_temp.expect('another account reads nothing of ours', pg_temp.inbox_reads('foreign'), '0/0/0/0/0/0/0/0/0/0');
   PERFORM pg_temp.expect('another account has its own switch, off', pg_temp.run('foreign', format('select count(*) from recovery_candidate_settings where account_id = %L and identification_enabled', pg_temp.uid('accb'))), '0');
   PERFORM pg_temp.expect('the reviewer of a dismissal can be named by logistics', split_part(pg_temp.inbox_reads('logi'), '/', 10), '1');
+  PERFORM pg_temp.expect('logistics cannot read reviewer profile directly', pg_temp.run('logi', 'select full_name from profiles limit 1'), 'ERR:42501');
+  PERFORM pg_temp.expect('service-role reviewer lookup is restricted to this account', (pg_temp.svc(format('select count(*) from profiles where account_id = %L and user_id = %L', pg_temp.uid('acc'), pg_temp.uid('logi'))))::text, '1');
 
   -- ---------------- the browser can only read ----------------
   PERFORM pg_temp.expect('a user cannot insert a candidate', pg_temp.run('sup', 'insert into recovery_candidates (account_id) values (gen_random_uuid()) returning 1'), 'ERR:42501');

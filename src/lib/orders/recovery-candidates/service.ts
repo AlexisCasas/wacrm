@@ -219,10 +219,10 @@ export async function getCandidateDetail(ctx: AccountContext, admin: SupabaseCli
           .maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     row.closed_by && row.status === 'dismissed'
-      ? ctx.supabase.from('profiles').select('full_name, operational_role').eq('account_id', ctx.accountId).eq('user_id', row.closed_by).maybeSingle()
+      ? admin.from('profiles').select('full_name, operational_role').eq('account_id', ctx.accountId).eq('user_id', row.closed_by).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
   ])
-  for (const [name, r] of [['order', order], ['shipment', shipment], ['logistics', logistics], ['vouchers', vouchers], ['request', request]] as const) {
+  for (const [name, r] of [['order', order], ['shipment', shipment], ['logistics', logistics], ['vouchers', vouchers], ['request', request], ['reviewer', closer]] as const) {
     if (r.error) return internal(`detail ${name}`, r.error.code)
   }
 

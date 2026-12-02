@@ -35,6 +35,7 @@ const h = vi.hoisted(() => ({
   cutoff: null as string | null,
   limitOk: true,
   rpc: vi.fn(),
+  adminTables: [] as string[],
   account: vi.fn(),
 }))
 
@@ -74,6 +75,8 @@ vi.mock('@/lib/flows/admin-client', () => ({
   supabaseAdmin: () => ({
     rpc: h.rpc,
     from: (table: string) => {
+      h.adminTables.push(table)
+      if (table === 'profiles') return builder(table)
       if (table !== 'order_integration_settings') throw new Error(`the service role must not read ${table}`)
       return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { logistics_mvp_enabled: h.mvp, confirmed_orders_visible_from: h.cutoff }, error: null }) }) }) }
     },
@@ -132,6 +135,7 @@ beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_SITE_URL', SITE)
   vi.stubEnv('RECOVERY_CANDIDATES_DISMISS_ENABLED', '')
   h.calls.length = 0
+  h.adminTables.length = 0
   h.errors = {}
   h.role = 'agent'
   h.area = 'logistics'
@@ -326,8 +330,22 @@ describe('detail', () => {
     expect(body.current_blockers).toBeNull()
     expect(body.history).toHaveLength(2)
     expect(body.history[1]).toMatchObject({ kind: status, at: '2026-12-02T10:00:00+00:00', reason: status === 'dismissed' ? 'no relevante' : 'cancelled' })
-    // the reviewer of a dismissal is named from the account's own members; a system closing names nobody
+    // the reviewer of a dismissal is named with an account-scoped service lookup; a system closing names nobody
     expect(body.history[1].by_name).toBe(status === 'dismissed' ? 'Revisora' : null)
+    expect(h.adminTables.filter((table) => table === 'profiles')).toHaveLength(status === 'dismissed' ? 1 : 0)
+    if (status === 'dismissed') {
+      const lookups = calls('profiles').filter((call) => call.select?.includes('full_name'))
+      expect(lookups).toHaveLength(1)
+      expect(lookups[0].eq).toEqual([['account_id', ACC], ['user_id', ME]])
+    }
+  })
+
+  it('a failed reviewer lookup does not silently hide a permission error', async () => {
+    h.rows.recovery_candidates = [candidate({ status: 'dismissed', closed_at: '2026-12-02T10:00:00+00:00', closed_reason: 'no relevante', closed_by: ME })]
+    h.errors.profiles = { code: '42501' }
+    const res = await detail()
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: 'internal_error' })
   })
 
   it('a no_pickup candidate has no request', async () => {
