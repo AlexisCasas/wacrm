@@ -12,6 +12,7 @@ import {
   LayoutTemplate,
   Paperclip,
   Image as ImageIcon,
+  Camera,
   Video,
   FileText,
   Mic,
@@ -191,6 +192,7 @@ export function MessageComposer({
   const [draft, setDraft] = useState<MediaDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
   const voiceNoteInputRef = useRef<HTMLInputElement>(null);
@@ -695,6 +697,21 @@ export function MessageComposer({
         )
       )}
 
+      {/* Camera capture is requested only on a user click. On mobile,
+          capture launches the rear camera; on desktop, the browser can
+          fall back to the file picker. Sending stays in the existing flow. */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        aria-label={t("takePhoto")}
+        onChange={(e) => {
+          handlePicked("image", e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
       {/* Hidden file inputs driven by the attach menu. */}
       <input
         ref={imageInputRef}
@@ -811,6 +828,18 @@ export function MessageComposer({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {/* Camera shortcut, for every Inbox conversation and role with send permission. */}
+          <button
+            type="button"
+            onClick={() => cameraInputRef.current?.click()}
+            disabled={inputsDisabled || busy}
+            title={t("takePhoto")}
+            aria-label={t("takePhoto")}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Camera className="h-4 w-4" />
+          </button>
 
           {/* + menu — interactive messages + quick replies. Gated on the
               24h window like free-form text (interactive requires it). */}

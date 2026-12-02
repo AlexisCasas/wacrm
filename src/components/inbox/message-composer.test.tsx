@@ -158,6 +158,51 @@ afterEach(() => {
   cleanup();
 });
 
+describe("MessageComposer — direct camera capture", () => {
+  function cameraInput(): HTMLInputElement {
+    return document.querySelector('input[type="file"][capture="environment"]') as HTMLInputElement;
+  }
+
+  it("requests rear-camera capture without changing the gallery picker", () => {
+    renderComposer();
+    expect(cameraInput()).toHaveAttribute("accept", "image/*");
+    const clickSpy = vi.spyOn(cameraInput(), "click").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "takePhoto" }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('input[type="file"][accept="image/png,image/jpeg,image/webp"]')).toBeInTheDocument();
+  });
+
+  it("stages a captured JPEG through the existing draft; never auto-sends", async () => {
+    const onSendMedia = renderComposer();
+    fireEvent.change(cameraInput(), {
+      target: { files: [new File(["jpeg-bytes"], "camera.jpg", { type: "image/jpeg" })] },
+    });
+    await waitFor(() => expect(uploadCalls).toHaveLength(1));
+    expect(uploadCalls[0].bucket).toBe("chat-media");
+    expect(uploadCalls[0].file.name).toBe("camera.jpg");
+    expect(onSendMedia).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.querySelector("img")).toBeInTheDocument());
+    fireEvent.click(findSendButton());
+    expect(onSendMedia).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "image",
+      voiceNote: false,
+      mediaUrl: "https://cdn.test/camera.jpg",
+    }));
+  });
+
+  it("disables camera capture when the 24-hour session expires", () => {
+    render(<MessageComposer
+      conversationId="conv-1"
+      sessionExpired
+      onSend={vi.fn()}
+      onSendMedia={vi.fn()}
+      onSendInteractive={vi.fn()}
+      onOpenTemplates={vi.fn()}
+    />);
+    expect(screen.getByRole("button", { name: "takePhoto" })).toBeDisabled();
+  });
+});
+
 describe("MessageComposer — direct composer shortcuts", () => {
   it("keeps upload voice note in the attach menu and exposes recording directly", async () => {
     renderComposer();

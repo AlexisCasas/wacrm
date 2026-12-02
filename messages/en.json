@@ -382,6 +382,7 @@
       "noCustomerMessages": "No customer messages"
     },
     "composer": {
+      "takePhoto": "Take photo",
       "draftHint": "Tap the ✨ to draft a reply with AI — you can edit it before sending",
       "sessionExpiredHint": "24-hour session expired. Use a template to re-engage.",
       "contactBlockedHint": "This contact is blocked. Unblock them to send messages again.",
