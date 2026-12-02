@@ -34,9 +34,8 @@ Anotar el directorio (`BACKUP_DIR`). Verificar `BACKUP=OK` y que `SHA256SUMS` va
 ```bash
 ( cd <carpeta del artefacto> && sha256sum -c SHA256SUMS )
 nice -n 19 ionice -c3 docker load -i wacrm-candidate-image.tar.gz
-bash $KIT/precheck.sh pre-deploy   # exige etiqueta de revisión == RELEASE_SHA, linux/amd64 (y migración aún sin registrar)
 ```
-(En `pre-deploy` los dos últimos controles de «migración registrada / RPC presentes» solo pasan tras el paso 4; ejecutar `pre-migration` antes del 4 y `pre-deploy` después.)
+(`pre-deploy` se ejecuta **después** del paso 4: exige la migración registrada y las RPC presentes, además de la imagen cargada con la etiqueta de revisión correcta.)
 
 ## 4. Migración (MODIFICA la base; una transacción; bloqueo breve sobre `order_documents`)
 ```bash
@@ -47,6 +46,7 @@ La migración es **compatible con la aplicación actual** (nunca lee `draft`/`di
 
 ## 5. Cambio de imagen (blue/green del repositorio, sin cortes)
 ```bash
+bash $KIT/precheck.sh pre-deploy                 # solo lectura; debe dar RESULT=GO
 bash $R/ops/deploy/deploy.sh $IMAGE              # DRY-RUN: no cambia nada
 bash $R/ops/deploy/deploy.sh --execute $IMAGE    # candidato en alias privado -> readiness -> ambos sirven -> intercambio -> el anterior queda aparcado
 BACKUP_DIR=<dir del paso 2> bash $KIT/postcheck.sh

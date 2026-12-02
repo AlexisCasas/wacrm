@@ -21,11 +21,13 @@ check release_checkout "$(git -C "$R" rev-parse HEAD 2>/dev/null)" "$RELEASE_SHA
 check release_clean "$(git -C "$R" status --porcelain 2>/dev/null | wc -l)" 0
 check contains_production_base "$(git -C "$R" merge-base --is-ancestor $BASE_SHA HEAD 2>/dev/null && echo yes || echo no)" yes
 check migration_sha "$(sha256sum "$R/supabase/migrations/$MIG.sql" 2>/dev/null | cut -d' ' -f1)" "$MIG_SHA"
-check migration_not_recorded "$(ls $APPLIED 2>/dev/null | grep -c "^$MIG")" 0
-check no_newer_migration_in_prod "$(ls $APPLIED 2>/dev/null | awk '$0 > "20261219"' | wc -l)" 0
+check no_newer_migration_in_prod "$(ls $APPLIED 2>/dev/null | awk '$0 >= "20261219000001"' | wc -l)" 0
 # --- database state (read-only)
-check draft_functions_absent "$(q "select count(*) from pg_proc where proname in ('save_order_voucher_draft','submit_order_voucher_draft','discard_order_voucher_draft','order_voucher_draft_transition')")" 0
-check status_check_has_no_draft "$(q "select count(*) from pg_constraint where conname='order_documents_status_check' and pg_get_constraintdef(oid) like '%draft%'")" 0
+if [ "$STAGE" = pre-migration ]; then
+  check migration_not_recorded "$(ls $APPLIED 2>/dev/null | grep -c "^$MIG")" 0
+  check draft_functions_absent "$(q "select count(*) from pg_proc where proname in ('save_order_voucher_draft','submit_order_voucher_draft','discard_order_voucher_draft','order_voucher_draft_transition')")" 0
+  check status_check_has_no_draft "$(q "select count(*) from pg_constraint where conname='order_documents_status_check' and pg_get_constraintdef(oid) like '%draft%'")" 0
+fi
 check order_tables_owned_by_postgres "$(q "select count(*) from pg_tables where schemaname='public' and tablename in ('order_documents','order_logistics_events') and tableowner<>'postgres'")" 0
 check no_draft_or_discarded_rows "$(q "select count(*) from public.order_documents where status in ('draft','discarded')")" 0
 check db_connections_ok "$(q "select (count(*) < 90)::text from pg_stat_activity where datname=current_database()")" true
