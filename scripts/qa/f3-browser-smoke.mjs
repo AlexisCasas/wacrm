@@ -1,0 +1,113 @@
+// F3-QA-VISUAL-01: browser smoke against ONLY disposable, loopback Supabase/app.
+// No real accounts or messages. Do not log authentication cookies or service keys.
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { createServerClient } from '@supabase/ssr'
+import { chromium } from 'playwright'
+import { createWorld } from '../../src/lib/orders/logistics/test-support/qa-env.ts'
+
+const APP = 'http://127.0.0.1:3000'
+if (process.env.APP_URL !== APP || process.env.LOCAL_URL !== 'http://127.0.0.1:55321' ||
+    !process.env.LOCAL_ANON || !process.env.LOCAL_SERVICE || process.env.F3_BROWSER_REQUIRED !== '1') {
+  throw new Error('F3 browser QA requires disposable loopback stack and explicit gate')
+}
+const output = path.resolve(process.env.RUNNER_TEMP || '/tmp', 'f3-browser-evidence')
+await fs.mkdir(output, { recursive: true })
+let w
+let browser
+const routes = [
+  { name: 'audit', path: '/logistics-audit', api: '/api/orders/incidents' },
+  { name: 'no-pickup', path: '/logistics-audit/no-pickup', api: '/api/orders/incidents', type: 'AUD-10' },
+  { name: 'late-cancellations', path: '/logistics-audit/late-cancellations', api: '/api/orders/late-cancellations' },
+  { name: 'candidates', path: '/logistics-audit/candidates', api: '/api/orders/recovery-candidates' },
+]
+function ensure(ok, reason) { if (!ok) throw new Error(reason) }
+
+async function cookieSession(actor) {
+  const jar = new Map()
+  const client = createServerClient(process.env.LOCAL_URL, process.env.LOCAL_ANON, {
+    cookies: {
+      getAll: () => [...jar].map(([name, value]) => ({ name, value })),
+      setAll: (list) => list.forEach(({ name, value }) => value ? jar.set(name, value) : jar.delete(name)),
+    },
+  })
+  const { error } = await client.auth.signInWithPassword({ email: actor.email, password: actor.password })
+  if (error || !jar.size) throw new Error('cannot establish synthetic QA session')
+  return [...jar].map(([name, value]) => ({ name, value, url: APP }))
+}
+
+async function contextFor(actor, width) {
+  const ctx = await browser.newContext({ viewport: { width, height: 850 }, reducedMotion: 'reduce' })
+  await ctx.addCookies(await cookieSession(actor))
+  return ctx
+}
+
+async function smoke(role, actor, width) {
+  const ctx = await contextFor(actor, width)
+  try {
+    const page = await ctx.newPage()
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message.slice(0, 220)))
+    for (const route of routes) {
+      const responsePromise = page.waitForResponse(resp => {
+        try {
+          const u = new URL(resp.url())
+          return u.origin === APP && u.pathname === route.api &&
+            (route.api !== '/api/orders/incidents' || u.pathname === route.api) &&
+            (route.type === undefined || u.searchParams.get('type') === route.type) &&
+            resp.request().method() === 'GET'
+        } catch { return false }
+      }, { timeout: 35000 })
+      const navigation = await page.goto(APP + route.path, { waitUntil: 'domcontentloaded', timeout: 35000 })
+      ensure(navigation && navigation.status() === 200, role + ' ' + route.name + ': document status')
+      const response = await responsePromise
+      ensure(response.status() === 200, role + ' ' + route.name + ': API status ' + response.status())
+      ensure(new URL(page.url()).pathname === route.path, role + ' ' + route.name + ': redirected')
+      await page.waitForTimeout(500)
+      ensure((await page.locator('body').innerText()).length > 50, role + ' ' + route.name + ': blank page')
+      const size = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: innerWidth }))
+      ensure(size.scrollWidth <= size.innerWidth + 4, role + ' ' + route.name + ': horizontal overflow ' + JSON.stringify(size))
+      await page.screenshot({ path: path.join(output, role + '-' + width + '-' + route.name + '.png'), fullPage: true, animations: 'disabled' })
+      console.log('BROWSER_PASS role=' + role + ' viewport=' + width + ' route=' + route.path)
+    }
+    ensure(errors.length === 0, role + ' uncaught errors: ' + JSON.stringify(errors))
+  } finally { await ctx.close() }
+}
+
+async function denied(role, actor) {
+  const ctx = await contextFor(actor, 1280)
+  try {
+    const page = await ctx.newPage()
+    await page.goto(APP + '/logistics-audit', { waitUntil: 'domcontentloaded' })
+    const res = await ctx.request.get(APP + '/api/orders/incidents/access')
+    ensure(res.status() === 200 || res.status() === 403, role + ': access endpoint status')
+    const body = await res.json()
+    ensure(body.inbox !== true, role + ': inbox must not be exposed')
+    const listing = await ctx.request.get(APP + '/api/orders/incidents')
+    ensure(listing.status() !== 200, role + ': incidents unexpectedly exposed')
+    console.log('BROWSER_DENIED_PASS role=' + role)
+  } finally { await ctx.close() }
+}
+
+try {
+  w = await createWorld()
+  for (const account_id of [w.acc, w.accForeign]) {
+    const { error } = await w.admin.from('logistics_incident_settings').insert({ account_id, enabled: true })
+    if (error) throw new Error('synthetic feature switch fixture failed')
+  }
+  const orderId = await w.mkOrder(w.acc, 'visual', { customer_name: 'Cliente QA Sintetico' })
+  const { error } = await w.admin.rpc('create_logistics_incident', {
+    p_account: w.acc, p_actor: w.sup.id, p_request_key: 'qa-visual-aud10',
+    p_type: 'AUD-10', p_subject_kind: 'order', p_subject_id: orderId, p_cause_key: 'visual_aud10',
+  })
+  if (error) throw new Error('synthetic AUD-10 seed failed: ' + error.code)
+  browser = await chromium.launch({ headless: true })
+  for (const [role, actor] of [['supervisor', w.sup], ['logistics', w.logi]]) {
+    for (const width of [1440, 375]) await smoke(role, actor, width)
+  }
+  for (const [role, actor] of [['commercial', w.comm], ['viewer', w.viewer]]) await denied(role, actor)
+  console.log('F3_BROWSER_SMOKE=PASS (browser only; business rules and hands-on review remain pending)')
+} finally {
+  if (browser) await browser.close()
+  if (w) await w.dispose()
+}
