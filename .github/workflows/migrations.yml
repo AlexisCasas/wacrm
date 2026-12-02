@@ -125,3 +125,6 @@ jobs:
 
       - name: Verify contact deletion controls (FIX 04)
         run: supabase db query --local --file supabase/ci/verify-contact-delete-controls.sql
+
+      - name: Verify voucher drafts (save, send to review, delete only while draft)
+        run: supabase db query --local --file supabase/ci/order-voucher-drafts-test.sql

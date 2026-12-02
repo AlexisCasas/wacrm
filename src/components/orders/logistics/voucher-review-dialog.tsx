@@ -199,7 +199,7 @@ export function VoucherReviewDialog({
                   );
                 })}
               </div>
-              {!editable ? <p className="text-xs text-muted-foreground">{doc.status === "validated" ? t("frozenHint") : t("closedHint")}</p> : null}
+              {!editable ? <p className="text-xs text-muted-foreground">{doc.status === "validated" ? t("frozenHint") : doc.status === "draft" ? t("draftHint") : t("closedHint")}</p> : null}
             </section>
           </div>
         ) : null}

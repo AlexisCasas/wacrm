@@ -32,6 +32,8 @@ export interface UploadVoucherInput {
   batchId: string | null
   requestKey: string
   allowDuplicate: boolean
+  /** Save as a DRAFT (VOUCHER-DRAFTS-01): inert until a person sends it to review. Requires a known order. */
+  asDraft?: boolean
 }
 
 export interface DocumentView {
@@ -65,7 +67,7 @@ export function mapRpcError(error: { code?: string; message?: string }): Service
   return fail(500, 'internal_error')
 }
 
-async function removeObject(admin: SupabaseClient, path: string): Promise<void> {
+export async function removeObject(admin: SupabaseClient, path: string): Promise<void> {
   try {
     await admin.storage.from(ORDER_DOCS_BUCKET).remove([path])
   } catch {
@@ -87,6 +89,7 @@ export async function uploadVoucher(
   if (!REQUEST_KEY_PATTERN.test(input.requestKey)) return fail(400, 'invalid_request_key')
   if (input.orderId !== null && !isUuid(input.orderId)) return fail(400, 'invalid_order_id')
   if (input.batchId !== null && !isUuid(input.batchId)) return fail(400, 'invalid_batch_id')
+  if (input.asDraft && (input.orderId === null || input.batchId !== null)) return fail(400, 'draft_requires_order')
   if (input.bytes.byteLength === 0) return fail(400, 'empty_file')
   if (input.bytes.byteLength > MAX_DOCUMENT_BYTES) return fail(413, 'file_too_large', { max_bytes: MAX_DOCUMENT_BYTES })
 
@@ -117,20 +120,34 @@ export async function uploadVoucher(
     return fail(502, 'storage_failed')
   }
 
-  const { data: result, error: rpcError } = await admin.rpc('register_order_document', {
-    p_account: ctx.accountId,
-    p_actor: ctx.userId,
-    p_doc_id: documentId,
-    p_order: input.orderId,
-    p_batch: input.batchId,
-    p_request_key: input.requestKey,
-    p_storage_path: path,
-    p_filename: fileName,
-    p_mime: mime,
-    p_size: input.bytes.byteLength,
-    p_hash: hash,
-    p_allow_duplicate: input.allowDuplicate,
-  })
+  const { data: result, error: rpcError } = input.asDraft
+    ? await admin.rpc('save_order_voucher_draft', {
+        p_account: ctx.accountId,
+        p_actor: ctx.userId,
+        p_doc_id: documentId,
+        p_order: input.orderId,
+        p_request_key: input.requestKey,
+        p_storage_path: path,
+        p_filename: fileName,
+        p_mime: mime,
+        p_size: input.bytes.byteLength,
+        p_hash: hash,
+        p_allow_duplicate: input.allowDuplicate,
+      })
+    : await admin.rpc('register_order_document', {
+        p_account: ctx.accountId,
+        p_actor: ctx.userId,
+        p_doc_id: documentId,
+        p_order: input.orderId,
+        p_batch: input.batchId,
+        p_request_key: input.requestKey,
+        p_storage_path: path,
+        p_filename: fileName,
+        p_mime: mime,
+        p_size: input.bytes.byteLength,
+        p_hash: hash,
+        p_allow_duplicate: input.allowDuplicate,
+      })
   if (rpcError) {
     await removeObject(admin, path)
     return mapRpcError(rpcError)
@@ -148,6 +165,7 @@ export async function uploadVoucher(
     await removeObject(admin, path)
     if (out.reason === 'duplicate') return fail(409, 'duplicate', { duplicate_of: out.duplicate_of, duplicate_order_id: out.duplicate_order_id ?? null })
     if (out.reason === 'order_locked') return fail(409, 'order_locked')
+    if (out.reason === 'order_cancelled') return fail(409, 'order_cancelled')
     return fail(409, out.reason ?? 'rejected')
   }
   // Lost a race with the same request_key: the winner's object is the one that counts.
@@ -168,7 +186,7 @@ export interface ListDocumentsFilter {
 }
 
 const KINDS = ['voucher', 'evidence']
-const STATUSES = ['pending_review', 'validated', 'rejected', 'superseded', 'active']
+const STATUSES = ['draft', 'pending_review', 'validated', 'rejected', 'superseded', 'active']
 const ASSOCIATIONS = ['direct', 'auto', 'manual', 'pending']
 
 /** Lists with the CALLER's client: row-level security (flag + area + role) applies on top of the explicit account filter. */
@@ -185,6 +203,8 @@ export async function listDocuments(ctx: LogisticsCaller, filter: ListDocumentsF
   if (filter.batchId) query = query.eq('batch_id', filter.batchId)
   if (filter.kind) query = query.eq('kind', filter.kind)
   if (filter.status) query = query.eq('status', filter.status)
+  // A deleted draft is a logical deletion kept only for the audit trail: it is never listed.
+  else query = query.neq('status', 'discarded')
   if (filter.association) query = query.eq('association', filter.association)
   const { data, error } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(limit)
   if (error) {
@@ -209,6 +229,7 @@ export async function documentSignedUrl(
     .select('id, storage_path, mime_type, original_filename')
     .eq('account_id', ctx.accountId)
     .eq('id', documentId)
+    .neq('status', 'discarded')
     .maybeSingle()
   if (error) {
     console.error('[logistics] document lookup failed:', error.code)
