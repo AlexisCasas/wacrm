@@ -38,8 +38,9 @@ nice -n 19 ionice -c3 docker load -i wacrm-candidate-image.tar.gz
 (`pre-deploy` se ejecuta **después** del paso 4: exige la migración registrada y las RPC presentes, además de la imagen cargada con la etiqueta de revisión correcta.)
 
 ## 4. Migración (MODIFICA la base; una transacción; bloqueo breve sobre `order_documents`)
+**Se ejecuta como `supabase_admin`**: las tablas `order_documents`, `order_logistics` y `order_logistics_events` pertenecen a `supabase_admin` y `postgres` no es superusuario ni miembro de ese rol (comprobado en solo lectura el 2026-12-02), así que con `postgres` el `ALTER TABLE` fallaría con «must be owner». Es el mismo rol con el que se aplicaron las migraciones anteriores de estas tablas.
 ```bash
-docker exec -i -e PGOPTIONS='-c lock_timeout=2s -c statement_timeout=10s' supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 -1 < $R/supabase/migrations/20261219000000_order_voucher_drafts.sql
+docker exec -i -e PGOPTIONS='-c lock_timeout=2s -c statement_timeout=10s' supabase-db psql -U supabase_admin -d postgres -X -v ON_ERROR_STOP=1 -1 < $R/supabase/migrations/20261219000000_order_voucher_drafts.sql
 printf 'migration: supabase/migrations/20261219000000_order_voucher_drafts.sql\ncommit: %s\nsha256: 5be68f954748f0bc2f3c6e6222801ec4195beef7c28cecab30b3130da2493bf8\nrecorded_at_utc: %s\napplied_by: <operador>\nresult: COMMIT\n' "$RELEASE_SHA" "$(date -u +%Y%m%dT%H%M%SZ)" > /opt/backups/wacrm/migrations-applied/20261219000000_order_voucher_drafts.applied
 ```
 La migración es **compatible con la aplicación actual** (nunca lee `draft`/`discarded`): si algo falla aquí, la app sigue sirviendo y no hay que revertir nada más que la migración fallida (la transacción no deja cambios parciales).
@@ -69,9 +70,9 @@ Debe terminar en `RESULT=PASS`. Observar 15 minutos: logs de la app y del gatewa
    ```
 2. **Base de datos (solo si hay que quitar el esquema de borradores).** Primero la aplicación anterior (no escribe `draft`/`discarded`), luego:
    ```bash
-   docker exec -i -e PGOPTIONS='-c lock_timeout=2s -c statement_timeout=30s' supabase-db psql -U postgres -d postgres -X -v ON_ERROR_STOP=1 < $R/docs/orders/voucher-drafts/ROLLBACK.sql
+   docker exec -i -e PGOPTIONS='-c lock_timeout=2s -c statement_timeout=30s' supabase-db psql -U supabase_admin -d postgres -X -v ON_ERROR_STOP=1 < $R/docs/orders/voucher-drafts/ROLLBACK.sql
    ```
-   Comportamiento **probado en CI** (`scripts/qa/voucher-drafts/verify-rollback.sh`, base desechable): conserva todos los eventos (id, fecha, documento, actor), guarda el tipo original en `detail.rolled_back_from`, pasa `draft`/`discarded` a `rejected` sin borrar filas ni rutas, restaura los CHECK y elimina las 4 funciones. **El guard `order_documents_guard()` se deja como está** (sus ramas de borrador quedan inertes porque el CHECK ya no admite esos estados): no hay paso manual de restauración. Requiere el rol dueño de las tablas (`postgres`; lo comprueba `precheck.sh`).
+   Comportamiento **probado en CI** (`scripts/qa/voucher-drafts/verify-rollback.sh`, base desechable): conserva todos los eventos (id, fecha, documento, actor), guarda el tipo original en `detail.rolled_back_from`, pasa `draft`/`discarded` a `rejected` sin borrar filas ni rutas, restaura los CHECK y elimina las 4 funciones. **El guard `order_documents_guard()` se deja como está** (sus ramas de borrador quedan inertes porque el CHECK ya no admite esos estados): no hay paso manual de restauración. Se ejecuta como `supabase_admin` (dueño de las tablas; lo comprueba `precheck.sh`).
 3. Si el SQL de rollback falla o hay duda de integridad: restaurar `order-tables.dump` del paso 2 **solo con aprobación expresa** (`pg_restore` de las tres tablas desde el directorio de backup).
 4. Registrar el rollback en `migrations-applied` (renombrar el `.applied` a `.rolled-back` con fecha).
 

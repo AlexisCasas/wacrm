@@ -87,12 +87,12 @@ jobs:
           set -euo pipefail
           SHA="$VERIFIED_SHA"
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "Checkout drift"; exit 1; }
-          # The release must be on the integration branch and may trail its HEAD ONLY by changes to this workflow file
-          # (the commit that registered it); any other difference = refuse.
+          # The release must be on the integration branch and may trail its HEAD ONLY by changes to this workflow file and to the
+          # release documentation/kit under docs/orders/voucher-drafts (no application code, migration or test); any other difference = refuse.
           HEAD_BR="$(git rev-parse origin/integ/vouchers-camera-20261202)"
           git merge-base --is-ancestor "$SHA" "$HEAD_BR" || { echo "Release is not an ancestor of the integration branch HEAD"; exit 1; }
-          EXTRA="$(git diff --name-only "$SHA" "$HEAD_BR" | grep -v '^\.github/workflows/wacrm-integ-candidate-image\.yml$' || true)"
-          [ -z "$EXTRA" ] || { echo "Branch HEAD differs from the release in files other than this workflow: refusing"; echo "$EXTRA" | head -5; exit 1; }
+          EXTRA="$(git diff --name-only "$SHA" "$HEAD_BR" | grep -Ev '^(\.github/workflows/wacrm-integ-candidate-image\.yml|docs/orders/voucher-drafts/.+\.(md|sh))$' || true)"
+          [ -z "$EXTRA" ] || { echo "Branch HEAD differs from the release in files other than this workflow or docs/orders/voucher-drafts: refusing"; echo "$EXTRA" | head -5; exit 1; }
           echo "branch_head=$HEAD_BR" >> "$GITHUB_OUTPUT"
           # The package must sit on top of the current production base (1719cfd0): never a rebuild of unrelated history.
           git merge-base --is-ancestor 1719cfd049fd291b811bae5c92944b02276c3c94 "$SHA" || { echo "Release does not contain the production base 1719cfd0"; exit 1; }

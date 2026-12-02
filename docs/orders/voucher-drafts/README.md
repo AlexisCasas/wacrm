@@ -132,7 +132,7 @@ Por la instrucción “si no se demuestra el aislamiento, detener operaciones qu
 ## 8. Plan de rollback
 1. Redesplegar la imagen previa (`wacrm-app:orders-ui-1719cfd0`); es compatible con la BD nueva (nunca lee `draft`/`discarded`).
 2. Si además se revierte la BD: `docs/orders/voucher-drafts/ROLLBACK.sql` (conserva el historial moviendo `draft`/`discarded` a `rejected`, remapea eventos, restaura CHECK y elimina las 4 funciones; el guard se restaura desde la migración `20261204000003`). Nada se borra.
-2. Si además se revierte la BD: `docs/orders/voucher-drafts/ROLLBACK.sql`, **probado en CI** sobre una base desechable (`scripts/qa/voucher-drafts/verify-rollback.sh`): conserva el historial moviendo `draft`/`discarded` a `rejected`; los eventos conservan id, fecha, documento y actor, y el tipo original queda en `detail.rolled_back_from`; restaura los CHECK y elimina las 4 funciones. El guard queda con las reglas de borrador (inertes: ya no puede existir una fila `draft`/`discarded`). Nada se borra. Requiere el rol dueño de las tablas (no superusuario).
+2. Si además se revierte la BD: `docs/orders/voucher-drafts/ROLLBACK.sql`, **probado en CI** sobre una base desechable (`scripts/qa/voucher-drafts/verify-rollback.sh`): conserva el historial moviendo `draft`/`discarded` a `rejected`; los eventos conservan id, fecha, documento y actor, y el tipo original queda en `detail.rolled_back_from`; restaura los CHECK y elimina las 4 funciones. El guard queda con las reglas de borrador (inertes: ya no puede existir una fila `draft`/`discarded`). Nada se borra. Se ejecuta como `supabase_admin`, dueño de las tablas (en producción `postgres` no es superusuario ni miembro de ese rol).
 
 ## 9. Recomendación
 

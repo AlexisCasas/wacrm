@@ -28,7 +28,13 @@ if [ "$STAGE" = pre-migration ]; then
   check draft_functions_absent "$(q "select count(*) from pg_proc where proname in ('save_order_voucher_draft','submit_order_voucher_draft','discard_order_voucher_draft','order_voucher_draft_transition')")" 0
   check status_check_has_no_draft "$(q "select count(*) from pg_constraint where conname='order_documents_status_check' and pg_get_constraintdef(oid) like '%draft%'")" 0
 fi
-check order_tables_owned_by_postgres "$(q "select count(*) from pg_tables where schemaname='public' and tablename in ('order_documents','order_logistics_events') and tableowner<>'postgres'")" 0
+# The migration and ROLLBACK.sql must run as the TABLE OWNER (supabase_admin in production; postgres is not a member of it).
+check order_tables_owned_by_supabase_admin "$(q "select count(*) from pg_tables where schemaname='public' and tablename in ('order_documents','order_logistics','order_logistics_events') and tableowner<>'supabase_admin'")" 0
+# The executing role must be the table owner AND able to create objects in public; nothing is bypassed and no credentials are read or printed.
+qa() { printf 'begin transaction read only; %s; rollback;' "$1" | docker exec -i -e PGOPTIONS='-c statement_timeout=5s -c lock_timeout=500ms' supabase-db psql -U supabase_admin -d postgres -XqAt -v ON_ERROR_STOP=1 2>&1; }
+check owner_role_connects_as_owner "$(qa "select current_user")" supabase_admin
+check owner_role_may_alter_order_tables "$(qa "select count(*) from pg_tables t where schemaname='public' and tablename in ('order_documents','order_logistics','order_logistics_events') and pg_has_role(current_user, t.tableowner, 'USAGE')")" 3
+check owner_role_may_create_in_public "$(qa "select has_schema_privilege(current_user,'public','CREATE')::text")" true
 check no_draft_or_discarded_rows "$(q "select count(*) from public.order_documents where status in ('draft','discarded')")" 0
 check db_connections_ok "$(q "select (count(*) < 90)::text from pg_stat_activity where datname=current_database()")" true
 check no_ungranted_locks "$(q "select count(*) from pg_locks where not granted")" 0
