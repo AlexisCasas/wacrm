@@ -662,6 +662,19 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-05B.3 (R6a-R6d): begin_template_dispatch, mark_template_dispatch_sending and review_order_document refuse a cancelled order with order_cancelled, under the lock the cancellation takes; each function is otherwise byte for byte its original. R6e (a send already in flight when the cancellation arrives) is NOT in this file. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261217000000",
+      "new_file": "20261217000000_record_sent_after_cancellation.sql",
+      "sha256": "783bae408fc46ff549b60b1654609c0a324092dff6de4a0999ac3a8fc371e686",
+      "depends_on": [
+        "20261204000007",
+        "20261204000019",
+        "20261206000000",
+        "20261216000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.4 (R6e): finish_template_dispatch and resolve_template_dispatch record a send that already left (sent, wamid, message id, history) when the order was cancelled meanwhile, WITHOUT completing the packaging or touching the order; each function is otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
