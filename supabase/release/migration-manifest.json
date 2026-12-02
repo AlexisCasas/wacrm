@@ -675,6 +675,19 @@
       ],
       "status": "pending",
       "note": "Fase 3 F3-05B.4 (R6e): finish_template_dispatch and resolve_template_dispatch record a send that already left (sent, wamid, message id, history) when the order was cancelled meanwhile, WITHOUT completing the packaging or touching the order; each function is otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261218000000",
+      "new_file": "20261218000000_associate_voucher_cancelled_guard.sql",
+      "sha256": "659368a55d824e45b63a595f9e7a2b9a6ddfa6fe518093ce8dca824a8ffe360d",
+      "depends_on": [
+        "20261204000004",
+        "20261204000019",
+        "20261206000000",
+        "20261216000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.6: associate_order_document refuses (order_cancelled) a cancelled target OR source order, takes both per-order payments locks in ascending uuid order before the logistics lock and re-reads the document under the locks (stale); otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
