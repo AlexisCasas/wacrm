@@ -72,7 +72,7 @@ for v in base 1b 1c both; do
 done
 expect() { local n=$1 want=$2; local got; got=$(visible "$(U $3)" | cut -d' ' -f1); [ "$got" = "$want" ] && pass "expected rows $n=$want" || fail "expected rows $n: want $want got $got"; }
 variant base; expect supervisor 33657 1; expect logistics 1701 3; expect norole 0 4; expect viewer_supervisor 33657 7
-c=$(visible "$(U 2)" | cut -d' ' -f1); [ "$c" = 31956 ] && pass "commercial sees the 31956 not routed to logistics" || fail "commercial sees $c, expected 31956"
+c=$(visible "$(U 2)" | cut -d' ' -f1); [ "$c" = 32006 ] && pass "commercial sees the 32006 not routed only to logistics (33657 - 1651)" || fail "commercial sees $c, expected 32006"
 [ $fails -eq 0 ] && pass "every user sees exactly the same conversations (count and id hash) under all variants"
 variant base
 
