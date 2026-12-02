@@ -82,6 +82,7 @@ const BEGIN_REASON_STATUS: Record<string, number> = {
   evidence_required: 409,
   already_ready: 409,
   order_without_conversation: 409,
+  order_cancelled: 409,
 }
 
 export async function sendPackagingTemplate(
@@ -212,7 +213,12 @@ export async function sendPackagingTemplate(
 
   const { data: marked, error: markError } = await admin.rpc('mark_template_dispatch_sending', { p_account: ctx.accountId, p_actor: ctx.userId, p_dispatch: dispatchId })
   if (markError) return mapRpcError(markError)
-  if ((marked as { ok?: boolean } | null)?.ok !== true) return fail(409, 'in_progress', { dispatch_id: dispatchId })
+  const markedResult = marked as { ok?: boolean; reason?: string } | null
+  if (markedResult?.ok !== true) {
+    // The order was cancelled after the claim: nothing was sent and nothing will be. The dispatch is closed as `failed` (a fact, not a retry) so it does not stay claimed.
+    if (markedResult?.reason === 'order_cancelled') return failedBeforeMeta(409, 'order_cancelled')
+    return fail(409, 'in_progress', { dispatch_id: dispatchId })
+  }
 
   // ---- 5. the send: the EXISTING WhatsApp infrastructure, same conversation, same persistence ----
   let sent: SendMessageResult
