@@ -1,6 +1,11 @@
 name: WACRM integration candidate image - vouchers + camera (manual, artifact only)
 
 on:
+  # Registers the workflow with GitHub (workflow_dispatch alone is not discoverable off the default branch) and verifies its
+  # manual-only contract. It NEVER builds an image: the build job runs only on workflow_dispatch.
+  pull_request:
+    paths:
+      - ".github/workflows/wacrm-integ-candidate-image.yml"
   workflow_dispatch:
     inputs:
       release_sha:
@@ -16,6 +21,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  contract:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify the manual-only, artifact-only contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          t = Path('.github/workflows/wacrm-integ-candidate-image.yml').read_text()
+          b = t.split('  build-candidate:\n', 1)[1]
+          assert "if: github.event_name == 'workflow_dispatch'" in b
+          assert 'docker save' in b and 'sha256sum' in b and 'upload-artifact@v4' in b
+          assert 'docker push' not in b and 'docker login' not in b
+          S = '$' + '{{ secrets.'  # built piecewise so Actions does not expand it inside this script
+          assert b.count(S) == 1 and (S + 'WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}') in b  # the only secret is the PUBLIC anon key
+          assert 'Verify image carries no server secrets' in b
+          assert 'DEPLOYED=false' in b and 'refs/heads/integ/vouchers-camera-20261202' in b
+          assert 'merge-base --is-ancestor 1719cfd049fd291b811bae5c92944b02276c3c94' in b
+          print('INTEG_CANDIDATE_MANUAL_ONLY_CONTRACT=PASS')
+          PY
+
   build-candidate:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -58,7 +87,13 @@ jobs:
           set -euo pipefail
           SHA="$VERIFIED_SHA"
           [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "Checkout drift"; exit 1; }
-          [ "$(git rev-parse origin/integ/vouchers-camera-20261202)" = "$SHA" ] || { echo "Release is not the current HEAD of the integration branch"; exit 1; }
+          # The release must be on the integration branch and may trail its HEAD ONLY by changes to this workflow file
+          # (the commit that registered it); any other difference = refuse.
+          HEAD_BR="$(git rev-parse origin/integ/vouchers-camera-20261202)"
+          git merge-base --is-ancestor "$SHA" "$HEAD_BR" || { echo "Release is not an ancestor of the integration branch HEAD"; exit 1; }
+          EXTRA="$(git diff --name-only "$SHA" "$HEAD_BR" | grep -v '^\.github/workflows/wacrm-integ-candidate-image\.yml$' || true)"
+          [ -z "$EXTRA" ] || { echo "Branch HEAD differs from the release in files other than this workflow: refusing"; echo "$EXTRA" | head -5; exit 1; }
+          echo "branch_head=$HEAD_BR" >> "$GITHUB_OUTPUT"
           # The package must sit on top of the current production base (1719cfd0): never a rebuild of unrelated history.
           git merge-base --is-ancestor 1719cfd049fd291b811bae5c92944b02276c3c94 "$SHA" || { echo "Release does not contain the production base 1719cfd0"; exit 1; }
           [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] ||
@@ -95,6 +130,18 @@ jobs:
             { echo "Unexpected image architecture"; exit 1; }
           echo "CANDIDATE_BUILD=PASS"
 
+      - name: Verify image carries no server secrets and is not pushed anywhere
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG='${{ steps.preflight.outputs.tag }}'
+          # Names only (values are never printed). Server secrets are injected at runtime by the server's Compose, never at build.
+          NAMES="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TAG" | cut -d= -f1)"
+          if echo "$NAMES" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo "Secret-like variable name baked into the image config"; echo "$NAMES" | grep -Ei 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL' | sort -u; exit 1; fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$TAG" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo "Secret-like name found in image build history"; exit 1; fi
+          echo "env variable names baked in the image (names only): $(echo "$NAMES" | tr '\n' ' ')"
+          echo "CANDIDATE_NO_SERVER_SECRETS=PASS"
+
       - name: Export image and verify archive SHA-256
         shell: bash
         run: |
@@ -108,6 +155,9 @@ jobs:
             echo "IMAGE_TAG=${{ steps.preflight.outputs.tag }}"
             echo "IMAGE_ID=$image_id"
             echo "PLATFORM=linux/amd64"
+            echo "BASE_SHA=1719cfd049fd291b811bae5c92944b02276c3c94"
+            echo "BRANCH_HEAD_AT_BUILD=${{ steps.preflight.outputs.branch_head }}"
+            echo "REGISTRY_PUSH=false"
             echo "PUBLIC_BUILD_CONFIG_SHA256=$(cat /tmp/wacrm-public-build-config.sha256)"
             echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
             echo "DEPLOYED=false"
