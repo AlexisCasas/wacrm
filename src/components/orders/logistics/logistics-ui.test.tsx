@@ -198,6 +198,87 @@ describe('VoucherSection · upload from the order', () => {
     expect(forms[1].get('allow_duplicate')).toBe('true')
   })
 
+  describe('drag & drop', () => {
+    const zone = () => screen.getByLabelText('uploadVoucher').closest('section') as HTMLElement
+    const drag = (files: File[]) => ({ dataTransfer: { types: ['Files'], files } })
+    const posts = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'POST')
+    const okFetch = () => stubFetch((url, init) => (init?.method === 'POST' ? { status: 201, body: { created: true, document: doc() } } : { body: { url: 'u', document: doc(), ocr: null, reviewed_data: null, comparison: [] } }))
+
+    it('shows the hint while dragging, uploads ONCE on drop through the same endpoint and form as the button', async () => {
+      const f = okFetch()
+      render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.dragEnter(zone(), drag([file()]))
+      expect(screen.getByText('dropHere')).toBeTruthy()
+      expect(posts(f)).toHaveLength(0)
+      fireEvent.drop(zone(), drag([file()]))
+      expect(screen.queryByText('dropHere')).toBeNull()
+      await waitFor(() => expect(posts(f)).toHaveLength(1))
+      const form = (posts(f)[0][1] as RequestInit).body as FormData
+      expect([...form.keys()].sort()).toEqual(['file', 'order_id', 'request_key'])
+      expect(form.get('order_id')).toBe(ORDER)
+    })
+
+    it('a drag that leaves the zone removes the hint and sends nothing', () => {
+      const f = okFetch()
+      render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.dragEnter(zone(), drag([]))
+      fireEvent.dragLeave(zone(), drag([]))
+      expect(screen.queryByText('dropHere')).toBeNull()
+      expect(posts(f)).toHaveLength(0)
+    })
+
+    it('rejects an unsupported type or several files without calling the server', () => {
+      const f = okFetch()
+      render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.drop(zone(), drag([new File(['x'], 'a.exe', { type: 'application/x-msdownload' })]))
+      fireEvent.drop(zone(), drag([file(), file()]))
+      expect(posts(f)).toHaveLength(0)
+    })
+
+    it('a network error is reported and the same file can be retried with the same key', async () => {
+      let n = 0
+      const f = stubFetch((_u, init) => {
+        if (init?.method !== 'POST') return { body: {} }
+        n += 1
+        if (n === 1) throw new Error('offline')
+        return { status: 201, body: { created: true, document: doc() } }
+      })
+      render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.drop(zone(), drag([file()]))
+      await waitFor(() => expect(n).toBe(1))
+      fireEvent.drop(zone(), drag([file()]))
+      await waitFor(() => expect(n).toBe(2))
+      const keys = posts(f).map(([, i]) => ((i as RequestInit).body as FormData).get('request_key'))
+      expect(keys[1]).toBe(keys[0])
+    })
+
+    it('a file dropped OUTSIDE the zone is cancelled (browser will not open it) and uploads nothing; text drags are untouched', () => {
+      const f = okFetch()
+      render(
+        <div>
+          <p>elsewhere</p>
+          <VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />
+        </div>,
+      )
+      const outside = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(outside, 'dataTransfer', { value: { types: ['Files'], files: [file()] } })
+      screen.getByText('elsewhere').dispatchEvent(outside)
+      expect(outside.defaultPrevented).toBe(true)
+      const text = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(text, 'dataTransfer', { value: { types: ['text/plain'], files: [] } })
+      screen.getByText('elsewhere').dispatchEvent(text)
+      expect(text.defaultPrevented).toBe(false)
+      expect(posts(f)).toHaveLength(0)
+    })
+
+    it('once packaging started a drop does nothing', () => {
+      const f = okFetch()
+      render(<VoucherSection orderId={ORDER} status="packing" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.drop(screen.getByText('vouchersClosed').closest('section') as HTMLElement, drag([file()]))
+      expect(posts(f)).toHaveLength(0)
+    })
+  })
+
   it('once packaging started there is no upload control', () => {
     stubFetch(() => undefined)
     render(<VoucherSection orderId={ORDER} status="packing" vouchers={[doc({ status: 'validated', version: 1 })] as never} onChanged={() => undefined} />)

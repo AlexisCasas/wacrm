@@ -2885,6 +2885,8 @@
     },
     "voucherTitle": "Voucher",
     "uploadVoucher": "Upload voucher",
+    "dropHere": "Drop here to upload the voucher",
+    "dropOneFile": "Drop a single file at a time.",
     "noVouchers": "There are no vouchers for this order yet.",
     "vouchersClosed": "Packing has started: vouchers can no longer be uploaded or validated.",
     "uploadedToast": "Voucher uploaded. Review and validate it.",
