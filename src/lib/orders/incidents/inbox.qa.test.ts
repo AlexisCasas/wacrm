@@ -187,7 +187,7 @@ describe.skipIf(!ENABLED)('F3-01C.1 · incidents inbox against a real stack', { 
     }
     await newIncident('main', { subject: ids.orderA, type: 'AUD-07' })
     // Synthetic AUD-10 case. This does not start the Shalom detector or send a notice.
-    await newIncident('noPickup', { subject: ids.orderA, type: 'AUD-10' })
+    await newIncident('no_pickup', { subject: ids.orderA, type: 'AUD-10' })
     await newIncident('evid', { subject: ids.orderA })
     await newIncident('race', { subject: ids.orderA })
     await newIncident('csrf', { subject: ids.orderA })
@@ -476,9 +476,9 @@ describe.skipIf(!ENABLED)('F3-01C.1 · incidents inbox against a real stack', { 
         const res = await list(actor, '?type=AUD-10&limit=50')
         expect(res.status).toBe(200)
         const found = res.body.incidents as Array<{ id: string; type_code: string; order_id: string }>
-        expect(found.map((item) => item.id)).toEqual([ids.noPickup])
+        expect(found.map((item) => item.id)).toEqual([ids.no_pickup])
         expect(found[0]).toMatchObject({ type_code: 'AUD-10', order_id: ids.orderA })
-        const opened = await detail(actor, ids.noPickup)
+        const opened = await detail(actor, ids.no_pickup)
         expect(opened.status).toBe(200)
         expect((opened.body.incident as { type_code: string }).type_code).toBe('AUD-10')
       }
@@ -488,13 +488,13 @@ describe.skipIf(!ENABLED)('F3-01C.1 · incidents inbox against a real stack', { 
     it('does not expose AUD-10 to commercial, viewers, unauthenticated users or other accounts', async () => {
       for (const actor of [w.comm, w.viewer]) {
         expect((await list(actor, '?type=AUD-10')).status).toBe(403)
-        expect((await detail(actor, ids.noPickup)).status).toBe(403)
+        expect((await detail(actor, ids.no_pickup)).status).toBe(403)
       }
       expect((await api(null, 'GET', `${BASE}?type=AUD-10`)).status).toBe(401)
       const foreign = await list(w.foreign, '?type=AUD-10')
       expect(foreign.status).toBe(200)
       expect(foreign.body.incidents).toEqual([])
-      expect((await detail(w.foreign, ids.noPickup)).status).toBe(404)
+      expect((await detail(w.foreign, ids.no_pickup)).status).toBe(404)
     })
   })
 
