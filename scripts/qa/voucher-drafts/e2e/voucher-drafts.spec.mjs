@@ -93,7 +93,7 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
   await expect(page.getByText('Borrador', { exact: true })).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: 'Más acciones' }).first().click()
   await page.getByRole('menuitem', { name: 'Enviar a revisión' }).click()
-  await expect(page.getByText('En revisión', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByText('En revisión', { exact: true }).first()).toBeVisible({ timeout: 20_000 })
   await page.screenshot({ path: `${SHOTS}/06-in-review.png` })
   rows = await docs()
   expect(rows.map((r) => r.status)).toEqual(['discarded', 'pending_review'])
