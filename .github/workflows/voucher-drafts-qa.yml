@@ -22,6 +22,9 @@ jobs:
     name: Browser QA on a disposable stack
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      # the app image runs Node 20; supabase-js needs a global WebSocket there (seed, app and tests)
+      NODE_OPTIONS: --experimental-websocket
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -60,7 +63,6 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Functional QA
         env:
-          NODE_OPTIONS: --experimental-websocket
           SHOTS: qa-screenshots
         run: npx playwright test -c scripts/qa/voucher-drafts/e2e/playwright.config.mjs
       - name: Upload screenshots and report
