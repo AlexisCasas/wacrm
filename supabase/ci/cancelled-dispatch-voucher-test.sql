@@ -208,22 +208,23 @@ BEGIN
   PERFORM pg_temp.probe(p_id, r || ' | business_changed=' || (pg_temp.business() IS DISTINCT FROM v_before)::text);
 END $$;
 
--- logistics in `packing` WITH the evidence selected: the minimum for begin_template_dispatch to reach its own checks
+-- logistics in `packing` WITH the evidence selected, built through the REAL operations (no trigger is disabled): the voucher is VALIDATED by review_order_document,
+-- packaging is started by start_order_packaging and the evidence is selected by select_order_evidence. That is the state production reaches before a dispatch, and the
+-- one order_logistics_guard requires (a validated voucher of the same order) for the later `packing -> ready_for_dispatch` update of finish_template_dispatch(sent).
 CREATE FUNCTION pg_temp.packing(p_order text) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE v_evid uuid := gen_random_uuid(); v_voucher text := 'vk_' || p_order;
+DECLARE
+  v_voucher text := 'vk_' || p_order; v_evid uuid := gen_random_uuid(); r jsonb;
 BEGIN
   PERFORM pg_temp.mk_voucher(v_voucher, p_order);
-  INSERT INTO order_documents (id, account_id, order_id, kind, status, association, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source, source_message_id, uploaded_by)
-    VALUES (v_evid, pg_temp.uid('acc'), pg_temp.uid(p_order), 'evidence', 'active', 'direct', 'R6-evid-' || p_order, 'account-' || pg_temp.uid('acc') || '/orders/x/evidence/' || p_order || '.jpg',
-            'e.jpg', 'image/jpeg', 10, encode(sha256(convert_to('r6-evid-' || p_order, 'UTF8')), 'hex'), 'chat_message', pg_temp.uid('msg_' || p_order), pg_temp.uid('sup'));
-  ALTER TABLE order_logistics DISABLE TRIGGER order_logistics_guard;
-  BEGIN
-    INSERT INTO order_logistics (order_id, account_id, status, voucher_document_id, validated_at, evidence_document_id, packaging_started_at, packaging_started_by)
-      VALUES (pg_temp.uid(p_order), pg_temp.uid('acc'), 'packing', pg_temp.uid(v_voucher), now(), v_evid, now(), pg_temp.uid('sup'));
-  EXCEPTION WHEN OTHERS THEN
-    RAISE NOTICE 'FIXTURE_ERROR packing % :: % %', p_order, SQLSTATE, SQLERRM;
-  END;
-  ALTER TABLE order_logistics ENABLE TRIGGER order_logistics_guard;
+  r := pg_temp.svc(format('select public.review_order_document(%L,%L,%L,%L,NULL,%L::jsonb)', pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid(v_voucher), 'validate',
+                          '{"amount":"10.00","operation":"fx-' || p_order || '"}'));
+  IF (r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'FIXTURE_ERROR packing % validate :: %', p_order, r; END IF;
+  r := pg_temp.svc(format('select public.start_order_packaging(%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid(p_order)));
+  IF (r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'FIXTURE_ERROR packing % start :: %', p_order, r; END IF;
+  r := pg_temp.svc(format('select public.select_order_evidence(%L,%L,%L,%L,%L,%L,%L,%L,%L,10,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid(p_order), pg_temp.uid('msg_' || p_order), v_evid,
+                          'fx-evid-' || p_order, 'account-' || pg_temp.uid('acc') || '/orders/' || pg_temp.uid(p_order) || '/evidence/' || v_evid || '/e.jpg', 'e.jpg', 'image/jpeg',
+                          encode(sha256(convert_to('fx-evid-' || p_order, 'UTF8')), 'hex')));
+  IF (r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'FIXTURE_ERROR packing % evidence :: %', p_order, r; END IF;
 END $$;
 
 CREATE FUNCTION pg_temp.begin_sql(p_order text, p_key text, p_actor text DEFAULT 'logi', p_acc text DEFAULT 'acc') RETURNS text LANGUAGE sql AS $$
