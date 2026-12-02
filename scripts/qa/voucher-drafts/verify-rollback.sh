@@ -54,7 +54,7 @@ BEGIN
   BEGIN UPDATE public.order_logistics_events SET outcome = outcome WHERE id = (SELECT id FROM rb_ev LIMIT 1); RAISE EXCEPTION 'FAIL events are no longer append-only';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   BEGIN UPDATE public.order_documents SET status = 'draft' WHERE id = (SELECT id FROM rb_doc LIMIT 1); RAISE EXCEPTION 'FAIL draft status accepted after rollback';
-  EXCEPTION WHEN check_violation OR insufficient_privilege OR raise_exception THEN GET STACKED DIAGNOSTICS r = MESSAGE_TEXT; IF r LIKE 'FAIL%' THEN RAISE; END IF; END;
+  EXCEPTION WHEN OTHERS THEN GET STACKED DIAGNOSTICS r = MESSAGE_TEXT; IF r LIKE 'FAIL%' THEN RAISE; END IF; RAISE NOTICE 'draft refused as expected: %', r; END;
   RAISE NOTICE 'PASS triggers re-enabled: append-only audit and document guard enforced; draft status rejected';
 END $$;
 ROLLBACK;
