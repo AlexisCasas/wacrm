@@ -2883,6 +2883,26 @@
       "packing": "Packing in progress",
       "ready_for_dispatch": "Ready for dispatch"
     },
+    "saveDraft": "Save as draft",
+    "draftDialogTitle": "Save voucher as a draft",
+    "draftDialogHint": "A draft is not sent to review and does not move the order forward. You can review it and send it whenever you want.",
+    "draftFile": "Selected file",
+    "draftNoPreview": "No preview for this format.",
+    "cancel": "Cancel",
+    "savingDraft": "Saving…",
+    "draftSavedToast": "Draft saved. It has not been sent to review yet.",
+    "submitDraft": "Send to review",
+    "draftSubmittedToast": "Draft sent to review.",
+    "deleteDraft": "Delete voucher",
+    "deleteDraftTitle": "Delete voucher",
+    "deleteDraftBody": "Are you sure you want to delete this voucher? This action cannot be undone.",
+    "draftDeletedToast": "Draft deleted.",
+    "moreActions": "More actions",
+    "editDetail": "Edit detail",
+    "viewDetail": "View detail",
+    "draftNote": "A draft is not sent or counted for validation until you send it to review.",
+    "confirmDelete": "Delete",
+    "draftHint": "Draft: not sent to review yet. Check it and send it from the voucher ··· menu.",
     "voucherTitle": "Voucher",
     "uploadVoucher": "Upload voucher",
     "dropHere": "Drop here to upload the voucher",
@@ -2896,11 +2916,13 @@
     "reviewAndValidate": "Review and validate",
     "version": "v{n}",
     "docStatus": {
+      "draft": "Draft",
       "pending_review": "In review",
       "validated": "Validated",
       "rejected": "Rejected",
       "superseded": "Replaced",
-      "active": "Current"
+      "active": "Current",
+      "discarded": "Deleted"
     },
     "association": {
       "direct": "Uploaded from the order",
@@ -3037,6 +3059,9 @@
       "association_refused": "The order no longer accepts the voucher"
     },
     "err": {
+      "not_draft": "This voucher is no longer a draft (someone else sent or deleted it).",
+      "order_cancelled": "The order is cancelled: it accepts no vouchers.",
+      "draft_requires_order": "A draft must belong to an order.",
       "generic": "The action could not be completed. Try again.",
       "network_error": "No connection to the server.",
       "internal_error": "An unexpected error occurred.",

@@ -32,7 +32,7 @@ function adminWith(rpc: { data?: unknown; error?: { code: string; message: strin
   const admin = {
     rpc: async (_name: string, args: Record<string, unknown>) => (calls.push(args), { data: rpc.data ?? null, error: rpc.error ?? null }),
     from: () => {
-      const b: Record<string, unknown> = { select: () => b, eq: () => b, maybeSingle: async () => ({ data: view, error: null }) }
+      const b: Record<string, unknown> = { select: () => b, eq: () => b, neq: () => b, maybeSingle: async () => ({ data: view, error: null }) }
       return b
     },
   } as unknown as SupabaseClient
@@ -80,7 +80,7 @@ describe('getDocumentDetail', () => {
     return {
       supabase: {
         from: (table: string) => {
-          const b: Record<string, unknown> = { select: () => b, eq: () => b, maybeSingle: async () => ({ data: tables[table] ?? null, error: null }) }
+          const b: Record<string, unknown> = { select: () => b, eq: () => b, neq: () => b, maybeSingle: async () => ({ data: tables[table] ?? null, error: null }) }
           return b
         },
       } as unknown as SupabaseClient,
@@ -135,6 +135,7 @@ describe('getOrderPanel', () => {
           const b: Record<string, unknown> = {
             select: () => b,
             eq: () => b,
+            neq: () => b,
             order: () => b,
             limit: async () => ({ data: [], error: null }),
             maybeSingle: async () => ({ data: table === 'order_confirmations' ? (opts.order ?? null) : table === 'order_logistics' ? (opts.logistics ?? null) : null, error: null }),

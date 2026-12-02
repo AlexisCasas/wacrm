@@ -106,6 +106,7 @@ export async function getDocumentDetail(ctx: LogisticsCaller, documentId: string
     .select(`${DOCUMENT_PUBLIC_COLUMNS}, ocr_provider, reviewed_at, ocr_result, reviewed_data`)
     .eq('account_id', ctx.accountId)
     .eq('id', documentId)
+    .neq('status', 'discarded')
     .maybeSingle()
   if (error) {
     console.error('[logistics] document detail failed:', error.code)

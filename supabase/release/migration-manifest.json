@@ -570,6 +570,19 @@
       ],
       "status": "pending",
       "note": "Processed requires a validated voucher AND the customer voucher template sent for it; the carrier's at-origin alone no longer counts. Mapping and read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
+    },
+    {
+      "new_version": "20261219000000",
+      "new_file": "20261219000000_order_voucher_drafts.sql",
+      "sha256": "5be68f954748f0bc2f3c6e6222801ec4195beef7c28cecab30b3130da2493bf8",
+      "depends_on": [
+        "20261204000003",
+        "20261204000004",
+        "20261204000008",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "VOUCHER-DRAFTS-01: draft/discarded voucher states, 3 service_role RPCs, guard rules, audit event types (rebuilt from the current vocabulary). Additive; no row is rewritten; existing voucher RPCs untouched. Apply BEFORE the app that reads it; requires separate production approval. NOT applied anywhere."
     }
   ]
 }
