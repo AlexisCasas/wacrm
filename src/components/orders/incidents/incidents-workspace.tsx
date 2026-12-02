@@ -122,7 +122,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
   };
 
   const set = (key: keyof Filters) => (value: string | null) => value && setFilters((f) => ({ ...f, [key]: value }));
-  const filtering = JSON.stringify(filters) !== JSON.stringify(NO_FILTERS);
+  const filtering = JSON.stringify(filters) !== JSON.stringify(noPickupView ? { ...NO_FILTERS, type: 'AUD-10' } : NO_FILTERS);
   const assigneeLabel = (value: string) =>
     value === ALL ? t("allAssignees") : value === "me" ? t("mine") : value === "none" ? t("unassigned") : (assignees.find((a) => a.user_id === value)?.name ?? value);
 

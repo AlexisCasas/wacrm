@@ -208,6 +208,7 @@ describe('F3-UI-03 Shalom no-pickup review', () => {
     expect(screen.queryByLabelText('typeFilter')).toBeNull()
     expect(screen.getByRole('link', { name: 'allIncidentsLink' }).getAttribute('href')).toBe('/logistics-audit')
     expect(posts()).toHaveLength(0)
+    expect((screen.getByRole('button', { name: 'clearFilters' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('does not remove AUD-10 when the user clears filters', async () => {
