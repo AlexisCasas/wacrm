@@ -14,6 +14,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 //   * order_id absent   -> bulk upload: the voucher is registered "pending association" (batch_id groups a bulk upload so it can be resumed).
 //   Idempotent on request_key. The account and the actor come from the session, never from the request. The file goes to the PRIVATE order-docs
 //   bucket (server side) and is registered by an RPC that re-validates flag, area, role and order ownership in the database.
+//   as_draft=true (order_id required) saves the file as a DRAFT: nothing is reviewed, read, validated or advanced until someone sends it to review.
 // GET  /api/orders/logistics/documents?order_id=&batch_id=&kind=&status=&association=&limit=   lists documents (RLS applies).
 //
 // Flag OFF (or no logistics/supervisor area, or viewer) -> 403 and nothing is read or written.
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
         batchId: text(form.get('batch_id')),
         requestKey,
         allowDuplicate: text(form.get('allow_duplicate')) === 'true',
+        asDraft: text(form.get('as_draft')) === 'true',
       },
     )
     return respond(result)

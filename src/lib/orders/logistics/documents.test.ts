@@ -185,6 +185,7 @@ describe('listDocuments (caller client, RLS on top of the account filter)', () =
     const b: Record<string, unknown> = {
       select: () => b,
       eq: (c: string, v: unknown) => (calls.push([c, v]), b),
+      neq: (c: string, v: unknown) => (calls.push([`neq:${c}`, v]), b),
       order: () => b,
       limit: async (n: number) => (calls.push(['limit', n]), { data: rows, error: null }),
     }
@@ -196,6 +197,16 @@ describe('listDocuments (caller client, RLS on top of the account filter)', () =
     const r = await listDocuments(caller([{ id: DOC }], calls), { orderId: ORDER, association: 'pending', limit: 9999 })
     expect(r).toMatchObject({ ok: true, body: { documents: [{ id: DOC }] } })
     expect(calls).toEqual(expect.arrayContaining([['account_id', ACCOUNT], ['order_id', ORDER], ['association', 'pending'], ['limit', 100]]))
+  })
+
+  it('hides discarded (deleted) drafts unless one explicitly asks for a status; a draft can be listed by status', async () => {
+    const calls: Array<[string, unknown]> = []
+    await listDocuments(caller([], calls), { orderId: ORDER })
+    expect(calls).toContainEqual(['neq:status', 'discarded'])
+    const calls2: Array<[string, unknown]> = []
+    expect((await listDocuments(caller([], calls2), { status: 'draft' })).ok).toBe(true)
+    expect(calls2).toContainEqual(['status', 'draft'])
+    expect(calls2.some(([c]) => c === 'neq:status')).toBe(false)
   })
 
   it.each([
@@ -211,7 +222,7 @@ describe('listDocuments (caller client, RLS on top of the account filter)', () =
 
 describe('documentSignedUrl', () => {
   const caller = (doc: unknown) => ({
-    supabase: { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: doc, error: null }) }) }) }) }) } as unknown as SupabaseClient,
+    supabase: { from: () => ({ select: () => ({ eq: () => ({ eq: () => ({ neq: () => ({ maybeSingle: async () => ({ data: doc, error: null }) }) }) }) }) }) } as unknown as SupabaseClient,
     userId: USER,
     accountId: ACCOUNT,
     role: 'agent' as const,
