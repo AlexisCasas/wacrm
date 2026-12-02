@@ -88,7 +88,6 @@ describe('what the screen, the routes and the service can do', () => {
       'order_documents',
       'order_logistics',
       'order_shipments',
-      'profiles',
       'recovery_candidate_settings',
       'recovery_candidates',
     ])
