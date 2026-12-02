@@ -382,6 +382,7 @@
       "noCustomerMessages": "Sin mensajes del cliente"
     },
     "composer": {
+      "takePhoto": "Tomar foto",
       "draftHint": "Toca ✨ para redactar una respuesta con IA — puedes editarla antes de enviar",
       "sessionExpiredHint": "La sesión de 24 horas expiró. Usa una plantilla para reconectar.",
       "contactBlockedHint": "Este contacto está bloqueado. Desbloquéalo para volver a enviar mensajes.",

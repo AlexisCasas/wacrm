@@ -248,7 +248,10 @@ describe("Inbox filters (server-side set)", () => {
     h.chipRows = [{ conversation_id: "2", ui_status: "confirmed", financial_status: "paid" }];
     await choose("orderFinancial", "orderFinancials.paid");
     await waitFor(() => expect(h.filterCalls.some((c) => c.p_financial === "paid")).toBe(true));
-    expect(screen.getByText("Beto")).toBeTruthy();
+    // The RPC invocation precedes the async row fetch + React render.
+    // Wait for the server-confirmed conversation to appear rather than
+    // asserting synchronously while the prior empty state is still shown.
+    await waitFor(() => expect(screen.getByText("Beto")).toBeTruthy());
     await waitFor(() => expect(screen.getByTitle("orderFinancial").textContent).toBe("orderFinancials.paid"));
   });
 
