@@ -32,10 +32,14 @@ describe('F3-03A migration: a request, never a cancellation', () => {
     expect(code).not.toMatch(/\bIF\s+CASE\b/)
   })
 
-  it('has no caller in the application or the scheduled scripts', () => {
-    const callers = [...files('src'), ...files('scripts')]
-      .filter((f) => /\.(ts|tsx|js|cjs|mjs|sh|d)$/.test(f) && !f.endsWith('late-cancellation-contract.test.ts'))
-      .filter((f) => /request_late_cancellation/.test(readFileSync(f, 'utf8')))
-    expect(callers).toEqual([])
+  it('has ONE caller, the screen\'s service (F3-UI-01), and none in the scheduled scripts', () => {
+    const callers = (dirs: string[]) =>
+      dirs
+        .flatMap((d) => files(d))
+        .filter((f) => /\.(ts|tsx|js|cjs|mjs|sh|d)$/.test(f) && !/\.(test|spec)\.(ts|tsx)$/.test(f))
+        .filter((f) => /request_late_cancellation/.test(readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '')))
+    // the only application caller is the late-cancellation service, reached by a person's request from the screen (never by a cron or an automation)
+    expect(callers(['src']).map((f) => f.replace(/\\/g, '/').replace(/^.*?(src\/)/, '$1'))).toEqual(['src/lib/orders/late-cancellation/service.ts'])
+    expect(callers(['scripts'])).toEqual([])
   })
 })

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { Loader2, Search, ShieldAlert } from "lucide-react";
 
@@ -145,10 +146,11 @@ export function IncidentsWorkspace() {
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden>
           <ShieldAlert className="size-5" />
         </span>
-        <div>
+        <div className="min-w-0 flex-1">
           <h2 id="incidents-title" className="text-xl font-semibold leading-tight text-foreground">{t("title")}</h2>
           <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
         </div>
+        <Link href="/logistics-audit/late-cancellations" className="text-sm text-primary hover:underline">{t("lateCancellationsLink")}</Link>
       </div>
 
       {state !== "disabled" && state !== "forbidden" && (

@@ -184,6 +184,13 @@ jobs:
       - name: Race late-cancellation requests against each other, cancellation and delivery (F3-03A)
         run: bash supabase/ci/late-cancellation-concurrency.sh
 
+      - name: Verify the late-cancellation screen - reads per role and account, the keys it sends, duplicates, no business effects (F3-UI-01)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-ui-test.sql
+
       - name: Verify recovery candidates - rules, exclusions, supersession, idempotency, isolation, no business effects (F3-04A)
         run: |
           set -euo pipefail
