@@ -204,6 +204,13 @@ jobs:
       - name: Race recovery-candidate identifications against each other, cancellation and delivery (F3-04A)
         run: bash supabase/ci/recovery-candidates-concurrency.sh
 
+      - name: Verify the recovery-candidates inbox - reads per role and account, browser cannot write, nothing changes in the business (F3-UI-02)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/recovery-candidates-ui-test.sql
+
       - name: Observe what the code allows after a cancellation - money, manual delivery, logistics (F3-05A, diagnostic only)
         run: |
           set -euo pipefail

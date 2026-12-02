@@ -150,7 +150,10 @@ export function IncidentsWorkspace() {
           <h2 id="incidents-title" className="text-xl font-semibold leading-tight text-foreground">{t("title")}</h2>
           <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
         </div>
-        <Link href="/logistics-audit/late-cancellations" className="text-sm text-primary hover:underline">{t("lateCancellationsLink")}</Link>
+        <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          <Link href="/logistics-audit/late-cancellations" className="text-primary hover:underline">{t("lateCancellationsLink")}</Link>
+          <Link href="/logistics-audit/candidates" className="text-primary hover:underline">{t("recoveryCandidatesLink")}</Link>
+        </nav>
       </div>
 
       {state !== "disabled" && state !== "forbidden" && (

@@ -160,7 +160,8 @@
     "menuSettings": "Configuración",
     "menuSignOut": "Cerrar sesión",
     "logisticsAudit": "Auditoría logística",
-    "lateCancellations": "Cancelaciones tardías"
+    "lateCancellations": "Cancelaciones tardías",
+    "recoveryCandidates": "Candidatos de recuperación"
   },
   "ModeToggle": {
     "switchMode": "Cambiar a modo {mode}"
@@ -3597,6 +3598,176 @@
     },
     "chipCancelled": "Anulado"
   },
+  "RecoveryCandidates": {
+    "title": "Candidatos de recuperación",
+    "subtitle": "Pedidos marcados para una revisión interna (no recojo o cancelación tardía)",
+    "back": "Volver a las incidencias",
+    "notice": "Un candidato no es un producto revendible ni autoriza recuperar, revender, reservar, devolver o cancelar. No hay inventario ni verificación física de la mercancía. Solo marca un pedido para revisión interna; las decisiones de negocio siguen pendientes.",
+    "searchLabel": "Pedido o cliente",
+    "searchPlaceholder": "Referencia del pedido o nombre del cliente",
+    "search": "Buscar",
+    "clear": "Limpiar",
+    "invalidSearch": "Escribe al menos 2 caracteres.",
+    "statusFilter": "Estado de revisión",
+    "reasonFilter": "Motivo",
+    "allStatuses": "Todos los estados",
+    "allReasons": "Todos los motivos",
+    "colOrder": "Pedido",
+    "colReason": "Motivo",
+    "colLocation": "Ubicación",
+    "colStatus": "Revisión",
+    "colBlockers": "Bloqueos",
+    "colIdentified": "Identificado",
+    "open": "Ver",
+    "openCandidate": "Ver candidato {ref}",
+    "orderNotVisible": "Pedido no disponible",
+    "loading": "Cargando",
+    "retry": "Reintentar",
+    "loadMore": "Cargar más",
+    "empty": "No hay candidatos.",
+    "emptyFiltered": "Ningún candidato coincide con los filtros.",
+    "error": "No se pudieron cargar los candidatos.",
+    "disabled": "Los candidatos de recuperación no están habilitados para esta cuenta.",
+    "forbidden": "No tienes permiso para ver los candidatos de recuperación.",
+    "detailTitle": "Detalle del candidato",
+    "closeDetail": "Cerrar el detalle",
+    "detailError": "No se pudo cargar el detalle.",
+    "orderRef": "Referencia {ref}",
+    "orderSection": "Pedido y contexto logístico",
+    "product": "Producto",
+    "destination": "Destino",
+    "logisticsState": "Estado logístico",
+    "voucher": "Voucher",
+    "voucherYes": "Con voucher",
+    "voucherNo": "Sin voucher",
+    "shipmentState": "Envío",
+    "noShipment": "Sin guía registrada",
+    "trackingState": "Seguimiento",
+    "pickupState": "Recojo",
+    "guide": "Guía",
+    "episode": "Episodio de destino",
+    "none": "—",
+    "evidenceTitle": "Evidencia registrada",
+    "evidenceNote": "Solo categorías y fechas; no hay importes ni datos personales.",
+    "arrivalDate": "Llegada a destino",
+    "dateBasis": "Base de la fecha",
+    "enteredSource": "Origen del dato",
+    "dueDate": "Fecha de revisión (D+16)",
+    "daysSinceArrival": "Días desde la llegada",
+    "requestSituation": "Situación de la solicitud",
+    "requestCreatedAt": "Solicitud registrada",
+    "blockersTitle": "Bloqueos",
+    "blockersStored": "Al identificar",
+    "blockersCurrent": "Ahora",
+    "blockersCurrentUnavailable": "No se pudieron leer los bloqueos actuales.",
+    "blockersNotApplicable": "Solo se leen mientras el candidato está pendiente de revisión.",
+    "blockersNote": "Los bloqueos al identificar son una fotografía; no autorizan nada.",
+    "requestTitle": "Solicitud de cancelación tardía",
+    "requestReason": "Motivo",
+    "requestBy": "Solicitada por {name}",
+    "incidentRef": "Incidencia AUD-12 · {ref}",
+    "historyTitle": "Historial",
+    "history": {
+      "identified": "Identificado por {name}",
+      "dismissed": "Apartado por {name}",
+      "dismissedAnonymous": "Apartado",
+      "superseded": "Dejó de aplicar"
+    },
+    "closedReason": "Motivo: {reason}",
+    "dismissTitle": "Apartar candidato",
+    "dismissButton": "Apartar candidato",
+    "dismissReasonLabel": "Motivo para apartarlo",
+    "dismissSubmit": "Apartar",
+    "dismissSubmitting": "Registrando",
+    "dismissBlocked": {
+      "not_authorized": "Apartar candidatos está deshabilitado: todavía no se ha definido quién puede hacerlo (decisión pendiente de Keyler). Mientras tanto la pantalla es solo de consulta.",
+      "not_identified": "Este candidato ya no está pendiente de revisión."
+    },
+    "status": {
+      "identified": "Pendiente de revisión",
+      "dismissed": "Apartado",
+      "superseded": "Ya no aplica"
+    },
+    "reason": {
+      "no_pickup": "No recojo en la agencia",
+      "cancellation_review": "Revisión de cancelación"
+    },
+    "location": {
+      "at_destination": "En la agencia",
+      "in_transit": "En tránsito"
+    },
+    "blocker": {
+      "business_rules_pending": "Reglas de negocio pendientes",
+      "unreconciled_payment": "Pago sin conciliar",
+      "cancellation_unapproved": "Cancelación sin aprobar",
+      "refund_possible": "Posible devolución"
+    },
+    "superseded": {
+      "cancelled": "El pedido se anuló",
+      "closed": "El pedido se finalizó",
+      "picked_up": "El pedido se recogió",
+      "tracking_stopped": "Se detuvo el seguimiento",
+      "guide_changed": "Cambió la guía",
+      "left_destination": "Salió del destino",
+      "new_episode": "Nuevo episodio en destino",
+      "location_changed": "Cambió la ubicación",
+      "request_closed": "Se cerró la solicitud",
+      "basis_changed": "Cambió la base"
+    },
+    "situation": {
+      "voucher": "Con voucher o embalando",
+      "packed": "Embalaje notificado",
+      "in_transit": "En tránsito",
+      "at_destination": "En la agencia"
+    },
+    "role": {
+      "logistics": "Logística",
+      "supervisor": "Supervisor",
+      "commercial": "Comercial",
+      "none": "Sin área"
+    },
+    "logistics": {
+      "pending_voucher": "Esperando voucher",
+      "voucher_validated": "Voucher validado",
+      "packing": "Embalando",
+      "ready_for_dispatch": "Listo para despacho"
+    },
+    "shipment": {
+      "registered": "Guía registrada",
+      "at_origin": "En origen",
+      "in_transit": "En tránsito",
+      "at_destination": "En la agencia",
+      "delivered": "Entregado"
+    },
+    "tracking": {
+      "active": "Activo",
+      "requires_attention": "Requiere atención",
+      "stopped": "Detenido",
+      "delivered": "Entregado"
+    },
+    "pickup": {
+      "none": "Sin recojo pendiente",
+      "waiting_pickup": "Esperando recojo",
+      "alerted_15d": "Aviso de 15 días",
+      "abandoned": "Abandonado",
+      "completed": "Recogido"
+    },
+    "errors": {
+      "dismiss_not_authorized": "Apartar candidatos no está autorizado todavía. No se cambió nada.",
+      "not_found": "No se encontró el candidato.",
+      "not_identified": "El candidato ya no está pendiente de revisión. No se cambió nada.",
+      "reason_required": "Escribe el motivo.",
+      "reason_too_long": "El motivo supera los 300 caracteres.",
+      "feature_disabled": "Los candidatos de recuperación están deshabilitados.",
+      "forbidden": "No tienes permiso para esta acción.",
+      "operational_role_required": "Tu área no permite esta acción.",
+      "invalid_request": "Los datos no son válidos.",
+      "rate_limited": "Demasiados intentos. Espera un momento.",
+      "cross_origin_refused": "La solicitud fue rechazada por seguridad. Recarga la página.",
+      "network": "No hubo respuesta. Puedes volver a pulsar: no se aplicará dos veces.",
+      "generic": "No se pudo completar la acción."
+    }
+  },
   "LateCancellations": {
     "title": "Cancelaciones tardías",
     "subtitle": "Solicitudes de revisión de pedidos ya preparados, en tránsito o en la agencia",
@@ -3730,6 +3901,7 @@
   "LogisticsIncidents": {
     "title": "Auditoría logística",
     "lateCancellationsLink": "Cancelaciones tardías",
+    "recoveryCandidatesLink": "Candidatos de recuperación",
     "subtitle": "Incidencias de pedidos y vouchers que necesitan atención",
     "searchLabel": "Referencia del pedido",
     "searchPlaceholder": "Referencia del pedido (8 caracteres o más)",
