@@ -546,6 +546,158 @@
       ],
       "status": "pending",
       "note": "Confirmed-orders list only: nullable account-scoped historical visible-from cutoff, NULL by default. No order deletion or data changes; activation only after verifying Inkaclick account and date."
+    },
+    {
+      "new_version": "20261208000000",
+      "new_file": "20261208000000_logistics_incidents.sql",
+      "sha256": "72e070d8bd615b5a5339b4fd84bfc82557256d1772efd27fd4ea10d730e90688",
+      "depends_on": [
+        "20261101000000",
+        "20261105000000",
+        "20261121000000",
+        "20261204000003",
+        "20261204000004",
+        "20261204000010",
+        "20261204000018"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01A: logistics incidents (catalogue AUD-01..14, per-account switch OFF by default, incidents, append-only history and evidence, management RPCs). Additive only; no existing object or row changes. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261209000000",
+      "new_file": "20261209000000_logistics_incident_detection.sql",
+      "sha256": "77b8ee7f90d060ef1d67ddda5bf88732cea5d90a5a3f456de23cc80619997148",
+      "depends_on": [
+        "20261208000000",
+        "20261204000015",
+        "20261204000017",
+        "20261204000018",
+        "20261204000021",
+        "20261205000003",
+        "20261205000004",
+        "20261205000008",
+        "20261206000000",
+        "20261206000002"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01B: logistics detection engine (rules off by default, detection ledger, service-role run function). Reads existing sources only, writes only logistics_incident* tables; no cron, trigger or application caller. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261210000000",
+      "new_file": "20261210000000_logistics_detection_hardening.sql",
+      "sha256": "b58b1f826e12f3f0a2b4cc0293d3b4a65108c8edffd17b5c87b4aaf4fb9be391",
+      "depends_on": [
+        "20261209000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01B.1: detection hardening (partial indexes on failed rows of existing tables, one evaluation per run, in-progress is not solved, history on new instances). No rule switch changes. CREATE INDEX blocks writes while building. Requires green disposable-PostgreSQL CI, review of the measured plans and separate production approval."
+    },
+    {
+      "new_version": "20261211000000",
+      "new_file": "20261211000000_shalom_no_pickup_detection.sql",
+      "sha256": "654d92ec67e2dd9cdf24f3ae90e2655e6c399e0295fec1d362aaf91113564489",
+      "depends_on": [
+        "20261204000011",
+        "20261204000013",
+        "20261204000015",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02A: first Shalom arrival history (captured by a new AFTER trigger on order_shipments as soon as it is applied, with backfill) and AUD-10 no-pickup detection (off by default, day criterion unset, explicit service-role call only; no notification, message, cron or route). Requires green disposable-PostgreSQL CI, verification of the real Shalom date format and separate production approval."
+    },
+    {
+      "new_version": "20261212000000",
+      "new_file": "20261212000000_shalom_pickup_advisor_notice.sql",
+      "sha256": "24290ef7b208a2663325cba899f1943e986ffb8a8f0724574a1172f68331066f",
+      "depends_on": [
+        "20261204000009",
+        "20261204000012",
+        "20261211000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02B: internal no-pickup notice to the commercial advisor (own switch off, explicit service-role call only; no WhatsApp, cron, route or new access). Widens notifications_type_check (brief ACCESS EXCLUSIVE lock on notifications). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261213000000",
+      "new_file": "20261213000000_late_cancellation_requests.sql",
+      "sha256": "f3029596e388469a9fe962d4fe9843d93e9060ec2a4e4d59786a7c2a053f8c98",
+      "depends_on": [
+        "20261204000009",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000",
+        "20261212000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-03A: register a late-cancellation request and open its AUD-12 incident (off by default, service-role only; no route, cron, cancellation, money or message). Resolution is F3-03B (D03, D05). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261214000000",
+      "new_file": "20261214000000_recovery_candidates.sql",
+      "sha256": "0c9ebe0bda3fdb15295bac565758740a9514f6ed4f66a2336655183d1f9f4922",
+      "depends_on": [
+        "20261204000009",
+        "20261204000010",
+        "20261204000018",
+        "20261206000000",
+        "20261208000000",
+        "20261211000000",
+        "20261213000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-04A: identify orders for internal REVIEW as potential recovery/resale candidates (off by default, service-role only; no route, cron, reservation, resale, refund or message; a candidate is NOT a resellable product, there is no inventory). Needs D03, D04, D05 and D13 before anything further. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261215000000",
+      "new_file": "20261215000000_manual_delivery_cancelled_guard.sql",
+      "sha256": "0e9529fe71a305036d0c0ae26b07f33c52957ef0a16bc349fed155fd1c264f31",
+      "depends_on": [
+        "20261204000021",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.1 (R3): mark_order_delivered_manual refuses a cancelled order with order_cancelled, under the lock the cancellation takes; the function is otherwise byte for byte the one of 20261204000021 (no payment, cancellation or approval rule changes). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261216000000",
+      "new_file": "20261216000000_cancelled_order_dispatch_voucher_guards.sql",
+      "sha256": "a35a50a9428367c912a96b010fa362bcbbb5d82ebd477ddfb8d29507334dbb7f",
+      "depends_on": [
+        "20261204000004",
+        "20261204000007",
+        "20261204000019",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.3 (R6a-R6d): begin_template_dispatch, mark_template_dispatch_sending and review_order_document refuse a cancelled order with order_cancelled, under the lock the cancellation takes; each function is otherwise byte for byte its original. R6e (a send already in flight when the cancellation arrives) is NOT in this file. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261217000000",
+      "new_file": "20261217000000_record_sent_after_cancellation.sql",
+      "sha256": "783bae408fc46ff549b60b1654609c0a324092dff6de4a0999ac3a8fc371e686",
+      "depends_on": [
+        "20261204000007",
+        "20261204000019",
+        "20261206000000",
+        "20261216000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.4 (R6e): finish_template_dispatch and resolve_template_dispatch record a send that already left (sent, wamid, message id, history) when the order was cancelled meanwhile, WITHOUT completing the packaging or touching the order; each function is otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261218000000",
+      "new_file": "20261218000000_associate_voucher_cancelled_guard.sql",
+      "sha256": "659368a55d824e45b63a595f9e7a2b9a6ddfa6fe518093ce8dca824a8ffe360d",
+      "depends_on": [
+        "20261204000004",
+        "20261204000019",
+        "20261206000000",
+        "20261216000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.6: associate_order_document refuses (order_cancelled) a cancelled target OR source order, takes both per-order payments locks in ascending uuid order before the logistics lock and re-reads the document under the locks (stale); otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }

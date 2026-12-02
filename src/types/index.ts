@@ -205,7 +205,7 @@ export interface Conversation {
 // Notifications (migration 027)
 // ============================================================
 
-export type NotificationType = 'conversation_assigned' | 'shipment_destination_alert';
+export type NotificationType = 'conversation_assigned' | 'shipment_destination_alert' | 'shalom_pickup_advisor';
 
 export interface Notification {
   id: string;

@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
   filteredRows: [] as unknown[],
   chipRows: [] as ChipRow[],
   chipError: false,
+  chipGate: undefined as Promise<void> | undefined,
   filterCalls: [] as Array<Record<string, unknown>>,
   chipCalls: [] as Array<Record<string, unknown>>,
   accessCalls: 0,
@@ -58,7 +59,7 @@ vi.mock("@/lib/supabase/client", () => ({
         if (name === "inbox_conversation_order_states") {
           h.chipCalls.push(args);
           const result = h.chipError ? { data: null, error: { message: "chips boom" } } : { data: h.chipRows, error: null };
-          return { abortSignal: () => Promise.resolve(result) };
+          return { abortSignal: () => (h.chipGate ? h.chipGate.then(() => result) : Promise.resolve(result)) };
         }
         if (name === "inbox_conversations_by_order_state") {
           h.filterCalls.push(args);
@@ -95,6 +96,12 @@ function Harness() {
 }
 
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+/** Leaves every chip lookup made from now on unanswered until the returned function is called. */
+const holdChips = () => {
+  let release!: () => void;
+  h.chipGate = new Promise<void>((resolve) => { release = resolve; });
+  return () => act(async () => { release(); });
+};
 
 beforeEach(() => {
   h.access = true;
@@ -105,6 +112,7 @@ beforeEach(() => {
     { conversation_id: "2", ui_status: "confirmed", financial_status: "unpaid" },
   ];
   h.chipError = false;
+  h.chipGate = undefined;
   h.filterCalls = []; h.chipCalls = []; h.accessCalls = 0; h.plainConversationLoads = 0; h.sources = []; h.orFilters = [];
 });
 afterEach(cleanup);
@@ -233,9 +241,11 @@ describe("Inbox filters (server-side set)", () => {
     await waitFor(() => expect(screen.getByText("orderStates.in_transit")).toBeTruthy());
     const before = h.chipCalls.length;
     h.chipRows = [{ conversation_id: "1", ui_status: "finalized", financial_status: "paid" }];
+    const releaseChips = holdChips();
     await choose("orderState", "orderStates.finalized");
     await waitFor(() => expect(h.filterCalls.some((c) => c.p_status === "finalized")).toBe(true));
-    expect(screen.getByText("Ana")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Ana")).toBeTruthy());
+    await releaseChips();
     await waitFor(() => expect(screen.getByTitle("orderState").textContent).toBe("orderStates.finalized"));
     expect(h.chipCalls.length).toBeGreaterThan(before);
   });
@@ -246,14 +256,17 @@ describe("Inbox filters (server-side set)", () => {
     render(<Harness />);
     await waitFor(() => expect(screen.getByText("orderFinancials.unpaid")).toBeTruthy());
     h.chipRows = [{ conversation_id: "2", ui_status: "confirmed", financial_status: "paid" }];
+    const releaseChips = holdChips();
     await choose("orderFinancial", "orderFinancials.paid");
     await waitFor(() => expect(h.filterCalls.some((c) => c.p_financial === "paid")).toBe(true));
-    expect(screen.getByText("Beto")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Beto")).toBeTruthy());
+    await releaseChips();
     await waitFor(() => expect(screen.getByTitle("orderFinancial").textContent).toBe("orderFinancials.paid"));
   });
 
   it("clearing both order filters restores the normal conversation query", async () => {
     h.filteredRows = [mk("1", "Ana")];
+    h.chipRows = []; // a chip repeats the text of a filter option and would make the click ambiguous
     render(<Harness />);
     await waitFor(() => expect(screen.getByText("orderState")).toBeTruthy());
     await choose("orderState", "orderStates.at_destination");
@@ -265,7 +278,7 @@ describe("Inbox filters (server-side set)", () => {
     fireEvent.click(screen.getByLabelText("orderFinancial"));
     fireEvent.click(await screen.findByText("orderFinancialAll"));
     await waitFor(() => expect(h.plainConversationLoads).toBe(before + 1));
-    expect(screen.getByText("Carla")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Carla")).toBeTruthy());
   });
 
   it("Cobranza combines with Unread (client side, over the server set)", async () => {

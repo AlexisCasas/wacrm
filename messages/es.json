@@ -138,7 +138,8 @@
     "menuSettings": "Configuración",
     "menuSignOut": "Cerrar sesión",
     "confirmedOrders": "Pedidos confirmados",
-    "audioGuide": "Audios por producto"
+    "audioGuide": "Audios por producto",
+    "logisticsAudit": "Auditoría logística"
   },
   "Header": {
     "dashboard": "Panel",
@@ -157,7 +158,8 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Perfil",
     "menuSettings": "Configuración",
-    "menuSignOut": "Cerrar sesión"
+    "menuSignOut": "Cerrar sesión",
+    "logisticsAudit": "Auditoría logística"
   },
   "ModeToggle": {
     "switchMode": "Cambiar a modo {mode}"
@@ -3593,5 +3595,136 @@
       "internal_error": "Error interno, intenta de nuevo"
     },
     "chipCancelled": "Anulado"
+  },
+  "LogisticsIncidents": {
+    "title": "Auditoría logística",
+    "subtitle": "Incidencias de pedidos y vouchers que necesitan atención",
+    "searchLabel": "Referencia del pedido",
+    "searchPlaceholder": "Referencia del pedido (8 caracteres o más)",
+    "search": "Buscar",
+    "invalidSearch": "Escribe la referencia del pedido: al menos 8 caracteres (0-9, a-f).",
+    "statusFilter": "Estado",
+    "typeFilter": "Tipo de incidencia",
+    "priorityFilter": "Prioridad",
+    "assigneeFilter": "Responsable",
+    "allStatuses": "Todos los estados",
+    "allTypes": "Todos los tipos",
+    "allPriorities": "Todas las prioridades",
+    "allAssignees": "Todos los responsables",
+    "mine": "Mías",
+    "unassigned": "Sin responsable",
+    "clearFilters": "Limpiar filtros",
+    "loading": "Cargando",
+    "retry": "Reintentar",
+    "error": "No se pudieron cargar las incidencias.",
+    "disabled": "La auditoría logística no está habilitada para esta cuenta.",
+    "forbidden": "No tienes permiso para ver la auditoría logística.",
+    "empty": "No hay incidencias.",
+    "emptyFiltered": "Ninguna incidencia coincide con los filtros.",
+    "loadMore": "Cargar más",
+    "colType": "Tipo",
+    "colDescription": "Descripción",
+    "colOrder": "Pedido",
+    "colPriority": "Prioridad",
+    "colStatus": "Estado",
+    "colAssignee": "Responsable",
+    "colDetected": "Detectada",
+    "colUpdated": "Actualizada",
+    "open": "Ver",
+    "openIncident": "Ver incidencia {code} {ref}",
+    "orderNotVisible": "Pedido no disponible",
+    "voucherWithoutOrder": "Voucher sin pedido {ref}",
+    "detailTitle": "Incidencia",
+    "closeDetail": "Cerrar detalle",
+    "detailError": "No se pudo cargar la incidencia.",
+    "plannedAction": "Acción",
+    "resolution": "Resolución",
+    "orderTitle": "Pedido relacionado",
+    "viewOrder": "Abrir pedido {ref}",
+    "noOrder": "Sin pedido asociado",
+    "actionsTitle": "Acciones",
+    "take": "Tomar",
+    "assign": "Asignar",
+    "assignTo": "Asignar a",
+    "resolve": "Resolver",
+    "reopen": "Reabrir",
+    "addEvidence": "Añadir evidencia",
+    "resolutionLabel": "Explicación de la resolución",
+    "reasonLabel": "Motivo de la reapertura",
+    "evidenceNote": "Nota de evidencia",
+    "evidenceNoteOptional": "Nota de evidencia (opcional)",
+    "evidenceDocument": "Documento del pedido",
+    "confirm": "Confirmar",
+    "cancel": "Cancelar",
+    "refresh": "Actualizar datos",
+    "historyTitle": "Historial",
+    "system": "Sistema",
+    "previousResolution": "Resolución anterior",
+    "viewFile": "Ver archivo",
+    "fileUnavailable": "No se puede abrir el archivo.",
+    "status": {
+      "detected": "Detectada",
+      "in_progress": "En gestión",
+      "resolved": "Resuelta"
+    },
+    "priority": {
+      "low": "Baja",
+      "medium": "Media",
+      "high": "Alta"
+    },
+    "area": {
+      "commercial": "Comercial",
+      "logistics": "Logística",
+      "supervisor": "Supervisor"
+    },
+    "event": {
+      "created": "Detectada",
+      "assigned": "Tomada",
+      "reassigned": "Reasignada",
+      "resolved": "Resuelta",
+      "reopened": "Reabierta",
+      "evidence_added": "Evidencia añadida"
+    },
+    "trigger": {
+      "new_instance": "Detectado un nuevo intento",
+      "returned": "La condición volvió a aparecer"
+    },
+    "evidenceKind": {
+      "note": "Nota",
+      "order_document": "Documento",
+      "message": "Mensaje",
+      "logistics_event": "Evento de logística",
+      "shipment_event": "Evento de envío",
+      "payment": "Pago"
+    },
+    "documentKind": {
+      "voucher": "Voucher",
+      "evidence": "Evidencia de embalaje"
+    },
+    "done": {
+      "take": "Incidencia tomada.",
+      "assign": "Responsable asignado.",
+      "resolve": "Incidencia resuelta.",
+      "reopen": "Incidencia reabierta.",
+      "evidence": "Evidencia añadida."
+    },
+    "errors": {
+      "stale_version": "La incidencia cambió mientras la veías. Actualiza los datos y vuelve a decidir.",
+      "resolved": "La incidencia ya está resuelta.",
+      "supervisor_required": "Solo Supervisor puede hacer esto.",
+      "invalid_assignee": "Esa persona no puede ser responsable.",
+      "not_in_progress": "La incidencia no está en gestión.",
+      "not_resolved": "La incidencia no está resuelta.",
+      "active_duplicate": "Ya hay otra incidencia abierta por la misma causa.",
+      "forbidden": "No tienes permiso para esta acción.",
+      "feature_disabled": "La auditoría logística está deshabilitada.",
+      "operational_role_required": "Tu área no permite esta acción.",
+      "invalid_evidence": "La evidencia no corresponde a esta incidencia.",
+      "evidence_required": "Falta la evidencia.",
+      "resolution_required": "Falta la explicación.",
+      "reason_required": "Falta el motivo.",
+      "network": "No hubo respuesta. Puedes volver a pulsar: no se aplicará dos veces.",
+      "generic": "No se pudo completar la acción."
+    }
   }
 }
