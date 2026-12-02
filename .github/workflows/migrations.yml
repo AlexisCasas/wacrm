@@ -131,3 +131,6 @@ jobs:
 
       - name: Race send-to-review vs delete (and double send / double delete) in independent PostgreSQL sessions
         run: bash scripts/qa/voucher-drafts/verify-concurrency.sh
+
+      - name: Prove ROLLBACK.sql on a disposable database (audit trail intact, schema restored) - run LAST
+        run: bash scripts/qa/voucher-drafts/verify-rollback.sh

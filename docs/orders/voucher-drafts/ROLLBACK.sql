@@ -13,11 +13,12 @@ UPDATE public.order_documents SET status = 'rejected' WHERE kind = 'voucher' AND
 ALTER TABLE public.order_documents ENABLE TRIGGER order_documents_guard;
 
 -- the new audit events keep their rows: map them to the closest old types before restoring the old CHECK (append-only table: guard disabled once)
-ALTER TABLE public.order_logistics_events DISABLE TRIGGER ALL;
-UPDATE public.order_logistics_events SET event_type = 'voucher_uploaded' WHERE event_type = 'voucher_draft_saved';
-UPDATE public.order_logistics_events SET event_type = 'voucher_rejected' WHERE event_type = 'voucher_draft_discarded';
-UPDATE public.order_logistics_events SET event_type = 'voucher_uploaded' WHERE event_type = 'voucher_draft_submitted';
-ALTER TABLE public.order_logistics_events ENABLE TRIGGER ALL;
+ALTER TABLE public.order_logistics_events DISABLE TRIGGER USER;
+-- the original type is kept in detail.rolled_back_from so the trail loses nothing (id, created_at, document, actor are untouched)
+UPDATE public.order_logistics_events SET detail = detail || jsonb_build_object('rolled_back_from', event_type), event_type = 'voucher_uploaded' WHERE event_type = 'voucher_draft_saved';
+UPDATE public.order_logistics_events SET detail = detail || jsonb_build_object('rolled_back_from', event_type), event_type = 'voucher_rejected' WHERE event_type = 'voucher_draft_discarded';
+UPDATE public.order_logistics_events SET detail = detail || jsonb_build_object('rolled_back_from', event_type), event_type = 'voucher_uploaded' WHERE event_type = 'voucher_draft_submitted';
+ALTER TABLE public.order_logistics_events ENABLE TRIGGER USER;
 
 -- 3. new functions
 DROP FUNCTION IF EXISTS public.submit_order_voucher_draft(UUID, UUID, UUID, INTEGER);
@@ -46,6 +47,6 @@ BEGIN
                  (SELECT string_agg(quote_literal(x), ', ' ORDER BY x) FROM unnest(v_types) x));
 END $$;
 
--- previous guard: re-apply the body of supabase/migrations/20261204000003_order_logistics_model.sql  (CREATE OR REPLACE FUNCTION public.order_documents_guard)
--- from the commit that is live (1719cfd0). It is intentionally NOT pasted here to avoid a second copy that can drift.
+-- guard: order_documents_guard() is intentionally LEFT as migrated. Its draft/discarded branches are dead code once the CHECK above forbids those
+-- states, so there is no second copy of the old body to drift. (Verified by scripts/qa/voucher-drafts/verify-rollback.sh.)
 COMMIT;
