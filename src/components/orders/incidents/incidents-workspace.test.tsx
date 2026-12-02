@@ -199,3 +199,25 @@ describe('incidents inbox: detail and actions', () => {
     expect(posts()[1].request_key).toBe(posts()[0].request_key)
   })
 })
+
+describe('F3-UI-03 Shalom no-pickup review', () => {
+  it('queries only AUD-10 through the existing account-scoped incidents route', async () => {
+    render(<IncidentsWorkspace initialType="AUD-10" />)
+    await screen.findByRole('table')
+    expect(listUrls()[0]).toContain('type=AUD-10')
+    expect(screen.queryByLabelText('typeFilter')).toBeNull()
+    expect(screen.getByRole('link', { name: 'allIncidentsLink' }).getAttribute('href')).toBe('/logistics-audit')
+    expect(posts()).toHaveLength(0)
+  })
+
+  it('does not remove AUD-10 when the user clears filters', async () => {
+    render(<IncidentsWorkspace initialType="AUD-10" />)
+    await screen.findByRole('table')
+    fireEvent.change(screen.getByLabelText('searchLabel'), { target: { value: 'd0000000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'search' }))
+    await waitFor(() => expect(listUrls().some((u) => u.includes('q=d0000000'))).toBe(true))
+    fireEvent.click(screen.getByRole('button', { name: 'clearFilters' }))
+    await waitFor(() => expect(listUrls().length).toBeGreaterThanOrEqual(3))
+    expect(listUrls().every((u) => u.includes('type=AUD-10'))).toBe(true)
+  })
+})

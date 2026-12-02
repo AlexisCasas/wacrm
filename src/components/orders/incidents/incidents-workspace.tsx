@@ -29,10 +29,11 @@ interface Filters {
 }
 const NO_FILTERS: Filters = { status: ALL, type: ALL, priority: ALL, assignee: ALL, q: "" };
 
-export function IncidentsWorkspace() {
+export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } = {}) {
   const t = useTranslations("LogisticsIncidents");
   const locale = useLocale();
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const noPickupView = initialType === "AUD-10";
+  const [filters, setFilters] = useState<Filters>(() => initialType ? { ...NO_FILTERS, type: initialType } : NO_FILTERS);
   const [searchInput, setSearchInput] = useState("");
   const [incidents, setIncidents] = useState<IncidentListItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -147,10 +148,11 @@ export function IncidentsWorkspace() {
           <ShieldAlert className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 id="incidents-title" className="text-xl font-semibold leading-tight text-foreground">{t("title")}</h2>
-          <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
+          <h2 id="incidents-title" className="text-xl font-semibold leading-tight text-foreground">{t(noPickupView ? "noPickupTitle" : "title")}</h2>
+          <p className="text-sm text-muted-foreground">{t(noPickupView ? "noPickupSubtitle" : "subtitle")}</p>
         </div>
         <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+          {noPickupView ? <Link href="/logistics-audit" className="text-primary hover:underline">{t("allIncidentsLink")}</Link> : <Link href="/logistics-audit/no-pickup" className="text-primary hover:underline">{t("noPickupLink")}</Link>}
           <Link href="/logistics-audit/late-cancellations" className="text-primary hover:underline">{t("lateCancellationsLink")}</Link>
           <Link href="/logistics-audit/candidates" className="text-primary hover:underline">{t("recoveryCandidatesLink")}</Link>
         </nav>
@@ -171,7 +173,7 @@ export function IncidentsWorkspace() {
             </Button>
           </form>
           {filter("status", t("statusFilter"), [[ALL, t("allStatuses")], ...INCIDENT_STATUSES.map((s): [string, string] => [s, t(`status.${s}`)])], filters.status === ALL ? t("allStatuses") : t(`status.${filters.status}`))}
-          {filter("type", t("typeFilter"), [[ALL, t("allTypes")], ...INCIDENT_TYPE_CODES.map((c): [string, string] => [c, c])], filters.type === ALL ? t("allTypes") : filters.type)}
+          {!noPickupView && filter("type", t("typeFilter"), [[ALL, t("allTypes")], ...INCIDENT_TYPE_CODES.map((c): [string, string] => [c, c])], filters.type === ALL ? t("allTypes") : filters.type)}
           {filter("priority", t("priorityFilter"), [[ALL, t("allPriorities")], ...INCIDENT_PRIORITIES.map((p): [string, string] => [p, t(`priority.${p}`)])], filters.priority === ALL ? t("allPriorities") : t(`priority.${filters.priority}`))}
           {filter("assignee", t("assigneeFilter"), [[ALL, t("allAssignees")], ["me", t("mine")], ["none", t("unassigned")], ...assignees.map((a): [string, string] => [a.user_id, a.name])], assigneeLabel(filters.assignee))}
           <Button
@@ -181,7 +183,7 @@ export function IncidentsWorkspace() {
             disabled={!filtering && !searchInput}
             onClick={() => {
               setSearchInput("");
-              setFilters(NO_FILTERS);
+              setFilters(noPickupView ? { ...NO_FILTERS, type: "AUD-10" } : NO_FILTERS);
             }}
           >
             {t("clearFilters")}
