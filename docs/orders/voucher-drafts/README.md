@@ -52,7 +52,7 @@ La autoridad es **una sola**, idéntica para ver / subir / revisar / validar: `o
 1. **`pending_review` ya es “enviado a revisión”.** No existía estado previo; por eso `Borrador` es un estado **nuevo** (`draft`) antes de `pending_review`. “Enviar a revisión” = `draft → pending_review` y desde ahí **se reutiliza el RPC de revisión sin tocarlo**.
 2. **Color:** el estado “En revisión” hoy es ámbar en esta sección; el borrador debe ser ámbar. Cambié “En revisión” a **azul** solo en `voucher-section` (el indicador de la lista de pedidos sigue ámbar). Revisar con diseño.
 3. **Eliminación lógica:** el guard congela `rejected`; añadí el estado terminal `discarded`.
-4. **Archivo físico:** ver §2.3 (se borra el objeto privado tras confirmar la eliminación lógica). Es una decisión de retención: un voucher subido por error puede contener datos de otro cliente.
+4. **Archivo físico (decisión del responsable, 2026-12-02):** al eliminar un borrador el archivo físico **se conserva** en el bucket privado `order-docs`; solo se marca la fila como `discarded`. Es una medida **provisional**, no una política de retención indefinida. Riesgo: un voucher subido por error puede contener datos de otro cliente y seguiría almacenado. Pendiente: definir un plazo de retención y un procedimiento de eliminación segura (con aprobación y trazabilidad).
 5. **Embalaje (RF-06):** se conservó el bloqueo y **se aplicó también** a crear, enviar y eliminar borradores (sin excepciones). Consecuencia: un borrador creado antes del embalaje queda congelado e inmutable en un pedido ya en embalaje. Si se prefiere permitir eliminarlo, es una excepción que requiere aprobación.
 6. **Pedido anulado:** se rechaza crear y enviar (`order_cancelled`); eliminar un borrador de un pedido anulado sí se permite.
 7. **Pila Fase 3 concurrente:** las PR #208/#211 (pila #212) modifican `review_order_document` / `associate_order_document`. Esta migración **no redefine** ninguna función existente (solo agrega 4), pero **sí redefine `order_documents_guard()`** y reemplaza 3 CHECK. Si la pila F3 integra otro cambio al guard o a esos CHECK habrá que rebasar esta migración (marcado como riesgo).
@@ -75,7 +75,7 @@ La autoridad es **una sola**, idéntica para ver / subir / revisar / validar: `o
 
 ### 2.3 Almacenamiento
 - El borrador usa el mismo bucket privado y la misma ruta; sin URL pública.
-- Eliminar: primero la transición en BD (fuente de verdad); **solo si esa llamada fue la que eliminó** se borra el objeto (best-effort). Si el borrado del objeto falla queda un objeto privado sin fila visible (la fila dice `discarded`), nunca una fila visible sin archivo. Una repetición no toca Storage. Los vouchers validados/rechazados/superados no se tocan jamás.
+- Eliminar: solo la transición en BD (fuente de verdad); **no se toca Storage** (el archivo se conserva de forma provisional, ver §1). Una repetición tampoco lo toca. Los vouchers validados/rechazados/superados no se tocan jamás. Solo se eliminan objetos huérfanos de una subida fallida (nunca de una fila `discarded`).
 - Al guardar: archivo primero, fila después; fila rechazada ⇒ el objeto huérfano se retira (comportamiento existente).
 
 ### 2.4 Frontend
@@ -122,7 +122,7 @@ Por la instrucción “si no se demuestra el aislamiento, detener operaciones qu
 ## 7. Riesgos residuales
 1. Solapamiento con la pila F3 (guard y 3 CHECK redefinidos) — rebasar migración si cambia.
 2. Carrera enviar/eliminar probada solo por diseño y por el orden de bloqueos, no ejecutada en dos sesiones.
-3. Borrado físico del archivo irreversible (por diseño, minimización); un borrado fallido deja un objeto privado huérfano sin fila visible (limpiable por la ruta guardada en la fila `discarded`).
+3. Archivos de borradores eliminados conservados (provisional): riesgo de datos de otro cliente subidos por error; **pendiente** definir plazo de retención y eliminación segura. Acceso solo vía URL firmada de corta duración y roles existentes; los `discarded` no se listan ni se firman.
 4. Un borrador creado antes del embalaje queda congelado (§1.4-5).
 5. Sin distinción creador/validador (§1.3).
 6. El `ADD CONSTRAINT` revalida `order_documents` (tabla pequeña; bloqueo breve) — aplicar en ventana tranquila.
@@ -132,7 +132,7 @@ Por la instrucción “si no se demuestra el aislamiento, detener operaciones qu
 ## 8. Plan de rollback
 1. Redesplegar la imagen previa (`wacrm-app:orders-ui-1719cfd0`); es compatible con la BD nueva (nunca lee `draft`/`discarded`).
 2. Si además se revierte la BD: `docs/orders/voucher-drafts/ROLLBACK.sql` (conserva el historial moviendo `draft`/`discarded` a `rejected`, remapea eventos, restaura CHECK y elimina las 4 funciones; el guard se restaura desde la migración `20261204000003`). Nada se borra.
-3. Respaldo previo de `order_documents` y `order_logistics_events` antes de aplicar.
+2. Si además se revierte la BD: `docs/orders/voucher-drafts/ROLLBACK.sql`, **probado en CI** sobre una base desechable (`scripts/qa/voucher-drafts/verify-rollback.sh`): conserva el historial moviendo `draft`/`discarded` a `rejected`; los eventos conservan id, fecha, documento y actor, y el tipo original queda en `detail.rolled_back_from`; restaura los CHECK y elimina las 4 funciones. El guard queda con las reglas de borrador (inertes: ya no puede existir una fila `draft`/`discarded`). Nada se borra. Requiere el rol dueño de las tablas (no superusuario).
 
 ## 9. Recomendación
 
