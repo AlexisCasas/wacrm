@@ -19,6 +19,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
 
 export async function POST(request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
+    // Manual-only write. Keep receipt upload OFF until isolated local QA
+    // and Shalom regression are approved. GET remains read-only.
+    if (process.env.WACRM_MANUAL_CARRIER_WRITE_ENABLED !== 'true' ||
+        process.env.WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED !== 'true') {
+      return NextResponse.json({ error: 'manual_receipt_upload_not_enabled' }, { status: 403 })
+    }
     const auth = await authorize()
     if (!auth.ok) return auth.response
     const rate = checkRateLimit(`manual-carrier-upload:${auth.ctx.userId}`, UPLOAD_RATE_LIMIT)
