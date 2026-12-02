@@ -59,7 +59,7 @@ La autoridad es **una sola**, idéntica para ver / subir / revisar / validar: `o
 
 ## 2. Diseño técnico
 
-### 2.1 Base de datos — `20261208000000_order_voucher_drafts.sql` (aditiva, reversible)
+### 2.1 Base de datos — `20261219000000_order_voucher_drafts.sql` (aditiva, reversible)
 - `status` += `draft`, `discarded`; `voucher_shape` ampliado; `draft_shape` (borrador ⇒ voucher, con pedido, asociación `direct`).
 - `order_logistics_events.event_type` += `voucher_draft_saved`, `voucher_draft_submitted`, `voucher_draft_discarded`.
 - `order_documents_guard()`: un borrador solo puede pasar a `pending_review` o `discarded` y no cambia ninguna otra columna; `discarded` es terminal; `pending_review` nunca vuelve a `draft`.
@@ -88,7 +88,7 @@ La autoridad es **una sola**, idéntica para ver / subir / revisar / validar: `o
 Se reutiliza `order_logistics_events` (append-only): creó (`voucher_draft_saved`, actor + hora + pedido + documento), envió (`…_submitted`), eliminó (`…_discarded`). Sin ruta de archivo, sin URL, sin contenido del voucher en el `detail`.
 
 ## 3. Archivos modificados
-`supabase/migrations/20261208000000_order_voucher_drafts.sql` (nuevo) · `supabase/ci/order-voucher-drafts-test.sql` (nuevo) · `.github/workflows/migrations.yml` (+1 paso) · `docs/orders/voucher-drafts/{README.md,ROLLBACK.sql}` · `src/lib/orders/logistics/{drafts.ts,documents.ts,panel.ts,review.ts}` · `src/app/api/orders/logistics/documents/route.ts` · `…/documents/[id]/draft/route.ts` (nuevo) · `src/components/orders/logistics/{voucher-section,voucher-review-dialog}.tsx`, `api.ts` · `messages/{es,en}.json` · pruebas: `drafts.test.ts`, `migration-voucher-drafts.test.ts`, `documents.test.ts`, `review.test.ts`, `logistics-ui.test.tsx`.
+`supabase/migrations/20261219000000_order_voucher_drafts.sql` (nuevo) · `supabase/ci/order-voucher-drafts-test.sql` (nuevo) · `.github/workflows/migrations.yml` (+1 paso) · `docs/orders/voucher-drafts/{README.md,ROLLBACK.sql}` · `src/lib/orders/logistics/{drafts.ts,documents.ts,panel.ts,review.ts}` · `src/app/api/orders/logistics/documents/route.ts` · `…/documents/[id]/draft/route.ts` (nuevo) · `src/components/orders/logistics/{voucher-section,voucher-review-dialog}.tsx`, `api.ts` · `messages/{es,en}.json` · pruebas: `drafts.test.ts`, `migration-voucher-drafts.test.ts`, `documents.test.ts`, `review.test.ts`, `logistics-ui.test.tsx`.
 
 ## 4. Casos de prueba obligatorios vs. cobertura
 

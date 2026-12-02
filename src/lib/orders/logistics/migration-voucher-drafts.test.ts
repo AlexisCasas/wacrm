@@ -3,10 +3,10 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-// Static guarantees of 20261208000000_order_voucher_drafts.sql (the behaviour is proven by supabase/ci/order-voucher-drafts-test.sql on a disposable
+// Static guarantees of 20261219000000_order_voucher_drafts.sql (the behaviour is proven by supabase/ci/order-voucher-drafts-test.sql on a disposable
 // database in CI). The migration must stay ADDITIVE: no historic row is rewritten and the existing RPCs are not redefined.
 
-const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20261208000000_order_voucher_drafts.sql'), 'utf8')
+const sql = readFileSync(join(process.cwd(), 'supabase/migrations/20261219000000_order_voucher_drafts.sql'), 'utf8')
 const code = sql.replace(/--.*$/gm, '')
 
 describe('voucher drafts migration', () => {
@@ -42,6 +42,11 @@ describe('voucher drafts migration', () => {
   it('discarded is terminal (frozen) and a draft can only go to review or discarded', () => {
     expect(code).toMatch(/IF OLD\.status IN \('validated', 'rejected', 'superseded', 'active', 'discarded'\)/)
     expect(code).toMatch(/NEW\.status NOT IN \('pending_review', 'discarded'\)/)
+  })
+
+  it('rebuilds the event vocabulary from the CURRENT constraint (later migrations extended it) instead of a hard-coded list', () => {
+    expect(code).toMatch(/pg_get_constraintdef/)
+    expect(code).not.toMatch(/'packaging_completed'/)
   })
 
   it('has a documented rollback that never deletes rows', () => {

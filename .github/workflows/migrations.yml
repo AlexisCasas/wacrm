@@ -127,4 +127,7 @@ jobs:
         run: supabase db query --local --file supabase/ci/verify-contact-delete-controls.sql
 
       - name: Verify voucher drafts (save, send to review, delete only while draft)
-        run: supabase db query --local --file supabase/ci/order-voucher-drafts-test.sql
+        run: bash scripts/qa/voucher-drafts/run-sql.sh
+
+      - name: Race send-to-review vs delete (and double send / double delete) in independent PostgreSQL sessions
+        run: bash scripts/qa/voucher-drafts/verify-concurrency.sh

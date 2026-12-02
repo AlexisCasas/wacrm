@@ -77,31 +77,29 @@ describe('transitionDraft · submit', () => {
 })
 
 describe('transitionDraft · discard', () => {
-  it('removes the private file ONLY after the database confirmed the deletion, and never returns the storage path', async () => {
+  it('is a LOGICAL deletion: the database is called, Storage is NEVER touched and no path is returned', async () => {
     const f = fake({ rpc: { data: { ok: true, changed: true, status: 'discarded' } } })
     const r = await transitionDraft(ctx, f.admin, DOC, { action: 'discard', expectedRowVersion: 1 })
     expect(r).toMatchObject({ ok: true, body: { changed: true, status: 'discarded', document: null } })
-    expect(f.calls.rpcs[0]).toMatchObject({ name: 'discard_order_voucher_draft' })
-    expect(f.calls.removes).toEqual([[PATH]])
+    expect(f.calls.rpcs).toEqual([{ name: 'discard_order_voucher_draft', args: { p_account: ACCOUNT, p_actor: USER, p_doc: DOC, p_expected_row_version: 1 } }])
+    expect(f.calls.removes).toHaveLength(0)
     expect(JSON.stringify(r)).not.toContain('account-')
   })
 
-  it('a replay (already discarded) does not touch Storage again', async () => {
+  it('a replay (already discarded) is ok and unchanged', async () => {
     const f = fake({ rpc: { data: { ok: true, changed: false, status: 'discarded' } } })
-    await transitionDraft(ctx, f.admin, DOC, { action: 'discard' })
+    expect(await transitionDraft(ctx, f.admin, DOC, { action: 'discard' })).toMatchObject({ ok: true, body: { changed: false } })
     expect(f.calls.removes).toHaveLength(0)
   })
 
-  it.each(['not_draft', 'stale', 'order_locked'])('a refusal (%s) keeps the file: a voucher in review / validated can never be deleted here', async (reason) => {
+  it.each(['not_draft', 'stale', 'order_locked'])('a refusal (%s) is a 409: a voucher in review / validated can never be deleted here', async (reason) => {
     const f = fake({ rpc: { data: { ok: false, reason, status: 'validated' } } })
-    expect(await transitionDraft(ctx, f.admin, DOC, { action: 'discard' })).toMatchObject({ ok: false, status: 409 })
-    expect(f.calls.removes).toHaveLength(0)
+    expect(await transitionDraft(ctx, f.admin, DOC, { action: 'discard' })).toMatchObject({ ok: false, status: 409, error: reason })
   })
 
-  it('a cross-account / unknown id (database 42501) is a plain 404 and the file is kept', async () => {
+  it('a cross-account / unknown id (database 42501) is a plain 404', async () => {
     const f = fake({ rpc: { error: { code: '42501', message: 'forbidden' } } })
     expect(await transitionDraft(ctx, f.admin, DOC, { action: 'discard' })).toMatchObject({ ok: false, status: 404, error: 'not_found' })
-    expect(f.calls.removes).toHaveLength(0)
   })
 
   it('feature disabled or no permission in the database (42501 feature_disabled) is a 403', async () => {

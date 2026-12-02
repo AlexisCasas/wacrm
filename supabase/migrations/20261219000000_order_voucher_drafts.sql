@@ -1,5 +1,5 @@
 -- ============================================================
--- 20261208000000_order_voucher_drafts
+-- 20261219000000_order_voucher_drafts
 --
 -- VOUCHER-DRAFTS-01 · a voucher can be SAVED AS A DRAFT, reviewed, then sent to review (the existing `pending_review` state and the existing review
 -- RPC) or deleted while it is still a draft.
@@ -10,7 +10,7 @@
 --
 --   * document status: + `draft` (saved, not sent) and + `discarded` (logical deletion of a draft; terminal, row kept for the audit trail).
 --   * guard trigger: a draft may only become `pending_review` or `discarded` (nothing else changes); `discarded` is frozen like `rejected`.
---   * order_logistics_events: + voucher_draft_saved / voucher_draft_submitted / voucher_draft_discarded (append-only audit, who / when / order / document).
+--   * order_logistics_events: + (rebuilt from the CURRENT vocabulary, never a hard-coded list) voucher_draft_saved / voucher_draft_submitted / voucher_draft_discarded (append-only audit, who / when / order / document).
 --   * RPCs (service_role only, same actor check as every PR-04 RPC: flag ON + logistics|supervisor + owner|admin|agent):
 --       save_order_voucher_draft, submit_order_voucher_draft, discard_order_voucher_draft.
 --
@@ -33,16 +33,29 @@ ALTER TABLE public.order_documents ADD CONSTRAINT order_documents_draft_shape CH
   status NOT IN ('draft') OR (kind = 'voucher' AND order_id IS NOT NULL AND association = 'direct')
 );
 
--- 2. Audit vocabulary -----------------------------------------------------------------------------------------------------------------------
-ALTER TABLE public.order_logistics_events DROP CONSTRAINT IF EXISTS order_logistics_events_type_check;
-ALTER TABLE public.order_logistics_events ADD CONSTRAINT order_logistics_events_type_check CHECK (event_type IN (
-  'voucher_uploaded', 'voucher_associated', 'ocr_started', 'ocr_completed', 'ocr_failed',
-  'voucher_corrected', 'voucher_validated', 'voucher_rejected', 'voucher_superseded',
-  'packaging_started', 'evidence_selected',
-  'template_send_started', 'template_sent', 'template_failed', 'template_uncertain', 'template_resolved',
-  'packaging_completed',
-  'voucher_draft_saved', 'voucher_draft_submitted', 'voucher_draft_discarded'
-));
+-- 2. Audit vocabulary ------------------------------------------------------------------------------------------------------------------------
+-- The event vocabulary was extended by several later migrations (evidence upload, shipments, payments, ...) and by Phase 3 branches. A hard-coded list
+-- here would silently DROP those types, so the new CHECK is rebuilt from the CURRENT definition plus the three new draft events.
+DO $$
+DECLARE
+  v_def TEXT;
+  v_types TEXT[];
+  v_new TEXT[] := ARRAY['voucher_draft_saved', 'voucher_draft_submitted', 'voucher_draft_discarded'];
+BEGIN
+  SELECT pg_get_constraintdef(c.oid) INTO v_def FROM pg_constraint c
+   WHERE c.conname = 'order_logistics_events_type_check' AND c.conrelid = 'public.order_logistics_events'::regclass;
+  IF v_def IS NULL THEN
+    RAISE EXCEPTION 'order_logistics_events_type_check not found' USING ERRCODE = '55000';
+  END IF;
+  SELECT array_agg(DISTINCT m[1]) INTO v_types FROM regexp_matches(v_def, '''([a-z_0-9]+)''', 'g') AS m;
+  IF v_types IS NULL OR NOT ('voucher_uploaded' = ANY (v_types)) THEN
+    RAISE EXCEPTION 'could not read the current event vocabulary' USING ERRCODE = '55000';
+  END IF;
+  v_types := ARRAY(SELECT DISTINCT x FROM unnest(v_types || v_new) x);
+  ALTER TABLE public.order_logistics_events DROP CONSTRAINT order_logistics_events_type_check;
+  EXECUTE format('ALTER TABLE public.order_logistics_events ADD CONSTRAINT order_logistics_events_type_check CHECK (event_type IN (%s))',
+                 (SELECT string_agg(quote_literal(x), ', ' ORDER BY x) FROM unnest(v_types) x));
+END $$;
 
 -- 3. Guard: same function as before + the draft / discarded rules ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.order_documents_guard()

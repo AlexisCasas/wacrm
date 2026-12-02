@@ -1,4 +1,4 @@
--- ROLLBACK of 20261208000000_order_voucher_drafts.sql (VOUCHER-DRAFTS-01). NOT applied anywhere. Review before use; run in ONE transaction.
+-- ROLLBACK of 20261219000000_order_voucher_drafts.sql (VOUCHER-DRAFTS-01). NOT applied anywhere. Review before use; run in ONE transaction.
 --
 -- Order of operations for a real rollback:
 --   1. Deploy the previous application image first (it never reads draft / discarded rows, so it is safe either way, but it must not call the RPCs).
@@ -33,14 +33,18 @@ ALTER TABLE public.order_documents ADD CONSTRAINT order_documents_voucher_shape 
 );
 ALTER TABLE public.order_documents DROP CONSTRAINT IF EXISTS order_documents_status_check;
 ALTER TABLE public.order_documents ADD CONSTRAINT order_documents_status_check CHECK (status IN ('pending_review', 'validated', 'rejected', 'superseded', 'active'));
-ALTER TABLE public.order_logistics_events DROP CONSTRAINT IF EXISTS order_logistics_events_type_check;
-ALTER TABLE public.order_logistics_events ADD CONSTRAINT order_logistics_events_type_check CHECK (event_type IN (
-  'voucher_uploaded', 'voucher_associated', 'ocr_started', 'ocr_completed', 'ocr_failed',
-  'voucher_corrected', 'voucher_validated', 'voucher_rejected', 'voucher_superseded',
-  'packaging_started', 'evidence_selected',
-  'template_send_started', 'template_sent', 'template_failed', 'template_uncertain', 'template_resolved',
-  'packaging_completed'
-));
+-- event vocabulary: the CURRENT list minus the three draft events (never a hard-coded list: later migrations extended it)
+DO $$
+DECLARE v_def TEXT; v_types TEXT[];
+BEGIN
+  SELECT pg_get_constraintdef(c.oid) INTO v_def FROM pg_constraint c
+   WHERE c.conname = 'order_logistics_events_type_check' AND c.conrelid = 'public.order_logistics_events'::regclass;
+  SELECT array_agg(DISTINCT m[1]) INTO v_types FROM regexp_matches(v_def, '''([a-z_0-9]+)''', 'g') AS m;
+  v_types := ARRAY(SELECT x FROM unnest(v_types) x WHERE x NOT IN ('voucher_draft_saved', 'voucher_draft_submitted', 'voucher_draft_discarded'));
+  ALTER TABLE public.order_logistics_events DROP CONSTRAINT order_logistics_events_type_check;
+  EXECUTE format('ALTER TABLE public.order_logistics_events ADD CONSTRAINT order_logistics_events_type_check CHECK (event_type IN (%s))',
+                 (SELECT string_agg(quote_literal(x), ', ' ORDER BY x) FROM unnest(v_types) x));
+END $$;
 
 -- previous guard: re-apply the body of supabase/migrations/20261204000003_order_logistics_model.sql  (CREATE OR REPLACE FUNCTION public.order_documents_guard)
 -- from the commit that is live (1719cfd0). It is intentionally NOT pasted here to avoid a second copy that can drift.

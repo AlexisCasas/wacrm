@@ -1,4 +1,4 @@
--- Behaviour test for 20261208000000_order_voucher_drafts.sql (VOUCHER-DRAFTS-01: save as draft -> send to review | delete while draft). Run against a database
+-- Behaviour test for 20261219000000_order_voucher_drafts.sql (VOUCHER-DRAFTS-01: save as draft -> send to review | delete while draft). Run against a database
 -- that already has ALL migrations applied:
 --   psql -v ON_ERROR_STOP=1 -f supabase/ci/order-voucher-drafts-test.sql
 -- One transaction that ends in ROLLBACK, synthetic users/accounts only: nothing persists, no existing row is touched.
@@ -154,6 +154,10 @@ BEGIN
     (SELECT count(*)::text FROM information_schema.routine_privileges WHERE routine_schema = 'public' AND routine_name = 'order_voucher_draft_transition' AND grantee IN ('anon','authenticated','PUBLIC','service_role')), '0');
   PERFORM pg_temp.expect('a logistics browser session cannot call the RPCs directly',
     left(pg_temp.run('logi', format('select public.discard_order_voucher_draft(%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('logi'), gen_random_uuid())), 10), 'ERR:42501:');
+
+  PERFORM pg_temp.expect('the audit vocabulary kept EVERY previous event type (evidence, shipments, payments...) and gained the three draft events',
+    (SELECT count(*)::text FROM unnest(ARRAY['voucher_uploaded','voucher_validated','packaging_completed','evidence_uploaded','voucher_draft_saved','voucher_draft_submitted','voucher_draft_discarded']) t
+      WHERE pg_get_constraintdef((SELECT oid FROM pg_constraint WHERE conname = 'order_logistics_events_type_check' AND conrelid = 'public.order_logistics_events'::regclass)) LIKE '%''' || t || '''%'), '7');
 
   -- ================= SAVE =================
   PERFORM pg_temp.expect('logistics saves a draft on a known order', pg_temp.sm(pg_temp.sd('logi', 'acc', 'o1', 'dr-1', 'seed-1')), 'ok:created=true');
