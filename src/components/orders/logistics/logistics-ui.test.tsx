@@ -206,6 +206,110 @@ describe('VoucherSection · upload from the order', () => {
   })
 })
 
+describe('VoucherSection · drafts (VOUCHER-DRAFTS-01)', () => {
+  const file = () => new File(['%PDF-1.7'], 'borrador.pdf', { type: 'application/pdf' })
+  const DOC_ID = '33333333-3333-4333-8333-333333333333'
+  const draft = (over: Record<string, unknown> = {}) => doc({ status: 'draft', original_filename: 'borrador.pdf', ...over })
+  const postsOf = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'POST')
+
+  it('picking a file only opens the preview: NOTHING is sent until "saveDraft"; cancel sends nothing at all', async () => {
+    const f = stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+    fireEvent.change(screen.getByLabelText('saveDraft'), { target: { files: [file()] } })
+    expect(await screen.findByText('borrador.pdf')).toBeTruthy()
+    expect(screen.getByText('draftDialogTitle')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    await waitFor(() => expect(screen.queryByText('draftDialogTitle')).toBeNull())
+    expect(f).not.toHaveBeenCalled()
+  })
+
+  it('saving posts the file as a draft of THIS order with a request key; it never opens the review dialog', async () => {
+    const f = stubFetch((_url, init) => (init?.method === 'POST' ? { status: 201, body: { created: true, document: draft() } } : undefined))
+    const changed = vi.fn()
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={changed} />)
+    fireEvent.change(screen.getByLabelText('saveDraft'), { target: { files: [file()] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'saveDraft' }))
+    await waitFor(() => expect(changed).toHaveBeenCalled())
+    const posts = postsOf(f)
+    expect(posts).toHaveLength(1)
+    const form = (posts[0][1] as RequestInit).body as FormData
+    expect(form.get('as_draft')).toBe('true')
+    expect(form.get('order_id')).toBe(ORDER)
+    expect(String(form.get('request_key')).length).toBeGreaterThan(8)
+    expect(f.mock.calls.some(([u]) => String(u).includes(`/documents/${DOC_ID}`))).toBe(false)
+  })
+
+  it('a network failure is a controlled error: the dialog stays and a retry reuses the SAME key', async () => {
+    let n = 0
+    const f = vi.fn(async (_u: string, init?: RequestInit) => {
+      void init
+      n += 1
+      if (n === 1) throw new TypeError('network')
+      return new Response(JSON.stringify({ created: true, document: draft() }), { status: 201 })
+    })
+    vi.stubGlobal('fetch', f)
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+    fireEvent.change(screen.getByLabelText('saveDraft'), { target: { files: [file()] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'saveDraft' }))
+    await waitFor(() => expect(n).toBe(1))
+    expect(screen.getByText('draftDialogTitle')).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'saveDraft' }))
+    await waitFor(() => expect(n).toBe(2))
+    const keys = f.mock.calls.map(([, i]) => ((i as RequestInit).body as FormData).get('request_key'))
+    expect(keys[1]).toBe(keys[0])
+  })
+
+  it('a draft shows its own label and a menu (mark as validated / edit detail / delete); other states only offer the detail', async () => {
+    stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[draft(), doc({ id: 'a', status: 'pending_review' }), doc({ id: 'b', status: 'validated', version: 1 })] as never} onChanged={() => undefined} />)
+    expect(screen.getByText('docStatus.draft')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'moreActions' })).toHaveLength(3)
+    fireEvent.click(screen.getAllByRole('button', { name: 'moreActions' })[0])
+    expect(await screen.findByText('submitDraft')).toBeTruthy()
+    expect(screen.getByText('editDetail')).toBeTruthy()
+    expect(screen.getByText('deleteDraft')).toBeTruthy()
+    expect(screen.getByText('draftNote')).toBeTruthy()
+  })
+
+  it('once packaging started a draft can be neither sent nor deleted from the UI (no exception to the lock)', () => {
+    stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="packing" vouchers={[draft()] as never} onChanged={() => undefined} />)
+    expect(screen.queryByLabelText('saveDraft')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    expect(screen.queryByText('submitDraft')).toBeNull()
+    expect(screen.queryByText('deleteDraft')).toBeNull()
+    expect(screen.queryByText('draftNote')).toBeNull()
+  })
+
+  it('"submitDraft" posts submit with the row version the person saw', async () => {
+    const f = stubFetch((_u, init) => (init?.method === 'POST' ? { body: { changed: true, status: 'pending_review', document: doc() } } : undefined))
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[draft({ row_version: 4 })] as never} onChanged={() => undefined} />)
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    fireEvent.click(await screen.findByText('submitDraft'))
+    await waitFor(() => expect(postsOf(f)).toHaveLength(1))
+    expect(String(postsOf(f)[0][0])).toContain(`/documents/${DOC_ID}/draft`)
+    expect(JSON.parse(String((postsOf(f)[0][1] as RequestInit).body))).toEqual({ action: 'submit', expected_row_version: 4 })
+  })
+
+  it('deleting asks first: cancel keeps the draft (no request); confirming posts discard', async () => {
+    const f = stubFetch((_u, init) => (init?.method === 'POST' ? { body: { changed: true, status: 'discarded', document: null } } : undefined))
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[draft()] as never} onChanged={() => undefined} />)
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    fireEvent.click(await screen.findByText('deleteDraft'))
+    expect(await screen.findByText('deleteDraftTitle')).toBeTruthy()
+    expect(screen.getByText('deleteDraftBody')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    await waitFor(() => expect(screen.queryByText('deleteDraftTitle')).toBeNull())
+    expect(postsOf(f)).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    fireEvent.click(await screen.findByText('deleteDraft'))
+    fireEvent.click(await screen.findByRole('button', { name: 'confirmDelete' }))
+    await waitFor(() => expect(postsOf(f)).toHaveLength(1))
+    expect(JSON.parse(String((postsOf(f)[0][1] as RequestInit).body))).toMatchObject({ action: 'discard' })
+  })
+})
+
 describe('list indicator (lazy: a row is fetched only when it becomes visible)', () => {
   const A = '11111111-1111-4111-8111-111111111111'
   const B = '22222222-2222-4222-8222-222222222222'

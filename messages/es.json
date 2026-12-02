@@ -2883,6 +2883,26 @@
       "packing": "Embalaje en proceso",
       "ready_for_dispatch": "Listo para despacho"
     },
+    "saveDraft": "Guardar borrador",
+    "draftDialogTitle": "Guardar voucher como borrador",
+    "draftDialogHint": "El borrador no se envía a revisión ni avanza el pedido. Podrás revisarlo y enviarlo cuando quieras.",
+    "draftFile": "Archivo seleccionado",
+    "draftNoPreview": "Sin vista previa para este formato.",
+    "cancel": "Cancelar",
+    "savingDraft": "Guardando…",
+    "draftSavedToast": "Borrador guardado. Aún no se envió a revisión.",
+    "submitDraft": "Enviar a revisión",
+    "draftSubmittedToast": "Borrador enviado a revisión.",
+    "deleteDraft": "Eliminar voucher",
+    "deleteDraftTitle": "Eliminar voucher",
+    "deleteDraftBody": "¿Estás seguro de eliminar este voucher? Esta acción no se puede deshacer.",
+    "draftDeletedToast": "Borrador eliminado.",
+    "moreActions": "Más acciones",
+    "editDetail": "Editar detalle",
+    "viewDetail": "Ver detalle",
+    "draftNote": "El borrador no se envía ni se considera para la validación hasta que lo envíes a revisión.",
+    "confirmDelete": "Eliminar",
+    "draftHint": "Borrador: aún no se envió a revisión. Revísalo y envíalo desde el menú ··· del voucher.",
     "voucherTitle": "Voucher",
     "uploadVoucher": "Subir voucher",
     "noVouchers": "Aún no hay vouchers para este pedido.",
@@ -2894,11 +2914,13 @@
     "reviewAndValidate": "Revisar y validar",
     "version": "v{n}",
     "docStatus": {
+      "draft": "Borrador",
       "pending_review": "En revisión",
       "validated": "Validado",
       "rejected": "Rechazado",
       "superseded": "Reemplazado",
-      "active": "Vigente"
+      "active": "Vigente",
+      "discarded": "Eliminado"
     },
     "association": {
       "direct": "Subido desde el pedido",
@@ -3035,6 +3057,9 @@
       "association_refused": "El pedido ya no admite el voucher"
     },
     "err": {
+      "not_draft": "Este voucher ya no es un borrador (otra persona lo envió o eliminó).",
+      "order_cancelled": "El pedido está anulado: no admite vouchers.",
+      "draft_requires_order": "Un borrador debe pertenecer a un pedido.",
       "generic": "No se pudo completar la acción. Inténtalo de nuevo.",
       "network_error": "Sin conexión con el servidor.",
       "internal_error": "Ocurrió un error inesperado.",
