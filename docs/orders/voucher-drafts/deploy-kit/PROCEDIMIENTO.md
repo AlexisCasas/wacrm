@@ -5,21 +5,24 @@ Base de producción al preparar: `1719cfd0` (imagen `wacrm-app:orders-ui-1719cfd
 La cámara (#218) y el Drag & Drop (#216) son solo interfaz: no tienen pasos de base de datos.
 
 ```bash
-export RELEASE_SHA=<SHA de 40 caracteres autorizado>          # HEAD de integ/vouchers-camera-20261202 (PR #220)
-export IMAGE=wacrm-app:vouchers-camera-${RELEASE_SHA:0:8}
-export R=/opt/apps/wacrm-releases/vouchers-camera-${RELEASE_SHA:0:8}   # checkout limpio del SHA exacto
+export IMAGE_SHA=21969e081ad3d1abe15eaef0a05bace76910eb7c      # código de la imagen aprobada (construida en GitHub, nunca en la VPS)
+export KIT_SHA=<SHA de 40 caracteres: HEAD autorizado de integ/vouchers-camera-20261202 (PR #220)>   # commit definitivo del kit
+export IMAGE=wacrm-app:vouchers-camera-${IMAGE_SHA:0:8}        # derivado de IMAGE_SHA, nunca de KIT_SHA
+export R=/opt/apps/wacrm-releases/vouchers-camera-${KIT_SHA:0:8}   # checkout limpio de KIT_SHA (kit, precheck, ops/deploy, migración)
 export KIT=$R/docs/orders/voucher-drafts/deploy-kit
+export ARTIFACT_DIR=<carpeta del artefacto wacrm-integ-candidate-21969e08… descargado de GitHub Actions>
 ```
+**Dos SHA, un solo código:** `IMAGE_SHA` es el commit del que se construyó la imagen; `KIT_SHA` es el commit del kit. `KIT_SHA` debe descender de `IMAGE_SHA` y diferir solo en scripts de QA, los dos workflows y documentación del kit (`verify-kit.sh` lo comprueba: cero cambios en `src/`, `supabase/`, `ops/`, dependencias o `Dockerfile`). Por eso la imagen aprobada y el kit con las correcciones de propietario corresponden al mismo código de aplicación.
 
 ## 0. Antes de la ventana
-1. Autorización escrita (SHA exacto, ventana, quién ejecuta y quién verifica).
-2. CI de GitHub en PASS **sobre ese SHA**: CI, Migrations (SQL, concurrencia, prueba de rollback) y Playwright; imagen candidata construida **fuera de la VPS** por el workflow `WACRM integration candidate image` (artefacto con `SHA256SUMS` y `manifest.txt`).
+1. Autorización escrita (`IMAGE_SHA` y `KIT_SHA` exactos, ventana, quién ejecuta y quién verifica).
+2. CI de GitHub en PASS **sobre `KIT_SHA`** (y la imagen construida desde `IMAGE_SHA`): CI, Migrations (SQL, concurrencia, prueba de rollback) y Playwright; imagen candidata construida **fuera de la VPS** por el workflow `WACRM integration candidate image` (artefacto con `SHA256SUMS` y `manifest.txt`).
 3. Decisiones aceptadas: archivos de borradores descartados se conservan (provisional); pruebas físicas de cámara pendientes (ver `CAMERA-DEVICE-TEST-PROTOCOL.md`); orden relativo con Fase 3 (ver DEPLOY-PLAN §6).
 4. Ventana de baja carga (07:15–09:00 UTC según el análisis previo). Comandos entre los minutos :x2 y :x8 (hay un pico cada 10 minutos).
 
 ## 1. Gate (solo lectura) — tres veces seguidas separadas un minuto
 ```bash
-bash $KIT/precheck.sh pre-migration
+bash $KIT/precheck.sh pre-migration     # incluye verify-kit.sh y verify-artifact.sh
 ```
 Debe terminar en `RESULT=GO`. Cualquier `FAIL` = NO-GO: no continuar.
 
@@ -30,18 +33,23 @@ bash $KIT/backup.sh --execute    # exporta order_documents, order_logistics, ord
 ```
 Anotar el directorio (`BACKUP_DIR`). Verificar `BACKUP=OK` y que `SHA256SUMS` valida. **Sin backup verificado no se migra.**
 
-## 3. Cargar la imagen (MODIFICA solo el almacén de imágenes de Docker)
+## 3. Verificar y cargar la imagen (MODIFICA solo el almacén de imágenes de Docker)
+**Obligatorio antes de `docker load`** (sin Docker, sin red, solo lectura del artefacto; si falla: NO cargar):
 ```bash
-( cd <carpeta del artefacto> && sha256sum -c SHA256SUMS )
-nice -n 19 ionice -c3 docker load -i wacrm-candidate-image.tar.gz
+bash $KIT/verify-kit.sh                      # KIT_SHA = IMAGE_SHA + solo QA/docs
+bash $KIT/verify-artifact.sh $ARTIFACT_DIR   # RESULT=PASS exigido
 ```
-(`pre-deploy` se ejecuta **después** del paso 4: exige la migración registrada y las RPC presentes, además de la imagen cargada con la etiqueta de revisión correcta.)
+`verify-artifact.sh` comprueba: `SHA256SUMS` válido y que cubre el tar; `SOURCE_SHA` = `IMAGE_SHA`; etiqueta de imagen; `linux/amd64` (manifiesto **y** config); base `1719cfd0`; `DEPLOYED=false`; `REGISTRY_PUSH=false`; `IMAGE_ID` del manifiesto = digest del índice OCI dentro del tar; etiqueta `org.opencontainers.image.revision` = `IMAGE_SHA`; sin variables ni historial con aspecto de secreto; y que `PUBLIC_BUILD_CONFIG_SHA256` coincide con la huella calculada en memoria (sin imprimir valores) de las `NEXT_PUBLIC_*` de la app en producción. Si no puede calcularla, **falla** (no se omite).
+```bash
+nice -n 19 ionice -c3 docker load -i $ARTIFACT_DIR/wacrm-candidate-image.tar.gz
+```
+(`pre-deploy` se ejecuta **después** del paso 4 y **antes de cualquier cutover**: repite la verificación del artefacto y exige además que el ID de la imagen **cargada** sea el `IMAGE_ID` del artefacto, la etiqueta de revisión = `IMAGE_SHA`, `linux/amd64`, la migración registrada y las RPC presentes.)
 
 ## 4. Migración (MODIFICA la base; una transacción; bloqueo breve sobre `order_documents`)
 **Se ejecuta como `supabase_admin`**: las tablas `order_documents`, `order_logistics` y `order_logistics_events` pertenecen a `supabase_admin` y `postgres` no es superusuario ni miembro de ese rol (comprobado en solo lectura el 2026-12-02), así que con `postgres` el `ALTER TABLE` fallaría con «must be owner». Es el mismo rol con el que se aplicaron las migraciones anteriores de estas tablas.
 ```bash
 docker exec -i -e PGOPTIONS='-c lock_timeout=2s -c statement_timeout=10s' supabase-db psql -U supabase_admin -d postgres -X -v ON_ERROR_STOP=1 -1 < $R/supabase/migrations/20261219000000_order_voucher_drafts.sql
-printf 'migration: supabase/migrations/20261219000000_order_voucher_drafts.sql\ncommit: %s\nsha256: 5be68f954748f0bc2f3c6e6222801ec4195beef7c28cecab30b3130da2493bf8\nrecorded_at_utc: %s\napplied_by: <operador>\nresult: COMMIT\n' "$RELEASE_SHA" "$(date -u +%Y%m%dT%H%M%SZ)" > /opt/backups/wacrm/migrations-applied/20261219000000_order_voucher_drafts.applied
+printf 'migration: supabase/migrations/20261219000000_order_voucher_drafts.sql\nkit_commit: %s\nimage_commit: %s\nsha256: 5be68f954748f0bc2f3c6e6222801ec4195beef7c28cecab30b3130da2493bf8\nrecorded_at_utc: %s\napplied_by: <operador>\nresult: COMMIT\n' "$KIT_SHA" "$IMAGE_SHA" "$(date -u +%Y%m%dT%H%M%SZ)" > /opt/backups/wacrm/migrations-applied/20261219000000_order_voucher_drafts.applied
 ```
 La migración es **compatible con la aplicación actual** (nunca lee `draft`/`discarded`): si algo falla aquí, la app sigue sirviendo y no hay que revertir nada más que la migración fallida (la transacción no deja cambios parciales).
 

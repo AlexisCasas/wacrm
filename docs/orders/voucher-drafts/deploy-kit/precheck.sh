@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # READ-ONLY gate for the joint release (Drag & Drop + Drafts + Camera). Changes NOTHING (every SQL runs in a read-only transaction).
-# Usage: RELEASE_SHA=<40 hex> IMAGE=wacrm-app:vouchers-camera-<8> R=<release checkout> precheck.sh pre-migration|pre-deploy
+# Usage: IMAGE_SHA=<40 hex, approved image source> KIT_SHA=<40 hex, commit of this kit> R=<checkout of KIT_SHA> ARTIFACT_DIR=<approved artifact> precheck.sh pre-migration|pre-deploy
+#   IMAGE=wacrm-app:vouchers-camera-<IMAGE_SHA:0:8> is derived; it is never taken from the environment.
 # Exit 0 only when every control passes. Never prints environment variables or secrets.
 set -uo pipefail
 STAGE="${1:-pre-migration}"; case "$STAGE" in pre-migration|pre-deploy) ;; *) echo "usage: precheck.sh pre-migration|pre-deploy"; exit 2 ;; esac
-: "${RELEASE_SHA:?set RELEASE_SHA (40 hex)}"; : "${IMAGE:?set IMAGE}"; : "${R:?set R (release checkout)}"
-[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL RELEASE_SHA format"; exit 2; }
+: "${IMAGE_SHA:?set IMAGE_SHA (40 hex)}"; : "${KIT_SHA:?set KIT_SHA (40 hex)}"; : "${R:?set R (checkout of KIT_SHA)}"; : "${ARTIFACT_DIR:?set ARTIFACT_DIR (approved artifact)}"
+for v in "$IMAGE_SHA" "$KIT_SHA"; do [[ "$v" =~ ^[0-9a-f]{40}$ ]] || { echo "FAIL IMAGE_SHA/KIT_SHA format"; exit 2; }; done
+IMAGE="wacrm-app:vouchers-camera-${IMAGE_SHA:0:8}"
+KITDIR="$(cd "$(dirname "$0")" && pwd)"
 BASE_SHA=1719cfd049fd291b811bae5c92944b02276c3c94          # production base at preparation time (2026-12-02)
 LIVE_IMAGE=wacrm-app:orders-ui-1719cfd0
 LIVE_ID=sha256:07450a0d77cab2ef2a2bca9e3e36e5a9817d1b9be3eb06b1a4254b52fb891193
@@ -17,9 +20,12 @@ check() { if [ "$2" = "$3" ]; then echo "PASS $1 ($2)"; else echo "FAIL $1: got 
 q() { printf 'begin transaction read only; %s; rollback;' "$1" | docker exec -i -e PGOPTIONS='-c statement_timeout=5s -c lock_timeout=500ms' supabase-db psql -U postgres -d postgres -XqAt -v ON_ERROR_STOP=1 2>&1; }
 ready() { curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://crm.globaltechup.com/api/health/ready; }
 
-check release_checkout "$(git -C "$R" rev-parse HEAD 2>/dev/null)" "$RELEASE_SHA"
-check release_clean "$(git -C "$R" status --porcelain 2>/dev/null | wc -l)" 0
-check contains_production_base "$(git -C "$R" merge-base --is-ancestor $BASE_SHA HEAD 2>/dev/null && echo yes || echo no)" yes
+# --- image/kit correspondence (offline): the kit checkout is IMAGE_SHA + QA/docs only; the artifact is the approved one
+check kit_matches_image "$(IMAGE_SHA=$IMAGE_SHA KIT_SHA=$KIT_SHA R=$R bash "$KITDIR/verify-kit.sh" >/tmp/precheck-kit.log 2>&1 && echo pass || echo fail)" pass
+[ -s /tmp/precheck-kit.log ] && grep -E '^(FAIL|RESULT)' /tmp/precheck-kit.log | sed 's/^/  verify-kit: /'
+check artifact_verified "$(IMAGE_SHA=$IMAGE_SHA bash "$KITDIR/verify-artifact.sh" "$ARTIFACT_DIR" >/tmp/precheck-artifact.log 2>&1 && echo pass || echo fail)" pass
+grep -E '^(FAIL|RESULT)' /tmp/precheck-artifact.log | sed 's/^/  verify-artifact: /'
+ART_IMAGE_ID="$(grep -m1 '^IMAGE_ID=' /tmp/precheck-artifact.log | cut -d= -f2)"; ART_CONFIG_ID="$(grep -m1 '^CONFIG_DIGEST=' /tmp/precheck-artifact.log | cut -d= -f2)"
 check migration_sha "$(sha256sum "$R/supabase/migrations/$MIG.sql" 2>/dev/null | cut -d' ' -f1)" "$MIG_SHA"
 check no_newer_migration_in_prod "$(ls $APPLIED 2>/dev/null | awk '$0 >= "20261219000001"' | wc -l)" 0
 # --- database state (read-only)
@@ -54,7 +60,11 @@ check no_qa_cpu_hog "$(ps -eo pcpu,args | awk '$1>15' | grep -cE 'vitest|playwri
 # --- candidate image (required from the pre-deploy stage)
 if [ "$STAGE" = pre-deploy ]; then
   check image_loaded "$(docker image inspect -f '{{.Id}}' "$IMAGE" >/dev/null 2>&1 && echo yes || echo no)" yes
-  check image_revision_label "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE" 2>/dev/null)" "$RELEASE_SHA"
+  # the loaded image must be byte-for-byte the verified artifact: containerd store reports the OCI index digest; a classic store reports the config digest
+  LOADED_ID="$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null)"
+  check loaded_image_id_equals_artifact "$([ -n "$LOADED_ID" ] && { [ "$LOADED_ID" = "$ART_IMAGE_ID" ] || [ "$LOADED_ID" = "$ART_CONFIG_ID" ]; } && echo yes || echo no)" yes
+  check loaded_image_differs_from_live "$([ "$LOADED_ID" != "$LIVE_ID" ] && echo yes || echo no)" yes
+  check image_revision_label "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE" 2>/dev/null)" "$IMAGE_SHA"
   check image_platform "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$IMAGE" 2>/dev/null)" linux/amd64
   check migration_recorded "$(ls $APPLIED 2>/dev/null | grep -c "^$MIG")" 1
   check drafts_schema_present "$(q "select count(*) from pg_proc where proname in ('save_order_voucher_draft','submit_order_voucher_draft','discard_order_voucher_draft')")" 3
