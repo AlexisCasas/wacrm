@@ -215,7 +215,7 @@ BEGIN
   PERFORM pg_temp.expect('another account has its own switch, off', pg_temp.run('foreign', format('select count(*) from recovery_candidate_settings where account_id = %L and identification_enabled', pg_temp.uid('accb'))), '0');
   PERFORM pg_temp.expect('the reviewer of a dismissal is not queried from restricted profiles', split_part(pg_temp.inbox_reads('logi'), '/', 10), '0');
   PERFORM pg_temp.expect('logistics cannot read reviewer profile directly', pg_temp.run('logi', 'select full_name from profiles limit 1'), 'ERR:42501');
-  PERFORM pg_temp.expect('service role also cannot read profiles directly', split_part((pg_temp.svc('select to_jsonb(full_name) from profiles limit 1'))->>'err'), ':', 1), '42501');
+  PERFORM pg_temp.expect('service role also cannot read profiles directly', split_part((pg_temp.svc('select to_jsonb(full_name) from profiles limit 1'))->>'err', ':', 1), '42501');
 
   -- ---------------- the browser can only read ----------------
   PERFORM pg_temp.expect('a user cannot insert a candidate', pg_temp.run('sup', 'insert into recovery_candidates (account_id) values (gen_random_uuid()) returning 1'), 'ERR:42501');
