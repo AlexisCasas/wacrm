@@ -88,7 +88,7 @@ export async function prepareManualPackagingTemplate(
   const { data: lines, error: linesError } = await admin.from('order_confirmation_items')
     .select(CONFIRMED_ITEM_COLUMNS).eq('account_id', accountId).eq('order_id', orderId).order('line_number', { ascending: true })
   if (linesError) return fail(500, 'internal_error')
-  const order = toOrder(orderRow as Parameters<typeof toOrder>[0], (lines ?? []) as Parameters<typeof toOrder>[1])
+  const order = toOrder(orderRow as unknown as Parameters<typeof toOrder>[0], (lines ?? []) as unknown as Parameters<typeof toOrder>[1])
   if (!order.conversation_id) return fail(409, 'order_without_conversation')
   const params = buildTemplateBodyParams({
     customer_name: order.customer_name,

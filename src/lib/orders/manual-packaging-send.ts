@@ -93,6 +93,8 @@ export async function sendManualPackagingTemplate(
       origin: 'manual_reply',
       actor: { userId: ctx.userId },
       senderId: ctx.userId,
+      // Operational template delivery is not a human reading the inbox.
+      markConversationRead: false,
     })
   } catch (error) {
     const verdict = classifySendError(error)
