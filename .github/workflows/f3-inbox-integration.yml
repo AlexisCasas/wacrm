@@ -9,6 +9,10 @@ on:
       - 'src/app/api/orders/incidents/**'
       - 'src/components/orders/incidents/**'
       - '.github/workflows/f3-inbox-integration.yml'
+      - 'scripts/qa/f3-browser-smoke.mjs'
+      - 'src/app/(dashboard)/logistics-audit/**'
+      - 'src/components/orders/late-cancellation/**'
+      - 'src/components/orders/recovery-candidates/**'
       - 'supabase/migrations/**'
 
 permissions:
@@ -106,6 +110,30 @@ jobs:
           set -euo pipefail
           npx vitest run src/lib/orders/incidents/inbox.qa.test.ts --no-file-parallelism --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa.log"
           if grep -qE "[0-9]+ (skipped|todo)" "$RUNNER_TEMP/qa.log"; then echo "integration tests were skipped"; exit 1; fi
+
+      # F3-QA-VISUAL-01. Same disposable stack, no separate workflow trigger.
+      # Browser tests only after the real integration tests PASS.
+      - name: Install isolated Chromium test tooling (runner only)
+        timeout-minutes: 8
+        run: |
+          npm install --no-save --package-lock=false playwright@1.55.1 tsx@4.20.5
+          npx playwright install --with-deps chromium
+
+      - name: Smoke test four F3 screens (synthetic actors only)
+        timeout-minutes: 12
+        env:
+          APP_URL: http://127.0.0.1:3000
+          F3_BROWSER_REQUIRED: '1'
+        run: node --import tsx scripts/qa/f3-browser-smoke.mjs
+
+      - name: Upload synthetic screenshots (short retention)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f3-browser-synthetic-screenshots
+          path: ${{ runner.temp }}/f3-browser-evidence/*.png
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Application log on failure
         if: failure()
