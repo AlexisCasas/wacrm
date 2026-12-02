@@ -159,10 +159,10 @@ DECLARE r jsonb; v uuid;
 BEGIN
   r := pg_temp.svc(format('select public.register_order_payment(%L,%L,%L,%L,%L,%L,NULL,NULL,%L,NULL,NULL)', pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid(p_order), p_key, p_amount, 'advance', now()));
   v := (r->>'payment_id')::uuid;
-  IF v IS NULL THEN RAISE NOTICE 'FIXTURE_ERROR pay % :: %', p_key, r; RETURN NULL; END IF;
+  IF v IS NULL THEN RAISE EXCEPTION 'FIXTURE_ERROR pay % :: %', p_key, r; END IF;
   IF p_confirm THEN
     r := pg_temp.svc(format('select public.confirm_order_payment(%L,%L,%L,1)', pg_temp.uid('acc'), pg_temp.uid('sup'), v));
-    IF (r->>'ok') IS DISTINCT FROM 'true' THEN RAISE NOTICE 'FIXTURE_ERROR confirm % :: %', p_key, r; END IF;
+    IF (r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'FIXTURE_ERROR confirm % :: %', p_key, r; END IF;
   END IF;
   RETURN v;
 END $$;
@@ -178,7 +178,7 @@ BEGIN
       VALUES (pg_temp.uid(p_order), pg_temp.uid('acc'), p_status, pg_temp.uid(v_voucher), now(),
               CASE WHEN p_status = 'packing' THEN now() END, CASE WHEN p_status = 'packing' THEN pg_temp.uid('sup') END);
   EXCEPTION WHEN OTHERS THEN
-    RAISE NOTICE 'FIXTURE_ERROR logistics % % :: % %', p_order, p_status, SQLSTATE, SQLERRM;
+    RAISE EXCEPTION 'FIXTURE_ERROR logistics % % :: % %', p_order, p_status, SQLSTATE, SQLERRM;
   END;
   ALTER TABLE order_logistics ENABLE TRIGGER order_logistics_guard;
 END $$;
@@ -267,12 +267,24 @@ BEGIN
   RETURN v;
 END $$;
 
+-- a PRECONDITION of a scenario (not one of the counted checks): if it does not hold the test stops with a FIXTURE_ERROR instead of running on a half-built state
+CREATE FUNCTION pg_temp.need(p_what text, p_actual text, p_expected text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  IF p_actual IS DISTINCT FROM p_expected THEN RAISE EXCEPTION 'FIXTURE_ERROR %: got [%] expected [%]', p_what, p_actual, p_expected; END IF;
+END $$;
+-- the same cancellation as pg_temp.cancel, which must have just happened
+CREATE FUNCTION pg_temp.cancel_ok(p_order text, p_actor text DEFAULT 'logi', p_ack boolean DEFAULT FALSE) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.need('cancel ' || p_order, (pg_temp.cancel(p_order, p_actor, p_ack) LIKE '%"changed": true%')::text, 'true');
+END $$;
+
 CREATE FUNCTION pg_temp.mark_sql(p_dispatch uuid, p_actor text DEFAULT 'logi', p_acc text DEFAULT 'acc') RETURNS text LANGUAGE sql AS $$
   SELECT format('select public.mark_template_dispatch_sending(%L,%L,%L)', pg_temp.uid(p_acc), pg_temp.uid(p_actor), p_dispatch)
 $$;
 CREATE FUNCTION pg_temp.finish_sql(p_dispatch uuid, p_outcome text) RETURNS text LANGUAGE sql AS $$
   SELECT CASE p_outcome
-    WHEN 'sent' THEN format('select public.finish_template_dispatch(%L,%L,%L,%L,NULL,%L)', pg_temp.uid('acc'), pg_temp.uid('logi'), p_dispatch, 'sent', 'wamid.synthetic')
+    -- a wamid belongs to ONE dispatch (unique index order_template_dispatches_wamid_unique): a synthetic one derived from the dispatch id
+    WHEN 'sent' THEN format('select public.finish_template_dispatch(%L,%L,%L,%L,NULL,%L)', pg_temp.uid('acc'), pg_temp.uid('logi'), p_dispatch, 'sent', 'wamid.synthetic.' || p_dispatch::text)
     ELSE format('select public.finish_template_dispatch(%L,%L,%L,%L,NULL,NULL,%L)', pg_temp.uid('acc'), pg_temp.uid('logi'), p_dispatch, p_outcome, 'probe_failed') END
 $$;
 
@@ -287,6 +299,7 @@ BEGIN
   PERFORM pg_temp.packing('a1');
   PERFORM pg_temp.expect('begin: a first attempt', pg_temp.verdict(pg_temp.begin_sql('a1', 'k-a1')), 'ok');
   v_d := pg_temp.dispatch_of('a1');
+  PERFORM pg_temp.need('dispatch of a1 exists', (v_d IS NOT NULL)::text, 'true');
   PERFORM pg_temp.expect('begin: the same key while claimed', pg_temp.verdict(pg_temp.begin_sql('a1', 'k-a1')), 'in_progress');
   PERFORM pg_temp.expect('begin: another key while one is open', pg_temp.verdict(pg_temp.begin_sql('a1', 'k-a1-b')), 'dispatch_open');
   PERFORM pg_temp.expect('mark: claimed -> sending', pg_temp.verdict(pg_temp.mark_sql(v_d)), 'ok');
@@ -296,9 +309,10 @@ BEGIN
   PERFORM pg_temp.expect('begin: a completed operation is replayed, not repeated', pg_temp.verdict(pg_temp.begin_sql('a1', 'k-a1')), 'ok:replay');
 
   PERFORM pg_temp.packing('a2');
-  PERFORM pg_temp.verdict(pg_temp.begin_sql('a2', 'k-a2'));
+  PERFORM pg_temp.need('prep: pg_tempbegin_sqla2 k-a2', pg_temp.verdict(pg_temp.begin_sql('a2', 'k-a2')), 'ok');
   v_d := pg_temp.dispatch_of('a2');
-  PERFORM pg_temp.verdict(pg_temp.mark_sql(v_d));
+  PERFORM pg_temp.need('dispatch of a2 exists', (v_d IS NOT NULL)::text, 'true');
+  PERFORM pg_temp.need('prep: pg_tempmark_sqlv_d', pg_temp.verdict(pg_temp.mark_sql(v_d)), 'ok');
   PERFORM pg_temp.expect('finish: a failure leaves the order packing', pg_temp.verdict(pg_temp.finish_sql(v_d, 'failed')), 'ok');
   PERFORM pg_temp.expect('begin: the same key retries a failed dispatch (not cancelled)', pg_temp.verdict(pg_temp.begin_sql('a2', 'k-a2')), 'ok');
   PERFORM pg_temp.expect('the retry is attempt 2', pg_temp.dstate('a2'), 'dispatches=1 [claimed#2] logistics=packing cancelled=0');
@@ -313,9 +327,10 @@ BEGIN
 
   -- cancelled BETWEEN begin and mark (R6a)
   PERFORM pg_temp.packing('a4');
-  PERFORM pg_temp.verdict(pg_temp.begin_sql('a4', 'k-a4'));
+  PERFORM pg_temp.need('prep: pg_tempbegin_sqla4 k-a4', pg_temp.verdict(pg_temp.begin_sql('a4', 'k-a4')), 'ok');
   v_d := pg_temp.dispatch_of('a4');
-  PERFORM pg_temp.cancel('a4');
+  PERFORM pg_temp.need('dispatch of a4 exists', (v_d IS NOT NULL)::text, 'true');
+  PERFORM pg_temp.cancel_ok('a4');
   PERFORM pg_temp.expect('mark after the cancellation: the go-ahead is refused', pg_temp.refused(pg_temp.mark_sql(v_d)), 'order_cancelled');
   PERFORM pg_temp.expect('the dispatch is untouched (still claimed, never sending)', pg_temp.dstate('a4'), 'dispatches=1 [claimed#1] logistics=packing cancelled=1');
   PERFORM pg_temp.expect('the same key while claimed answers as a replay would', pg_temp.refused(pg_temp.begin_sql('a4', 'k-a4')), 'in_progress');
@@ -326,11 +341,12 @@ BEGIN
 
   -- a FAILED dispatch is not retried after the cancellation (R6b)
   PERFORM pg_temp.packing('a5');
-  PERFORM pg_temp.verdict(pg_temp.begin_sql('a5', 'k-a5'));
+  PERFORM pg_temp.need('prep: pg_tempbegin_sqla5 k-a5', pg_temp.verdict(pg_temp.begin_sql('a5', 'k-a5')), 'ok');
   v_d := pg_temp.dispatch_of('a5');
-  PERFORM pg_temp.verdict(pg_temp.mark_sql(v_d));
-  PERFORM pg_temp.verdict(pg_temp.finish_sql(v_d, 'failed'));
-  PERFORM pg_temp.cancel('a5');
+  PERFORM pg_temp.need('dispatch of a5 exists', (v_d IS NOT NULL)::text, 'true');
+  PERFORM pg_temp.need('prep: pg_tempmark_sqlv_d', pg_temp.verdict(pg_temp.mark_sql(v_d)), 'ok');
+  PERFORM pg_temp.need('prep: pg_tempfinish_sqlv_d failed', pg_temp.verdict(pg_temp.finish_sql(v_d, 'failed')), 'ok');
+  PERFORM pg_temp.cancel_ok('a5');
   PERFORM pg_temp.expect('retry of the failed dispatch after the cancellation: order_cancelled', pg_temp.refused(pg_temp.begin_sql('a5', 'k-a5')), 'order_cancelled');
   PERFORM pg_temp.expect('it stays failed, attempt 1', pg_temp.dstate('a5'), 'dispatches=1 [failed#1] logistics=packing cancelled=1');
   PERFORM pg_temp.expect('and cannot be sent', pg_temp.refused(pg_temp.mark_sql(v_d)), 'invalid_state');
@@ -338,19 +354,21 @@ BEGIN
 
   -- a send that already completed is replayed as a fact, also after the cancellation
   PERFORM pg_temp.packing('a6');
-  PERFORM pg_temp.verdict(pg_temp.begin_sql('a6', 'k-a6'));
+  PERFORM pg_temp.need('prep: pg_tempbegin_sqla6 k-a6', pg_temp.verdict(pg_temp.begin_sql('a6', 'k-a6')), 'ok');
   v_d := pg_temp.dispatch_of('a6');
-  PERFORM pg_temp.verdict(pg_temp.mark_sql(v_d));
-  PERFORM pg_temp.verdict(pg_temp.finish_sql(v_d, 'sent'));
-  PERFORM pg_temp.cancel('a6');
+  PERFORM pg_temp.need('dispatch of a6 exists', (v_d IS NOT NULL)::text, 'true');
+  PERFORM pg_temp.need('prep: pg_tempmark_sqlv_d', pg_temp.verdict(pg_temp.mark_sql(v_d)), 'ok');
+  PERFORM pg_temp.need('prep: pg_tempfinish_sqlv_d sent', pg_temp.verdict(pg_temp.finish_sql(v_d, 'sent')), 'ok');
+  PERFORM pg_temp.need('a6 the dispatch is sent and the order ready before the cancellation', pg_temp.dstate('a6'), 'dispatches=1 [sent#1] logistics=ready_for_dispatch cancelled=0');
+  PERFORM pg_temp.cancel_ok('a6');
   PERFORM pg_temp.expect('a completed send is replayed after the cancellation', pg_temp.refused(pg_temp.begin_sql('a6', 'k-a6')), 'ok:replay');
   PERFORM pg_temp.expect('the finished dispatch is untouched', pg_temp.dstate('a6'), 'dispatches=1 [sent#1] logistics=ready_for_dispatch cancelled=1');
 
   -- other preconditions keep their own reason
   PERFORM pg_temp.logistics('a7', 'voucher_validated');
-  PERFORM pg_temp.cancel('a7');
+  PERFORM pg_temp.cancel_ok('a7');
   PERFORM pg_temp.expect('cancelled and not packing: not_packing, as before', pg_temp.refused(pg_temp.begin_sql('a7', 'k-a7')), 'not_packing');
-  PERFORM pg_temp.cancel('a8');
+  PERFORM pg_temp.cancel_ok('a8');
   PERFORM pg_temp.expect('cancelled with no logistics row: not_packing', pg_temp.refused(pg_temp.begin_sql('a8', 'k-a8')), 'not_packing');
 
   -- roles, accounts, permissions
@@ -359,8 +377,9 @@ BEGIN
   PERFORM pg_temp.expect('begin: viewer', pg_temp.refused(pg_temp.begin_sql('a9', 'k-a9', 'viewer')), 'ERR:42501');
   PERFORM pg_temp.expect('begin: another account', pg_temp.refused(pg_temp.begin_sql('a9', 'k-a9', 'foreign', 'accb')), 'ERR:42501');
   PERFORM pg_temp.expect('begin: a user calls it directly', pg_temp.run('sup', pg_temp.begin_sql('a9', 'k-a9', 'sup')), 'ERR:42501');
-  PERFORM pg_temp.verdict(pg_temp.begin_sql('a9', 'k-a9'));
+  PERFORM pg_temp.need('prep: pg_tempbegin_sqla9 k-a9', pg_temp.verdict(pg_temp.begin_sql('a9', 'k-a9')), 'ok');
   v_d := pg_temp.dispatch_of('a9');
+  PERFORM pg_temp.need('dispatch of a9 exists', (v_d IS NOT NULL)::text, 'true');
   PERFORM pg_temp.expect('mark: commercial', pg_temp.refused(pg_temp.mark_sql(v_d, 'comm')), 'ERR:42501');
   PERFORM pg_temp.expect('mark: another account', pg_temp.refused(pg_temp.mark_sql(v_d, 'foreign', 'accb')), 'ERR:42501');
   PERFORM pg_temp.expect('mark: a user calls it directly', pg_temp.run('sup', pg_temp.mark_sql(v_d, 'sup')), 'ERR:42501');
@@ -378,7 +397,7 @@ BEGIN
 
   -- cancelled, pending voucher: validate, correct and reject are refused and change nothing
   PERFORM pg_temp.mk_voucher('vb3', 'b2');
-  PERFORM pg_temp.cancel('b2');
+  PERFORM pg_temp.cancel_ok('b2');
   PERFORM pg_temp.expect('cancelled: validate', pg_temp.refused(pg_temp.review_sql('vb3', 'validate', '{"amount":"10.00","operation":"op-3"}')), 'order_cancelled');
   PERFORM pg_temp.expect('cancelled: correct (R6d)', pg_temp.refused(pg_temp.review_sql('vb3', 'correct', '{"amount":"99.00"}')), 'order_cancelled');
   PERFORM pg_temp.expect('cancelled: reject (R6d)', pg_temp.refused(pg_temp.review_sql('vb3', 'reject', NULL)), 'order_cancelled');
@@ -387,9 +406,9 @@ BEGIN
 
   -- cancelled, a voucher already validated and a new one (R6c): nothing is superseded
   PERFORM pg_temp.mk_voucher('vb4a', 'b3');
-  PERFORM pg_temp.verdict(pg_temp.review_sql('vb4a', 'validate', '{"amount":"10.00","operation":"op-4"}'));
+  PERFORM pg_temp.need('prep: pg_tempreview_sqlvb4a validate amount:1000o', pg_temp.verdict(pg_temp.review_sql('vb4a', 'validate', '{"amount":"10.00","operation":"op-4"}')), 'ok');
   PERFORM pg_temp.mk_voucher('vb4b', 'b3');
-  PERFORM pg_temp.cancel('b3');
+  PERFORM pg_temp.cancel_ok('b3');
   PERFORM pg_temp.expect('cancelled: a new voucher does not replace the validated one', pg_temp.refused(pg_temp.review_sql('vb4b', 'validate', '{"amount":"10.00","operation":"op-5"}')), 'order_cancelled');
   PERFORM pg_temp.expect('the validated voucher is kept', pg_temp.vstate('b3', 'vb4a'), 'voucher=validated reviewed_data={"amount": "10.00", "operation": "op-4"} | logistics=voucher_validated | cancelled=1');
   PERFORM pg_temp.expect('the new one stays pending', pg_temp.vstate('b3', 'vb4b'), 'voucher=pending_review reviewed_data=- | logistics=voucher_validated | cancelled=1');
@@ -398,17 +417,17 @@ BEGIN
 
   -- a rejected voucher: the replay of the rejection is a fact, also after the cancellation
   PERFORM pg_temp.mk_voucher('vb5', 'b4');
-  PERFORM pg_temp.verdict(pg_temp.review_sql('vb5', 'reject', NULL));
-  PERFORM pg_temp.cancel('b4');
+  PERFORM pg_temp.need('prep: pg_tempreview_sqlvb5 reject null', pg_temp.verdict(pg_temp.review_sql('vb5', 'reject', NULL)), 'ok');
+  PERFORM pg_temp.cancel_ok('b4');
   PERFORM pg_temp.expect('cancelled: the rejection replays', pg_temp.refused(pg_temp.review_sql('vb5', 'reject', NULL)), 'ok:unchanged');
 
   -- the cancellation is now the reason where another precondition used to answer first (documented)
   PERFORM pg_temp.mk_voucher('vb6', 'b5');
-  PERFORM pg_temp.cancel('b5');
+  PERFORM pg_temp.cancel_ok('b5');
   PERFORM pg_temp.expect('cancelled and no reviewed data: order_cancelled', pg_temp.refused(pg_temp.review_sql('vb6', 'validate', NULL)), 'order_cancelled');
   PERFORM pg_temp.mk_voucher('vb7', 'b7');
   PERFORM pg_temp.logistics('b7', 'packing');
-  PERFORM pg_temp.cancel('b7');
+  PERFORM pg_temp.cancel_ok('b7');
   PERFORM pg_temp.expect('cancelled and already packing: order_cancelled', pg_temp.refused(pg_temp.review_sql('vb7', 'validate', '{"amount":"10.00"}')), 'order_cancelled');
 
   -- roles and accounts
@@ -424,10 +443,10 @@ BEGIN
     'public.begin_template_dispatch(uuid,uuid,uuid,text,text,text):true:false:false,public.mark_template_dispatch_sending(uuid,uuid,uuid):true:false:false,public.review_order_document(uuid,uuid,uuid,text,integer,jsonb):true:false:false');
   -- R3 (F3-05B.1) is preserved; R1 is NOT under test here: the line is an observation, not a requirement that the defect stays
   PERFORM pg_temp.packed('b8');
-  PERFORM pg_temp.cancel('b8');
+  PERFORM pg_temp.cancel_ok('b8');
   PERFORM pg_temp.expect('R3 stays fixed: manual delivery of a cancelled order is refused', pg_temp.refused(format('select public.mark_order_delivered_manual(%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('logi'), pg_temp.uid('b8'), 'x')), 'order_cancelled');
   PERFORM pg_temp.pay('b6', 'r6g-pay', '5', FALSE);
-  PERFORM pg_temp.cancel('b6');
+  PERFORM pg_temp.cancel_ok('b6');
   PERFORM pg_temp.probe('R1 observation (policy pending with Keyler, not changed here)',
     pg_temp.verdict(format('select public.confirm_order_payment(%L,%L,%L,1)', pg_temp.uid('acc'), pg_temp.uid('sup'), (SELECT id FROM order_payments WHERE order_id = pg_temp.uid('b6')))));
 END $$;
