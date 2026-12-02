@@ -76,8 +76,10 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
         {state === "ready" && data ? (
           <div className="space-y-5">
             {process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" ? (
-              <ManualTrackingSelector orderId={orderId} allowWrite={false} />
-              <ManualCarrierDocumentsPreview orderId={orderId} />
+              <>
+                <ManualTrackingSelector orderId={orderId} allowWrite={false} />
+                <ManualCarrierDocumentsPreview orderId={orderId} />
+              </>
             ) : null}
             <StatusStepper status={data.logistics.status} />
             <VoucherSection orderId={orderId} status={data.logistics.status} vouchers={data.vouchers} onChanged={() => void load()} />
