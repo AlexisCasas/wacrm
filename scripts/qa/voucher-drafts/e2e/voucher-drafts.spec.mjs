@@ -39,15 +39,15 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
 
   // RF-01: pick -> preview dialog -> nothing is sent until "Guardar borrador"; cancel sends nothing
   await page.locator('input[type=file][aria-label="Guardar borrador"]').setInputFiles(file('document_draft_1.png', 'one'))
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('dialog').last()
   await expect(dialog.getByText('document_draft_1.png')).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/02-save-draft-dialog-preview.png` })
   await dialog.getByRole('button', { name: 'Cancelar' }).click()
-  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
   expect(await docs()).toHaveLength(0)
 
   await page.locator('input[type=file][aria-label="Guardar borrador"]').setInputFiles(file('document_draft_1.png', 'one'))
-  await page.getByRole('dialog').getByRole('button', { name: 'Guardar borrador' }).click()
+  await page.getByRole('dialog').last().getByRole('button', { name: 'Guardar borrador' }).click()
   await expect(page.getByText('Borrador', { exact: true })).toBeVisible({ timeout: 20_000 })
   await expect(page.getByText(/El borrador no se envía/)).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/03-draft-saved-badge.png` })
@@ -70,7 +70,7 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
 
   // delete: confirmation first; cancel keeps it
   await page.getByRole('menuitem', { name: 'Eliminar voucher' }).click()
-  const confirm = page.getByRole('dialog')
+  const confirm = page.getByRole('dialog').last()
   await expect(confirm.getByText('¿Estás seguro de eliminar este voucher? Esta acción no se puede deshacer.')).toBeVisible()
   await page.screenshot({ path: `${SHOTS}/05-delete-confirmation.png` })
   await confirm.getByRole('button', { name: 'Cancelar' }).click()
@@ -79,7 +79,7 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
   // confirm: logical deletion, row kept, file kept, audited
   await page.getByRole('button', { name: 'Más acciones' }).first().click()
   await page.getByRole('menuitem', { name: 'Eliminar voucher' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Eliminar', exact: true }).click()
+  await page.getByRole('dialog').last().getByRole('button', { name: 'Eliminar', exact: true }).click()
   await expect(page.getByText('Borrador', { exact: true })).toBeHidden({ timeout: 20_000 })
   rows = await docs()
   expect(rows.map((r) => r.status)).toEqual(['discarded'])
@@ -89,7 +89,7 @@ test('logistics: save draft, reload, menu, cancel/confirm delete, send to review
 
   // send to review: second draft -> "Enviar a revisión" -> En revisión (existing review flow, NOT validated)
   await page.locator('input[type=file][aria-label="Guardar borrador"]').setInputFiles(file('document_draft_2.png', 'two'))
-  await page.getByRole('dialog').getByRole('button', { name: 'Guardar borrador' }).click()
+  await page.getByRole('dialog').last().getByRole('button', { name: 'Guardar borrador' }).click()
   await expect(page.getByText('Borrador', { exact: true })).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: 'Más acciones' }).first().click()
   await page.getByRole('menuitem', { name: 'Enviar a revisión' }).click()
