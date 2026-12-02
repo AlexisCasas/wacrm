@@ -1,7 +1,7 @@
-name: WACRM Confirmed Orders UI release image (artifact only)
+name: WACRM voucher drag-and-drop release image (artifact only)
 on:
   push:
-    branches: [qa/ordersui-image-1719cfd0]
+    branches: [qa/dnd-image-c1077483]
     paths: ['.github/workflows/ordersui-image.yml']
 permissions:
   contents: read
@@ -14,9 +14,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      CANDIDATE_SHA: 1719cfd049fd291b811bae5c92944b02276c3c94
-      CANDIDATE_TREE: 7e513fb893e71b2b445f45f0533f32252028669c
-      TAG: wacrm-app:orders-ui-1719cfd0
+      CANDIDATE_SHA: c107748334041e33aea62f95c040956b60484c44
+      CANDIDATE_TREE: 95ddb5e1f1c3c6c9bf0aca2d2e0806aa6d07249f
+      TAG: wacrm-app:voucher-dnd-c1077483
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
@@ -27,7 +27,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [ "$(gh api repos/AlexisCasas/wacrm/pulls/199 --jq '.head.sha')" = "$CANDIDATE_SHA" ] || { echo "PR 199 HEAD drift"; exit 1; }
+          [ "$(gh api repos/AlexisCasas/wacrm/branches/feat/voucher-dragdrop-20261202 --jq '.commit.sha')" = "$CANDIDATE_SHA" ] || { echo "branch HEAD drift"; exit 1; }
           [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "Missing public anon build key"; exit 1; }
           case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Missing HTTPS public Supabase URL"; exit 1 ;; esac
           case "$NEXT_PUBLIC_SITE_URL" in https://*) ;; *) echo "Missing HTTPS public site URL"; exit 1 ;; esac
@@ -51,7 +51,7 @@ jobs:
       - name: Checkout the exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 1719cfd049fd291b811bae5c92944b02276c3c94
+          ref: c107748334041e33aea62f95c040956b60484c44
           path: candidate
           fetch-depth: 1
           persist-credentials: false
@@ -65,7 +65,7 @@ jobs:
             --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
             --label "org.opencontainers.image.revision=$CANDIDATE_SHA" \
             --label "io.wacrm.source-tree=$CANDIDATE_TREE" \
-            --label "io.wacrm.release=orders-ui" \
+            --label "io.wacrm.release=voucher-dnd" \
             --provenance=false \
             -t "$TAG" candidate
       - name: Archive with checksums
@@ -90,7 +90,7 @@ jobs:
           (cd release && sha256sum image.tar.gz manifest.json scan-report.json > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: wacrm-orders-ui-image-1719cfd0
+          name: wacrm-voucher-dnd-image-c1077483
           path: release/
           retention-days: 7
           if-no-files-found: error
