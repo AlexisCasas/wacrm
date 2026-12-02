@@ -144,6 +144,13 @@ CREATE FUNCTION pg_temp.q(p_caller text, p_sql text) RETURNS text LANGUAGE plpgs
 DECLARE r text;
 BEGIN
   IF p_caller IS NULL THEN EXECUTE p_sql INTO r; RETURN r; END IF;
+  -- the one read the screen makes with the service role (order_finalizations has no grant for signed-in users)
+  IF p_caller = '@service' THEN
+    SET LOCAL ROLE service_role;
+    EXECUTE p_sql INTO r;
+    RESET ROLE;
+    RETURN r;
+  END IF;
   RETURN pg_temp.run(p_caller, p_sql);
 END $$;
 
@@ -158,7 +165,7 @@ BEGIN
   r := r || pg_temp.q(p_caller, 'select count(*) from (select order_id from order_cancellations where account_id = ' || a || ') s') || '/';
   r := r || pg_temp.q(p_caller, 'select count(*) from (select order_id, logistic_status, tracking_state, pickup_state from order_shipments where account_id = ' || a || ') s') || '/';
   r := r || pg_temp.q(p_caller, 'select count(*) from (select order_id from order_manual_deliveries where account_id = ' || a || ') s') || '/';
-  r := r || pg_temp.q(p_caller, 'select count(*) from (select order_id from order_finalizations where account_id = ' || a || ' and cleared_at is null) s') || '/';
+  r := r || pg_temp.q(CASE WHEN p_caller IS NULL THEN NULL ELSE '@service' END, 'select count(*) from (select order_id from order_finalizations where account_id = ' || a || ' and cleared_at is null) s') || '/';
   r := r || pg_temp.q(p_caller, 'select count(*) from (select order_id, status from order_logistics where account_id = ' || a || ') s') || '/';
   r := r || pg_temp.q(p_caller, 'select count(*) from (select order_id from order_documents where account_id = ' || a || ' and kind = ''voucher'' and status in (''pending_review'', ''validated'')) s');
   RETURN r;
@@ -192,6 +199,8 @@ BEGIN
     split_part(pg_temp.screen_reads(NULL), '/', 4) || '/' || split_part(pg_temp.screen_reads(NULL), '/', 5) || '/' || split_part(pg_temp.screen_reads(NULL), '/', 6) || '/' || split_part(pg_temp.screen_reads(NULL), '/', 10), '7/1/4/1');
   PERFORM pg_temp.expect('logistics reads every table the screen needs, all of it', pg_temp.screen_reads('logi'), pg_temp.screen_reads(NULL));
   PERFORM pg_temp.expect('supervisor reads the same', pg_temp.screen_reads('sup'), pg_temp.screen_reads(NULL));
+  PERFORM pg_temp.expect('order_finalizations has no grant for signed-in users, which is why the screen reads it with the service role', pg_temp.run('logi', 'select count(*) from order_finalizations'), 'ERR:42501');
+  PERFORM pg_temp.expect('the service role reads it', pg_temp.q('@service', 'select count(*) from order_finalizations'), '0');
   PERFORM pg_temp.expect('commercial reads no settings, request or incident', substr(pg_temp.screen_reads('comm'), 1, 5), '0/0/0');
   PERFORM pg_temp.expect('another account reads nothing of ours', pg_temp.screen_reads('foreign'), '0/0/0/0/0/0/0/0/0/0');
   PERFORM pg_temp.expect('another account has its own, switched off', pg_temp.run('foreign', format('select count(*) from late_cancellation_settings where account_id = %L and requests_enabled', pg_temp.uid('accb'))), '0');

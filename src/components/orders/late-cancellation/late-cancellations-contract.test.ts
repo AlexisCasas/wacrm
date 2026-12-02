@@ -110,7 +110,9 @@ describe('what the screen, the routes and the service can do', () => {
 
   it('only the POST route can reach the service role, after the same-origin check, and the account and actor come from the session', () => {
     const [list, orders] = ROUTES.map((p) => stripComments(read(p)))
-    expect(orders).not.toMatch(/supabaseAdmin|rpc\(/)
+    // the order search uses the service role for ONE read (order_finalizations, service-role only) and never calls a function
+    expect(orders).not.toMatch(/rpc\(/)
+    expect([...service.matchAll(/admin\.from\(\s*'([a-z_]+)'/g)].map((m) => m[1])).toEqual(['order_finalizations'])
     expect(list).toMatch(/supabaseAdmin/)
     expect(list.indexOf('refuseCrossOrigin(request)')).toBeGreaterThan(list.indexOf('export async function POST'))
     expect(list.indexOf('refuseCrossOrigin(request)')).toBeLessThan(list.indexOf('authorizeLateCancellations()', list.indexOf('export async function POST')))

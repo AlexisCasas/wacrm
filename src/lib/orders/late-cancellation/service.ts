@@ -162,7 +162,7 @@ export async function listLateRequests(ctx: AccountContext, area: OperationalAre
 // Order search (READ ONLY): the orders of THIS account the caller may read, with the state facts the screen shows
 // ------------------------------------------------------------------------------------------------------------------------------------------
 
-export async function searchOrders(ctx: AccountContext, visibleFrom: string | null, params: URLSearchParams): Promise<ServiceResult<OrderCandidateList>> {
+export async function searchOrders(ctx: AccountContext, admin: SupabaseClient, visibleFrom: string | null, params: URLSearchParams): Promise<ServiceResult<OrderCandidateList>> {
   const q = sanitizeSearch(params.get('q'))
   if (q.length < MIN_ORDER_SEARCH) return fail(400, 'invalid_search')
 
@@ -182,7 +182,8 @@ export async function searchOrders(ctx: AccountContext, visibleFrom: string | nu
     base('order_cancellations', 'order_id'),
     base('order_shipments', 'order_id, logistic_status, tracking_state, pickup_state'),
     base('order_manual_deliveries', 'order_id'),
-    base('order_finalizations', 'order_id').is('cleared_at', null),
+    // order_finalizations is service-role only (no grant to signed-in users). Only a yes/no for ids the CALLER's own client just returned, scoped by account.
+    admin.from('order_finalizations').select('order_id').eq('account_id', ctx.accountId).in('order_id', ids).is('cleared_at', null),
     base('order_logistics', 'order_id, status'),
     base('order_documents', 'order_id').eq('kind', 'voucher').in('status', ['pending_review', 'validated']),
     base('late_cancellation_requests', 'id, order_id, incident_id'),

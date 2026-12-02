@@ -34,6 +34,7 @@ const h = vi.hoisted(() => ({
   mvp: true,
   cutoff: null as string | null,
   limitOk: true,
+  adminTables: [] as string[],
   rpc: vi.fn(),
   account: vi.fn(),
 }))
@@ -77,9 +78,13 @@ vi.mock('@/lib/auth/account', () => ({
 vi.mock('@/lib/flows/admin-client', () => ({
   supabaseAdmin: () => ({
     rpc: h.rpc,
-    from: () => ({
-      select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { logistics_mvp_enabled: h.mvp, confirmed_orders_visible_from: h.cutoff }, error: null }) }) }),
-    }),
+    from: (table: string) => {
+      if (table === 'order_integration_settings') {
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { logistics_mvp_enabled: h.mvp, confirmed_orders_visible_from: h.cutoff }, error: null }) }) }) }
+      }
+      h.adminTables.push(table)
+      return builder(table)
+    },
   }),
 }))
 vi.mock('@/lib/rate-limit', () => ({
@@ -122,6 +127,7 @@ beforeEach(() => {
   h.mvp = true
   h.cutoff = null
   h.limitOk = true
+  h.adminTables = []
   h.rows = {
     logistics_incident_settings: [{ account_id: ACC, enabled: true }],
     late_cancellation_settings: [{ account_id: ACC, requests_enabled: true }],
@@ -253,6 +259,9 @@ describe('order search (read only, preview)', () => {
     for (const c of h.calls as Call[]) expect(c.eq).toContainEqual(['account_id', ACC])
     expect(h.rpc).not.toHaveBeenCalled()
     expect(calls('order_finalizations')[0].is).toEqual([['cleared_at', null]])
+    // the service role reads ONE table (no grant for signed-in users), only for the ids the caller's own client returned, and the other six stay on the caller's client
+    expect(h.adminTables).toEqual(['order_finalizations'])
+    expect(calls('order_finalizations')[0].in).toEqual([['order_id', [ORDER, ORDER2]]])
   })
 
   it('applies the visibility cutoff of the account', async () => {
