@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { FileText, Loader2, MoreHorizontal, Upload } from "lucide-react";
+import { FileText, Loader2, MoreHorizontal, Pencil, Trash2, Upload, Check, Info } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -17,7 +17,7 @@ import { VoucherReviewDialog } from "@/components/orders/logistics/voucher-revie
 
 // Draft = amber (dashed), in review = blue, validated = green: three states a person can tell apart at a glance.
 const TONE: Record<DocumentView["status"], string> = {
-  draft: "border-dashed border-amber-500/40 bg-amber-500/10 text-amber-300",
+  draft: "border-amber-500/40 bg-amber-500/10 text-amber-300",
   discarded: "border-border bg-muted/60 text-muted-foreground",
   pending_review: "border-sky-500/30 bg-sky-500/10 text-sky-300",
   validated: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400",
@@ -195,7 +195,8 @@ export function VoucherSection({ orderId, status, vouchers, onChanged }: { order
       ) : (
         <ul className="space-y-1.5">
           {vouchers.map((v) => (
-            <li key={v.id} className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
+            <li key={v.id} className="rounded-lg border border-border px-3 py-2">
+              <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="truncate text-[13px] font-medium text-foreground">{v.original_filename}</p>
                 <p className="text-[11px] text-muted-foreground">
@@ -204,25 +205,47 @@ export function VoucherSection({ orderId, status, vouchers, onChanged }: { order
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE[v.status]}`}>{t(`docStatus.${v.status}`)}</span>
+                <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${TONE[v.status]}`}>
+                  {v.status === "draft" ? <Pencil className="size-3" aria-hidden /> : null}
+                  {t(`docStatus.${v.status}`)}
+                </span>
                 <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setReviewing(v.id)}>
                   {v.status === "pending_review" ? t("review") : t("view")}
                 </Button>
-                {v.status === "draft" && !locked ? (
                   <DropdownMenu>
                     <DropdownMenuTrigger className="inline-flex size-7 items-center justify-center rounded-md hover:bg-muted/70 focus:outline-none" aria-label={t("moreActions")} disabled={busyDoc === v.id}>
                       {busyDoc === v.id ? <Loader2 className="size-3.5 animate-spin" /> : <MoreHorizontal className="size-4" aria-hidden />}
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" sideOffset={4} className="min-w-44">
-                      <DropdownMenuItem onClick={() => void transition(v, "submit")}>{t("submitDraft")}</DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(v)}>
-                        {t("deleteDraft")}
-                      </DropdownMenuItem>
+                      {v.status === "draft" && !locked ? (
+                        <>
+                          <DropdownMenuItem onClick={() => void transition(v, "submit")}>
+                            <Check aria-hidden />
+                            {t("submitDraft")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => setReviewing(v.id)}>
+                            <Pencil aria-hidden />
+                            {t("editDetail")}
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem variant="destructive" onClick={() => setConfirmDelete(v)}>
+                            <Trash2 aria-hidden />
+                            {t("deleteDraft")}
+                          </DropdownMenuItem>
+                        </>
+                      ) : (
+                        <DropdownMenuItem onClick={() => setReviewing(v.id)}>{t("viewDetail")}</DropdownMenuItem>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
-                ) : null}
               </div>
+              </div>
+              {v.status === "draft" && !locked ? (
+                <p className="mt-2 flex items-start gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-[11px] text-muted-foreground">
+                  <Info className="mt-px size-3.5 shrink-0 text-primary" aria-hidden />
+                  {t("draftNote")}
+                </p>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -273,7 +296,7 @@ export function VoucherSection({ orderId, status, vouchers, onChanged }: { order
             </Button>
             <Button type="button" variant="destructive" disabled={busyDoc !== null} onClick={() => confirmDelete && void transition(confirmDelete, "discard")}>
               {busyDoc !== null ? <Loader2 className="size-4 animate-spin" /> : null}
-              {t("deleteDraft")}
+              {t("confirmDelete")}
             </Button>
           </DialogFooter>
         </DialogContent>

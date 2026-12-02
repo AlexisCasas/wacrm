@@ -259,21 +259,26 @@ describe('VoucherSection · drafts (VOUCHER-DRAFTS-01)', () => {
     expect(keys[1]).toBe(keys[0])
   })
 
-  it('a draft shows its own label and a menu with send + delete; a voucher in review or validated has NO menu', async () => {
+  it('a draft shows its own label and a menu (mark as validated / edit detail / delete); other states only offer the detail', async () => {
     stubFetch(() => undefined)
     render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[draft(), doc({ id: 'a', status: 'pending_review' }), doc({ id: 'b', status: 'validated', version: 1 })] as never} onChanged={() => undefined} />)
     expect(screen.getByText('docStatus.draft')).toBeTruthy()
-    expect(screen.getAllByRole('button', { name: 'moreActions' })).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    expect(screen.getAllByRole('button', { name: 'moreActions' })).toHaveLength(3)
+    fireEvent.click(screen.getAllByRole('button', { name: 'moreActions' })[0])
     expect(await screen.findByText('submitDraft')).toBeTruthy()
+    expect(screen.getByText('editDetail')).toBeTruthy()
     expect(screen.getByText('deleteDraft')).toBeTruthy()
+    expect(screen.getByText('draftNote')).toBeTruthy()
   })
 
   it('once packaging started a draft can be neither sent nor deleted from the UI (no exception to the lock)', () => {
     stubFetch(() => undefined)
     render(<VoucherSection orderId={ORDER} status="packing" vouchers={[draft()] as never} onChanged={() => undefined} />)
-    expect(screen.queryByRole('button', { name: 'moreActions' })).toBeNull()
     expect(screen.queryByLabelText('saveDraft')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    expect(screen.queryByText('submitDraft')).toBeNull()
+    expect(screen.queryByText('deleteDraft')).toBeNull()
+    expect(screen.queryByText('draftNote')).toBeNull()
   })
 
   it('"submitDraft" posts submit with the row version the person saw', async () => {
@@ -299,7 +304,7 @@ describe('VoucherSection · drafts (VOUCHER-DRAFTS-01)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
     fireEvent.click(await screen.findByText('deleteDraft'))
-    fireEvent.click(await screen.findByRole('button', { name: 'deleteDraft' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'confirmDelete' }))
     await waitFor(() => expect(postsOf(f)).toHaveLength(1))
     expect(JSON.parse(String((postsOf(f)[0][1] as RequestInit).body))).toMatchObject({ action: 'discard' })
   })

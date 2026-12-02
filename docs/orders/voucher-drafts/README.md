@@ -4,6 +4,12 @@
 **Base:** `integ/orders-ui-release-20261201` @ `1719cfd0` (la imagen `wacrm-app:orders-ui-1719cfd0` que corre hoy en producción).
 **Rama:** `feat/voucher-drafts-20261202`.
 
+## 0. Decisiones del responsable (2 dic 2026) y mockup
+
+- El ítem del mockup **«Marcar como validado»** ejecuta *borrador → en revisión* (RPC `submit_order_voucher_draft`); la validación real sigue siendo el paso existente de revisión, sin saltarse el flujo logístico. «Editar detalle» abre el diálogo de revisión/vista; «Eliminar voucher» abre la confirmación del mockup («¿Estás seguro de eliminar este voucher? Esta acción no se puede deshacer.», Cancelar / Eliminar). Nota informativa bajo el borrador y etiqueta ámbar «Borrador» con lápiz.
+- QA: **solo CI de GitHub** (no se crea nada en el VPS). **Pendiente:** la comparación de capturas con el mockup requiere un job de CI con navegador (no existe todavía); no se afirma fidelidad visual sin esa evidencia.
+- Ya no aplica el texto de confirmación de la primera especificación; rige el del mockup.
+
 ## 1. Auditoría inicial
 
 ### 1.1 Arquitectura actual del voucher (leída del código real)
