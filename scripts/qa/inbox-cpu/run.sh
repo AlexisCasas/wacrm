@@ -31,6 +31,7 @@ q "create temp table s as
      with ranked as (select vid, account_id, row_number() over (order by random()) rn from s where account_id='$A')
      insert into conversation_routing (conversation_id, account_id, stage) select vid, account_id, case when rn <= 1651 then 'logistics' when rn <= 1701 then 'shared' else 'commercial' end from ranked where rn <= 1751;
      analyze contacts; analyze conversations; analyze conversation_routing;"
+echo "profiles: $(q "select string_agg(right(user_id::text,1)||':'||(account_id='$A')::text||'/'||coalesce(account_role::text,'-')||'/'||coalesce(operational_role::text,'-'), ' ' order by user_id) from profiles where user_id::text like '00000000-0000-4000-8000-%'")"
 echo "seeded: $(q "select string_agg(c::text, ' / ') from (select count(*) c from conversations group by account_id order by 1 desc) t") conversations; routing=$(q 'select count(*) from conversation_routing')"
 
 QUERY="select c.*, row_to_json(x.*)::jsonb as contact from public.conversations c inner join lateral (select ct.*, coalesce(tg.t, '[]'::jsonb) as contact_tags from public.contacts ct left join lateral (select json_agg(row_to_json(t))::jsonb t from (select row_to_json(g.*)::jsonb as tags from public.contact_tags cta left join lateral (select tg_.* from public.tags tg_ where tg_.id = cta.tag_id limit 1) g on true where cta.contact_id = ct.id limit 10) t) tg on true where ct.blocked = false and ct.id = c.contact_id limit 1) x on true where c.account_id = '%ACC%' order by c.last_message_at desc, c.id asc limit 1000 offset 0"
@@ -66,6 +67,9 @@ for v in base 1b 1c both; do
     if [ $v = base ]; then BASEV[$name]="$rows"; else [ "${BASEV[$name]}" = "$rows" ] && true || fail "equivalence $v/$name: ${BASEV[$name]} vs $rows"; fi
   done
 done
+expect() { local n=$1 want=$2; local got; got=$(visible "$(U $3)" | cut -d' ' -f1); [ "$got" = "$want" ] && pass "expected rows $n=$want" || fail "expected rows $n: want $want got $got"; }
+variant base; expect supervisor 33657 1; expect logistics 1701 3; expect norole 0 4; expect viewer_supervisor 33657 7
+c=$(visible "$(U 2)" | cut -d' ' -f1); [ "$c" = 31956 ] && pass "commercial sees the 31956 not routed to logistics" || fail "commercial sees $c, expected 31956"
 [ $fails -eq 0 ] && pass "every user sees exactly the same conversations (count and id hash) under all variants"
 variant base
 
@@ -75,7 +79,7 @@ x=$(as_user "$(U 5)" "select count(*) from public.conversations where account_id
 x=$(as_user "$(U 2)" "select count(*) from public.conversations where account_id='$B'" | tail -1); [ "$x" = 0 ] && pass "account A commercial sees 0 rows of account B" || fail "cross-account leak A->B: $x"
 x=$(as_user "$(U 4)" "select count(*) from public.conversations" | tail -1); [ "$x" = 0 ] && pass "user without operational area sees 0 (flag on)" || fail "no-area user sees $x"
 x=$(printf "begin; set local role anon; select count(*) from public.conversations; rollback;" | psql "$DB_URL" -X -qAt 2>&1 | tail -1); echo "anon: $x"; case "$x" in 0|*"permission denied"*) pass "anon sees nothing" ;; *) fail "anon sees $x" ;; esac
-x=$(printf "begin; set local role anon; select count(*) from internal_rls.conv_accounts('all'); rollback;" | psql "$DB_URL" -X -qAt 2>&1 | tail -1); echo "$x" | grep -qi 'permission denied' && pass "anon cannot execute the helpers" || fail "anon helper access: $x"
+x=$(printf "begin; set local role anon; select count(*) from internal_rls.conv_accounts('all'); rollback;" | psql "$DB_URL" -X -qAt 2>&1); echo "$x" | grep -qi 'permission denied' && pass "anon cannot execute the helpers" || fail "anon helper access: $x"
 x=$(as_user "$(U 2)" "select count(*) from internal_rls.conv_ids_routed(array['logistics','shared'])" | tail -1); echo "commercial calling helper directly returns: $x (internal schema; not exposed by the API)"
 grep -n '^schemas' supabase/config.toml | head -1 | grep -q 'internal_rls' && fail "internal_rls exposed by the API" || pass "internal_rls is not an API-exposed schema"
 x=$(as_user "$(U 1)" "select count(*) from public.conversation_routing" | tail -1); echo "supervisor sees routing rows: $x (policy of conversation_routing unchanged)"
