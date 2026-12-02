@@ -265,7 +265,7 @@ END $$;
 CREATE FUNCTION pg_temp.assoc_sql(p_doc text, p_order text, p_method text, p_actor text DEFAULT 'logi', p_acc text DEFAULT 'acc') RETURNS text LANGUAGE sql AS $$
   SELECT format('select public.associate_order_document(%L,%L,%L,%L,%L,%L::jsonb)', pg_temp.uid(p_acc), pg_temp.uid(p_actor), pg_temp.uid(p_doc), pg_temp.uid(p_order), p_method, '["amount"]')
 $$;
-CREATE FUNCTION pg_temp.dstate(p_doc text) RETURNS text LANGUAGE sql AS $$
+CREATE FUNCTION pg_temp.av_doc_state(p_doc text) RETURNS text LANGUAGE sql AS $$
   SELECT format('association=%s order=%s status=%s', d.association, COALESCE((SELECT k FROM ids WHERE v = d.order_id), 'none'), d.status) FROM order_documents d WHERE d.id = pg_temp.uid(p_doc)
 $$;
 
@@ -278,24 +278,24 @@ BEGIN
   -- control: a loose voucher to an order that is NOT cancelled
   PERFORM pg_temp.loose('ld0');
   PERFORM pg_temp.obs('AV-0a control: associate (manual) to a NOT cancelled order', pg_temp.assoc_sql('ld0', 't_ok', 'manual'));
-  PERFORM pg_temp.probe('AV-0b control state', pg_temp.dstate('ld0'));
+  PERFORM pg_temp.probe('AV-0b control state', pg_temp.av_doc_state('ld0'));
   PERFORM pg_temp.obs('AV-0c control: the same association again (idempotent)', pg_temp.assoc_sql('ld0', 't_ok', 'manual'));
 
   -- 1. a loose voucher to a CANCELLED order
   PERFORM pg_temp.loose('ld1');
   PERFORM pg_temp.probe('AV-1a cancel the target', pg_temp.cancel('t_canc'));
   PERFORM pg_temp.obs('AV-1b associate a loose voucher (manual) to a CANCELLED order', pg_temp.assoc_sql('ld1', 't_canc', 'manual'));
-  PERFORM pg_temp.probe('AV-1c state', pg_temp.dstate('ld1'));
+  PERFORM pg_temp.probe('AV-1c state', pg_temp.av_doc_state('ld1'));
   PERFORM pg_temp.loose('ld1b');
   PERFORM pg_temp.obs('AV-1d same with the automatic method', pg_temp.assoc_sql('ld1b', 't_canc', 'auto'));
-  PERFORM pg_temp.probe('AV-1e state', pg_temp.dstate('ld1b'));
+  PERFORM pg_temp.probe('AV-1e state', pg_temp.av_doc_state('ld1b'));
 
   -- 2. a voucher already attached by hand to an order that is then cancelled: moved OUT to another order
   PERFORM pg_temp.loose('ld2');
   PERFORM pg_temp.obs('AV-2a attach by hand to the order that will be cancelled', pg_temp.assoc_sql('ld2', 't_from', 'manual'));
   PERFORM pg_temp.probe('AV-2b cancel that order', pg_temp.cancel('t_from'));
   PERFORM pg_temp.obs('AV-2c reassign its voucher to another (not cancelled) order', pg_temp.assoc_sql('ld2', 't_to', 'manual'));
-  PERFORM pg_temp.probe('AV-2d state: is the voucher still on the cancelled order?', pg_temp.dstate('ld2'));
+  PERFORM pg_temp.probe('AV-2d state: is the voucher still on the cancelled order?', pg_temp.av_doc_state('ld2'));
   PERFORM pg_temp.probe('AV-2e vouchers left on the cancelled order', (SELECT count(*)::text FROM order_documents WHERE order_id = pg_temp.uid('t_from') AND kind = 'voucher'));
 
   -- 3. a voucher already on a cancelled order, the same association again
@@ -322,7 +322,7 @@ BEGIN
   PERFORM pg_temp.obs('AV-6c another account (its actor, our voucher)', pg_temp.assoc_sql('ld6', 't_ok', 'manual', 'foreign', 'accb'));
   PERFORM pg_temp.obs('AV-6d our actor and voucher, an order of the other account', pg_temp.assoc_sql('ld6', 't_other', 'manual'));
   PERFORM pg_temp.probe('AV-6e a user calls it directly', pg_temp.run('sup', pg_temp.assoc_sql('ld6', 't_ok', 'manual', 'sup')));
-  PERFORM pg_temp.probe('AV-6f the voucher was never moved by those', pg_temp.dstate('ld6'));
+  PERFORM pg_temp.probe('AV-6f the voucher was never moved by those', pg_temp.av_doc_state('ld6'));
 END $$;
 
 SELECT 'ASSOCIATE_PROBE=COMPLETED (observations only, see the PROBE lines)' AS result;
