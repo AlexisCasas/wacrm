@@ -9,7 +9,8 @@ export function manualCarrierTemplateHasShalomContent(input: {
   headerText?: string | null
   fields: readonly unknown[]
 }): boolean {
-  const explicitShalom = /\bshalom\b/i
+  // Treat underscores and hyphens in template names as word separators.
+  const explicitShalom = /(^|[^a-z0-9])shalom(?=$|[^a-z0-9])/i
   return explicitShalom.test(input.name) ||
     explicitShalom.test(input.bodyText) ||
     explicitShalom.test(input.headerText ?? '') ||
