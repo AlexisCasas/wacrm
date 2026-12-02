@@ -28,6 +28,8 @@ printf '\n[2/3] ESLint changed manual components only\n'
 npm run lint -- \
   src/lib/orders/manual-carrier-ui-gate.ts \
   src/lib/orders/manual-carrier-ui-gate.test.ts \
+  src/lib/orders/tracking-mode-validation.ts \
+  src/lib/orders/tracking-mode-validation.test.ts \
   src/lib/orders/manual-packaging-template.ts \
   src/lib/orders/manual-packaging-send.ts \
   src/lib/orders/manual-carrier-documents.ts \
@@ -41,6 +43,7 @@ printf '\n[3/3] Pure unit tests: no network or database\n'
 npx --no-install vitest run \
   src/lib/orders/manual-carrier-ui-gate.test.ts \
   src/lib/orders/manual-tracking-configuration.test.ts \
-  src/lib/orders/tracking-mode.test.ts
+  src/lib/orders/tracking-mode.test.ts \
+  src/lib/orders/tracking-mode-validation.test.ts
 printf '\nSTATIC_QA_PASS: typecheck, targeted ESLint and pure unit tests passed.\n'
 printf 'NOT VERIFIED: SQL migrations, integration, RLS, browser, WhatsApp or Shalom regression.\n'
