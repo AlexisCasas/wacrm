@@ -136,3 +136,6 @@ jobs:
 
       - name: Prove ROLLBACK.sql on a disposable database (audit trail intact, schema restored) - run LAST
         run: bash scripts/qa/voucher-drafts/verify-rollback.sh
+
+      - name: Prove the production procedure as the table owner (supabase_admin) with production-like ownership and ACLs - run after the rollback proof
+        run: bash scripts/qa/voucher-drafts/verify-owner-procedure.sh
