@@ -238,8 +238,8 @@ BEGIN
 
   -- ---------------- what the list shows afterwards ----------------
   PERFORM pg_temp.expect('the list reads four requests, newest first, as logistics', pg_temp.run('logi', format('select count(*) from late_cancellation_requests where account_id = %L', pg_temp.uid('acc'))), '4');
-  PERFORM pg_temp.expect('requester name and area are stored', (SELECT string_agg(DISTINCT requested_by_role, ',' ORDER BY requested_by_role) FROM late_cancellation_requests), 'logistics,supervisor');
-  PERFORM pg_temp.expect('every request has the five state facts the screen shows', (SELECT count(*)::text FROM late_cancellation_requests WHERE facts ?& ARRAY['logistics_status','has_voucher','shipment_status','tracking_state','pickup_state']), '4');
+  PERFORM pg_temp.expect('requester name and area are stored', (SELECT string_agg(DISTINCT requested_by_role, ',' ORDER BY requested_by_role) FROM late_cancellation_requests WHERE account_id = pg_temp.uid('acc')), 'logistics,supervisor');
+  PERFORM pg_temp.expect('every request has the five state facts the screen shows', (SELECT count(*)::text FROM late_cancellation_requests WHERE account_id = pg_temp.uid('acc') AND facts ?& ARRAY['logistics_status','has_voucher','shipment_status','tracking_state','pickup_state']), '4');
   PERFORM pg_temp.expect('the linked incident is readable by logistics, with status', pg_temp.run('logi', format('select status from logistics_incidents where id = %L', (SELECT incident_id FROM late_cancellation_requests WHERE order_id = pg_temp.uid('o_transit')))), 'detected');
   PERFORM pg_temp.expect('another account reads none of the list', pg_temp.run('foreign', format('select count(*) from late_cancellation_requests where account_id = %L', pg_temp.uid('acc'))), '0');
   PERFORM pg_temp.expect('the preview reads see the open request of the order', pg_temp.run('logi', format('select count(*) from late_cancellation_requests x join logistics_incidents i on i.id = x.incident_id where x.order_id = %L and i.status <> ''resolved''', pg_temp.uid('o_transit'))), '1');
