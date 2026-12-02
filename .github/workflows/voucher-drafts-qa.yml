@@ -59,7 +59,7 @@ jobs:
           cat app.log; exit 1
       - name: Install Playwright (not a repo dependency)
         run: |
-          npm i --no-save --no-audit --no-fund @playwright/test@1.49.1
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
           npx playwright install --with-deps chromium
       - name: Functional QA
         env:
