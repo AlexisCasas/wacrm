@@ -250,3 +250,5 @@ END $$;
 
 SELECT 'RECOVERY_CANDIDATES_UI=PASS (' || n || ' checks)' AS result FROM counted;
 ROLLBACK;
+
+-- CI validation after F3-UI-02 SQL corrections.
