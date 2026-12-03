@@ -13,7 +13,7 @@ type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
 
 export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const qaPackaging = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_qaPackaging === "true";
+    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING === "true";
   const [documents, setDocuments] = useState<Receipt[]>([]);
   const [receiptId, setReceiptId] = useState("");
   const [phase, setPhase] = useState<Phase>("loading");
