@@ -12,6 +12,8 @@ type Mode = { tracking_mode: "shalom" | "manual"; manual_agency_name: string | n
 type Document = { id: string; original_filename: string; mime_type: string; created_at: string };
 const QA_UPLOAD = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
   process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_UPLOAD === "true";
+const QA_SEND = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SEND === "true";
 const MAX_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
 type View =
@@ -28,6 +30,11 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadError, setUploadError] = useState("");
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [sendError, setSendError] = useState("");
+  const [sentDocumentIds, setSentDocumentIds] = useState<string[]>([]);
+  const [blockedSendIds, setBlockedSendIds] = useState<string[]>([]);
+  const sendKeysRef = useRef<Record<string, string>>({});
   const requestKeyRef = useRef(newRequestKey());
   const selectedRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -108,6 +115,36 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
     notifyLogisticsChanged(orderId);
   };
 
+  const sendReceipt = async (documentId: string) => {
+    if (!QA_SEND || view.state !== "manual" || sendingId !== null ||
+        sentDocumentIds.includes(documentId) || blockedSendIds.includes(documentId)) return;
+    if (!window.confirm("¿Enviar esta boleta logística al cliente por WhatsApp? No valida el pago.")) return;
+    const key = sendKeysRef.current[documentId] ?? newRequestKey();
+    sendKeysRef.current[documentId] = key;
+    setSendingId(documentId);
+    setSendError("");
+    const result = await api<{ status: string; dispatch_id: string }>(
+      `/api/orders/logistics/orders/${orderId}/manual-carrier-documents/${documentId}/send`,
+      { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ request_key: key }) },
+    );
+    setSendingId(null);
+    if (!result.ok) {
+      // Never retry a potentially delivered message automatically. An operator
+      // must investigate the dispatch ledger before trying another send.
+      setBlockedSendIds((previous) => [...new Set([...previous, documentId])]);
+      setSendError("Envío no confirmado. Revisa el historial antes de volver a intentar; no se reenviará automáticamente.");
+      return;
+    }
+    if (result.body.status !== "sent" || typeof result.body.dispatch_id !== "string") {
+      setBlockedSendIds((previous) => [...new Set([...previous, documentId])]);
+      setSendError("Respuesta de envío no verificable. Revisa el historial antes de continuar.");
+      return;
+    }
+    setSentDocumentIds((previous) => [...new Set([...previous, documentId])]);
+    notifyLogisticsChanged(orderId);
+  };
+
   if (view.state === "hidden") return null;
   if (view.state === "loading") return <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status"><Loader2 className="size-3 animate-spin" />Consultando boletas…</p>;
   if (view.state === "error") return <p className="text-xs text-destructive" role="alert">{view.reason}</p>;
@@ -150,11 +187,20 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
                 {openingId === doc.id ? "Consultando…" : "Ver"}
               </Button>
             )}
+            {QA_SEND && (
+              <Button type="button" variant="outline" size="sm" className="h-7 text-xs"
+                disabled={sendingId !== null || sentDocumentIds.includes(doc.id) || blockedSendIds.includes(doc.id)}
+                onClick={() => void sendReceipt(doc.id)}>
+                {sendingId === doc.id ? "Enviando…" : sentDocumentIds.includes(doc.id) ? "Enviado" :
+                  blockedSendIds.includes(doc.id) ? "Revisar envío" : "Enviar boleta"}
+              </Button>
+            )}
           </div>
         ))}
       </div>
+      {sendError && <p role="alert" className="text-xs text-destructive">{sendError}</p>}
       {openError && <p role="alert" className="text-xs text-destructive">{openError}</p>}
-      <p className="text-[11px] text-amber-400">Vista previa: enviar, embalar y finalizar siguen deshabilitados hasta completar QA local. La carga de boletas requiere habilitación explícita solo en QA.</p>
+      <p className="text-[11px] text-amber-400">Vista previa: embalar y finalizar siguen deshabilitados hasta completar QA local. Cargar y enviar boletas requiere habilitación explícita solo en QA.</p>
     </section>
   );
 }
