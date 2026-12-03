@@ -83,3 +83,57 @@ BEGIN
   RAISE NOTICE 'OTHER_CARRIERS_SCHEMA_PASS: tables, RLS, FKs, default, RPCs';
 END
 $qa$;
+
+-- Additional catalog-only regression checks. These do not insert or update data.
+-- Missing config row remains Shalom; a manual row must block Shalom registration.
+DO $guard_qa$
+DECLARE
+  guard_count integer;
+BEGIN
+  SELECT count(*) INTO guard_count
+  FROM pg_trigger t
+  WHERE t.tgrelid = 'public.order_shipments'::regclass
+    AND t.tgname = 'trg_reject_shalom_shipment_for_manual_order'
+    AND NOT t.tgisinternal
+    AND t.tgenabled IN ('O','A')
+    AND (t.tgtype & 1) = 1
+    AND (t.tgtype & 2) = 2
+    AND (t.tgtype & 4) = 4
+    AND t.tgfoid = 'public.reject_shalom_shipment_for_manual_order()'::regprocedure;
+  IF guard_count <> 1 THEN
+    RAISE EXCEPTION 'MANUAL_GUARD_FAIL: Shalom INSERT protection not enabled';
+  END IF;
+
+  SELECT count(*) INTO guard_count
+  FROM pg_trigger t
+  WHERE t.tgrelid = 'public.order_tracking_modes'::regclass
+    AND t.tgname = 'trg_prevent_mode_change_after_manual_packaging'
+    AND NOT t.tgisinternal
+    AND t.tgenabled IN ('O','A')
+    AND (t.tgtype & 1) = 1
+    AND (t.tgtype & 2) = 2
+    AND (t.tgtype & 16) = 16
+    AND t.tgfoid = 'public.prevent_mode_change_after_manual_packaging()'::regprocedure;
+  IF guard_count <> 1 THEN
+    RAISE EXCEPTION 'MANUAL_GUARD_FAIL: mode lock after packaging not enabled';
+  END IF;
+
+  IF has_function_privilege('anon',
+     'public.transition_manual_carrier_status(uuid,uuid,uuid,text,text)', 'EXECUTE')
+    OR has_function_privilege('authenticated',
+     'public.transition_manual_carrier_status(uuid,uuid,uuid,text,text)', 'EXECUTE')
+  THEN
+    RAISE EXCEPTION 'MANUAL_GUARD_FAIL: manual status mutation exposed to browser roles';
+  END IF;
+
+  IF has_table_privilege('anon', 'public.order_manual_carrier_packaging', 'INSERT')
+    OR has_table_privilege('authenticated', 'public.order_manual_carrier_packaging', 'INSERT')
+    OR has_table_privilege('anon', 'public.order_tracking_modes', 'UPDATE')
+    OR has_table_privilege('authenticated', 'public.order_tracking_modes', 'UPDATE')
+  THEN
+    RAISE EXCEPTION 'MANUAL_GUARD_FAIL: manual mode or packaging direct mutation exposed';
+  END IF;
+
+  RAISE NOTICE 'OTHER_CARRIERS_GUARDS_PASS: Shalom guard, packing lock, mutation privileges';
+END
+$guard_qa$;
