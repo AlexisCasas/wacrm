@@ -3,6 +3,7 @@
 # Exit 0 only when the schema is as expected, history is unchanged and the app is healthy. No secrets printed.
 set -uo pipefail
 : "${BACKUP_DIR:?set BACKUP_DIR}"
+. "$(cd "$(dirname "$0")" && pwd)/log-filter.sh" || { echo "FAIL cannot load log-filter.sh"; exit 2; }
 fails=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got '$2', want '$3'"; fails=$((fails + 1)); fi; }
 q() { printf 'begin transaction read only; %s; rollback;' "$1" | docker exec -i -e PGOPTIONS='-c statement_timeout=10s' supabase-db psql -U postgres -d postgres -XqAt -v ON_ERROR_STOP=1 2>&1; }
@@ -19,6 +20,10 @@ check events_trigger_enabled "$(q "select count(*) from pg_trigger where tgrelid
 check app_healthy "$(docker inspect -f '{{.State.Health.Status}}' wacrm-app-1 2>/dev/null)" healthy
 check app_restarts_zero "$(docker inspect -f '{{.RestartCount}}' wacrm-app-1 2>/dev/null)" 0
 check public_readiness "$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://crm.globaltechup.com/api/health/ready)" 200
-check no_5xx_in_last_10min "$(docker logs --since 10m wacrm-app-1 2>&1 | grep -cE ' 5[0-9][0-9] |Unhandled|TypeError' )" 0
+ERR_RE=' 5[0-9][0-9] |Unhandled|TypeError'
+logs="$(docker logs --since 10m wacrm-app-1 2>&1)"
+errors="$(printf '%s\n' "$logs" | drop_recovered_gateway_retries | grep -cE "$ERR_RE")"
+check no_5xx_in_last_10min "$errors" 0
+echo "info recovered_gateway_retries_excluded=$(( $(printf '%s\n' "$logs" | grep -cE "$ERR_RE") - errors ))"
 echo "app image now: $(docker inspect -f '{{.Config.Image}}' wacrm-app-1)"
 echo; if [ $fails -eq 0 ]; then echo "RESULT=PASS at $(date -u +%FT%TZ)"; else echo "RESULT=FAIL: $fails control(s) at $(date -u +%FT%TZ) -> consider rollback (PROCEDIMIENTO.md section 6)"; exit 1; fi

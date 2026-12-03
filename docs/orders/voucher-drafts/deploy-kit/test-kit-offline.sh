@@ -26,4 +26,20 @@ ISHA=1719cfd049fd291b811bae5c92944b02276c3c94 expect kit_vs_production_base_has_
 ISHA=$KIT_SHA KSHA=$KIT_SHA expect kit_same_sha 0 kit
 KSHA=$IMAGE_SHA expect kit_checkout_is_not_kit_sha 1 kit
 echo x >> "$T/kit/README.md"; expect kit_dirty_checkout 1 kit
+# postcheck.sh log filter: only RECOVERED gateway retries are ignored; everything else is still counted
+. "$K/log-filter.sh"
+H='[gateway-retry] 503 retried'
+counted() { printf '%b\n' "$1" | drop_recovered_gateway_retries | grep -cE ' 5[0-9][0-9] |Unhandled|TypeError'; }
+lines() { [ "$(counted "$2")" = "$1" ]; }
+ok1="$H { operation: 'inbound_dispatch_begin', retries: 1, recovered: true }"
+ok5="$H {\n  operation: 'inbound_dispatch_skip_legacy',\n  retries: 2,\n  recovered: true\n}"
+expect log_recovered_one_line 0 lines 0 "$ok1"
+expect log_recovered_five_lines 0 lines 0 "$ok5"
+expect log_unrecovered_one_line 0 lines 1 "${ok1/recovered: true/recovered: false}"
+expect log_unrecovered_five_lines 0 lines 1 "${ok5/recovered: true/recovered: false}"
+expect log_extra_field 0 lines 1 "$H { operation: 'x', retries: 1, recovered: true, status: 500 }"
+expect log_trailing_text 0 lines 1 "$ok1 TypeError"
+expect log_truncated_block_keeps_next_error 0 lines 2 "$H {\n  operation: 'x',\nTypeError: boom"
+expect log_truncated_at_end 0 lines 1 "$H {"
+expect log_real_error_next_to_recovered 0 lines 2 "$ok1\nGET /api/x 500 in 5ms\n$ok5\nUnhandled rejection"
 [ $bad -eq 0 ] && echo "SIMULATIONS=PASS" || { echo "SIMULATIONS=FAIL ($bad)"; exit 1; }

@@ -60,7 +60,7 @@ bash $R/ops/deploy/deploy.sh $IMAGE              # DRY-RUN: no cambia nada
 bash $R/ops/deploy/deploy.sh --execute $IMAGE    # candidato en alias privado -> readiness -> ambos sirven -> intercambio -> el anterior queda aparcado
 BACKUP_DIR=<dir del paso 2> bash $KIT/postcheck.sh
 ```
-Debe terminar en `RESULT=PASS`. Observar 15 minutos: logs de la app y del gateway sin errores nuevos, webhook de WhatsApp y entrega de plantillas con conteos estables, carga del host normal.
+Debe terminar en `RESULT=PASS`. El control de errores del log ignora **solo** los reintentos de gateway recuperados (`[gateway-retry] 503 retried … recovered: true`, ver `log-filter.sh`) e informa cuántos excluyó; `recovered: false` y cualquier otro 5xx siguen siendo FAIL. Observar 15 minutos: logs de la app y del gateway sin errores nuevos, webhook de WhatsApp y entrega de plantillas con conteos estables, carga del host normal.
 
 ### Verificación funcional controlada (con aprobación; un pedido de PRUEBA que designe el responsable, nunca un cliente real)
 1. Borrador: guardar → recargar → seguir ahí → enviar a revisión → validar por el flujo existente. Un segundo borrador → eliminar (confirmación) → desaparece de la lista; el archivo y la fila `discarded` se conservan.
