@@ -246,7 +246,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
       {state === "ready" && !badSearch && incidents.length === 0 && <Notice text={filtering ? t("emptyFiltered") : t(noPickupView ? "noPickupEmpty" : "empty")} />}
 
       {state === "ready" && incidents.length > 0 && (
-        <Card className="w-full min-w-0 max-w-full gap-0 overflow-hidden rounded-xl py-0">
+        <Card className="w-full min-w-0 max-w-full contain-paint gap-0 overflow-hidden rounded-xl py-0">
           <CardContent className="w-full min-w-0 max-w-full overflow-x-auto p-0">
             <table className="w-full min-w-[860px] text-sm">
               <thead className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
