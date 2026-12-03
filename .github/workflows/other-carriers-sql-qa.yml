@@ -340,74 +340,8 @@ jobs:
           set -euo pipefail
           file=supabase/ci/other-carriers-manual-flow-test.sql
           test -f "$file"
-          grep -Eq '^BEGIN;        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: other-carriers-sql-failure-logs
-          path: |
-            /tmp/other-carriers-00000-schema.log
-            /tmp/other-carriers-foundation.log
-            /tmp/other-carriers-first-quarter.log
-            /tmp/other-carriers-first-half.log
-            /tmp/other-carriers-baseline.log
-            /tmp/other-carriers-db-reset.log
-          if-no-files-found: warn
-          retention-days: 7
-
-  diagnostic:
-    name: "SQL diagnostic - ${{ needs.apply.outputs.sql_error }}"
-    if: always() && needs.apply.outputs.sql_error != ''
-    needs: apply
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Show sanitized migration failure category
-        run: echo "Review the SQL diagnostic in this job name; no database actions performed."
-
-  shalom_diagnostic:
-    name: "Shalom regression error - ${{ needs.apply.outputs.shalom_error }}"
-    if: always() && needs.apply.outputs.shalom_error != ''
-    needs: apply
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Display sanitized regression failure category
-        run: echo "Read the sanitized error in this job name; only synthetic rollback tests were used."
- "$file"
-          grep -Eq '^ROLLBACK;        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: other-carriers-sql-failure-logs
-          path: |
-            /tmp/other-carriers-00000-schema.log
-            /tmp/other-carriers-foundation.log
-            /tmp/other-carriers-first-quarter.log
-            /tmp/other-carriers-first-half.log
-            /tmp/other-carriers-baseline.log
-            /tmp/other-carriers-db-reset.log
-          if-no-files-found: warn
-          retention-days: 7
-
-  diagnostic:
-    name: "SQL diagnostic - ${{ needs.apply.outputs.sql_error }}"
-    if: always() && needs.apply.outputs.sql_error != ''
-    needs: apply
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Show sanitized migration failure category
-        run: echo "Review the SQL diagnostic in this job name; no database actions performed."
-
-  shalom_diagnostic:
-    name: "Shalom regression error - ${{ needs.apply.outputs.shalom_error }}"
-    if: always() && needs.apply.outputs.shalom_error != ''
-    needs: apply
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - name: Display sanitized regression failure category
-        run: echo "Read the sanitized error in this job name; only synthetic rollback tests were used."
- "$file"
+          grep -Eq '^BEGIN;$' "$file"
+          grep -Eq '^ROLLBACK;$' "$file"
           mapfile -t qa_dbs < <(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
           if [ "${#qa_dbs[@]}" -ne 1 ]; then
             echo "::error::Expected exactly one isolated Supabase DB; found ${#qa_dbs[@]}"
