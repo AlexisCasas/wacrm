@@ -2,6 +2,12 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
+// Isolate UI behavior from QA-flag build transforms. Gate itself is tested
+// separately with all feature flags OFF by default.
+vi.mock("@/lib/orders/manual-qa-visibility", () => ({
+  isManualPackagingQaVisible: () => true,
+  isManualStatusQaVisible: () => true,
+}));
 vi.mock("@/components/ui/button", () => ({
   Button: ({ children, variant: _variant, size: _size, ...props }: import("react").ComponentProps<"button"> & {
     variant?: string; size?: string;

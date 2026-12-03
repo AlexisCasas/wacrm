@@ -68,6 +68,8 @@ jobs:
             src/lib/orders/manual-carrier-template-safety.ts \
             src/lib/orders/manual-carrier-template-safety.test.ts \
             src/lib/orders/manual-carrier-route-gates.test.ts \
+            src/lib/orders/manual-qa-visibility.ts \
+            src/lib/orders/manual-qa-visibility.test.ts \
             src/lib/orders/manual-pending-page.ts \
             src/lib/orders/manual-pending-page.test.ts \
             src/lib/orders/manual-packaging-send.ts \
@@ -138,6 +140,9 @@ jobs:
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: 'true'
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: 'true'
         run: npx --no-install vitest run --config vitest.manual-carrier-qa.config.ts src/components/orders/logistics/manual-operational-qa.test.tsx -t 'requires a reason'
+      - name: Test - Manual QA gates OFF by default
+        if: success() || failure()
+        run: npx --no-install vitest run src/lib/orders/manual-qa-visibility.test.ts
       - name: Test - UI mode gate
         if: success() || failure()
         run: npx --no-install vitest run src/lib/orders/manual-carrier-ui-gate.test.ts

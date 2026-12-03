@@ -1,15 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button"
+import { isManualStatusQaVisible } from "@/lib/orders/manual-qa-visibility";
 import { api, LOGISTICS_CHANGED_EVENT, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
 type ManualState = "pending" | "packing" | "processed" | "finalized";
 type StatusView = { status: ManualState; can_reopen: boolean };
 
 export function ManualStatusQa({ orderId }: { orderId: string }) {
-  const qaStatus = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS === "true";
+  const qaStatus = isManualStatusQaVisible();
   const [status, setStatus] = useState<StatusView | null>(null);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);

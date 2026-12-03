@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Loader2, PackageCheck } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button } from "@/components/ui/button"
+import { isManualPackagingQaVisible } from "@/lib/orders/manual-qa-visibility";
 import { api, LOGISTICS_CHANGED_EVENT, newRequestKey, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
 // Separate manual-only QA controls. Never rendered for Shalom or with preview off.
@@ -12,8 +13,7 @@ type Receipt = { id: string; original_filename: string };
 type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
 
 export function ManualPackagingQa({ orderId }: { orderId: string }) {
-  const qaPackaging = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING === "true";
+  const qaPackaging = isManualPackagingQaVisible();
   const [documents, setDocuments] = useState<Receipt[]>([]);
   const [receiptId, setReceiptId] = useState("");
   const [phase, setPhase] = useState<Phase>("loading");
