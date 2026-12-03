@@ -152,7 +152,7 @@ export interface TickSummary {
 
 // H2: production cron and manual refresh share the same durable, fenced gate.
 // Nonproduction legacy regression suites retain their original fixtures; H2 QA opts in explicitly.
-const useCircuit = (deps: PollDeps) => deps.circuitEnabled === true || process.env.NODE_ENV === 'production'
+const shouldApplyCircuit = (deps: PollDeps) => deps.circuitEnabled === true || process.env.NODE_ENV === 'production'
 async function protectedPolls(admin: SupabaseClient, deps: PollDeps, summary: TickSummary, orderId: string | null): Promise<PollResult | null> {
   const started = Date.now()
   const manual = orderId !== null
@@ -256,7 +256,7 @@ export async function runShalomTick(admin: SupabaseClient, deps: PollDeps): Prom
   try {
     const now = clock(deps)
     if (deps.skipQueries) throw new SkipQueries()
-    if (useCircuit(deps)) {
+    if (shouldApplyCircuit(deps)) {
       await protectedPolls(admin, deps, summary, null)
     } else {
     const { data, error } = await admin.rpc('claim_shipment_polls', { p_limit: deps.cfg.batchSize, p_lease_seconds: deps.cfg.leaseSeconds, p_order: null, p_now: now.toISOString() })
@@ -347,7 +347,7 @@ export async function runShalomTick(admin: SupabaseClient, deps: PollDeps): Prom
 /** Queries ONE shipment now (forced refresh). Returns null when nothing could be claimed (not due, paused by the breaker, flag OFF, or another worker has it). */
 export async function pollOrderNow(admin: SupabaseClient, orderId: string, deps: PollDeps): Promise<PollResult | null> {
   if (deps.skipQueries) return null
-  if (useCircuit(deps)) {
+  if (shouldApplyCircuit(deps)) {
     const summary = emptyTick(true)
     try { return await protectedPolls(admin, deps, summary, orderId) } catch { return null }
   }

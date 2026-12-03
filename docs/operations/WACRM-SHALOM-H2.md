@@ -38,3 +38,7 @@ The lease is 150 seconds (wall clock in PostgreSQL); every attempt must reserve 
 Pending: runner validation, migration artifact promotion, full clean replay, additional adversarial real-stack cases (concurrent workers, injected DB failures, suspended/terminal and flags, health), and review of any remaining gaps. Do not merge or deploy.
 
 Additional adversarial coverage: independent PostgreSQL sessions race for the singleton, and unit tests assert write-before-apply, no further queries after a lost fence or failed persistence, release of unused shipment claims, and fail-closed time budgets. HTTP bodies are now streamed with a strict byte cap, including responses without a truthful Content-Length. These tests are committed but not yet executed on this HEAD.
+
+### CI follow-up — 2026-12-03
+
+At `8c772d96`, H2 persistent QA (run 47136395005), H1 integration (47136394737) and order cancellation (47136394463) passed. H2: SQL ACL/lease/retry/fencing PASS, independent-session admission race PASS, 16/16 dedicated tests, generated migration `20261220000001_shalom_provider_circuit.sql` applied to a disposable stack, artifact 15737504340 uploaded. Regressions: H1 5/5, Shalom 286 PASS/6 skipped, logistics 393 PASS/1 skipped, payments 134/134. CI 47136394521 failed at lint only: `useCircuit` was mistaken for a React Hook. Renamed to `shouldApplyCircuit` at all three references; no logic, assertions, migration or config changed. Full CI on the new HEAD and promotion of the generated migration artifact remain pending. Do not deploy.
