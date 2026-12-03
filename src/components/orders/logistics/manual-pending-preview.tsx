@@ -75,7 +75,8 @@ export function ManualPendingPreview() {
   // The inFlight guard prevents duplicate requests.
   useEffect(() => {
     if (!expanded || loaded || inFlight.current || busy || error) return;
-    void load(true);
+    const timer = setTimeout(() => void load(true), 0);
+    return () => clearTimeout(timer);
   }, [expanded, loaded, busy, error, load]);
 
   const toggle = () => {
