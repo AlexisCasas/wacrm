@@ -315,7 +315,7 @@ export async function getShipmentSummary(ctx: LogisticsCaller, ids: string[]): P
   if (shipments.error || alerts.error) return fail(500, 'internal_error')
   const open = new Set(((alerts.data ?? []) as Array<{ order_id: string }>).map((a) => a.order_id))
   const summaries: Record<string, ShipmentSummary> = {}
-  for (const s of (shipments.data ?? []) as Array<{ order_id: string; logistic_status: ShipmentSummary['logistic_status']; tracking_state: ShipmentSummary['tracking_state']; last_error_kind: string | null; pickup_state: PickupState; destination_entered_at: string | null }>) {
+  for (const s of (shipments.data ?? []) as Array<{ order_id: string; logistic_status: ShipmentSummary['logistic_status']; tracking_state: ShipmentSummary['tracking_state']; last_error_kind: string | null; pickup_state: PickupState; destination_entered_at: string | null; suspended_at?: string | null }>) {
     summaries[s.order_id] = { logistic_status: s.logistic_status, tracking_state: s.tracking_state, alert_open: open.has(s.order_id), needs_attention: s.tracking_state === 'requires_attention' || s.last_error_kind === 'exception' || Boolean(s.suspended_at), pickup_state: s.pickup_state, days_at_destination: s.logistic_status === 'at_destination' ? daysAtDestination(s.destination_entered_at) : null }
   }
   return { ok: true, status: 200, body: { summaries } }
