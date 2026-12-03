@@ -8,21 +8,25 @@ vi.mock("@/components/orders/logistics/api", () => ({
   notifyLogisticsChanged: vi.fn(),
   LOGISTICS_CHANGED_EVENT: "wacrm:logistics-changed",
 }));
-import { api } from "@/components/orders/logistics/api";
+import type { api as ApiFunction } from "@/components/orders/logistics/api";
 // Import components AFTER the synthetic QA flags have been installed.
  // Both components read their flags exactly once, at module initialization.
 let ManualPackagingQa: typeof import("./manual-packaging-qa").ManualPackagingQa;
 let ManualStatusQa: typeof import("./manual-status-qa").ManualStatusQa;
+let mockedApi: ReturnType<typeof vi.mocked<typeof ApiFunction>>;
 
 beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW", "true");
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING", "true");
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS", "true");
+  // Explicitly invalidate module-level NEXT_PUBLIC flags and fetch the same
+  // mocked API instance as the components, without sharing a stale cache.
+  vi.resetModules();
+  mockedApi = vi.mocked((await import("@/components/orders/logistics/api")).api);
   ({ ManualPackagingQa } = await import("./manual-packaging-qa"));
   ({ ManualStatusQa } = await import("./manual-status-qa"));
 });
 
-const mockedApi = vi.mocked(api);
 const orderId = "11111111-1111-4111-8111-111111111111";
 const receipt = { id: "22222222-2222-4222-8222-222222222222", original_filename: "olva.pdf" };
 const success = (body: object) => ({ ok: true, status: 200, body });
