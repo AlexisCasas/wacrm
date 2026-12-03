@@ -1,26 +1,43 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// Static safety contract for the NEW manual-carrier write endpoints.
-// No services, credentials, API requests, DB or WhatsApp are used.
-const guardedPosts: Array<{ path: string; feature: string }> = [
-  { path: 'orders/[orderId]/manual-carrier-documents/route.ts', feature: 'WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED' },
-  { path: 'orders/[orderId]/manual-carrier-documents/[documentId]/send/route.ts', feature: 'WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED' },
-  { path: 'orders/[orderId]/manual-carrier-documents/[documentId]/resolve/route.ts', feature: 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED' },
-  { path: 'orders/[orderId]/manual-carrier-documents/[documentId]/flag-interrupted/route.ts', feature: 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED' },
-  { path: 'orders/[orderId]/manual-carrier-documents/[documentId]/cancel-abandoned/route.ts', feature: 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED' },
-  { path: 'orders/[orderId]/manual-packaging/start/route.ts', feature: 'WACRM_MANUAL_CARRIER_PACKAGING_ENABLED' },
-  { path: 'orders/[orderId]/manual-packaging/send/route.ts', feature: 'WACRM_MANUAL_CARRIER_SEND_ENABLED' },
-  { path: 'orders/[orderId]/manual-status/route.ts', feature: 'WACRM_MANUAL_CARRIER_STATUS_ENABLED' },
-]
+// Static safety contract: enumerate ALL newly added manual routes, so a
+// future POST endpoint cannot escape review merely by not being in a list.
+// No network, database, messages, or provider credentials are accessed.
+const root = resolve(process.cwd(), 'src/app/api/orders/logistics')
+const featureFlags = new Map<string, string>([
+  ['orders/[orderId]/manual-carrier-documents/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED'],
+  ['orders/[orderId]/manual-carrier-documents/[documentId]/send/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED'],
+  ['orders/[orderId]/manual-carrier-documents/[documentId]/resolve/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED'],
+  ['orders/[orderId]/manual-carrier-documents/[documentId]/flag-interrupted/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED'],
+  ['orders/[orderId]/manual-carrier-documents/[documentId]/cancel-abandoned/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED'],
+  ['orders/[orderId]/manual-packaging/start/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_ENABLED'],
+  ['orders/[orderId]/manual-packaging/send/route.ts', 'WACRM_MANUAL_CARRIER_SEND_ENABLED'],
+  ['orders/[orderId]/manual-status/route.ts', 'WACRM_MANUAL_CARRIER_STATUS_ENABLED'],
+])
 
-function source(path: string): string {
-  return readFileSync(resolve(process.cwd(), 'src/app/api/orders/logistics', path), 'utf8')
+const source = (path: string): string => readFileSync(join(root, path), 'utf8')
+
+function routesUnder(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) return routesUnder(full)
+    return entry.isFile() && entry.name === 'route.ts'
+      ? [relative(root, full).replace(/\\/g, '/')]
+      : []
+  })
 }
 
 describe('all manual-carrier write routes are disabled by default', () => {
-  it.each(guardedPosts)('$path has global and feature-specific flags before auth', ({ path, feature }) => {
+  it('discovers every manual POST route; future routes cannot silently bypass the checklist', () => {
+    const manual = routesUnder(join(root, 'orders', '[orderId]'))
+      .filter((path) => /\/manual-(?:carrier|packaging|status)/.test(path))
+    const discovered = manual.filter((path) => /export\s+async\s+function\s+POST\s*\(/.test(source(path)))
+    expect(discovered.sort()).toEqual([...featureFlags.keys()].sort())
+  })
+
+  it.each([...featureFlags.entries()])('%s has global and feature-specific flags before auth', (path, feature) => {
     const contents = source(path)
     const post = contents.indexOf('export async function POST(')
     expect(post).toBeGreaterThanOrEqual(0)
@@ -33,7 +50,7 @@ describe('all manual-carrier write routes are disabled by default', () => {
     expect(beforeAuth).toContain('status: 403')
   })
 
-  it('configure route requires the global manual feature check before auth', () => {
+  it('configure route requires global write gate before auth', () => {
     const contents = source('orders/[orderId]/tracking-mode/configure/route.ts')
     const post = contents.slice(contents.indexOf('export async function POST('))
     expect(post.indexOf('if (!isManualTrackingWriteEnabled())')).toBeGreaterThanOrEqual(0)
@@ -42,7 +59,7 @@ describe('all manual-carrier write routes are disabled by default', () => {
     expect(config).toContain("process.env.WACRM_MANUAL_CARRIER_WRITE_ENABLED === 'true'")
   })
 
-  it('the manual upload GET remains independent of write gates', () => {
+  it('manual document GET is not restricted by an upload flag', () => {
     const contents = source('orders/[orderId]/manual-carrier-documents/route.ts')
     const beforePost = contents.slice(0, contents.indexOf('export async function POST('))
     expect(beforePost).toContain('export async function GET(')
