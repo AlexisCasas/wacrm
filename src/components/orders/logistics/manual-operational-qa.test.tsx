@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
-vi.hoisted(() => {
-  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW = "true";
-  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING = "true";
-  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS = "true";
-});
 vi.mock("@/components/orders/logistics/api", () => ({
   api: vi.fn(),
   newRequestKey: () => "qa-fixed-request-key",
@@ -14,8 +9,18 @@ vi.mock("@/components/orders/logistics/api", () => ({
   LOGISTICS_CHANGED_EVENT: "wacrm:logistics-changed",
 }));
 import { api } from "@/components/orders/logistics/api";
-import { ManualPackagingQa } from "./manual-packaging-qa";
-import { ManualStatusQa } from "./manual-status-qa";
+// Import components AFTER the synthetic QA flags have been installed.
+ // Both components read their flags exactly once, at module initialization.
+let ManualPackagingQa: typeof import("./manual-packaging-qa").ManualPackagingQa;
+let ManualStatusQa: typeof import("./manual-status-qa").ManualStatusQa;
+
+beforeAll(async () => {
+  vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW", "true");
+  vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING", "true");
+  vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS", "true");
+  ({ ManualPackagingQa } = await import("./manual-packaging-qa"));
+  ({ ManualStatusQa } = await import("./manual-status-qa"));
+});
 
 const mockedApi = vi.mocked(api);
 const orderId = "11111111-1111-4111-8111-111111111111";
@@ -38,6 +43,13 @@ beforeEach(() => mockedApi.mockReset());
 afterEach(cleanup);
 
 describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
+  it("loads explicit isolated QA configuration before component imports", () => {
+    expect(process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW).toBe("true");
+    expect(process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING).toBe("true");
+    expect(process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS).toBe("true");
+    expect(ManualPackagingQa).toBeTypeOf("function");
+    expect(ManualStatusQa).toBeTypeOf("function");
+  });
   it("restores packing on remount without starting packaging again", async () => {
     mockPacking("packing");
     render(<ManualPackagingQa orderId={orderId} />);
