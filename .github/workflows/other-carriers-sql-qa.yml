@@ -1,18 +1,14 @@
 name: Other Carriers SQL QA
 
 # Only on isolated GitHub runners. Never use production credentials or data.
+# Trigger full SQL replay on SQL/schema changes only; app/UI changes are
+# covered by Other Carriers Static QA. Run workflow_dispatch for final release QA.
 on:
   push:
     branches:
       - feat/other-carriers-manual-foundation-20261202
     paths:
       - '.github/workflows/other-carriers-sql-qa.yml'
-      - '.github/workflows/other-carriers-static-qa.yml'
-      - 'src/**'
-      - 'vitest.manual-carrier-qa.config.ts'
-      - 'scripts/qa-other-carriers-static-local.sh'
-      - 'package.json'
-      - 'package-lock.json'
       - 'supabase/migrations/**'
       - 'supabase/ci/**'
       - 'supabase/config.toml'
