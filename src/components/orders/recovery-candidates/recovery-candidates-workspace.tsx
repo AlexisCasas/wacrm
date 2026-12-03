@@ -1,9 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Loader2, PackageSearch, Search } from "lucide-react";
+import { Loader2, PackageSearch, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,6 +12,7 @@ import { limaDateTime, shortReference } from "@/components/orders/incidents/form
 import { CANDIDATE_REASONS, CANDIDATE_STATUSES, type CandidateList, type CandidateListItem } from "@/lib/orders/recovery-candidates/types";
 
 import { CandidateDrawer } from "./candidate-drawer";
+import { PhaseThreeNav } from "@/components/orders/incidents/phase-three-nav";
 import { REVIEW_TONE } from "./format";
 
 // "Candidatos de recuperación" inbox (F3-UI-02). It only shows what the server returns: filtering, paging and every rule live there and in the database.
@@ -129,11 +129,8 @@ export function RecoveryCandidatesWorkspace() {
           <h2 id="candidates-title" className="text-xl font-semibold leading-tight text-foreground">{t("title")}</h2>
           <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
         </div>
-        <Link href="/logistics-audit" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
-          <ArrowLeft className="size-4" aria-hidden />
-          {t("back")}
-        </Link>
       </div>
+      <PhaseThreeNav active="candidates" />
 
       {state !== "disabled" && state !== "forbidden" && (
         <>

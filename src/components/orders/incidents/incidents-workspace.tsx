@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
 import { Loader2, Search, ShieldAlert } from "lucide-react";
 
@@ -13,6 +12,7 @@ import type { IncidentAssignee, IncidentList, IncidentListItem } from "@/lib/ord
 import { INCIDENT_PRIORITIES, INCIDENT_STATUSES, INCIDENT_TYPE_CODES } from "@/lib/orders/incidents/types";
 
 import { IncidentDrawer } from "./incident-drawer";
+import { PhaseThreeNav } from "./phase-three-nav";
 import { PRIORITY_TONE, STATUS_TONE, limaDateTime, shortReference } from "./format";
 
 // "Auditoría logística" inbox (F3-01C). It only shows what the server returns: filtering, paging and every rule live there and in the database.
@@ -151,12 +151,8 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
           <h2 id="incidents-title" className="text-xl font-semibold leading-tight text-foreground">{t(noPickupView ? "noPickupTitle" : "title")}</h2>
           <p className="text-sm text-muted-foreground">{t(noPickupView ? "noPickupSubtitle" : "subtitle")}</p>
         </div>
-        <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          {noPickupView ? <Link href="/logistics-audit" className="text-primary hover:underline">{t("allIncidentsLink")}</Link> : <Link href="/logistics-audit/no-pickup" className="text-primary hover:underline">{t("noPickupLink")}</Link>}
-          <Link href="/logistics-audit/late-cancellations" className="text-primary hover:underline">{t("lateCancellationsLink")}</Link>
-          <Link href="/logistics-audit/candidates" className="text-primary hover:underline">{t("recoveryCandidatesLink")}</Link>
-        </nav>
       </div>
+      <PhaseThreeNav active={noPickupView ? "no-pickup" : "incidents"} />
 
       {state !== "disabled" && state !== "forbidden" && (
         <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
@@ -204,7 +200,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
           <Button variant="outline" size="sm" onClick={() => setReload((n) => n + 1)}>{t("retry")}</Button>
         </Notice>
       )}
-      {state === "ready" && !badSearch && incidents.length === 0 && <Notice text={filtering ? t("emptyFiltered") : t("empty")} />}
+      {state === "ready" && !badSearch && incidents.length === 0 && <Notice text={filtering ? t("emptyFiltered") : t(noPickupView ? "noPickupEmpty" : "empty")} />}
 
       {state === "ready" && incidents.length > 0 && (
         <Card className="gap-0 overflow-hidden rounded-xl py-0">
