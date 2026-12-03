@@ -1,0 +1,60 @@
+name: Other Carriers SQL QA
+
+# Ephemeral PostgreSQL/Supabase on the GitHub runner only.
+# No production credentials, no deploy, no VPS, no real customer data.
+on:
+  push:
+    branches:
+      - feat/other-carriers-manual-foundation-20261202
+    paths:
+      - '.github/workflows/other-carriers-sql-qa.yml'
+      - 'supabase/migrations/**'
+      - 'supabase/ci/**'
+      - 'supabase/config.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: other-carriers-sql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apply:
+    name: Replay migrations in fresh isolated Supabase
+    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      WACRM_MANUAL_CARRIER_WRITE_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_SEND_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check migration version uniqueness
+        shell: bash
+        run: |
+          set -euo pipefail
+          versions="$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | cut -d '_' -f1 | sort)"
+          duplicates="$(printf '%s\n' "$versions" | uniq -d)"
+          if [ -n "$duplicates" ]; then
+            printf 'Duplicate migration versions:\n%s\n' "$duplicates" >&2
+            exit 1
+          fi
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Start isolated local Supabase database on runner
+        run: supabase db start
+      - name: Replay ALL migrations from empty ephemeral database
+        run: supabase db reset --local --no-seed
+      - name: Assert manual carrier schema, constraints and functions
+        run: supabase db query --local --file supabase/ci/verify-other-carriers-schema.sql
