@@ -77,7 +77,8 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
           <div className="space-y-5">
             {process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" ? (
               <>
-                <ManualTrackingSelector orderId={orderId} allowWrite={false} />
+                <ManualTrackingSelector orderId={orderId}
+                  allowWrite={process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SELECTOR === "true"} />
                 <ManualCarrierDocumentsPreview orderId={orderId} />
               </>
             ) : null}

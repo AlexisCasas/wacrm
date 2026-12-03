@@ -5,12 +5,14 @@ import { ChevronDown, ChevronUp, Loader2, Truck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { api, LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
+import { CarrierOrderSections } from "@/components/orders/logistics/carrier-order-sections";
 import { mergeManualPendingRows, parseManualPendingPage, type ManualPendingRow } from "@/lib/orders/manual-pending-page";
 
 // Read-only QA preview. Never modifies Confirmados state/financial filters,
 // Shalom APIs or logistics status. Fetches only when the panel is opened.
 export function ManualPendingPreview() {
   const [expanded, setExpanded] = useState(false);
+  const [openedId, setOpenedId] = useState<string | null>(null);
   const [orders, setOrders] = useState<ManualPendingRow[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -71,6 +73,7 @@ export function ManualPendingPreview() {
   const toggle = () => {
     const willOpen = !expanded;
     setExpanded(willOpen);
+    if (!willOpen) setOpenedId(null);
     if (willOpen && !loaded && !inFlight.current) void load(true);
   };
 
@@ -103,15 +106,30 @@ export function ManualPendingPreview() {
           {loaded && !error && orders.length === 0 &&
             <p className="text-xs text-muted-foreground">No hay pedidos manuales pendientes.</p>}
           {orders.map((order) => (
-            <div key={order.id} className="flex flex-col gap-1 rounded-md border border-border p-2 text-xs sm:flex-row sm:items-center sm:justify-between">
+            <div key={order.id} className="rounded-md border border-border p-2 text-xs">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0">
                 <p className="truncate font-medium">{order.customer_name || "Pedido"}</p>
                 <p className="truncate text-muted-foreground">{order.manual_agency_name} · {order.product_summary || "Sin detalle"}</p>
               </div>
-              <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-muted-foreground">
-                {order.manual_tracking_status === "processed" ? "Procesado" :
-                  order.manual_tracking_status === "packing" ? "Embalaje" : "Pendiente"}
-              </span>
+                <div className="flex items-center gap-2">
+                  <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-muted-foreground">
+                    {order.manual_tracking_status === "processed" ? "Procesado" :
+                      order.manual_tracking_status === "packing" ? "Embalaje" : "Pendiente"}
+                  </span>
+                  <Button type="button" size="sm" variant="outline"
+                    aria-expanded={openedId === order.id}
+                    onClick={() => setOpenedId((old) => old === order.id ? null : order.id)}>
+                    {openedId === order.id ? "Cerrar detalle" : "Gestionar"}
+                  </Button>
+                </div>
+              </div>
+              {openedId === order.id && (
+                <div className="mt-3 space-y-3 border-t border-border pt-3">
+                  <p className="text-xs font-medium">Seguimiento manual: {order.manual_agency_name}</p>
+                  <CarrierOrderSections key={order.id} orderId={order.id} />
+                </div>
+              )}
             </div>
           ))}
           {loaded && !error && nextCursor && <Button type="button" variant="outline" size="sm"

@@ -8,7 +8,7 @@ import { ManualCarrierDocumentsPreview } from "@/components/orders/logistics/man
 import { ManualPackagingQa } from "@/components/orders/logistics/manual-packaging-qa";
 import { ManualStatusQa } from "@/components/orders/logistics/manual-status-qa";
 import { ManualTrackingSelector } from "@/components/orders/logistics/manual-tracking-selector";
-import { api } from "@/components/orders/logistics/api";
+import { api, LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
 import { ShalomSection } from "@/components/orders/shalom/shalom-section";
 import { PaymentsSection } from "@/components/orders/payments/payments-section";
 import { resolveCarrierUiGate, type CarrierUiGate } from "@/lib/orders/manual-carrier-ui-gate";
@@ -16,6 +16,7 @@ import { resolveCarrierUiGate, type CarrierUiGate } from "@/lib/orders/manual-ca
 // Preview isolation only. Flag OFF renders the same three existing sections
 // in the same order, without a new API request and without altering Shalom.
 const PREVIEW = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true";
+const QA_SELECTOR = PREVIEW && process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SELECTOR === "true";
 
 export function CarrierOrderSections({ orderId }: { orderId: string }) {
   const [mode, setMode] = useState<CarrierUiGate>({ kind: "blocked", agencyName: null });
@@ -39,6 +40,28 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
     };
     void read();
     return () => { active = false; };
+  }, [orderId]);
+
+  // Recheck the manual-vs-Shalom gate after an explicitly saved modality change.
+  // A missing/invalid response blocks logistics instead of exposing Shalom actions.
+  useEffect(() => {
+    if (!PREVIEW) return;
+    let active = true;
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ orderId?: string }>).detail;
+      if (detail?.orderId !== orderId) return;
+      setLoading(true);
+      void (async () => {
+        const result = await api<{ tracking_mode: unknown; manual_agency_name: unknown }>(
+          `/api/orders/logistics/orders/${orderId}/tracking-mode`,
+        );
+        if (!active) return;
+        setMode(resolveCarrierUiGate(result.ok, result.body));
+        setLoading(false);
+      })();
+    };
+    window.addEventListener(LOGISTICS_CHANGED_EVENT, onChanged);
+    return () => { active = false; window.removeEventListener(LOGISTICS_CHANGED_EVENT, onChanged); };
   }, [orderId]);
 
   // IMPORTANT: exact legacy children and ordering when preview is disabled.
@@ -71,7 +94,7 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
   if (mode.kind === "manual") return (
     <>
       <section className="space-y-4" aria-label="Logística de otras agencias">
-        <ManualTrackingSelector orderId={orderId} allowWrite={false} />
+        <ManualTrackingSelector orderId={orderId} allowWrite={QA_SELECTOR} />
         <ManualCarrierDocumentsPreview orderId={orderId} />
         <ManualPackagingQa orderId={orderId} />
         <ManualStatusQa orderId={orderId} />
