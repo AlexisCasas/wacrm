@@ -188,6 +188,7 @@ export function IncidentDrawer({
                 <>
                   <p>{detail.order.customer_name}</p>
                   <p className="text-muted-foreground">{detail.order.product} · S/ {detail.order.total.toFixed(2)} · {detail.order.destination}</p>
+                  <p className="text-xs text-muted-foreground">{t("documentsShown", { count: detail.documents.length })}</p>
                   <Link href={`/confirmed-orders?order=${detail.order.id}`} className="text-primary underline">
                     {t("viewOrder", { ref: shortReference(detail.order.id) })}
                   </Link>

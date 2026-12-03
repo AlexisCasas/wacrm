@@ -3899,6 +3899,10 @@
     }
   },
   "LogisticsIncidents": {
+    "colShalom": "Estado registrado en Shalom",
+    "noShalomState": "Sin datos",
+    "documentsShown": "Documentos recientes disponibles: {count} (máximo 20)",
+    "shalomStates": {"registered":"Registrado","at_origin":"En origen","in_transit":"En tránsito","at_destination":"En destino","delivered":"Entregado"},
     "summaryTitle": "Resumen de incidencias cargadas",
     "metricVisible": "Incidencias visibles",
     "metricHigh": "Prioridad alta",
