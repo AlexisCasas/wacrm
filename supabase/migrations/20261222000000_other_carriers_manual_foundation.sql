@@ -105,7 +105,12 @@ BEGIN
     FROM public.order_tracking_modes
    WHERE account_id = p_account AND order_id = p_order FOR UPDATE;
   v_old_mode := COALESCE(v_old_mode, 'shalom');
-  IF v_old_mode = p_mode AND v_old_agency IS NOT DISTINCT FROM CASE WHEN p_mode = 'manual' THEN v_agency ELSE NULL END THEN
+  -- Avoid a nested CASE/THEN inside PL/pgSQL's IF condition:
+  -- compare the normalized agency directly without changing semantics.
+  IF v_old_mode = p_mode AND (
+    (p_mode = 'manual' AND v_old_agency IS NOT DISTINCT FROM v_agency)
+    OR (p_mode = 'shalom' AND v_old_agency IS NULL)
+  ) THEN
     RETURN jsonb_build_object('ok', true, 'changed', false, 'tracking_mode', v_old_mode);
   END IF;
 
