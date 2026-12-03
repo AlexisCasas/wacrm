@@ -142,6 +142,14 @@ try {
   for (const account_id of [w.acc, w.accForeign]) {
     const { error } = await w.admin.from('logistics_incident_settings').insert({ account_id, enabled: true })
     if (error) throw new Error('synthetic feature switch fixture failed')
+    // These F3 modules are independently disabled by default. Enable them only
+    // on the disposable synthetic accounts, without changing production defaults.
+    const { error: lateError } = await w.admin.from('late_cancellation_settings')
+      .upsert({ account_id, requests_enabled: true }, { onConflict: 'account_id' })
+    if (lateError) throw new Error('synthetic late-cancellation switch fixture failed: ' + lateError.code)
+    const { error: recoveryError } = await w.admin.from('recovery_candidate_settings')
+      .upsert({ account_id, identification_enabled: true }, { onConflict: 'account_id' })
+    if (recoveryError) throw new Error('synthetic recovery-candidate switch fixture failed: ' + recoveryError.code)
   }
   const orderId = await w.mkOrder(w.acc, 'visual', { customer_name: 'Cliente QA Sintetico' })
   const { error } = await w.admin.rpc('create_logistics_incident', {
