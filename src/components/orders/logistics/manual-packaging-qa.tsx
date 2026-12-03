@@ -1,0 +1,123 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Loader2, PackageCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { api, newRequestKey, notifyLogisticsChanged } from "@/components/orders/logistics/api";
+
+// Separate manual-only QA controls. Never rendered for Shalom or with preview off.
+// Both corresponding server endpoints must be independently enabled on isolated QA.
+const QA_PACKAGING = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING === "true";
+
+type Receipt = { id: string; original_filename: string };
+type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
+
+export function ManualPackagingQa({ orderId }: { orderId: string }) {
+  const [documents, setDocuments] = useState<Receipt[]>([]);
+  const [receiptId, setReceiptId] = useState("");
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const sendKeyRef = useRef(newRequestKey());
+
+  useEffect(() => {
+    if (!QA_PACKAGING) return;
+    let cancelled = false;
+    const load = async () => {
+      const response = await api<{ documents: Receipt[] }>(
+        `/api/orders/logistics/orders/${orderId}/manual-carrier-documents`,
+      );
+      if (cancelled) return;
+      if (!response.ok || !Array.isArray(response.body.documents)) {
+        setError("No se pudieron consultar las boletas del pedido.");
+        setPhase("blocked");
+        return;
+      }
+      setDocuments(response.body.documents);
+      setPhase("ready");
+    };
+    void load();
+    return () => { cancelled = true; };
+  }, [orderId]);
+
+  const start = async () => {
+    if (phase !== "ready" || !receiptId || busy) return;
+    if (!window.confirm("¿Iniciar embalaje manual usando esta boleta de transporte? No valida el pago.")) return;
+    setBusy(true);
+    setError("");
+    const response = await api<{ status: string }>(
+      `/api/orders/logistics/orders/${orderId}/manual-packaging/start`,
+      { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ receipt_document_id: receiptId }) },
+    );
+    setBusy(false);
+    if (!response.ok || response.body.status !== "packing") {
+      setError("No se pudo confirmar el inicio. Revisa el estado del pedido antes de intentarlo otra vez.");
+      setPhase("blocked");
+      return;
+    }
+    setPhase("packing");
+    notifyLogisticsChanged(orderId);
+  };
+
+  const send = async () => {
+    if (phase !== "packing" || busy) return;
+    if (!window.confirm("¿Enviar la plantilla de embalaje al cliente? Solo un envío confirmado pasará el pedido a Procesado.")) return;
+    setBusy(true);
+    setError("");
+    const response = await api<{ status: string; order_status: string; dispatch_id: string }>(
+      `/api/orders/logistics/orders/${orderId}/manual-packaging/send`,
+      { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ request_key: sendKeyRef.current }) },
+    );
+    setBusy(false);
+    if (!response.ok || response.body.status !== "sent" ||
+        response.body.order_status !== "processed" || !response.body.dispatch_id) {
+      // Never resend automatically: Meta may have accepted the first message.
+      setPhase("blocked");
+      setError("Envío no confirmado. Revisa el registro de envíos antes de continuar; no se reintentará automáticamente.");
+      return;
+    }
+    setPhase("processed");
+    notifyLogisticsChanged(orderId);
+  };
+
+  if (!QA_PACKAGING) return null;
+  return (
+    <section className="space-y-3 rounded-lg border border-border p-3"
+      aria-label="Embalaje de otras agencias — QA">
+      <h5 className="flex items-center gap-2 text-xs font-semibold">
+        <PackageCheck className="size-4" />Embalaje manual
+      </h5>
+      <p className="text-[11px] text-muted-foreground">
+        Solo Otras agencias. La boleta logística permite iniciar el embalaje sin validar el pago.
+      </p>
+      {phase === "loading" && <p role="status" className="flex items-center gap-2 text-xs">
+        <Loader2 className="size-3 animate-spin" />Consultando boletas…
+      </p>}
+      {phase === "ready" && <>
+        <label htmlFor={`manual-packing-receipt-${orderId}`} className="block text-xs">Boleta logística</label>
+        <select id={`manual-packing-receipt-${orderId}`} value={receiptId}
+          disabled={busy} onChange={(e) => setReceiptId(e.target.value)}
+          className="h-9 w-full rounded border border-input bg-background px-2 text-xs">
+          <option value="">Selecciona una boleta registrada</option>
+          {documents.map((doc) => <option key={doc.id} value={doc.id}>{doc.original_filename}</option>)}
+        </select>
+        <Button type="button" variant="outline" size="sm" disabled={!receiptId || busy}
+          onClick={() => void start()}>Iniciar embalaje manual</Button>
+      </>}
+      {phase === "packing" && <Button type="button" variant="outline" size="sm"
+        disabled={busy} onClick={() => void send()}>
+        {busy ? "Enviando…" : "Enviar plantilla de embalaje"}
+      </Button>}
+      {phase === "processed" && <p role="status" className="text-xs">
+        Envío confirmado: pedido Procesado. El seguimiento posterior es manual.
+      </p>}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <p className="text-[11px] text-amber-400">
+        Control de QA aislado. No hay reenvíos automáticos ni modificaciones al flujo Shalom.
+      </p>
+    </section>
+  );
+}

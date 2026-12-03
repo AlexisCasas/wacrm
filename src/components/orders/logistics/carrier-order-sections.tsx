@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 
 import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
 import { ManualCarrierDocumentsPreview } from "@/components/orders/logistics/manual-carrier-documents-preview";
+import { ManualPackagingQa } from "@/components/orders/logistics/manual-packaging-qa";
 import { ManualTrackingSelector } from "@/components/orders/logistics/manual-tracking-selector";
 import { api } from "@/components/orders/logistics/api";
 import { ShalomSection } from "@/components/orders/shalom/shalom-section";
@@ -71,6 +72,7 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
       <section className="space-y-4" aria-label="Logística de otras agencias">
         <ManualTrackingSelector orderId={orderId} allowWrite={false} />
         <ManualCarrierDocumentsPreview orderId={orderId} />
+        <ManualPackagingQa orderId={orderId} />
       </section>
       <PaymentsSection key={`payments-${orderId}`} orderId={orderId} />
     </>
