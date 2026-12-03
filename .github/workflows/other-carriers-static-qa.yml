@@ -77,6 +77,7 @@ jobs:
             src/components/orders/logistics/manual-pending-preview.tsx \
             src/components/orders/logistics/manual-carrier-documents-preview.tsx \
             src/components/orders/logistics/manual-packaging-qa.tsx \
+            src/components/orders/logistics/manual-status-qa.tsx \
             src/components/orders/logistics/logistics-panel.tsx \
             src/components/orders/confirmed-orders-workspace.tsx
       - name: Test - UI mode gate
