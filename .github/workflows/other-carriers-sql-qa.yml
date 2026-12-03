@@ -34,6 +34,7 @@ jobs:
     outputs:
       sql_error: ${{ steps.capture_sql_error.outputs.summary }}
       shalom_error: ${{ steps.shalom_regression.outputs.summary }}
+      manual_error: ${{ steps.manual_flow.outputs.summary }}
     env:
       CI: 'true'
       WACRM_MANUAL_CARRIER_WRITE_ENABLED: 'false'
@@ -335,6 +336,7 @@ jobs:
           fi
           echo 'SHALOM_EXISTING_LOGISTICS_REGRESSION=PASS'
       - name: Behavioral smoke - manual Olva order (synthetic rollback)
+        id: manual_flow
         shell: bash
         run: |
           set -euo pipefail
@@ -350,6 +352,12 @@ jobs:
           if ! docker exec -i "${qa_dbs[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$file" > /tmp/other-carriers-manual-flow.log 2>&1; then
             echo "::error::MANUAL_FLOW_SQL_FAIL: synthetic behavior test failed"
             grep -E 'MANUAL_FLOW_FAIL|ERROR:|DETAIL:' /tmp/other-carriers-manual-flow.log | tail -n 25 || true
+            # Only synthetic SQL is executed in this workflow. Print a short
+            # sanitized failure category in a separate job's visible name.
+            detail="$(grep -m 1 -E 'MANUAL_FLOW_FAIL|ERROR:' /tmp/other-carriers-manual-flow.log || true)"
+            if [ -z "$detail" ]; then detail="NO_SQL_ERROR_LINE_AVAILABLE"; fi
+            summary="$(printf '%s' "$detail" | tr -cd '[:alnum:] _.:,()=+-' | cut -c 1-110)"
+            printf 'summary=%s\n' "$summary" >> "$GITHUB_OUTPUT"
             exit 1
           fi
           grep -q 'MANUAL_FLOW_SQL_PASS' /tmp/other-carriers-manual-flow.log
@@ -388,3 +396,13 @@ jobs:
     steps:
       - name: Display sanitized regression failure category
         run: echo "Read the sanitized error in this job name; only synthetic rollback tests were used."
+
+  manual_diagnostic:
+    name: "Olva synthetic SQL error - ${{ needs.apply.outputs.manual_error }}"
+    if: always() && needs.apply.outputs.manual_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show sanitized synthetic SQL failure
+        run: echo "Review the error category in this job name; no database actions performed."
