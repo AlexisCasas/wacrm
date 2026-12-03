@@ -99,6 +99,32 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
     expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
+  it("fails closed when the manual status API returns 503", async () => {
+    mockedApi.mockResolvedValue({ ok: false, status: 503, body: { error: "manual_status_unavailable" } } as never);
+    render(<ManualStatusQa orderId={orderId} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Acciones bloqueadas");
+    expect(screen.queryByRole("button", { name: "Finalizar pedido manual" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reabrir a Procesado" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([statusUrl]);
+  });
+  it("requires a logistics receipt before manual packaging begins", async () => {
+    mockedApi
+      .mockResolvedValueOnce(success({ documents: [] }) as never)
+      .mockResolvedValueOnce(success({ status: "pending" }) as never);
+    render(<ManualPackagingQa orderId={orderId} />);
+    expect(await screen.findByRole("button", { name: "Iniciar embalaje manual" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Enviar plantilla de embalaje" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([documentsUrl, statusUrl]);
+  });
+  it("blocks packaging when the state endpoint is unavailable", async () => {
+    mockedApi
+      .mockResolvedValueOnce(success({ documents: [receipt] }) as never)
+      .mockResolvedValueOnce({ ok: false, status: 503, body: { error: "manual_status_unavailable" } } as never);
+    render(<ManualPackagingQa orderId={orderId} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Acciones bloqueadas");
+    expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([documentsUrl, statusUrl]);
+  });
   it("hides supervisor-only reopening from logistics operators", async () => {
     mockStatus("finalized", false);
     render(<ManualStatusQa orderId={orderId} />);

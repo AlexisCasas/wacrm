@@ -140,6 +140,13 @@ jobs:
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: 'true'
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: 'true'
         run: npx --no-install vitest run --config vitest.manual-carrier-qa.config.ts src/components/orders/logistics/manual-operational-qa.test.tsx -t 'requires a reason'
+      - name: UI synthetic - Fail closed and missing receipt
+        if: success() || failure()
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: 'true'
+        run: npx --no-install vitest run --config vitest.manual-carrier-qa.config.ts src/components/orders/logistics/manual-operational-qa.test.tsx -t 'fails closed when|requires a logistics receipt|blocks packaging when'
       - name: Test - Manual QA gates OFF by default
         if: success() || failure()
         run: npx --no-install vitest run src/lib/orders/manual-qa-visibility.test.ts
