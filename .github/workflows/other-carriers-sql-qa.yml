@@ -285,6 +285,15 @@ jobs:
           echo 'FULL_MIGRATION_REPLAY=PASS'
       - name: Verify other-carrier schema
         run: supabase db query --local --file supabase/ci/verify-other-carriers-schema.sql
+      - name: Verify guard - Shalom registration
+        if: success() || failure()
+        run: supabase db query --local --file supabase/ci/verify-manual-shalom-trigger.sql
+      - name: Verify guard - No carrier change after packing
+        if: success() || failure()
+        run: supabase db query --local --file supabase/ci/verify-manual-mode-lock.sql
+      - name: Verify guard - Restricted mutation grants
+        if: success() || failure()
+        run: supabase db query --local --file supabase/ci/verify-manual-privileges.sql
       - name: Attach isolated migration diagnostic logs
         if: failure()
         uses: actions/upload-artifact@v4
