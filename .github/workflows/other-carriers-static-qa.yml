@@ -1,0 +1,55 @@
+name: Other Carriers Static QA
+
+# Feature-branch-only preflight. It cannot deploy, connect to production,
+# access repository secrets, run SQL, or send real WhatsApp messages.
+on:
+  push:
+    branches:
+      - feat/other-carriers-manual-foundation-20261202
+    paths:
+      - '.github/workflows/other-carriers-static-qa.yml'
+      - 'src/**'
+      - 'scripts/qa-other-carriers-static-local.sh'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: other-carriers-static-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-checks:
+    name: TypeScript, lint and pure manual-carrier tests
+    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      WACRM_MANUAL_CARRIER_WRITE_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_SEND_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'false'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: 'false'
+      NEXT_PUBLIC_SUPABASE_URL: https://ci.example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-anon-key
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: ci-dummy-meta-secret
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - name: Install pinned dependencies
+        run: npm ci --ignore-scripts
+      - name: Static validation (no network-backed app tests)
+        run: bash scripts/qa-other-carriers-static-local.sh
