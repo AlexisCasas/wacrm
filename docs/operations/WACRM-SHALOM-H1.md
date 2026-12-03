@@ -217,3 +217,7 @@ Inkaclick y WACRM; prevención de notificaciones duplicadas entre ambos.
 ## CI follow-up — 2026-12-03
 
 At `3f2848e7`, the Shalom regression passed 270 tests (5 skipped), logistics 393 (1 skipped), and payments 134/134. H1 integration passed 4/5; the fifth and Typecheck failed because `correctShipment` was not imported. SQL QA reached the historical ready-for-dispatch fixture, which omitted the mandatory logistics version increment. This follow-up imports the existing service and increments the synthetic row version, preserving the production guard and all assertions. No production code or migration was changed. Full CI, concurrency and reconciliation still require a fresh successful run on the new HEAD. Activation remains blocked pending H2 and business approval.
+
+### CI follow-up — missing logistics translations
+
+At `4c6f0187`, Migrations, H1 integration QA, VOUCHER-DRAFTS-01 and ORD-CANCEL-UI-01 passed. CI passed 5,990 tests, skipped 556 and failed one catalogue assertion: `OrderLogistics.err` lacked `guide_in_use` and `suspended`. Both codes now have Spanish and English translations in the correct namespace; no test or operational logic was changed. Final acceptance still requires fresh CI on the new HEAD.

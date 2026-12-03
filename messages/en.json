@@ -3070,6 +3070,8 @@
       "association_refused": "The order no longer accepts the voucher"
     },
     "err": {
+      "guide_in_use": "That guide already belongs to another order.",
+      "suspended": "Tracking of this guide is suspended.",
       "not_draft": "This voucher is no longer a draft (someone else sent or deleted it).",
       "order_cancelled": "The order is cancelled: it accepts no vouchers.",
       "draft_requires_order": "A draft must belong to an order.",

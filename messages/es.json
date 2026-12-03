@@ -3070,6 +3070,8 @@
       "association_refused": "El pedido ya no admite el voucher"
     },
     "err": {
+      "guide_in_use": "Esa guía ya pertenece a otro pedido.",
+      "suspended": "El seguimiento de esta guía está suspendido.",
       "not_draft": "Este voucher ya no es un borrador (otra persona lo envió o eliminó).",
       "order_cancelled": "El pedido está anulado: no admite vouchers.",
       "draft_requires_order": "Un borrador debe pertenecer a un pedido.",
