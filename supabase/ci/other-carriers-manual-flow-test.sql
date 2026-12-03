@@ -13,6 +13,7 @@ DECLARE
   v_doc uuid := gen_random_uuid();
   v_result jsonb;
   v_events integer;
+  v_dispatch uuid;
   v_locked boolean := false;
   v_stage text := 'fixture_auth';
 BEGIN
@@ -190,7 +191,57 @@ BEGIN
       WHERE account_id=v_account AND order_id=v_order) IS DISTINCT FROM 'Olva' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: agency changed despite lock';
   END IF;
-  RAISE NOTICE 'MANUAL_FLOW_SQL_PASS: Shalom fallback, selection, receipt, packing, replay, mode lock';
+  -- One synthetic *database-only* dispatch. No provider, Storage or Meta.
+  v_stage := 'claim_synthetic_template';
+  v_result := public.claim_manual_packaging_dispatch(
+    v_account,v_logi,v_order,'qa-olva-status-flow','embalaje_general','es');
+  IF v_result->>'ok' IS DISTINCT FROM 'true' OR v_result->>'dispatch_id' IS NULL THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: claim synthetic dispatch: %',v_result;
+  END IF;
+  v_dispatch := (v_result->>'dispatch_id')::uuid;
+  v_stage := 'mark_synthetic_sending';
+  v_result := public.mark_manual_packaging_dispatch_sending(v_account,v_logi,v_dispatch);
+  IF v_result->>'ok' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: mark synthetic sending: %',v_result;
+  END IF;
+  v_stage := 'confirm_synthetic_delivery';
+  v_result := public.finish_manual_packaging_dispatch(
+    v_account,v_logi,v_dispatch,'sent','wamid.qa.olva.synthetic',NULL,NULL);
+  IF v_result->>'ok' IS DISTINCT FROM 'true'
+     OR v_result->>'order_status' IS DISTINCT FROM 'processed' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: synthetic confirmed dispatch: %',v_result;
+  END IF;
+  v_stage := 'walk_manual_statuses';
+  FOR v_events IN 1..3 LOOP
+    v_result := public.transition_manual_carrier_status(
+      v_account,v_logi,v_order,
+      CASE v_events WHEN 1 THEN 'mark_in_transit'
+        WHEN 2 THEN 'mark_at_destination' ELSE 'finalize' END,NULL);
+    IF v_result->>'ok' IS DISTINCT FROM 'true'
+       OR v_result->>'changed' IS DISTINCT FROM 'true'
+       OR v_result->>'status' IS DISTINCT FROM
+          CASE v_events WHEN 1 THEN 'in_transit'
+            WHEN 2 THEN 'at_destination' ELSE 'finalized' END THEN
+      RAISE EXCEPTION 'MANUAL_FLOW_FAIL: status progression step %: %',v_events,v_result;
+    END IF;
+  END LOOP;
+  v_stage := 'finalize_replay';
+  v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'finalize',NULL);
+  IF v_result->>'ok' IS DISTINCT FROM 'true'
+    OR v_result->>'changed' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: finalized replay: %',v_result;
+  END IF;
+  SELECT count(*) INTO v_events FROM public.order_manual_carrier_status_events
+    WHERE account_id=v_account AND order_id=v_order;
+  IF v_events<>3 THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: expected 3 transition events, got %',v_events;
+  END IF;
+  IF (SELECT status FROM public.order_manual_carrier_packaging
+      WHERE account_id=v_account AND order_id=v_order) IS DISTINCT FROM 'finalized' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: final status was not persisted';
+  END IF;
+
+  RAISE NOTICE 'MANUAL_FLOW_SQL_PASS: Shalom fallback, selection, receipt, packing, confirmed synthetic template, transit, destination, finalize, replay, audit';
 EXCEPTION WHEN OTHERS THEN
   RAISE EXCEPTION 'MANUAL_FLOW_STAGE_FAIL stage=% sqlstate=% error=%', v_stage, SQLSTATE, SQLERRM;
 END
