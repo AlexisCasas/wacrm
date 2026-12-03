@@ -33,6 +33,8 @@ jobs:
         run: |
           if ! command -v psql >/dev/null; then sudo apt-get update -qq; sudo apt-get install -y -qq postgresql-client; fi
           psql "$(bash scripts/qa/voucher-drafts/db-url.sh)" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-h2/verify.sql
+      - name: Race provider admission across independent PostgreSQL sessions
+        run: bash scripts/qa/shalom-h2/verify-concurrency.sh
       - name: Export only disposable local stack settings
         run: |
           eval "$(supabase status -o env)"
@@ -43,7 +45,7 @@ jobs:
             echo "SHALOM_H2_QA=true"
           } >> "$GITHUB_ENV"
       - name: Protected poller integration
-        run: npx vitest run src/lib/orders/shalom/circuit-h2.qa.test.ts src/lib/orders/shalom/circuit-store.test.ts src/lib/orders/shalom/circuit-policy.test.ts
+        run: npx vitest run src/lib/orders/shalom/circuit-h2.qa.test.ts src/lib/orders/shalom/circuit-store.test.ts src/lib/orders/shalom/circuit-policy.test.ts src/lib/orders/shalom/circuit-poller.test.ts
       - name: Upload generated migration and manifest only after validation
         uses: actions/upload-artifact@v4
         with:

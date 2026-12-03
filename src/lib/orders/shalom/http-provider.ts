@@ -110,9 +110,29 @@ export function minimizeErrorBody(raw: unknown): Obj | null {
 
 async function readLimitedText(res: Response): Promise<string | null> {
   const declared = Number(res.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > MAX_BODY_CHARS) return null
-  const text = await res.text()
-  return text.length > MAX_BODY_CHARS ? null : text
+  if (Number.isFinite(declared) && declared > MAX_BODY_CHARS) {
+    void res.body?.cancel().catch(() => undefined)
+    return null
+  }
+  if (!res.body) return ''
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return text + decoder.decode()
+      bytes += value.byteLength
+      if (bytes > MAX_BODY_CHARS) {
+        void reader.cancel().catch(() => undefined)
+        return null
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 export function createHttpShalomProvider(options: HttpProviderOptions): ShalomTrackingProvider {

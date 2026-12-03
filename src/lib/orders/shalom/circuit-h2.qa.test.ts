@@ -20,8 +20,6 @@ const state=async()=>{
   if(r.error) throw r.error
   return r.data
 }
-viPlaceholder()
-function viPlaceholder() { /* no timer mocking: DB leases use real wall clock */ }
 describe.skipIf(!QA_ENABLED || process.env.SHALOM_H2_QA!=='true')('H2 persistent circuit with fake provider and real disposable database',()=>{
   beforeAll(async()=>{
     await acquireQaLock(); w=await createWorld(); await setShipmentFlag(w,w.acc,true)

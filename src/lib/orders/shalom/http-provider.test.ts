@@ -153,6 +153,22 @@ describe('invalid answers (HTTP 2xx but unusable)', () => {
     expect(await run(fetchReturning(make))).toMatchObject({ outcome: 'invalid_json', errorCode: 'invalid_json' })
   })
 
+  it('cancels an oversized streamed body even without Content-Length', async () => {
+    let reads = 0
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++
+        controller.enqueue(new Uint8Array(200000))
+      },
+      cancel() { cancelled = true },
+    })
+    const out = await run(fetchReturning(() => new Response(body, { status: 200 })))
+    expect(out.outcome).toBe('invalid_json')
+    expect(cancelled).toBe(true)
+    expect(reads).toBeLessThanOrEqual(7)
+  })
+
   it('an oversized body is never parsed', async () => {
     expect(await run(fetchReturning(() => text(200, 'x'.repeat(MAX_BODY_CHARS + 1))))).toMatchObject({ outcome: 'invalid_json' })
     expect(await run(fetchReturning(() => text(200, '{}', { 'content-length': String(MAX_BODY_CHARS + 10) })))).toMatchObject({ outcome: 'invalid_json' })
