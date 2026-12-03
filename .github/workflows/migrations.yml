@@ -142,6 +142,13 @@ jobs:
       - name: Race validations, cancellation and reconciliation runs; reconciliation dry run and apply on synthetic data
         run: EVIDENCE_DIR=shalom-h1-evidence bash scripts/qa/shalom-h1/verify-concurrency.sh
 
+      - name: Verify H2 persistent circuit SQL and concurrency after clean replay
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-h2/verify-migration.sh
+          psql "$(bash scripts/qa/voucher-drafts/db-url.sh)" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-h2/verify.sql
+          bash scripts/qa/shalom-h2/verify-concurrency.sh
+
       - name: Upload the simulated reconciliation evidence
         if: always()
         uses: actions/upload-artifact@v4

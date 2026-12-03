@@ -605,6 +605,16 @@
       ],
       "status": "pending",
       "note": "WACRM-SHALOM-H1: a validated Shalom voucher registers its tracking guide automatically, reversible suspension of questioned guides, shared duplicate-guide rule. Switch OFF by default. Redefines the 4 set-based message/alert jobs with one suspended_at condition. Not authorized for deployment before H2."
+    },
+    {
+      "new_version": "20261220000001",
+      "new_file": "20261220000001_shalom_provider_circuit.sql",
+      "sha256": "972a677fd1b65f7f0ecc91519fded697e0ce6d3f6f946f5fa69d14033ee903c9",
+      "depends_on": [
+        "20261220000000"
+      ],
+      "status": "pending",
+      "note": "H2 provider-wide persistent circuit and fenced lease. Requires separate production approval."
     }
   ]
 }

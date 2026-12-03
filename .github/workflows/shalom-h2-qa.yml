@@ -23,8 +23,8 @@ jobs:
         with:
           version: 2.113.0
       - run: npm ci
-      - name: Generate ordered migration and manifest on the runner
-        run: bash scripts/qa/shalom-h2/generate-migration.sh
+      - name: Verify committed migration and manifest on the runner
+        run: bash scripts/qa/shalom-h2/verify-migration.sh
       - name: Start disposable Supabase (all migrations)
         run: |
           printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
@@ -46,7 +46,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Protected poller integration
         run: npx vitest run src/lib/orders/shalom/circuit-h2.qa.test.ts src/lib/orders/shalom/circuit-store.test.ts src/lib/orders/shalom/circuit-policy.test.ts src/lib/orders/shalom/circuit-poller.test.ts
-      - name: Upload generated migration and manifest only after validation
+      - name: Upload committed migration and manifest only after validation
         uses: actions/upload-artifact@v4
         with:
           name: shalom-h2-migration-evidence
