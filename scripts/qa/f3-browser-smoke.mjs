@@ -91,22 +91,44 @@ async function smoke(role, actor, width) {
       await page.waitForTimeout(500)
       ensure((await page.locator('body').innerText()).length > 50, role + ' ' + route.name + ': blank page')
       currentStage = role + '/' + width + '/' + route.name + '/layout'
-      const size = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: innerWidth }))
-      if (size.scrollWidth > size.innerWidth + 4) {
-        const overflow = await page.evaluate(() => [...document.querySelectorAll('body *')]
-          .map(el => ({ el, rect: el.getBoundingClientRect() }))
-          .filter(({ el, rect }) => rect.right > innerWidth + 4 &&
-            getComputedStyle(el).position !== 'fixed' && rect.width > 0)
-          .slice(0, 12)
-          .map(({ el, rect }) => ({
-            tag: el.tagName.toLowerCase(),
-            className: typeof el.className === 'string' ? el.className.slice(0, 120) : '',
-            right: Math.round(rect.right),
-            width: Math.round(rect.width),
-          })))
-        console.error('BROWSER_DIAGNOSTIC overflow_elements=' + JSON.stringify(overflow))
+      // A deliberately wide table must scroll inside its card, not drag the
+      // whole mobile page. documentElement.scrollWidth alone also counts
+      // clipped descendants, so measure actual user-visible scroll behaviour.
+      const size = await page.evaluate(() => {
+        const viewport = window.innerWidth
+        const section = document.querySelector('main > section')
+        const table = section?.querySelector('table')
+        const tableScroller = table?.closest('[data-slot="card-content"]')
+        const sectionWidth = section?.getBoundingClientRect().width ?? null
+        const originalPageX = window.scrollX
+        window.scrollTo(500, window.scrollY)
+        const pageScrollX = window.scrollX
+        window.scrollTo(originalPageX, window.scrollY)
+        let tableScrollX = null
+        let tableClientWidth = null
+        let tableScrollWidth = null
+        if (tableScroller) {
+          tableClientWidth = tableScroller.clientWidth
+          tableScrollWidth = tableScroller.scrollWidth
+          const initial = tableScroller.scrollLeft
+          tableScroller.scrollLeft = 250
+          tableScrollX = tableScroller.scrollLeft
+          tableScroller.scrollLeft = initial
+        }
+        return {
+          viewport, documentScrollWidth: document.documentElement.scrollWidth,
+          sectionWidth, pageScrollX, tableClientWidth, tableScrollWidth, tableScrollX,
+        }
+      })
+      console.log('BROWSER_LAYOUT ' + role + '/' + width + '/' + route.name + '=' + JSON.stringify(size))
+      ensure(size.sectionWidth !== null && size.sectionWidth <= size.viewport + 4,
+        role + ' ' + route.name + ': content exceeds viewport ' + JSON.stringify(size))
+      ensure(size.pageScrollX <= 4,
+        role + ' ' + route.name + ': page scrolls horizontally ' + JSON.stringify(size))
+      if (size.tableScrollWidth !== null && size.tableScrollWidth > size.tableClientWidth + 4) {
+        ensure(size.tableScrollX > 0,
+          role + ' ' + route.name + ': wide table cannot scroll internally ' + JSON.stringify(size))
       }
-      ensure(size.scrollWidth <= size.innerWidth + 4, role + ' ' + route.name + ': horizontal overflow ' + JSON.stringify(size))
       await page.screenshot({ path: path.join(output, role + '-' + width + '-' + route.name + '.png'), fullPage: true, animations: 'disabled' })
       console.log('BROWSER_PASS role=' + role + ' viewport=' + width + ' route=' + route.path)
     }
