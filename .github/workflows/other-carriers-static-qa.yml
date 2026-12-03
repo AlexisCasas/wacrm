@@ -81,9 +81,21 @@ jobs:
             src/components/orders/logistics/manual-operational-qa.test.tsx \
             src/components/orders/logistics/logistics-panel.tsx \
             src/components/orders/confirmed-orders-workspace.tsx
-      - name: Test - Manual operational UI synthetic QA
+      - name: UI synthetic - Packing restoration
         if: success() || failure()
-        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx
+        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx -t 'restores packing'
+      - name: UI synthetic - No repeated processed send
+        if: success() || failure()
+        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx -t 'does not start'
+      - name: UI synthetic - Invalid status fail closed
+        if: success() || failure()
+        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx -t 'blocks operations'
+      - name: UI synthetic - Supervisor-only reopen
+        if: success() || failure()
+        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx -t 'hides supervisor-only'
+      - name: UI synthetic - Mandatory reopen reason
+        if: success() || failure()
+        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx -t 'requires a reason'
       - name: Test - UI mode gate
         if: success() || failure()
         run: npx --no-install vitest run src/lib/orders/manual-carrier-ui-gate.test.ts
