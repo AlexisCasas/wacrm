@@ -116,8 +116,14 @@ jobs:
       - name: Install isolated Chromium test tooling (runner only)
         timeout-minutes: 8
         run: |
-          npm install --no-save --package-lock=false playwright@1.55.1 tsx@4.20.5
-          npx playwright install --with-deps chromium
+          # Keep temporary Playwright/tsx out of the app dependency tree (npm ci remains unchanged).
+          # Installing extra packages into the root tree can fail with npm Arborist edgesOut.
+          npm install --prefix "$RUNNER_TEMP/f3-browser-tools" --no-save --package-lock=false --no-audit --no-fund playwright@1.55.1 tsx@4.20.5
+          test ! -e node_modules/playwright
+          test ! -e node_modules/tsx
+          ln -s "$RUNNER_TEMP/f3-browser-tools/node_modules/playwright" node_modules/playwright
+          ln -s "$RUNNER_TEMP/f3-browser-tools/node_modules/tsx" node_modules/tsx
+          "$RUNNER_TEMP/f3-browser-tools/node_modules/.bin/playwright" install --with-deps chromium
 
       - name: Smoke test four F3 screens (synthetic actors only)
         timeout-minutes: 12
