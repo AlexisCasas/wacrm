@@ -73,21 +73,45 @@ jobs:
           test -f supabase/config.toml
           grep -Eq '^major_version = 17$' supabase/config.toml
           echo 'SUPABASE_CONFIG=PASS'
-      - name: Start isolated Supabase database
+      - name: Start isolated Supabase without application migrations
         shell: bash
         run: |
+          set -euo pipefail
+          # db start applies repo migrations on a cold volume. Separate
+          # Supabase/DB bootstrap from application SQL to locate the failure.
+          temp_dir="$(mktemp -d)"
+          restore_migrations() {
+            if [ -d "$temp_dir/migrations" ]; then
+              rm -rf supabase/migrations
+              mv "$temp_dir/migrations" supabase/migrations
+            fi
+          }
+          trap restore_migrations EXIT
+          mv supabase/migrations "$temp_dir/migrations"
+          mkdir supabase/migrations
           set +e
           supabase db start --debug > /tmp/other-carriers-db-start.log 2>&1
           result=$?
           set -e
           if [ "$result" -ne 0 ]; then
-            echo "::error::Isolated Supabase failed to start (exit $result)"
-            tail -n 100 /tmp/other-carriers-db-start.log
+            echo "::error::BOOTSTRAP_FAIL: Supabase cannot start without application migrations (exit $result)"
+            tail -n 120 /tmp/other-carriers-db-start.log
             docker ps -a --format '{{.Names}} {{.Status}}' || true
             exit "$result"
           fi
-          echo 'EPHEMERAL_DB_START=PASS'
+          echo 'SUPABASE_BOOTSTRAP_WITHOUT_APP_SQL=PASS'
       - name: Replay all migrations from scratch
-        run: supabase db reset --local --no-seed
+        shell: bash
+        run: |
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-db-reset.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::MIGRATION_REPLAY_FAIL: baseline or Otras agencias SQL failed (exit $result)"
+            tail -n 150 /tmp/other-carriers-db-reset.log
+            exit "$result"
+          fi
+          echo 'FULL_MIGRATION_REPLAY=PASS'
       - name: Verify other-carrier schema
         run: supabase db query --local --file supabase/ci/verify-other-carriers-schema.sql
