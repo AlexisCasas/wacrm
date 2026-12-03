@@ -26,6 +26,8 @@ on:
       - 'supabase/**'
       - '.github/workflows/migrations.yml'
       - 'scripts/qa/whatsapp-calling/**'
+      - 'scripts/qa/shalom-h1/**'
+      - 'scripts/ops/shalom-h1/**'
   push:
     branches: [main]
     paths:
@@ -133,6 +135,28 @@ jobs:
 
       - name: Race send-to-review vs delete (and double send / double delete) in independent PostgreSQL sessions
         run: bash scripts/qa/voucher-drafts/verify-concurrency.sh
+
+      - name: Verify Shalom auto-registration from validated vouchers (WACRM-SHALOM-H1)
+        run: bash scripts/qa/shalom-h1/run-sql.sh
+
+      - name: Race validations, cancellation and reconciliation runs; reconciliation dry run and apply on synthetic data
+        run: EVIDENCE_DIR=shalom-h1-evidence bash scripts/qa/shalom-h1/verify-concurrency.sh
+
+      - name: Upload the simulated reconciliation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shalom-h1-reconciliation-evidence
+          path: shalom-h1-evidence
+          if-no-files-found: ignore
+
+      - name: Prove the H1 rollback script applies and the migration can be applied again
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f scripts/ops/shalom-h1/ROLLBACK.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261220000000_shalom_auto_register_validated_voucher.sql
+          bash scripts/qa/shalom-h1/run-sql.sh
 
       - name: Prove ROLLBACK.sql on a disposable database (audit trail intact, schema restored) - run LAST
         run: bash scripts/qa/voucher-drafts/verify-rollback.sh

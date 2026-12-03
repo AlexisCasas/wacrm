@@ -3310,7 +3310,8 @@
       "destination_customer_message_failed": "Customer message failed",
       "destination_customer_message_uncertain": "Customer message: outcome unknown",
       "destination_customer_message_skipped": "Customer message skipped",
-      "destination_customer_message_retry_requested": "Message retry requested"
+      "destination_customer_message_retry_requested": "Message retry requested",
+      "auto_registration_skipped": "Not added to tracking automatically: review the voucher guide"
     },
     "outcome": {
       "ok": "Good answer",

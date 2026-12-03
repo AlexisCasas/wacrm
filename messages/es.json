@@ -3310,7 +3310,8 @@
       "destination_customer_message_failed": "Mensaje al cliente falló",
       "destination_customer_message_uncertain": "Mensaje al cliente: resultado incierto",
       "destination_customer_message_skipped": "Mensaje al cliente omitido",
-      "destination_customer_message_retry_requested": "Reintento del mensaje solicitado"
+      "destination_customer_message_retry_requested": "Reintento del mensaje solicitado",
+      "auto_registration_skipped": "No se agregó al seguimiento automáticamente: revisa la guía del voucher"
     },
     "outcome": {
       "ok": "Respuesta correcta",
