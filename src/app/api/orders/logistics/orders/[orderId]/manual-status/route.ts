@@ -38,7 +38,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       return NextResponse.json({ error: 'manual_mode_required' }, { status: 409 })
     }
     const status = packing.data?.status ?? 'pending'
-    if (!['pending', 'packing', 'processed', 'finalized'].includes(status)) {
+    if (!['pending', 'packing', 'processed', 'in_transit', 'at_destination', 'finalized'].includes(status)) {
       return NextResponse.json({ error: 'manual_status_inconsistent' }, { status: 503 })
     }
     return NextResponse.json({
@@ -66,7 +66,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ ord
     if (!rate.success) return rateLimitResponse(rate) as NextResponse
 
     const body = await readJsonObject(request)
-    if (!body || (body.action !== 'finalize' && body.action !== 'reopen')) {
+    if (!body || (body.action !== 'mark_in_transit' && body.action !== 'mark_at_destination' && body.action !== 'finalize' && body.action !== 'reopen')) {
       return NextResponse.json({ error: 'invalid_action' }, { status: 400 })
     }
     if (body.action === 'reopen' && (typeof body.reason !== 'string' ||
