@@ -3771,7 +3771,6 @@
   "LateCancellations": {
     "title": "Late cancellations",
     "subtitle": "Review requests for orders already packed, in transit or at the agency",
-    "back": "Back to incidents",
     "notice": "Registering a request does not cancel the order, does not touch payments or Shalom tracking and does not notify the customer. It only records the reason and opens an AUD-12 incident for a person to review.",
     "newTitle": "New request",
     "searchLabel": "Find an order",

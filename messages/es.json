@@ -3771,7 +3771,6 @@
   "LateCancellations": {
     "title": "Cancelaciones tardías",
     "subtitle": "Solicitudes de revisión de pedidos ya preparados, en tránsito o en la agencia",
-    "back": "Volver a las incidencias",
     "notice": "Registrar una solicitud no anula el pedido, no toca pagos ni el seguimiento de Shalom y no avisa al cliente. Solo deja el motivo y abre una incidencia AUD-12 para que una persona la revise.",
     "newTitle": "Nueva solicitud",
     "searchLabel": "Buscar pedido",
