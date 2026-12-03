@@ -52,6 +52,19 @@ async function smoke(role, actor, width) {
   const ctx = await contextFor(actor, width)
   const page = await ctx.newPage()
   let activeRoute = 'initialization'
+  const network = []
+  const record = (event, request, status) => {
+    try {
+      const url = new URL(request.url())
+      if (url.origin !== APP) return
+      // Only method, pathname, status and a bounded failure kind; never log cookies, query strings or headers.
+      network.push([event, request.method(), url.pathname, status].filter(v => v !== undefined).join(' '))
+      if (network.length > 30) network.shift()
+    } catch { /* diagnostics must never affect the test */ }
+  }
+  page.on('request', req => record('REQUEST', req))
+  page.on('response', res => record('RESPONSE', res.request(), res.status()))
+  page.on('requestfailed', req => record('FAILED', req, req.failure()?.errorText?.slice(0, 70) ?? 'unknown'))
   try {
     const errors = []
     page.on('pageerror', e => errors.push(e.message.slice(0, 220)))
@@ -85,6 +98,19 @@ async function smoke(role, actor, width) {
     }
     ensure(errors.length === 0, role + ' uncaught errors: ' + JSON.stringify(errors))
   } catch (error) {
+    // Read-only QA diagnostics. All values come from the disposable localhost app.
+    // Do not log request/response bodies, tokens, cookie values, headers or query strings.
+    let pathname = 'unavailable'
+    try { pathname = new URL(page.url()).pathname } catch {}
+    console.error('BROWSER_DIAGNOSTIC route=' + activeRoute + ' pathname=' + pathname)
+    console.error('BROWSER_DIAGNOSTIC pageerror_count=' + errors.length)
+    console.error('BROWSER_DIAGNOSTIC network=' + JSON.stringify(network))
+    try {
+      const access = await ctx.request.get(APP + '/api/orders/incidents/access', { timeout: 5000 })
+      console.error('BROWSER_DIAGNOSTIC access_status=' + access.status())
+    } catch (probeError) {
+      console.error('BROWSER_DIAGNOSTIC access_probe_failed=' + (probeError instanceof Error ? probeError.name : 'unknown'))
+    }
     try {
       await page.screenshot({ path: path.join(output, 'failure-' + role + '-' + width + '-' + activeRoute + '.png'), fullPage: true, animations: 'disabled', timeout: 5000 })
     } catch { /* avoid masking the original failure */ }
