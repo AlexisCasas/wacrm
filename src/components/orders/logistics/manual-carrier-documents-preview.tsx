@@ -18,6 +18,9 @@ type View =
 
 export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) {
   const [view, setView] = useState<View>({ state: "loading" });
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const [documentLink, setDocumentLink] = useState<{ id: string; url: string } | null>(null);
+  const [openError, setOpenError] = useState("");
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
@@ -44,6 +47,29 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
     return () => { cancelled = true; };
   }, [orderId]);
 
+  const prepareDocument = async (documentId: string) => {
+    if (openingId !== null) return;
+    setOpeningId(documentId);
+    setOpenError("");
+    setDocumentLink(null);
+    const result = await api<{ url: string; expires_in: number }>(
+      `/api/orders/logistics/orders/${orderId}/manual-carrier-documents/${documentId}/url`,
+    );
+    setOpeningId(null);
+    if (!result.ok || typeof result.body.url !== "string") {
+      setOpenError("No se pudo obtener la boleta. Inténtalo nuevamente.");
+      return;
+    }
+    try {
+      const parsed = new URL(result.body.url, window.location.origin);
+      const localHttp = parsed.protocol === "http:" && ["localhost", "127.0.0.1"].includes(parsed.hostname);
+      if (parsed.protocol !== "https:" && !localHttp) throw new Error("unsafe_url");
+      setDocumentLink({ id: documentId, url: parsed.href });
+    } catch {
+      setOpenError("El enlace recibido no es válido.");
+    }
+  };
+
   if (view.state === "hidden") return null;
   if (view.state === "loading") return <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status"><Loader2 className="size-3 animate-spin" />Consultando boletas…</p>;
   if (view.state === "error") return <p className="text-xs text-destructive" role="alert">{view.reason}</p>;
@@ -57,10 +83,21 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
         {view.documents.map((doc) => (
           <div key={doc.id} className="flex items-center justify-between gap-2 rounded-md border border-border p-2">
             <span className="min-w-0 truncate text-xs">{doc.original_filename}</span>
-            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" disabled title="Pendiente de QA local">Ver</Button>
+            {documentLink?.id === doc.id ? (
+              <a href={documentLink.url} target="_blank" rel="noopener noreferrer"
+                className="shrink-0 rounded-md border border-input px-2 py-1 text-xs hover:bg-accent">
+                Abrir boleta
+              </a>
+            ) : (
+              <Button type="button" variant="outline" size="sm" className="h-7 text-xs"
+                disabled={openingId !== null} onClick={() => void prepareDocument(doc.id)}>
+                {openingId === doc.id ? "Consultando…" : "Ver"}
+              </Button>
+            )}
           </div>
         ))}
       </div>
+      {openError && <p role="alert" className="text-xs text-destructive">{openError}</p>}
       <p className="text-[11px] text-amber-400">Vista previa: subir, enviar, embalar y finalizar siguen deshabilitados hasta completar QA local.</p>
     </section>
   );
