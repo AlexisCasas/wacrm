@@ -150,11 +150,23 @@ BEGIN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: packing replay not idempotent: %',v_result;
   END IF;
 
+  v_stage := 'reject_transit_before_processed';
+  v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'mark_in_transit',NULL);
+  IF v_result->>'ok' IS DISTINCT FROM 'false'
+    OR v_result->>'reason' IS DISTINCT FROM 'not_processed' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: premature transit: %',v_result;
+  END IF;
+  v_stage := 'reject_destination_before_transit';
+  v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'mark_at_destination',NULL);
+  IF v_result->>'ok' IS DISTINCT FROM 'false'
+    OR v_result->>'reason' IS DISTINCT FROM 'not_in_transit' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: premature destination: %',v_result;
+  END IF;
   -- Before a confirmed template send, a packing order must not finalize.
   v_stage := 'reject_finalize_while_packing';
   v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'finalize',NULL);
   IF v_result->>'ok' IS DISTINCT FROM 'false'
-     OR v_result->>'reason' IS DISTINCT FROM 'not_processed' THEN
+     OR v_result->>'reason' IS DISTINCT FROM 'not_at_destination' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: premature finalization: %',v_result;
   END IF;
   IF EXISTS (
