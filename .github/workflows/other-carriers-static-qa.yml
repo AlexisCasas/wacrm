@@ -81,6 +81,20 @@ jobs:
             src/components/orders/logistics/manual-operational-qa.test.tsx \
             src/components/orders/logistics/logistics-panel.tsx \
             src/components/orders/confirmed-orders-workspace.tsx
+      - name: UI synthetic - Plain DOM smoke
+        if: success() || failure()
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: 'true'
+        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx -t 'renders plain React DOM'
+      - name: UI synthetic - Component mount smoke
+        if: success() || failure()
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: 'true'
+        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx -t 'renders an inert manual component'
       - name: UI synthetic - QA environment smoke
         if: success() || failure()
         env:

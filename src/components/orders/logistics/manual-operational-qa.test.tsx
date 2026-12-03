@@ -43,6 +43,16 @@ beforeEach(() => mockedApi.mockReset());
 afterEach(cleanup);
 
 describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
+  it("renders plain React DOM in synthetic jsdom", () => {
+    const view = render(<div data-testid="synthetic-dom">OK</div>);
+    expect(view.container.textContent).toBe("OK");
+    expect(screen.getByTestId("synthetic-dom")).toHaveTextContent("OK");
+  });
+  it("renders an inert manual component without backend calls", () => {
+    mockStatus("pending", false);
+    const view = render(<ManualStatusQa orderId={orderId} />);
+    expect(view.container.querySelector('section[aria-label="Estado de seguimiento manual — QA"]')).not.toBeNull();
+  });
   it("loads explicit isolated QA configuration before component imports", () => {
     expect(process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW).toBe("true");
     expect(process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING).toBe("true");
