@@ -169,6 +169,41 @@ describe('list: server-side filters, limits and pagination', () => {
     expect(body.me).toBe(ME)
   })
 
+  it('shows only stored shipment context for the session account and a paged order', async () => {
+    h.rows.order_shipments = [{ order_id: ORDER, account_id: ACC, logistic_status: 'at_destination' }]
+    const body = await (await list('?account_id=another-account')).json()
+    expect(body.incidents[0]).toMatchObject({
+      customer_name: 'Cliente Sintético',
+      product: 'Prod',
+      shalom_status: 'at_destination',
+    })
+    expect(calls('order_confirmations')[0].eq).toEqual([['account_id', ACC]])
+    expect(calls('order_shipments')[0].eq).toEqual([['account_id', ACC]])
+    expect(calls('order_confirmations')[0].in).toEqual([['id', [ORDER]]])
+    expect(calls('order_shipments')[0].in).toEqual([['order_id', [ORDER]]])
+    expect(calls('order_shipments')[0].select).toBe('order_id, logistic_status')
+  })
+
+  it('has no invented Shalom status when no shipment exists or its read fails', async () => {
+    expect((await (await list()).json()).incidents[0].shalom_status).toBeNull()
+    h.calls.length = 0
+    h.errors.order_shipments = { code: '42501' }
+    const res = await list()
+    expect(res.status).toBe(200)
+    expect((await res.json()).incidents[0]).toMatchObject({
+      customer_name: 'Cliente Sintético',
+      product: 'Prod',
+      shalom_status: null,
+    })
+  })
+
+  it('does not query order or shipment context for an empty incident page', async () => {
+    h.rows.logistics_incidents = []
+    expect((await (await list()).json()).incidents).toEqual([])
+    expect(calls('order_confirmations')).toEqual([])
+    expect(calls('order_shipments')).toEqual([])
+  })
+
   it('applies status, type, priority and responsible', async () => {
     await list('?status=detected&type=AUD-07&priority=high&assignee=me')
     expect(calls('logistics_incidents')[0].eq).toEqual([
