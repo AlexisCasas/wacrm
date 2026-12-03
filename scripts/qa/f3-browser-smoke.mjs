@@ -4,7 +4,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createServerClient } from '@supabase/ssr'
 import { chromium } from 'playwright'
-import { createWorld } from '../../src/lib/orders/logistics/test-support/qa-env.ts'
+import * as qaEnvironment from '../../src/lib/orders/logistics/test-support/qa-env.ts'
+
+// Node/tsx may expose compiled TypeScript as CommonJS (default) or ESM (named).
+// Keep this test-only import compatible without changing application modules.
+const createWorld = qaEnvironment.createWorld ?? qaEnvironment.default?.createWorld
+if (typeof createWorld !== 'function') throw new Error('F3 QA fixture createWorld is unavailable')
 
 const APP = 'http://127.0.0.1:3000'
 if (process.env.APP_URL !== APP || process.env.LOCAL_URL !== 'http://127.0.0.1:55321' ||
