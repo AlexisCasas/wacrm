@@ -1,3 +1,5 @@
+import { acquireCircuit, protectedBatchLimit, reserveCircuitAttempt, saveCircuit, type CircuitDenial } from '@/lib/orders/shalom/circuit-store'
+import { finishCircuitBatch, observeCircuit, outcomeForCircuit, type CircuitState } from '@/lib/orders/shalom/circuit-policy'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { classifyFailure, classifyResponse, errorKindOf, type Classified } from '@/lib/orders/shalom/classify'
@@ -34,6 +36,8 @@ export interface PollDeps {
   skipQueries?: boolean
   /** Injectable send core for the customer message (tests); defaults to the real one. */
   sendMessage?: SendFn
+  /** Explicit opt-in for isolated fake-provider QA; the production worker is always protected. */
+  circuitEnabled?: boolean
 }
 
 export type PauseReason = 'rate_limited' | 'credentials' | null
@@ -65,10 +69,11 @@ export async function queryProvider(provider: ShalomTrackingProvider, row: Pick<
 }
 
 /** Queries ONE claimed shipment and applies the answer through the database. */
-export async function pollClaimed(admin: SupabaseClient, row: ClaimedShipment, deps: PollDeps, trigger: 'cron' | 'manual'): Promise<PollResult> {
+export async function pollClaimed(admin: SupabaseClient, row: ClaimedShipment, deps: PollDeps, trigger: 'cron' | 'manual', beforeRecord?: (result: Classified, at: Date) => Promise<CircuitState>): Promise<PollResult> {
   const startedAt = clock(deps)
   const classified = await queryProvider(deps.provider, row, deps.cfg.timeoutMs)
   const finishedAt = clock(deps)
+  const circuit = beforeRecord ? await beforeRecord(classified, finishedAt) : null
   const kind = errorKindOf(classified.outcome)
 
   let nextPoll: Date | null
@@ -93,6 +98,11 @@ export async function pollClaimed(admin: SupabaseClient, row: ClaimedShipment, d
     attention = kind === 'order' && attentionWindowElapsed(row.first_failure_at ? new Date(row.first_failure_at) : null, finishedAt, deps.cfg)
   }
 
+  // The global circuit has already persisted Retry-After without the legacy 900s cap.
+  // Do not schedule a row earlier than that deadline; blocked mode admits no calls.
+  if (circuit?.nextProbeAt != null && classified.outcome !== 'ok' && nextPoll) {
+    nextPoll = new Date(Math.max(nextPoll.getTime(), circuit.nextProbeAt))
+  }
   const { data, error } = await admin.rpc('apply_shipment_poll', {
     p_account: row.account_id,
     p_order: row.order_id,
@@ -128,6 +138,8 @@ export interface TickSummary {
   ignored: number
   byOutcome: Partial<Record<PollOutcome, number>>
   paused: PauseReason
+  circuitDenial?: CircuitDenial
+  circuitMode?: CircuitState['mode']
   alertsCreated: number
   alertsNotified: number
   /** PR-05A/B: pickup condition + customer message (counters only). */
@@ -136,6 +148,97 @@ export interface TickSummary {
   purgedPolls: number
   errors: number
   durationMs: number
+}
+
+// H2: production cron and manual refresh share the same durable, fenced gate.
+// Nonproduction legacy regression suites retain their original fixtures; H2 QA opts in explicitly.
+const useCircuit = (deps: PollDeps) => deps.circuitEnabled === true || process.env.NODE_ENV === 'production'
+async function protectedPolls(admin: SupabaseClient, deps: PollDeps, summary: TickSummary, orderId: string | null): Promise<PollResult | null> {
+  const started = Date.now()
+  const manual = orderId !== null
+  const limit = protectedBatchLimit(manual ? 1 : deps.cfg.batchSize, deps.cfg.timeoutMs, deps.cfg.leaseSeconds)
+  if (limit === 0) { summary.circuitDenial = 'time_budget'; summary.errors++; return null }
+  const admission = await acquireCircuit(admin, clock(deps), limit, manual)
+  if (!admission.ok) {
+    summary.circuitDenial = admission.reason
+    if (admission.reason === 'infrastructure') summary.errors++
+    return null
+  }
+  const lease = admission.lease
+  let state = lease.state
+  summary.circuitMode = state.mode
+  let claimed: ClaimedShipment[] = []
+  let attempted = 0
+  let successes = 0
+  let processed = 0
+  let uncertain = false
+  let last: PollResult | null = null
+  try {
+    const { data, error } = await admin.rpc('claim_shipment_polls', { p_limit: lease.budget, p_lease_seconds: deps.cfg.leaseSeconds, p_order: orderId, p_now: clock(deps).toISOString() })
+    if (error || !Array.isArray(data)) throw new Error('claim_failed')
+    claimed = data as ClaimedShipment[]
+    summary.claimed = claimed.length
+    if (claimed.length > lease.budget) throw new Error('claim_budget')
+    for (const row of claimed) {
+      // A fresh reservation prevents a worker that outlived its lease from sending.
+      const required = deps.cfg.timeoutMs + 5000
+      if (Date.now() - started + required > 110000) { summary.circuitDenial = 'time_budget'; break }
+      if (!await reserveCircuitAttempt(admin, lease, required)) throw new Error('reservation_failed')
+      // The reservation itself may have stalled. Recheck before making an external call.
+      if (Date.now() - started + required > 110000) { summary.circuitDenial = 'time_budget'; break }
+      attempted++
+      const result = await pollClaimed(admin, row, deps, manual ? 'manual' : 'cron', async (classified, at) => {
+        state = observeCircuit(state, outcomeForCircuit(classified), at.getTime(), classified.retryAfterSeconds, deps.cfg.credentialsPauseMinutes * 60)
+        if (!await saveCircuit(admin, lease, state, false, classified)) throw new Error('circuit_record_failed')
+        // Only allowlisted diagnostics; never the body, guide, account, token or URL.
+        if (classified.outcome !== 'ok') console.info('[shalom] provider outcome', JSON.stringify({ outcome: classified.outcome, httpStatus: classified.httpStatus, providerCode: classified.providerCode, requestId: classified.requestId }))
+        return state
+      })
+      last = result
+      summary.byOutcome[result.outcome] = (summary.byOutcome[result.outcome] ?? 0) + 1
+      if (result.applied) {
+        summary.applied++
+        if (result.outcome === 'ok') successes++
+      } else summary.ignored++
+      if (result.ignoredReason === 'record_failed') throw new Error('shipment_record_failed')
+      processed++
+      if (result.pause) summary.paused = result.pause
+      if (result.pause === 'credentials') {
+        const { error: tripError } = await admin.rpc('trip_shalom_credentials_breaker', { p_pause_seconds: result.pauseSeconds, p_reason: 'credentials', p_now: clock(deps).toISOString() })
+        if (tripError) throw new Error('credentials_record_failed')
+      }
+      if (state.mode === 'open' || state.mode === 'blocked' || result.pause) break
+    }
+  } catch {
+    uncertain = true
+    summary.errors++
+    summary.circuitDenial = 'infrastructure'
+    console.error('[shalom] protected batch stopped: infrastructure')
+  } finally {
+    // Includes the current claim on uncertain persistence; release RPC only matches still-owned tokens.
+    const tokens = claimed.slice(processed).map(r => r.claim_token)
+    if (tokens.length > 0) {
+      try {
+        const { error } = await admin.rpc('release_shipment_claims', { p_tokens: tokens, p_next_poll_at: null })
+        if (error) throw new Error('release_failed')
+      } catch { uncertain = true; summary.errors++; summary.circuitDenial = 'infrastructure' }
+    }
+    if (uncertain) {
+      // Preserve any previously recorded provider deadline. Do not release an uncertain lease;
+      // the next owner must enter conservative cooldown after expiration.
+      try {
+        state = observeCircuit(state, 'infrastructure', clock(deps).getTime())
+        await saveCircuit(admin, lease, state, false)
+      } catch { /* expiry is the fallback fence */ }
+    } else {
+      try {
+        state = finishCircuitBatch(state, lease.state, claimed.length, attempted, successes, manual)
+        if (!await saveCircuit(admin, lease, state, true)) throw new Error('finish_failed')
+      } catch { summary.errors++; summary.circuitDenial = 'infrastructure' }
+    }
+    summary.circuitMode = state.mode
+  }
+  return last
 }
 
 class SkipQueries extends Error {}
@@ -153,6 +256,9 @@ export async function runShalomTick(admin: SupabaseClient, deps: PollDeps): Prom
   try {
     const now = clock(deps)
     if (deps.skipQueries) throw new SkipQueries()
+    if (useCircuit(deps)) {
+      await protectedPolls(admin, deps, summary, null)
+    } else {
     const { data, error } = await admin.rpc('claim_shipment_polls', { p_limit: deps.cfg.batchSize, p_lease_seconds: deps.cfg.leaseSeconds, p_order: null, p_now: now.toISOString() })
     if (error) {
       summary.errors += 1
@@ -184,6 +290,7 @@ export async function runShalomTick(admin: SupabaseClient, deps: PollDeps): Prom
         if (rest.length > 0) await admin.rpc('release_shipment_claims', { p_tokens: rest, p_next_poll_at: null })
         break
       }
+    }
     }
   } catch (e) {
     if (!(e instanceof SkipQueries)) {
@@ -233,12 +340,17 @@ export async function runShalomTick(admin: SupabaseClient, deps: PollDeps): Prom
     summary.errors += summary.messages.errors
   }
   summary.durationMs = Date.now() - t0
-  console.info('[shalom] tick', JSON.stringify({ claimed: summary.claimed, applied: summary.applied, ignored: summary.ignored, byOutcome: summary.byOutcome, paused: summary.paused, alerts: summary.alertsCreated, pickup: summary.pickup, messages: summary.messages, errors: summary.errors, ms: summary.durationMs }))
+  console.info('[shalom] tick', JSON.stringify({ claimed: summary.claimed, applied: summary.applied, ignored: summary.ignored, byOutcome: summary.byOutcome, paused: summary.paused, circuitDenial: summary.circuitDenial, circuitMode: summary.circuitMode, alerts: summary.alertsCreated, pickup: summary.pickup, messages: summary.messages, errors: summary.errors, ms: summary.durationMs }))
   return summary
 }
 
 /** Queries ONE shipment now (forced refresh). Returns null when nothing could be claimed (not due, paused by the breaker, flag OFF, or another worker has it). */
 export async function pollOrderNow(admin: SupabaseClient, orderId: string, deps: PollDeps): Promise<PollResult | null> {
+  if (deps.skipQueries) return null
+  if (useCircuit(deps)) {
+    const summary = emptyTick(true)
+    try { return await protectedPolls(admin, deps, summary, orderId) } catch { return null }
+  }
   const { data, error } = await admin.rpc('claim_shipment_polls', { p_limit: 1, p_lease_seconds: deps.cfg.leaseSeconds, p_order: orderId, p_now: clock(deps).toISOString() })
   if (error) {
     console.error('[shalom] manual claim failed:', error.code)
@@ -266,6 +378,7 @@ export interface ShalomHealth {
   lastSuccessAt: string | null
   oldestDueAt: string | null
   credentialsPausedUntil: string | null
+  circuit?: { mode: string; failures: number; reason: string | null; nextProbeAt: number | null; recoveryStage: number; lastHttpStatus: number | null; lastProviderCode: string | null; lastRequestId: string | null } | null
 }
 
 /** Read-only operational counters (no PII, no credentials). */
@@ -292,7 +405,10 @@ export async function collectShalomHealth(admin: SupabaseClient, now: Date = new
   const { data: last } = await admin.from('order_shipments').select('last_success_at').not('last_success_at', 'is', null).order('last_success_at', { ascending: false }).limit(1)
   const { data: oldest } = await admin.from('order_shipments').select('next_poll_at').eq('tracking_state', 'active').not('next_poll_at', 'is', null).order('next_poll_at', { ascending: true }).limit(1)
   const { data: paused } = await admin.from('order_shipment_settings').select('credentials_paused_until').gt('credentials_paused_until', iso).order('credentials_paused_until', { ascending: false }).limit(1)
+  const circuit = process.env.NODE_ENV === 'production' ? await admin.from('shalom_provider_circuit').select('mode,failures,reason,next_probe_ms,recovery_stage,last_http_status,last_provider_code,last_request_id').eq('id', 1).maybeSingle() : null
+  const c = circuit?.error ? null : circuit?.data
   return {
+    ...(circuit ? { circuit: c ? { mode: c.mode, failures: c.failures, reason: c.reason, nextProbeAt: c.next_probe_ms, recoveryStage: c.recovery_stage, lastHttpStatus: c.last_http_status, lastProviderCode: c.last_provider_code, lastRequestId: c.last_request_id } : null } : {}),
     active, due, requiresAttention, stopped, delivered, openAlerts, acknowledgedAlerts, unknownStateExceptions: unknown, pollsLastHour,
     lastSuccessAt: ((last ?? [])[0] as { last_success_at: string } | undefined)?.last_success_at ?? null,
     oldestDueAt: ((oldest ?? [])[0] as { next_poll_at: string } | undefined)?.next_poll_at ?? null,

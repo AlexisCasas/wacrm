@@ -28,3 +28,11 @@ This first draft provides the provider classification, strict diagnostic allowli
 ## Operational gate
 
 No deployment, real historical reconciliation, change to VPS, actual API calls or WhatsApp until full H2 PASS and H3/H4 authorization. The current branch has no migration because the editing environment lacks Supabase CLI and cannot run a disposable database; complete that work in an isolated development copy or CI, not production. Maintain the approved H1 source unchanged.
+
+## H2 persistence / integration draft (second commit)
+
+The singleton schema source, fenced acquire/reserve/save RPCs, runtime store and protected production poller are now in this PR. Production always uses the circuit; legacy nonproduction suites keep their previous fixtures, and the dedicated H2 suite explicitly opts in. A missing migration fails closed. The standalone runner generates an ordered migration with the pinned CLI, registers its checksum in a temporary manifest, starts a disposable stack and tests the schema and protected poller. The generated artifact is published only after these checks succeed. **The permanent migration and manifest entry are not yet committed; promote the verified artifact into the same PR before considering H2 deployable.** No production changes.
+
+The lease is 150 seconds (wall clock in PostgreSQL); every attempt must reserve its own budget and leave at least five seconds for writes. The provider phase is limited to 110 seconds and the per-order lease margin. A configured 120-second query timeout is therefore incompatible and admits no calls; choose a compatible value in H3 before activation. This is a conservative provider-phase limit, not an SLA for independent DB/message work. State is written before applying the shipment response. Uncertain persistence stops the batch and leaves the fenced lease in place; expired ownership triggers a conservative cooldown without shortening a recorded provider deadline. Manual refresh is denied during open/recovery. No order state or messaging policy was intentionally changed.
+
+Pending: runner validation, migration artifact promotion, full clean replay, additional adversarial real-stack cases (concurrent workers, injected DB failures, suspended/terminal and flags, health), and review of any remaining gaps. Do not merge or deploy.

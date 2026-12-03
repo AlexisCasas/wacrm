@@ -1,0 +1,52 @@
+name: WACRM-SHALOM-H2 persistent circuit QA
+on:
+  pull_request:
+    paths:
+      - 'scripts/qa/shalom-h2/**'
+      - 'src/lib/orders/shalom/**'
+      - 'supabase/**'
+      - '.github/workflows/shalom-h2-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  circuit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: npm ci
+      - name: Generate ordered migration and manifest on the runner
+        run: bash scripts/qa/shalom-h2/generate-migration.sh
+      - name: Start disposable Supabase (all migrations)
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Verify SQL circuit constraints, ACL and fencing
+        run: |
+          if ! command -v psql >/dev/null; then sudo apt-get update -qq; sudo apt-get install -y -qq postgresql-client; fi
+          psql "$(bash scripts/qa/voucher-drafts/db-url.sh)" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-h2/verify.sql
+      - name: Export only disposable local stack settings
+        run: |
+          eval "$(supabase status -o env)"
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "SHALOM_H2_QA=true"
+          } >> "$GITHUB_ENV"
+      - name: Protected poller integration
+        run: npx vitest run src/lib/orders/shalom/circuit-h2.qa.test.ts src/lib/orders/shalom/circuit-store.test.ts src/lib/orders/shalom/circuit-policy.test.ts
+      - name: Upload generated migration and manifest only after validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: shalom-h2-migration-evidence
+          path: shalom-h2-migration-evidence
+          if-no-files-found: error
