@@ -9,6 +9,9 @@ on:
     paths:
       - '.github/workflows/other-carriers-static-qa.yml'
       - 'src/**'
+      - 'supabase/ci/**'
+      - 'supabase/migrations/**'
+      - '.github/workflows/other-carriers-sql-qa.yml'
       - 'vitest.manual-carrier-qa.config.ts'
       - 'scripts/qa-other-carriers-static-local.sh'
       - 'package.json'
