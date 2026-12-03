@@ -52,8 +52,30 @@ jobs:
       - uses: supabase/setup-cli@v1
         with:
           version: 2.113.0
+      - name: Diagnose isolated runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SUPABASE_CLI_VERSION=$(supabase --version)"
+          echo "DOCKER_SERVER_VERSION=$(docker version --format '{{.Server.Version}}')"
+          echo "DOCKER_DAEMON_STATE=$(docker info --format '{{.ServerVersion}}')"
+          df -h .
+          docker system df
       - name: Start isolated local Supabase database on runner
-        run: supabase db start
+        shell: bash
+        run: |
+          set -o pipefail
+          supabase db start --debug > /tmp/other-carriers-db-start.log 2>&1
+          result=$?
+          if [ "$result" -ne 0 ]; then
+            echo "::error::Supabase ephemeral database failed to start (exit $result)"
+            echo "=== Last Supabase startup output (redact if diagnostics ever contain secrets) ==="
+            tail -n 100 /tmp/other-carriers-db-start.log
+            echo "=== Docker containers ==="
+            docker ps -a --format '{{.Names}} {{.Status}}' || true
+            exit "$result"
+          fi
+          echo "EPHEMERAL_DB_START=PASS"
       - name: Replay ALL migrations from empty ephemeral database
         run: supabase db reset --local --no-seed
       - name: Assert manual carrier schema, constraints and functions
