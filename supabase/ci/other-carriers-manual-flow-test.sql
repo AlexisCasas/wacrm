@@ -24,10 +24,22 @@ BEGIN
   v_stage := 'fixture_account_lookup';
   SELECT account_id INTO STRICT v_account
     FROM public.profiles WHERE user_id=v_owner;
-  v_stage := 'fixture_logistics_profile';
+  -- Match the previously passing Shalom regression fixture: assign
+  -- account membership before the operational role in separate statements.
+  v_stage := 'fixture_logistics_membership';
   UPDATE public.profiles
-     SET account_id=v_account, account_role='agent', operational_role='logistics'
+     SET account_id=v_account, account_role='agent'
    WHERE user_id=v_logi;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FIXTURE_FAIL: operator profile not created';
+  END IF;
+  v_stage := 'fixture_logistics_role';
+  UPDATE public.profiles
+     SET operational_role='logistics'
+   WHERE user_id=v_logi;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FIXTURE_FAIL: operator role not updated';
+  END IF;
   v_stage := 'fixture_logistics_enabled';
   INSERT INTO public.order_integration_settings
     (account_id,confirm_enabled,logistics_mvp_enabled,multiproduct_enabled)
