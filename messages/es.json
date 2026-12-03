@@ -3899,6 +3899,18 @@
     }
   },
   "LogisticsIncidents": {
+    "summaryTitle": "Resumen de incidencias cargadas",
+    "metricVisible": "Incidencias visibles",
+    "metricHigh": "Prioridad alta",
+    "metricUnassigned": "Sin responsable",
+    "metricInProgress": "En gestión",
+    "summaryScope": "Totales de registros cargados con los filtros actuales; no son indicadores globales ni datos de Shalom.",
+    "lastLoaded": "Actualizado: {time}",
+    "colAge": "Días abierta",
+    "ageDays": "{days} d",
+    "searchPlaceholder": "Buscar por ID de pedido (mín. 8 caracteres)",
+    "colDescription": "Motivo de la incidencia",
+    "typeNames": {"AUD-01":"Voucher sin pedido","AUD-02":"Voucher con varias coincidencias","AUD-03":"No se pudo leer el voucher","AUD-04":"Datos incompletos","AUD-05":"Pedido confirmado sin avance","AUD-06":"Voucher validado sin embalaje","AUD-07":"Mensaje de plantilla no enviado","AUD-08":"No encontrado en Shalom","AUD-09":"Seguimiento desactualizado","AUD-10":"Pedido no recogido","AUD-11":"Pago por conciliar","AUD-12":"Cancelación tardía","AUD-13":"Asociación de pedido por revisar","AUD-14":"Entregado con saldo pendiente"},
     "title": "Auditoría logística",
     "lateCancellationsLink": "Cancelaciones tardías",
     "recoveryCandidatesLink": "Revisión de recuperación",
@@ -3910,7 +3922,7 @@
     "noPickupSubtitle": "Pedidos que llegaron a destino y todavía no fueron recogidos. Esta vista no envía mensajes.",
     "subtitle": "Incidencias de pedidos y vouchers que necesitan atención",
     "searchLabel": "Referencia del pedido",
-    "searchPlaceholder": "Referencia del pedido (8 caracteres o más)",
+
     "search": "Buscar",
     "invalidSearch": "Escribe la referencia del pedido: al menos 8 caracteres (0-9, a-f).",
     "statusFilter": "Estado",
@@ -3933,7 +3945,7 @@
     "emptyFiltered": "Ninguna incidencia coincide con los filtros.",
     "loadMore": "Cargar más",
     "colType": "Tipo",
-    "colDescription": "Descripción",
+
     "colOrder": "Pedido",
     "colPriority": "Prioridad",
     "colStatus": "Estado",

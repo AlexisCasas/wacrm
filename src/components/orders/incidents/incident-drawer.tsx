@@ -162,8 +162,7 @@ export function IncidentDrawer({
         {incident && permissions && (
           <>
             <section className="space-y-1">
-              <p className="font-mono text-xs text-muted-foreground">{incident.type_code}</p>
-              <p className="text-base font-semibold">{incident.type_title}</p>
+              <p className="text-base font-semibold">{t(`typeNames.${incident.type_code}`)}</p>
               <p>
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_TONE[incident.status]}`}>{t(`status.${incident.status}`)}</span>
                 <span className="ml-2 text-xs text-muted-foreground">

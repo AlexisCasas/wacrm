@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { Loader2, Search, ShieldAlert } from "lucide-react";
+import { Loader2, RefreshCw, Search, ShieldAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -43,6 +43,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
   const [assignees, setAssignees] = useState<IncidentAssignee[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
+  const [lastLoadedAt, setLastLoadedAt] = useState<Date | null>(null);
   const sequence = useRef(0);
 
   const fetchPage = useCallback(
@@ -77,6 +78,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
       if (result.kind === "ok") {
         setIncidents(result.body.incidents);
         setCursor(result.body.next_cursor);
+        setLastLoadedAt(new Date());
         setState("ready");
         return;
       }
@@ -123,6 +125,13 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
 
   const set = (key: keyof Filters) => (value: string | null) => value && setFilters((f) => ({ ...f, [key]: value }));
   const filtering = JSON.stringify(filters) !== JSON.stringify(noPickupView ? { ...NO_FILTERS, type: 'AUD-10' } : NO_FILTERS);
+  // These counts describe only the records loaded from the current filter/page; they are not global KPIs.
+  const visibleHigh = incidents.filter((i) => i.priority === "high").length;
+  const visibleUnassigned = incidents.filter((i) => !i.assignee_user_id).length;
+  const visibleInProgress = incidents.filter((i) => i.status === "in_progress").length;
+  const typeLabel = (code: string) => t(`typeNames.${code}`);
+  // Age of an INCIDENT is not the time spent at a Shalom agency.
+  const incidentAgeDays = (value: string) => Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 86400000));
   const assigneeLabel = (value: string) =>
     value === ALL ? t("allAssignees") : value === "me" ? t("mine") : value === "none" ? t("unassigned") : (assignees.find((a) => a.user_id === value)?.name ?? value);
 
@@ -154,6 +163,34 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
       </div>
       <PhaseThreeNav active={noPickupView ? "no-pickup" : "incidents"} />
 
+      {state === "ready" && (
+        <section aria-label={t("summaryTitle")} className="space-y-2">
+          <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+            {[
+              [t("metricVisible"), incidents.length],
+              [t("metricHigh"), visibleHigh],
+              [t("metricUnassigned"), visibleUnassigned],
+              [t("metricInProgress"), visibleInProgress],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-xl border border-border bg-card px-4 py-3">
+                <p className="text-xs text-muted-foreground">{label}</p>
+                <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>{t("summaryScope")}</span>
+            <div className="flex items-center gap-2">
+              {lastLoadedAt && <span>{t("lastLoaded", { time: limaDateTime(lastLoadedAt.toISOString(), locale) })}</span>}
+              <Button type="button" size="sm" variant="outline" onClick={() => setReload((n) => n + 1)}>
+                <RefreshCw className="mr-1 size-3.5" aria-hidden />
+                {t("refresh")}
+              </Button>
+            </div>
+          </div>
+        </section>
+      )}
+
       {state !== "disabled" && state !== "forbidden" && (
         <div className="flex flex-col gap-2 lg:flex-row lg:flex-wrap lg:items-center">
           <form
@@ -169,7 +206,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
             </Button>
           </form>
           {filter("status", t("statusFilter"), [[ALL, t("allStatuses")], ...INCIDENT_STATUSES.map((s): [string, string] => [s, t(`status.${s}`)])], filters.status === ALL ? t("allStatuses") : t(`status.${filters.status}`))}
-          {!noPickupView && filter("type", t("typeFilter"), [[ALL, t("allTypes")], ...INCIDENT_TYPE_CODES.map((c): [string, string] => [c, c])], filters.type === ALL ? t("allTypes") : filters.type)}
+          {!noPickupView && filter("type", t("typeFilter"), [[ALL, t("allTypes")], ...INCIDENT_TYPE_CODES.map((c): [string, string] => [c, typeLabel(c)])], filters.type === ALL ? t("allTypes") : typeLabel(filters.type))}
           {filter("priority", t("priorityFilter"), [[ALL, t("allPriorities")], ...INCIDENT_PRIORITIES.map((p): [string, string] => [p, t(`priority.${p}`)])], filters.priority === ALL ? t("allPriorities") : t(`priority.${filters.priority}`))}
           {filter("assignee", t("assigneeFilter"), [[ALL, t("allAssignees")], ["me", t("mine")], ["none", t("unassigned")], ...assignees.map((a): [string, string] => [a.user_id, a.name])], assigneeLabel(filters.assignee))}
           <Button
@@ -208,7 +245,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
             <table className="w-full min-w-[860px] text-sm">
               <thead className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
-                  {["colType", "colDescription", "colOrder", "colPriority", "colStatus", "colAssignee", "colDetected", "colUpdated"].map((key) => (
+                  {["colDescription", "colOrder", "colAge", "colPriority", "colStatus", "colAssignee", "colDetected", "colUpdated"].map((key) => (
                     <th key={key} className="px-3 py-2 font-medium">{t(key)}</th>
                   ))}
                   <th className="px-3 py-2"><span className="sr-only">{t("open")}</span></th>
@@ -217,9 +254,8 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
               <tbody className="divide-y divide-border">
                 {incidents.map((i) => (
                   <tr key={i.id} className={selected === i.id ? "bg-primary/5" : "hover:bg-muted/40"}>
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">{i.type_code}</td>
                     <td className="px-3 py-2">
-                      <p className="font-medium text-foreground">{i.type_title}</p>
+                      <p className="font-medium text-foreground">{typeLabel(i.type_code)}</p>
                       {i.cause ? <p className="line-clamp-2 text-xs text-muted-foreground">{i.cause}</p> : null}
                     </td>
                     <td className="px-3 py-2 text-xs">
@@ -232,13 +268,14 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
                         <p className="text-muted-foreground">{i.document_id ? t("voucherWithoutOrder", { ref: shortReference(i.document_id) }) : "—"}</p>
                       )}
                     </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-xs tabular-nums">{t("ageDays", { days: incidentAgeDays(i.detected_at) })}</td>
                     <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${PRIORITY_TONE[i.priority]}`}>{t(`priority.${i.priority}`)}</span></td>
                     <td className="px-3 py-2"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_TONE[i.status]}`}>{t(`status.${i.status}`)}</span></td>
                     <td className="px-3 py-2 text-xs">{i.assignee_name ?? t("unassigned")}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs">{limaDateTime(i.detected_at, locale)}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs">{limaDateTime(i.updated_at, locale)}</td>
                     <td className="px-3 py-2 text-right">
-                      <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSelected(i.id)} aria-label={t("openIncident", { code: i.type_code, ref: shortReference(i.order_id ?? i.document_id ?? i.id) })}>
+                      <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSelected(i.id)} aria-label={t("openIncident", { code: typeLabel(i.type_code), ref: shortReference(i.order_id ?? i.document_id ?? i.id) })}>
                         {t("open")}
                       </Button>
                     </td>

@@ -3899,6 +3899,18 @@
     }
   },
   "LogisticsIncidents": {
+    "summaryTitle": "Loaded incidents summary",
+    "metricVisible": "Visible incidents",
+    "metricHigh": "High priority",
+    "metricUnassigned": "Unassigned",
+    "metricInProgress": "In progress",
+    "summaryScope": "Totals for loaded records under current filters; not global metrics or Shalom tracking data.",
+    "lastLoaded": "Updated: {time}",
+    "colAge": "Days open",
+    "ageDays": "{days} d",
+    "searchPlaceholder": "Search by order ID (8+ characters)",
+    "colDescription": "Incident reason",
+    "typeNames": {"AUD-01":"Voucher without an order","AUD-02":"Voucher with multiple matches","AUD-03":"Voucher could not be read","AUD-04":"Incomplete information","AUD-05":"Confirmed order without progress","AUD-06":"Voucher without packing","AUD-07":"Template message not sent","AUD-08":"Not found at Shalom","AUD-09":"Tracking not updated","AUD-10":"Order not picked up","AUD-11":"Payment needs reconciliation","AUD-12":"Late cancellation","AUD-13":"Order association needs review","AUD-14":"Delivered with outstanding balance"},
     "title": "Logistics audit",
     "lateCancellationsLink": "Late cancellations",
     "recoveryCandidatesLink": "Recovery review",
@@ -3910,7 +3922,7 @@
     "noPickupSubtitle": "Orders that reached their destination and have not been picked up. This view does not send messages.",
     "subtitle": "Order and voucher incidents that need attention",
     "searchLabel": "Order reference",
-    "searchPlaceholder": "Order reference (8 characters or more)",
+
     "search": "Search",
     "invalidSearch": "Type the order reference: at least 8 characters (0-9, a-f).",
     "statusFilter": "Status",
@@ -3933,7 +3945,7 @@
     "emptyFiltered": "No incident matches the filters.",
     "loadMore": "Load more",
     "colType": "Type",
-    "colDescription": "Description",
+
     "colOrder": "Order",
     "colPriority": "Priority",
     "colStatus": "Status",
