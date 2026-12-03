@@ -1,3 +1,4 @@
+import { safeProviderCode, safeRequestId } from '@/lib/orders/shalom/provider-diagnostics'
 import { ShalomProviderError, type ProviderResponse, type ShalomTrackingProvider, type TrackingQuery } from '@/lib/orders/shalom/types'
 
 // REAL (HTTP) Shalom tracking provider. READ-ONLY: one GET per guide, nothing is ever written to the other side.
@@ -57,7 +58,10 @@ export function parseShalomBaseUrl(raw: string | undefined, env: Record<string, 
 export function parseRetryAfter(value: string | null | undefined, now: number = Date.now()): number | null {
   if (!value) return null
   const trimmed = value.trim()
-  if (/^\d{1,6}$/.test(trimmed)) return Number(trimmed)
+  if (/^\d+$/.test(trimmed)) {
+    const seconds = Number(trimmed)
+    return Number.isSafeInteger(seconds) ? seconds : Number.MAX_SAFE_INTEGER
+  }
   if (!/[A-Za-z]{3}/.test(trimmed)) return null // an HTTP-date has month / day names; Date.parse would accept junk like "-5"
   const at = Date.parse(trimmed)
   if (!Number.isFinite(at)) return null
@@ -99,15 +103,36 @@ export function minimizeSuccessBody(raw: unknown): Obj | null {
 /** On an error status only the machine code survives (classify.ts reads `error.code`); the human message may carry anything. */
 export function minimizeErrorBody(raw: unknown): Obj | null {
   if (!isObj(raw) || !isObj(raw.error)) return null
-  const code = shortText(raw.error.code, 60)
-  return code ? { error: { code } } : null
+  const code = safeProviderCode(raw.error.code)
+  const requestId = safeRequestId(raw.error.request_id)
+  return code || requestId ? { error: { ...(code ? { code } : {}), ...(requestId ? { request_id: requestId } : {}) } } : null
 }
 
 async function readLimitedText(res: Response): Promise<string | null> {
   const declared = Number(res.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > MAX_BODY_CHARS) return null
-  const text = await res.text()
-  return text.length > MAX_BODY_CHARS ? null : text
+  if (Number.isFinite(declared) && declared > MAX_BODY_CHARS) {
+    void res.body?.cancel().catch(() => undefined)
+    return null
+  }
+  if (!res.body) return ''
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ''
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return text + decoder.decode()
+      bytes += value.byteLength
+      if (bytes > MAX_BODY_CHARS) {
+        void reader.cancel().catch(() => undefined)
+        return null
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 export function createHttpShalomProvider(options: HttpProviderOptions): ShalomTrackingProvider {

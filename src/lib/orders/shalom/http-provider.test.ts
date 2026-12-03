@@ -153,6 +153,22 @@ describe('invalid answers (HTTP 2xx but unusable)', () => {
     expect(await run(fetchReturning(make))).toMatchObject({ outcome: 'invalid_json', errorCode: 'invalid_json' })
   })
 
+  it('cancels an oversized streamed body even without Content-Length', async () => {
+    let reads = 0
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++
+        controller.enqueue(new Uint8Array(200000))
+      },
+      cancel() { cancelled = true },
+    })
+    const out = await run(fetchReturning(() => new Response(body, { status: 200 })))
+    expect(out.outcome).toBe('invalid_json')
+    expect(cancelled).toBe(true)
+    expect(reads).toBeLessThanOrEqual(7)
+  })
+
   it('an oversized body is never parsed', async () => {
     expect(await run(fetchReturning(() => text(200, 'x'.repeat(MAX_BODY_CHARS + 1))))).toMatchObject({ outcome: 'invalid_json' })
     expect(await run(fetchReturning(() => text(200, '{}', { 'content-length': String(MAX_BODY_CHARS + 10) })))).toMatchObject({ outcome: 'invalid_json' })
@@ -318,7 +334,9 @@ describe('Retry-After parsing', () => {
     expect(parseRetryAfter('0')).toBe(0)
     expect(parseRetryAfter(new Date(1_000_000 + 20_000).toUTCString(), 1_000_000)).toBe(20)
     expect(parseRetryAfter(new Date(1_000_000 - 20_000).toUTCString(), 1_000_000)).toBe(0)
-    for (const junk of [null, undefined, '', 'abc', '-5', '1e9', '1234567']) expect(parseRetryAfter(junk as string | null)).toBeNull()
+    expect(parseRetryAfter('1234567')).toBe(1234567)
+    expect(parseRetryAfter('999999999999999999999999999999')).toBe(Number.MAX_SAFE_INTEGER)
+    for (const junk of [null, undefined, '', 'abc', '-5', '1e9']) expect(parseRetryAfter(junk as string | null)).toBeNull()
   })
 })
 

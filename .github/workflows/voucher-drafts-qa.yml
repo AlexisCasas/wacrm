@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - 'supabase/migrations/20261219*.sql'
+      - 'supabase/migrations/20261220000001_shalom_provider_circuit.sql'
       - 'src/components/orders/logistics/**'
       - 'src/lib/orders/logistics/**'
       - 'src/app/api/orders/logistics/**'

@@ -1,3 +1,4 @@
+import { providerDiagnostics } from '@/lib/orders/shalom/provider-diagnostics'
 import { extractDestinationDate, hashRaw, mapShalomStatus, summarizeRaw } from '@/lib/orders/shalom/normalize'
 import type { ErrorKind, PollOutcome, ProviderResponse, ShipmentStatus } from '@/lib/orders/shalom/types'
 
@@ -13,9 +14,11 @@ export interface Classified {
   rawHash: string | null
   errorCode: string | null
   retryAfterSeconds: number | null
+  providerCode: string | null
+  requestId: string | null
 }
 
-const base = (over: Partial<Classified>): Classified => ({ outcome: 'server_error', httpStatus: null, normalized: null, destinationAt: null, rawSummary: null, rawHash: null, errorCode: null, retryAfterSeconds: null, ...over })
+const base = (over: Partial<Classified>): Classified => ({ outcome: 'server_error', httpStatus: null, normalized: null, destinationAt: null, rawSummary: null, rawHash: null, errorCode: null, retryAfterSeconds: null, providerCode: null, requestId: null, ...over })
 
 export function errorKindOf(outcome: PollOutcome): ErrorKind | null {
   switch (outcome) {
@@ -52,25 +55,27 @@ const bodyErrorCode = (body: unknown): string | undefined => {
 export function classifyResponse(res: ProviderResponse): Classified {
   const httpStatus = res.httpStatus
   const retry = res.retryAfterSeconds ?? null
-  if (httpStatus === 429) return base({ outcome: 'rate_limited', httpStatus, errorCode: 'rate_limited', retryAfterSeconds: retry })
-  if (httpStatus === 401 || httpStatus === 403) return base({ outcome: 'credentials', httpStatus, errorCode: 'credentials' })
-  if (httpStatus === 404 || bodyErrorCode(res.body) === 'not_found') return base({ outcome: 'not_found', httpStatus, errorCode: 'not_found' })
-  if (httpStatus === 400 || httpStatus === 422) return base({ outcome: 'invalid_identifier', httpStatus, errorCode: 'invalid_identifier' })
-  if (httpStatus === 408) return base({ outcome: 'timeout', httpStatus, errorCode: 'timeout' })
+  const diagnostics = providerDiagnostics(res.body)
+  const classified = (over: Partial<Classified>) => base({ ...diagnostics, retryAfterSeconds: retry, ...over })
+  if (httpStatus === 429 || (httpStatus === 503 && diagnostics.providerCode === 'shalom_rate_limited')) return classified({ outcome: 'rate_limited', httpStatus, errorCode: 'rate_limited', retryAfterSeconds: retry })
+  if (httpStatus === 401 || httpStatus === 403) return classified({ outcome: 'credentials', httpStatus, errorCode: 'credentials' })
+  if (httpStatus === 404 || (httpStatus >= 200 && httpStatus < 300 && bodyErrorCode(res.body) === 'not_found')) return classified({ outcome: 'not_found', httpStatus, errorCode: 'not_found' })
+  if (httpStatus === 400 || httpStatus === 422) return classified({ outcome: 'invalid_identifier', httpStatus, errorCode: 'invalid_identifier' })
+  if (httpStatus === 408) return classified({ outcome: 'timeout', httpStatus, errorCode: 'timeout' })
   if (httpStatus >= 500 || httpStatus < 200 || (httpStatus >= 300 && httpStatus < 500)) {
-    return base({ outcome: 'server_error', httpStatus, errorCode: httpStatus >= 500 ? `http_${httpStatus}` : 'http_unexpected' })
+    return classified({ outcome: 'server_error', httpStatus, errorCode: httpStatus >= 500 ? `http_${httpStatus}` : 'http_unexpected' })
   }
 
   // 2xx
-  if (res.invalidJson || typeof res.body !== 'object' || res.body === null || Array.isArray(res.body)) return base({ outcome: 'invalid_json', httpStatus, errorCode: 'invalid_json' })
+  if (res.invalidJson || typeof res.body !== 'object' || res.body === null || Array.isArray(res.body)) return classified({ outcome: 'invalid_json', httpStatus, errorCode: 'invalid_json' })
   const degraded = degradedOutcome((res.body as { degraded_reason?: unknown }).degraded_reason)
-  if (degraded) return base({ outcome: degraded, httpStatus, errorCode: degraded === 'credentials' ? 'credentials' : degraded })
+  if (degraded) return classified({ outcome: degraded, httpStatus, errorCode: degraded === 'credentials' ? 'credentials' : degraded })
 
   const normalized = mapShalomStatus(res.body)
   const rawSummary = summarizeRaw(res.body)
   const rawHash = hashRaw(res.body)
-  if (!normalized) return base({ outcome: 'unknown_state', httpStatus, rawSummary, rawHash, errorCode: 'unknown_status' })
-  return base({ outcome: 'ok', httpStatus, normalized, destinationAt: normalized === 'at_destination' || normalized === 'delivered' ? extractDestinationDate(res.body) : null, rawSummary, rawHash })
+  if (!normalized) return classified({ outcome: 'unknown_state', httpStatus, rawSummary, rawHash, errorCode: 'unknown_status' })
+  return classified({ outcome: 'ok', httpStatus, normalized, destinationAt: normalized === 'at_destination' || normalized === 'delivered' ? extractDestinationDate(res.body) : null, rawSummary, rawHash })
 }
 
 /** No HTTP answer at all: a timeout or a connection failure (both INTEGRATION errors). */
