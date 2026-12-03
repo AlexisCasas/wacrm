@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowLeft, Ban, Loader2, Search } from "lucide-react";
+import { Ban, Loader2, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { PhaseThreeNav } from "@/components/orders/incidents/phase-three-nav";
 import { limaDateTime, shortReference, STATUS_TONE } from "@/components/orders/incidents/format";
 import {
   LATE_REFUSALS,
@@ -236,11 +236,8 @@ export function LateCancellationsWorkspace() {
           <h2 id="late-cancellations-title" className="text-xl font-semibold leading-tight text-foreground">{t("title")}</h2>
           <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
         </div>
-        <Link href="/logistics-audit" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
-          <ArrowLeft className="size-4" aria-hidden />
-          {t("back")}
-        </Link>
       </div>
+      <PhaseThreeNav active="late-cancellations" />
 
       {(state === "disabled" || state === "forbidden") && <InfoCard text={t(state)} />}
 
