@@ -2,6 +2,11 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 
+vi.mock("@/components/ui/button", () => ({
+  Button: ({ children, variant: _variant, size: _size, ...props }: import("react").ComponentProps<"button"> & {
+    variant?: string; size?: string;
+  }) => <button {...props}>{children}</button>,
+}));
 vi.mock("@/components/orders/logistics/api", () => ({
   api: vi.fn(),
   newRequestKey: () => "qa-fixed-request-key",
@@ -19,9 +24,8 @@ beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW", "true");
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING", "true");
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS", "true");
-  // Explicitly invalidate module-level NEXT_PUBLIC flags and fetch the same
-  // mocked API instance as the components, without sharing a stale cache.
-  vi.resetModules();
+  // Keep a single React module instance: resetting module cache after
+  // testing-library imports can break hooks with an invalid-hook-call error.
   mockedApi = vi.mocked((await import("@/components/orders/logistics/api")).api);
   ({ ManualPackagingQa } = await import("./manual-packaging-qa"));
   ({ ManualStatusQa } = await import("./manual-status-qa"));
