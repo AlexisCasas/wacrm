@@ -3601,7 +3601,7 @@
   "RecoveryCandidates": {
     "title": "Recovery candidates",
     "subtitle": "Orders flagged for an internal review (not picked up, or late cancellation)",
-    "back": "Back to incidents",
+
     "notice": "A candidate is not a resellable product and does not authorise recovering, reselling, reserving, refunding or cancelling. There is no inventory or physical check of the goods. It only flags an order for internal review; the business decisions are still pending.",
     "searchLabel": "Order or customer",
     "searchPlaceholder": "Order reference or customer name",
