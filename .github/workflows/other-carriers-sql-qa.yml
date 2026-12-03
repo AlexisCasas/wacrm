@@ -100,6 +100,27 @@ jobs:
             exit "$result"
           fi
           echo 'SUPABASE_BOOTSTRAP_WITHOUT_APP_SQL=PASS'
+      - name: Replay baseline migrations without Otras agencias
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/other-carriers-migrations
+          # Move only this feature's migrations; preserve all earlier WACRM SQL.
+          mv supabase/migrations/20261222*.sql /tmp/other-carriers-migrations/
+          restore_manual_sql() {
+            mv /tmp/other-carriers-migrations/*.sql supabase/migrations/ 2>/dev/null || true
+          }
+          trap restore_manual_sql EXIT
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-baseline.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::BASELINE_MIGRATIONS_FAIL: WACRM baseline fails independently of Otras agencias"
+            tail -n 130 /tmp/other-carriers-baseline.log
+            exit "$result"
+          fi
+          echo 'BASELINE_MIGRATIONS=PASS'
       - name: Replay all migrations from scratch
         shell: bash
         run: |
