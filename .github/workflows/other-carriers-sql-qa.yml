@@ -7,6 +7,12 @@ on:
       - feat/other-carriers-manual-foundation-20261202
     paths:
       - '.github/workflows/other-carriers-sql-qa.yml'
+      - '.github/workflows/other-carriers-static-qa.yml'
+      - 'src/**'
+      - 'vitest.manual-carrier-qa.config.ts'
+      - 'scripts/qa-other-carriers-static-local.sh'
+      - 'package.json'
+      - 'package-lock.json'
       - 'supabase/migrations/**'
       - 'supabase/ci/**'
       - 'supabase/config.toml'
