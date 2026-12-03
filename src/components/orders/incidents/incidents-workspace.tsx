@@ -131,8 +131,13 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
   const visibleInProgress = incidents.filter((i) => i.status === "in_progress").length;
   const typeLabel = (code: string) => t(`typeNames.${code}`);
   const shalomLabel = (value: string | null | undefined) => value && ["registered", "at_origin", "in_transit", "at_destination", "delivered"].includes(value) ? t(`shalomStates.${value}`) : t("noShalomState");
-  // Age of an INCIDENT is not the time spent at a Shalom agency.
-  const incidentAgeDays = (value: string) => Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 86400000));
+  // Age of an INCIDENT at the last successful load, not time spent at a Shalom agency.
+  // Use a timestamp captured in the fetch effect; never read the clock during render.
+  const incidentAgeDays = (value: string) => {
+    const detectedAt = new Date(value).getTime();
+    const asOf = lastLoadedAt?.getTime() ?? detectedAt;
+    return Math.max(0, Math.floor((asOf - detectedAt) / 86400000));
+  };
   const assigneeLabel = (value: string) =>
     value === ALL ? t("allAssignees") : value === "me" ? t("mine") : value === "none" ? t("unassigned") : (assignees.find((a) => a.user_id === value)?.name ?? value);
 
