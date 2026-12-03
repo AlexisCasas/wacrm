@@ -1,0 +1,116 @@
+name: WACRM H4 candidate image 0e0977d1 (temporary, artifact only)
+
+on:
+  push:
+    branches: [ops/h4-image-0e0977d1]
+
+permissions:
+  contents: read
+
+jobs:
+  build-candidate:
+    if: github.ref == 'refs/heads/ops/h4-image-0e0977d1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Public values must match the current production build config.
+    # These are compile-time NEXT_PUBLIC_* variables, not server secrets.
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+    steps:
+      - name: Checkout exact release SHA
+        uses: actions/checkout@v7
+        with:
+          ref: 0e0977d17f5fab02041622feeccd3b3cf7e65c03
+          fetch-depth: 0
+
+      - name: Gate SHA, branch ancestry and compile-time public configuration
+        id: preflight
+        shell: bash
+        env:
+          VERIFIED_SHA: 0e0977d17f5fab02041622feeccd3b3cf7e65c03
+        run: |
+          set -euo pipefail
+          SHA="$VERIFIED_SHA"
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "Checkout drift"; exit 1; }
+          CAND_HEAD="$(git rev-parse origin/feat/wacrm-shalom-h3-readiness)"
+          git merge-base --is-ancestor "$SHA" "$CAND_HEAD" || { echo "Release is not on the candidate branch"; exit 1; }
+          echo "branch_head=$CAND_HEAD" >> "$GITHUB_OUTPUT"
+          git merge-base --is-ancestor 21969e081ad3d1abe15eaef0a05bace76910eb7c "$SHA" || { echo "Release does not contain the production base 21969e08"; exit 1; }
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] ||
+            { echo "Missing production public Supabase configuration in repository vars/secrets"; exit 1; }
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Expected HTTPS Supabase URL"; exit 1 ;; esac
+          TAG="wacrm-app:shalom-h4-${SHA:0:8}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          # Publish only a fingerprint, never the public key itself.
+          {
+            printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL"
+            printf '%s\0' "$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+            printf '%s\0' "$NEXT_PUBLIC_SITE_URL"
+            printf '%s\0' "$NEXT_PUBLIC_APP_LOCALE"
+          } | sha256sum | cut -d ' ' -f1 > /tmp/wacrm-public-build-config.sha256
+          echo "CANDIDATE_PREFLIGHT=PASS"
+
+      - name: Build candidate image outside VPS
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL \
+            --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --label "org.opencontainers.image.revision=${{ steps.preflight.outputs.sha }}" \
+            --label "org.opencontainers.image.source=https://github.com/AlexisCasas/wacrm" \
+            -t "${{ steps.preflight.outputs.tag }}" .
+          actual="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' '${{ steps.preflight.outputs.tag }}')"
+          [ "$actual" = "${{ steps.preflight.outputs.sha }}" ] ||
+            { echo "Revision label mismatch"; exit 1; }
+          [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' '${{ steps.preflight.outputs.tag }}')" = "linux/amd64" ] ||
+            { echo "Unexpected image architecture"; exit 1; }
+          echo "CANDIDATE_BUILD=PASS"
+
+      - name: Verify image carries no server secrets and is not pushed anywhere
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG='${{ steps.preflight.outputs.tag }}'
+          # Names only (values are never printed). Server secrets are injected at runtime by the server's Compose, never at build.
+          NAMES="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TAG" | cut -d= -f1)"
+          if echo "$NAMES" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo "Secret-like variable name baked into the image config"; echo "$NAMES" | grep -Ei 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL' | sort -u; exit 1; fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$TAG" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo "Secret-like name found in image build history"; exit 1; fi
+          echo "env variable names baked in the image (names only): $(echo "$NAMES" | tr '\n' ' ')"
+          echo "CANDIDATE_NO_SERVER_SECRETS=PASS"
+
+      - name: Export image and verify archive SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          docker save '${{ steps.preflight.outputs.tag }}' | gzip -1 > release/wacrm-candidate-image.tar.gz
+          ( cd release && sha256sum wacrm-candidate-image.tar.gz > SHA256SUMS && sha256sum --check SHA256SUMS )
+          image_id="$(docker image inspect -f '{{.Id}}' '${{ steps.preflight.outputs.tag }}')"
+          {
+            echo "SOURCE_SHA=${{ steps.preflight.outputs.sha }}"
+            echo "IMAGE_TAG=${{ steps.preflight.outputs.tag }}"
+            echo "IMAGE_ID=$image_id"
+            echo "PLATFORM=linux/amd64"
+            echo "BASE_SHA=21969e081ad3d1abe15eaef0a05bace76910eb7c"
+            echo "BRANCH_HEAD_AT_BUILD=${{ steps.preflight.outputs.branch_head }}"
+            echo "REGISTRY_PUSH=false"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$(cat /tmp/wacrm-public-build-config.sha256)"
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+            echo "DEPLOYED=false"
+          } > release/manifest.txt
+          echo "CANDIDATE_ARTIFACT_SHA256=PASS"
+
+      - name: Upload candidate artifact (no deployment)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wacrm-h4-candidate-${{ steps.preflight.outputs.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
