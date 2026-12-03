@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW = "true";
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING = "true";
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS = "true";
+});
+vi.mock("@/components/orders/logistics/api", () => ({
+  api: vi.fn(),
+  newRequestKey: () => "qa-fixed-request-key",
+  notifyLogisticsChanged: vi.fn(),
+  LOGISTICS_CHANGED_EVENT: "wacrm:logistics-changed",
+}));
+import { api } from "@/components/orders/logistics/api";
+import { ManualPackagingQa } from "./manual-packaging-qa";
+import { ManualStatusQa } from "./manual-status-qa";
+
+const mockedApi = vi.mocked(api);
+const orderId = "11111111-1111-4111-8111-111111111111";
+const receipt = { id: "22222222-2222-4222-8222-222222222222", original_filename: "olva.pdf" };
+const success = (body: object) => ({ ok: true, status: 200, body });
+function mockPacking(status: string) {
+  mockedApi.mockImplementation(async (path) => {
+    if (path.endsWith("/manual-carrier-documents")) return success({ documents: [receipt] }) as never;
+    if (path.endsWith("/manual-status")) return success({ status }) as never;
+    throw Error("Unexpected external request: " + path);
+  });
+}
+function mockStatus(status: string, canReopen: boolean) {
+  mockedApi.mockImplementation(async (path) => {
+    if (path.endsWith("/manual-status")) return success({ status, can_reopen: canReopen }) as never;
+    throw Error("Unexpected external request: " + path);
+  });
+}
+beforeEach(() => mockedApi.mockReset());
+afterEach(cleanup);
+
+describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
+  it("restores packing on remount without starting packaging again", async () => {
+    mockPacking("packing");
+    render(<ManualPackagingQa orderId={orderId} />);
+    expect(await screen.findByRole("button", { name: "Enviar plantilla de embalaje" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
+  });
+  it("does not start or resend a processed manual order", async () => {
+    mockPacking("processed");
+    render(<ManualPackagingQa orderId={orderId} />);
+    expect(await screen.findByText(/pedido Procesado/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enviar plantilla de embalaje" })).not.toBeInTheDocument();
+  });
+  it("blocks operations when the server returns an unexpected status", async () => {
+    mockPacking("not-a-status");
+    render(<ManualPackagingQa orderId={orderId} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Acciones bloqueadas");
+    expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
+  });
+  it("hides supervisor-only reopening from logistics operators", async () => {
+    mockStatus("finalized", false);
+    render(<ManualStatusQa orderId={orderId} />);
+    await waitFor(() => expect(screen.getByText("Finalizado")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Reabrir a Procesado" })).not.toBeInTheDocument();
+  });
+  it("requires a reason before allowing supervisor to reopen", async () => {
+    mockStatus("finalized", true);
+    render(<ManualStatusQa orderId={orderId} />);
+    expect(await screen.findByRole("button", { name: "Reabrir a Procesado" })).toBeDisabled();
+    expect(screen.getByLabelText("Motivo de reapertura (supervisor)")).toBeInTheDocument();
+  });
+});

@@ -78,8 +78,12 @@ jobs:
             src/components/orders/logistics/manual-carrier-documents-preview.tsx \
             src/components/orders/logistics/manual-packaging-qa.tsx \
             src/components/orders/logistics/manual-status-qa.tsx \
+            src/components/orders/logistics/manual-operational-qa.test.tsx \
             src/components/orders/logistics/logistics-panel.tsx \
             src/components/orders/confirmed-orders-workspace.tsx
+      - name: Test - Manual operational UI synthetic QA
+        if: success() || failure()
+        run: npx --no-install vitest run src/components/orders/logistics/manual-operational-qa.test.tsx
       - name: Test - UI mode gate
         if: success() || failure()
         run: npx --no-install vitest run src/lib/orders/manual-carrier-ui-gate.test.ts
