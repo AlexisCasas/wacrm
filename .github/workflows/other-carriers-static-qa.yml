@@ -76,6 +76,7 @@ jobs:
             src/lib/orders/manual-pending-page.ts \
             src/lib/orders/manual-pending-page.test.ts \
             src/lib/orders/manual-packaging-send.ts \
+            src/lib/orders/manual-packaging-send.mock-qa.test.ts \
             src/lib/orders/manual-carrier-documents.ts \
             src/lib/orders/manual-carrier-receipt-send.ts \
             src/components/orders/logistics/carrier-order-sections.tsx \
@@ -171,6 +172,9 @@ jobs:
       - name: Test - Manual API feature flags
         if: success() || failure()
         run: npx --no-install vitest run src/lib/orders/manual-carrier-route-gates.test.ts
+      - name: Test - Mocked Olva packaging transport (no network)
+        if: success() || failure()
+        run: npx --no-install vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts
       - name: Test - Manual pending pagination
         if: success() || failure()
         run: npx --no-install vitest run src/lib/orders/manual-pending-page.test.ts
