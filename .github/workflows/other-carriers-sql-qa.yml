@@ -121,6 +121,35 @@ jobs:
             exit "$result"
           fi
           echo 'BASELINE_MIGRATIONS=PASS'
+      - name: Replay baseline plus first manual migration 00000
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          shopt -s nullglob
+          later=(supabase/migrations/2026122200000[1-9]_*.sql supabase/migrations/2026122200001[0-5]_*.sql)
+          if [ "${#later[@]}" -ne 15 ]; then
+            echo "::error::Expected 15 migrations in 00001..00015; found ${#later[@]}"
+            exit 1
+          fi
+          for file in "${later[@]}"; do mv "$file" "$temp_dir/"; done
+          restore_sql() {
+            for file in "$temp_dir"/*.sql; do
+              [ -f "$file" ] || continue
+              mv "$file" supabase/migrations/
+            done
+          }
+          trap restore_sql EXIT
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-foundation.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::MANUAL_00000_FAIL: foundation migration rejected"
+            grep -E 'Applying migration|ERROR|Error|error:' /tmp/other-carriers-foundation.log | tail -n 90 || true
+            exit "$result"
+          fi
+          echo 'MANUAL_MIGRATION_00000=PASS'
       - name: Replay baseline plus manual migrations 00000 to 00003
         shell: bash
         run: |
