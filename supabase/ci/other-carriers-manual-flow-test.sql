@@ -150,6 +150,20 @@ BEGIN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: packing replay not idempotent: %',v_result;
   END IF;
 
+  -- Before a confirmed template send, a packing order must not finalize.
+  v_stage := 'reject_finalize_while_packing';
+  v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'finalize',NULL);
+  IF v_result->>'ok' IS DISTINCT FROM 'false'
+     OR v_result->>'reason' IS DISTINCT FROM 'not_processed' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: premature finalization: %',v_result;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.order_manual_carrier_status_events
+    WHERE account_id=v_account AND order_id=v_order
+  ) THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: rejected finalization wrote an audit event';
+  END IF;
+
   v_stage := 'lock_after_packing';
   -- The database must also enforce this guard, not just the UI.
   BEGIN
