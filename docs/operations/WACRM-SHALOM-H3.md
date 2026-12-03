@@ -36,3 +36,33 @@ Rollback H4 (propuesta): apagar consultas y envíos globales antes de cambiar ap
 ## Evidencia
 
 CI H3 comprueba el inventario preliminar y H1 dry-run sobre cuatro vouchers sintéticos; no se ha ejecutado en producción. Reportar H3-A a D con PASS/PARTIAL/BLOCKED, referencia de archivos, cantidades sin PII, diferencias y decisión siguiente. No se han realizado consultas externas, migraciones nuevas ni envíos.
+
+## Actualización H3-A / H3-B — 2026-12-03
+
+### Evidencia GitHub
+
+H3 commit 634048b2: CI 47142959326 PASS (6007 pruebas aprobadas, 557 omitidas; lint, typecheck, build); readiness QA 47142959347 PASS (replay completo, H3_INVENTORY_QA=PASS: cuatro vouchers sintéticos, uno elegible, uno incompleto, dos en conflicto; coincide el dry-run H1; sin escrituras de envíos, consultas ni mensajes). PR #227 draft. H1/H2 permanecen intactos.
+
+### Informe VPS entregado por Claude Code (solo lectura)
+
+H3-A PARTIAL: release 21969e08 sano, H1/H2 no instalados, ledger no constatado; inferencia por objetos de BD. 89 vouchers validados, 88 sin envío, 82 packing, un envío existente, 83 candidatos preliminares, cuatro excluidos de lista, uno anulado, uno contradictorio. Cero guías incompletas o inválidas; una repetida con pedido anulado. Cuatro anteriores al corte, tres candidatos; propuesta no aprobada: reservar esos tres (hasta 80 antes del cruce de ownership). No hay respuesta exitosa de WACRM; tres consultas 404 en siete días. Timeout efectivo 120s incompatible con H2. Avisos activos, 78 candidatos con pago parcial, plantilla de llegada con saldo faltante. Carga 8–12 en cuatro CPU, causa no determinada. Último volcado completo hallado 30/11 (369 MB), índice legible, checksum y restauración no probados; copia de archivos parcial. Diez volcados antiguos legibles localmente, dos WACRM y otros Denplant. El del 24/11 está en directorio accesible solo por root (rectificación del H0). No se cambiaron permisos, datos ni servicios.
+
+### Evidencia independiente Inkaclick Cloud
+
+Consulta SELECT agregada vía conector Supabase a las 16:04:38 UTC (11:04:38 Lima). Cron activo cada cinco minutos; circuit normal, failures 0, pause_level 0, recovery_stage 0, retry queue 31 (30 vencidos), último éxito 16:00:13 UTC. 231 filas de vouchers con éxito persistido en últimas 24h; 124 filas con whatsapp_destino_sent_at en últimas 24h. No equivalen a número de consultas ni a confirmaciones de entrega de WhatsApp. Edge Functions activas sync-shalom-statuses v23 y notify-destination-vouchers v20. Fuente GitHub Inkaclick c0faf082: sincronizador llama al notificador ante transición a en_destino; política Inkaclick deja de consultar en destino, entregado y no_encontrado (no es la misma política de WACRM).
+
+Para confirmed_orders no test con source=wacrm y external_order_id no nulo: 1787 pedidos (1741 creados en 30 días), 1646 pedidos con voucher vinculado, 1848 filas de vouchers con formato de guía válido, 594 filas de vouchers consultadas en últimos siete días y 369 filas con aviso de destino registrado en últimos siete días. Son conteos agregados de toda la población vinculada, NO una intersección de las 83 candidatas. No se accedió a credenciales ni se modificó Cloud. H3-B PARTIAL: actividad y vínculo de origen demostrados, coincidencia exacta de guías, cuota compartida y ownership futuro pendientes.
+
+### Próximas verificaciones y decisiones
+
+- Cruzar las 83 candidatas con confirmed_orders.external_order_id (source=wacrm), y luego guía normalizada; distinguir coincidencia exacta, otro identificador, sin asociación, duplicados, ya avisados, y terminales. Usar HMAC temporal común en sesión privada si ambos accesos disponibles, solo agregados. Alternativa: lista de UUID técnicos de pedido en archivo privado para comparar external_order_id vía conector, sin nombres, teléfonos, DNI ni guías; identidad de pedido sola no prueba identidad de guía. No transferir secretos ni publicar listados en GitHub. Sin cruce completo no autorizar activación.
+- Recomendación: Inkaclick conserva seguimiento y avisos actuales hasta corte explícito; WACRM asume únicamente las guías acordadas tras piloto y deduplicación histórica. No detener Inkaclick globalmente. Separar guías y avisos por ownership. No se ha autorizado cambio.
+- 83 * 8 = 664 consultas/día si todas siguen en origen/tránsito y se respeta intervalo 180 min. 15 min/lote 3 = 288/día; 15 min/lote 5 = 480/día. Ejemplo teórico 5 min/lote 3/timeout 30s = 864/día, margen 200 antes de fallos y refrescos, condicionado a latencias y capacidad total compartida. 120s sigue incompatible. No ajustar a 30s sin evidencia. Evaluar latencia útil histórica Inkaclick (si existe) y cron/lease; carga de VPS exige prudencia.
+- Mantener corte de mensajes WACRM durante activación inicial si se autoriza; falta plantilla de llegada con saldo, revisar 78 pagos parciales y avisos ya enviados; no enviar plantilla de saldo cero a clientes con deuda ni reenviar avisos históricos. Decisión comercial finalización packing sigue pendiente.
+- H4 queda bloqueado por ownership exacto, configuración/capacidad, mensajería y selección explícita de reconciliación; H3-C/D aún pendientes.
+
+### Decisión de respaldo del usuario
+
+El usuario indicó expresamente omitir un backup/respaldo al momento de ejecutar el despliegue. Se elimina la generación de un volcado nuevo del procedimiento H4; conservar los existentes, sin borrar ni sobrescribir. Esto sustituye el requisito de generar respaldo previo nuevo, no certifica que los existentes sean restaurables ni autoriza un despliegue ahora. Riesgo aceptado de no contar con un punto de recuperación recién creado: el último volcado localizado no tiene checksum/restauración verificados, y un rollback de app no recupera datos. Si se usa una copia ya existente para QA, hacerlo en aislamiento, sin generar un nuevo respaldo ni restaurar producción. Dejar constancia de la limitación en el cierre H4. Corrección de permisos de volcados queda como tarea independiente, pendiente de autorización.
+
+Estado: WACRM_SHALOM_H3 = PARTIAL. Sin despliegue, merge, migraciones, cambios de flags ni consultas reales a Shalom/Meta.
