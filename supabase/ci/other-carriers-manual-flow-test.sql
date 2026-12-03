@@ -14,23 +14,28 @@ DECLARE
   v_result jsonb;
   v_events integer;
   v_locked boolean := false;
+  v_stage text := 'fixture_auth';
 BEGIN
   -- Auth trigger creates synthetic profiles/accounts just as the existing
   -- order-logistics-test.sql fixture does.
   INSERT INTO auth.users(id,email) VALUES
     (v_owner,'manual-qa-owner-' || v_owner::text || '@example.invalid'),
     (v_logi,'manual-qa-logi-' || v_logi::text || '@example.invalid');
+  v_stage := 'fixture_account_lookup';
   SELECT account_id INTO STRICT v_account
     FROM public.profiles WHERE user_id=v_owner;
+  v_stage := 'fixture_logistics_profile';
   UPDATE public.profiles
      SET account_id=v_account, account_role='agent', operational_role='logistics'
    WHERE user_id=v_logi;
+  v_stage := 'fixture_logistics_enabled';
   INSERT INTO public.order_integration_settings
     (account_id,confirm_enabled,logistics_mvp_enabled,multiproduct_enabled)
   VALUES (v_account,true,true,true)
   ON CONFLICT(account_id) DO UPDATE
     SET confirm_enabled=true,logistics_mvp_enabled=true,multiproduct_enabled=true;
 
+  v_stage := 'fixture_order';
   INSERT INTO public.order_confirmations
     (id,account_id,conversation_id,customer_name,phone,product,quantity,price,
      destination,seller_name,confirmed_by_name,request_key,delivery_status)
@@ -42,11 +47,13 @@ BEGIN
              WHERE account_id=v_account AND order_id=v_order) THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: unexpected tracking mode';
   END IF;
+  v_stage := 'shalom_default_refusal';
   v_result := public.start_manual_carrier_packaging(v_account,v_logi,v_order,v_doc);
   IF v_result->>'reason' IS DISTINCT FROM 'manual_mode_required' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: Shalom fallback accepted manual packing: %',v_result;
   END IF;
 
+  v_stage := 'configure_olva';
   v_result := public.configure_order_tracking_mode(v_account,v_logi,v_order,'manual',' Olva ');
   IF v_result->>'ok' IS DISTINCT FROM 'true'
      OR v_result->>'changed' IS DISTINCT FROM 'true' THEN
@@ -57,6 +64,7 @@ BEGIN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: agency normalization';
   END IF;
 
+  v_stage := 'configure_olva_replay';
   v_result := public.configure_order_tracking_mode(v_account,v_logi,v_order,'manual','Olva');
   IF v_result->>'changed' IS DISTINCT FROM 'false' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: repeated selection not idempotent: %',v_result;
@@ -67,11 +75,13 @@ BEGIN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: repeated selection wrote % audit events',v_events;
   END IF;
 
+  v_stage := 'packing_without_receipt';
   v_result := public.start_manual_carrier_packaging(v_account,v_logi,v_order,v_doc);
   IF v_result->>'reason' IS DISTINCT FROM 'manual_receipt_required' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: missing boleta not blocked: %',v_result;
   END IF;
 
+  v_stage := 'register_receipt';
   v_result := public.register_manual_carrier_document(
     v_account,v_logi,v_order,v_doc,'manual-qa-receipt',
     'account-' || v_account::text || '/orders/' || v_order::text || '/manual-carrier/qa.jpg',
@@ -80,6 +90,7 @@ BEGIN
      OR v_result->>'created' IS DISTINCT FROM 'true' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: register synthetic receipt: %',v_result;
   END IF;
+  v_stage := 'receipt_replay';
   v_result := public.register_manual_carrier_document(
     v_account,v_logi,v_order,v_doc,'manual-qa-receipt',
     'account-' || v_account::text || '/orders/' || v_order::text || '/manual-carrier/qa.jpg',
@@ -88,17 +99,20 @@ BEGIN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: receipt replay not idempotent: %',v_result;
   END IF;
 
+  v_stage := 'packing_start';
   v_result := public.start_manual_carrier_packaging(v_account,v_logi,v_order,v_doc);
   IF v_result->>'ok' IS DISTINCT FROM 'true'
      OR v_result->>'changed' IS DISTINCT FROM 'true'
      OR v_result->>'status' IS DISTINCT FROM 'packing' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: start packing: %',v_result;
   END IF;
+  v_stage := 'packing_replay';
   v_result := public.start_manual_carrier_packaging(v_account,v_logi,v_order,v_doc);
   IF v_result->>'changed' IS DISTINCT FROM 'false' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: packing replay not idempotent: %',v_result;
   END IF;
 
+  v_stage := 'lock_after_packing';
   -- The database must also enforce this guard, not just the UI.
   BEGIN
     v_result := public.configure_order_tracking_mode(v_account,v_logi,v_order,'manual','Mercosur');
@@ -113,6 +127,8 @@ BEGIN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: agency changed despite lock';
   END IF;
   RAISE NOTICE 'MANUAL_FLOW_SQL_PASS: Shalom fallback, selection, receipt, packing, replay, mode lock';
+EXCEPTION WHEN OTHERS THEN
+  RAISE EXCEPTION 'MANUAL_FLOW_STAGE_FAIL stage=% sqlstate=% error=%', v_stage, SQLSTATE, SQLERRM;
 END
 $qa$;
 
