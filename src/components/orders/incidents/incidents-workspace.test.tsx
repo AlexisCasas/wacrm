@@ -78,9 +78,11 @@ describe('incidents inbox: list', () => {
   it('shows the row with type, order, priority, state and responsible', async () => {
     render(<IncidentsWorkspace />)
     const table = await screen.findByRole('table')
-    for (const text of ['AUD-07', 'Plantilla fallida', 'Cliente Sintético', 'd0000000', 'priority.medium', 'status.detected', 'unassigned']) {
+    for (const text of ['typeNames.AUD-07', 'Cliente Sintético', 'd0000000', 'priority.medium', 'status.detected', 'unassigned']) {
       expect(within(table).getByText(text)).toBeTruthy()
     }
+    expect(within(table).queryByText('AUD-07')).toBeNull()
+    expect(screen.getByText('metricVisible')).toBeTruthy()
   })
 
   it.each(['detected', 'in_progress', 'resolved'])('state %s has its own label and colour', async (status) => {
