@@ -39,7 +39,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
       reading = false;
       if (cancelled) return;
       if (!receipts.ok || !Array.isArray(receipts.body.documents) || !state.ok ||
-          !["pending", "packing", "processed", "finalized"].includes(state.body.status)) {
+          !["pending", "packing", "processed", "in_transit", "at_destination", "finalized"].includes(state.body.status)) {
         setError("No se pudieron verificar boletas y estado. Acciones bloqueadas.");
         setPhase("blocked");
         return;
@@ -48,7 +48,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
       setReceiptId((previous) => receipts.body.documents.some((doc) => doc.id === previous) ? previous : "");
       setError("");
       setPhase(state.body.status === "packing" ? "packing" :
-        state.body.status === "processed" || state.body.status === "finalized" ? "processed" : "ready");
+        ["processed", "in_transit", "at_destination", "finalized"].includes(state.body.status) ? "processed" : "ready");
     };
     const changed = (event: Event) => {
       if ((event as CustomEvent<{ orderId?: string }>).detail?.orderId === orderId) void load();

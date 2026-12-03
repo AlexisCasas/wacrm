@@ -25,6 +25,10 @@ describe('manual pending list: safe read-only paging', () => {
   ])('rejects malformed, duplicated or finalized rows', (input) => {
     expect(parseManualPendingPage(input)).toBeNull()
   })
+  it.each(['in_transit', 'at_destination'] as const)('keeps active manual orders at %s in the pending list', (status) => {
+    const active = { ...one, manual_tracking_status: status }
+    expect(parseManualPendingPage({ orders: [active], next_cursor: null })?.orders).toEqual([active])
+  })
   it('merges pages without repeated orders, preserving existing order', () => {
     expect(mergeManualPendingRows([one], [one, two])).toEqual([one, two])
   })

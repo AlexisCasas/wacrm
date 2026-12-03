@@ -122,7 +122,9 @@ export function ManualPendingPreview() {
               </div>
                 <div className="flex items-center gap-2">
                   <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-muted-foreground">
-                    {order.manual_tracking_status === "processed" ? "Procesado" :
+                    {order.manual_tracking_status === "at_destination" ? "En destino" :
+                      order.manual_tracking_status === "in_transit" ? "En tránsito" :
+                      order.manual_tracking_status === "processed" ? "Procesado" :
                       order.manual_tracking_status === "packing" ? "Embalaje" : "Pendiente"}
                   </span>
                   <Button type="button" size="sm" variant="outline"

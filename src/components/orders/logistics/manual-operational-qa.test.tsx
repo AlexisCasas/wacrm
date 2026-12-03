@@ -92,6 +92,16 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(screen.queryByRole("button", { name: "Enviar plantilla de embalaje" })).not.toBeInTheDocument();
     expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
+  it.each(["in_transit", "at_destination"])(
+    "never offers packaging or resend once an order reaches %s", async (status) => {
+      mockPacking(status);
+      render(<ManualPackagingQa orderId={orderId} />);
+      expect(await screen.findByText(/seguimiento posterior es manual/)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Enviar plantilla de embalaje" })).not.toBeInTheDocument();
+      expectReadOnlyCalls([documentsUrl, statusUrl]);
+    },
+  );
   it("blocks operations when the server returns an unexpected status", async () => {
     mockPacking("not-a-status");
     render(<ManualPackagingQa orderId={orderId} />);
