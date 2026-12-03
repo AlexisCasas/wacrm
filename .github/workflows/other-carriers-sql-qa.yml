@@ -121,6 +121,49 @@ jobs:
             exit "$result"
           fi
           echo 'BASELINE_MIGRATIONS=PASS'
+      - name: Isolate migration 00000 schema and policy statements
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="supabase/migrations/20261222000000_other_carriers_manual_foundation.sql"
+          save_dir="$(mktemp -d)"
+          cp "$file" "$save_dir/original.sql"
+          shopt -s nullglob
+          later=(supabase/migrations/2026122200000[1-9]_*.sql supabase/migrations/2026122200001[0-5]_*.sql)
+          if [ "${#later[@]}" -ne 15 ]; then
+            echo "::error::Expected 15 later manual migrations; got ${#later[@]}"
+            exit 1
+          fi
+          for other in "${later[@]}"; do mv "$other" "$save_dir/"; done
+          restore() {
+            cp "$save_dir/original.sql" "$file"
+            for other in "$save_dir"/*.sql; do
+              [ "$other" = "$save_dir/original.sql" ] && continue
+              mv "$other" supabase/migrations/
+            done
+          }
+          trap restore EXIT
+          python3 - "$file" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          content = p.read_text()
+          separator = '-- Called only by a server-side service-role route.'
+          if content.count(separator) != 1:
+              raise SystemExit('Unexpected migration 00000 structure')
+          # Keep all schema, constraints, policies and grants unchanged;
+          # omit only the configure_order_tracking_mode RPC temporarily.
+          p.write_text(content.split(separator, 1)[0] + '\nCOMMIT;\n')
+          PY
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-00000-schema.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::MANUAL_00000_SCHEMA_FAIL: table, FK, policy or permissions in foundation"
+            grep -E 'Applying migration|ERROR|Error|error:' /tmp/other-carriers-00000-schema.log | tail -n 100 || true
+            exit "$result"
+          fi
+          echo 'MANUAL_00000_SCHEMA_ONLY=PASS'
       - name: Replay baseline plus first manual migration 00000
         shell: bash
         run: |
