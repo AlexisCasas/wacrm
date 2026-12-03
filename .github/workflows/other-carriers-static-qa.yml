@@ -78,14 +78,24 @@ jobs:
             src/components/orders/logistics/manual-carrier-documents-preview.tsx \
             src/components/orders/logistics/logistics-panel.tsx \
             src/components/orders/confirmed-orders-workspace.tsx
-      - name: Pure unit tests for manual carriers
+      - name: Test - UI mode gate
         if: success() || failure()
-        run: |
-          npx --no-install vitest run \
-            src/lib/orders/manual-carrier-ui-gate.test.ts \
-            src/lib/orders/manual-tracking-configuration.test.ts \
-            src/lib/orders/tracking-mode.test.ts \
-            src/lib/orders/tracking-mode-validation.test.ts \
-            src/lib/orders/manual-carrier-template-safety.test.ts \
-            src/lib/orders/manual-carrier-route-gates.test.ts \
-            src/lib/orders/manual-pending-page.test.ts
+        run: npx --no-install vitest run src/lib/orders/manual-carrier-ui-gate.test.ts
+      - name: Test - Tracking configuration
+        if: success() || failure()
+        run: npx --no-install vitest run src/lib/orders/manual-tracking-configuration.test.ts
+      - name: Test - Tracking default
+        if: success() || failure()
+        run: npx --no-install vitest run src/lib/orders/tracking-mode.test.ts
+      - name: Test - Database mode validity
+        if: success() || failure()
+        run: npx --no-install vitest run src/lib/orders/tracking-mode-validation.test.ts
+      - name: Test - Template carrier guard
+        if: success() || failure()
+        run: npx --no-install vitest run src/lib/orders/manual-carrier-template-safety.test.ts
+      - name: Test - Manual API feature flags
+        if: success() || failure()
+        run: npx --no-install vitest run src/lib/orders/manual-carrier-route-gates.test.ts
+      - name: Test - Manual pending pagination
+        if: success() || failure()
+        run: npx --no-install vitest run src/lib/orders/manual-pending-page.test.ts
