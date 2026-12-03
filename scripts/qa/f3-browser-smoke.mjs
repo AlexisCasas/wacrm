@@ -92,6 +92,20 @@ async function smoke(role, actor, width) {
       ensure((await page.locator('body').innerText()).length > 50, role + ' ' + route.name + ': blank page')
       currentStage = role + '/' + width + '/' + route.name + '/layout'
       const size = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: innerWidth }))
+      if (size.scrollWidth > size.innerWidth + 4) {
+        const overflow = await page.evaluate(() => [...document.querySelectorAll('body *')]
+          .map(el => ({ el, rect: el.getBoundingClientRect() }))
+          .filter(({ el, rect }) => rect.right > innerWidth + 4 &&
+            getComputedStyle(el).position !== 'fixed' && rect.width > 0)
+          .slice(0, 12)
+          .map(({ el, rect }) => ({
+            tag: el.tagName.toLowerCase(),
+            className: typeof el.className === 'string' ? el.className.slice(0, 120) : '',
+            right: Math.round(rect.right),
+            width: Math.round(rect.width),
+          })))
+        console.error('BROWSER_DIAGNOSTIC overflow_elements=' + JSON.stringify(overflow))
+      }
       ensure(size.scrollWidth <= size.innerWidth + 4, role + ' ' + route.name + ': horizontal overflow ' + JSON.stringify(size))
       await page.screenshot({ path: path.join(output, role + '-' + width + '-' + route.name + '.png'), fullPage: true, animations: 'disabled' })
       console.log('BROWSER_PASS role=' + role + ' viewport=' + width + ' route=' + route.path)

@@ -157,7 +157,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
   );
 
   return (
-    <section className="space-y-4" aria-labelledby="incidents-title">
+    <section className="w-full min-w-0 max-w-full space-y-4" aria-labelledby="incidents-title">
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden>
           <ShieldAlert className="size-5" />
@@ -246,8 +246,8 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
       {state === "ready" && !badSearch && incidents.length === 0 && <Notice text={filtering ? t("emptyFiltered") : t(noPickupView ? "noPickupEmpty" : "empty")} />}
 
       {state === "ready" && incidents.length > 0 && (
-        <Card className="gap-0 overflow-hidden rounded-xl py-0">
-          <CardContent className="overflow-x-auto p-0">
+        <Card className="w-full min-w-0 max-w-full gap-0 overflow-hidden rounded-xl py-0">
+          <CardContent className="w-full min-w-0 max-w-full overflow-x-auto p-0">
             <table className="w-full min-w-[860px] text-sm">
               <thead className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
