@@ -1,15 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FileText, Loader2, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api } from "@/components/orders/logistics/api";
+import { api, newRequestKey, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
 // Dedicated read-only panel for manually tracked agencies. No Shalom API,
 // payment mutations, document upload, WhatsApp actions or external links
 // are triggered automatically. NOT mounted until local QA validates the flow.
 type Mode = { tracking_mode: "shalom" | "manual"; manual_agency_name: string | null };
 type Document = { id: string; original_filename: string; mime_type: string; created_at: string };
+const QA_UPLOAD = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_UPLOAD === "true";
+const MAX_SIZE = 8 * 1024 * 1024;
+const ALLOWED_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
 type View =
   | { state: "loading" }
   | { state: "hidden" }
@@ -21,6 +25,11 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [documentLink, setDocumentLink] = useState<{ id: string; url: string } | null>(null);
   const [openError, setOpenError] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const requestKeyRef = useRef(newRequestKey());
+  const selectedRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
@@ -70,6 +79,35 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
     }
   };
 
+  const upload = async () => {
+    if (!QA_UPLOAD || !uploadFile || uploadBusy || view.state !== "manual") return;
+    if (uploadFile.size === 0 || uploadFile.size > MAX_SIZE || !ALLOWED_TYPES.has(uploadFile.type)) {
+      setUploadError("Selecciona una imagen o PDF de hasta 8 MB.");
+      return;
+    }
+    setUploadBusy(true);
+    setUploadError("");
+    const form = new FormData();
+    form.set("file", uploadFile);
+    form.set("request_key", requestKeyRef.current);
+    const result = await api<{ document: Document }>(
+      `/api/orders/logistics/orders/${orderId}/manual-carrier-documents`,
+      { method: "POST", body: form },
+    );
+    setUploadBusy(false);
+    if (!result.ok || !result.body.document?.id) {
+      setUploadError("No se pudo registrar la boleta. Puedes reintentar con el mismo archivo.");
+      return;
+    }
+    setView((prior) => prior.state === "manual" ? {
+      ...prior, documents: [result.body.document, ...prior.documents.filter((d) => d.id !== result.body.document.id)],
+    } : prior);
+    setUploadFile(null);
+    if (selectedRef.current) selectedRef.current.value = "";
+    requestKeyRef.current = newRequestKey();
+    notifyLogisticsChanged(orderId);
+  };
+
   if (view.state === "hidden") return null;
   if (view.state === "loading") return <p className="flex items-center gap-2 text-xs text-muted-foreground" role="status"><Loader2 className="size-3 animate-spin" />Consultando boletas…</p>;
   if (view.state === "error") return <p className="text-xs text-destructive" role="alert">{view.reason}</p>;
@@ -77,6 +115,24 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
     <section className="space-y-3 rounded-lg border border-border p-3" aria-label="Seguimiento manual de otra agencia">
       <h5 className="flex items-center gap-2 text-xs font-semibold"><Truck className="size-4" />Otras agencias — {view.agency}</h5>
       <p className="text-[11px] text-muted-foreground">Seguimiento manual. La boleta logística no sustituye el voucher de pago.</p>
+      {QA_UPLOAD && (
+        <div className="space-y-2 rounded-md border border-border p-2">
+          <label htmlFor={`manual-receipt-${orderId}`} className="block text-xs font-medium">Subir boleta de transporte</label>
+          <input ref={selectedRef} id={`manual-receipt-${orderId}`} type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp" disabled={uploadBusy}
+            onChange={(event) => {
+              const next = event.target.files?.[0] ?? null;
+              setUploadFile(next);
+              requestKeyRef.current = newRequestKey();
+              setUploadError(next && (next.size === 0 || next.size > MAX_SIZE || !ALLOWED_TYPES.has(next.type))
+                ? "Selecciona una imagen o PDF de hasta 8 MB." : "");
+            }} className="block w-full text-xs" />
+          <p className="text-[11px] text-muted-foreground">Documento logístico; no valida el pago ni ejecuta OCR. Máximo 8 MB.</p>
+          <Button type="button" size="sm" variant="outline" disabled={!uploadFile || uploadBusy || Boolean(uploadError)}
+            onClick={() => void upload()}>{uploadBusy ? "Subiendo…" : "Registrar boleta"}</Button>
+          {uploadError && <p role="alert" className="text-xs text-destructive">{uploadError}</p>}
+        </div>
+      )}
       <div className="space-y-2">
         <p className="flex items-center gap-2 text-xs font-semibold"><FileText className="size-4" />Boletas de transporte</p>
         {view.documents.length === 0 && <p className="text-xs text-muted-foreground">Aún no hay boletas registradas.</p>}
@@ -98,7 +154,7 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
         ))}
       </div>
       {openError && <p role="alert" className="text-xs text-destructive">{openError}</p>}
-      <p className="text-[11px] text-amber-400">Vista previa: subir, enviar, embalar y finalizar siguen deshabilitados hasta completar QA local.</p>
+      <p className="text-[11px] text-amber-400">Vista previa: enviar, embalar y finalizar siguen deshabilitados hasta completar QA local. La carga de boletas requiere habilitación explícita solo en QA.</p>
     </section>
   );
 }
