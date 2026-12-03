@@ -213,3 +213,7 @@ todas las cuentas → la aplicación solo necesita redeploy por la etiqueta i18n
 Endurecimiento basado en Inkaclick v23; protección ante HTTP 503 `shalom_rate_limited` (hoy se clasifica como `server_error`); circuit breaker persistente;
 `Retry-After`; recuperación progresiva; trazabilidad de request id; seguridad del lote ante fallos internos; verificación de propiedad del polling entre
 Inkaclick y WACRM; prevención de notificaciones duplicadas entre ambos.
+
+## CI follow-up — 2026-12-03
+
+At `3f2848e7`, the Shalom regression passed 270 tests (5 skipped), logistics 393 (1 skipped), and payments 134/134. H1 integration passed 4/5; the fifth and Typecheck failed because `correctShipment` was not imported. SQL QA reached the historical ready-for-dispatch fixture, which omitted the mandatory logistics version increment. This follow-up imports the existing service and increments the synthetic row version, preserving the production guard and all assertions. No production code or migration was changed. Full CI, concurrency and reconciliation still require a fresh successful run on the new HEAD. Activation remains blocked pending H2 and business approval.

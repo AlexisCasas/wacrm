@@ -267,7 +267,7 @@ BEGIN
       VALUES (dp, a, o, 'h1-ready-d', 'claimed', ev, 't', 'es', u);
     UPDATE public.order_template_dispatches SET status = 'sending', sending_at = now() WHERE id = dp;
     UPDATE public.order_template_dispatches SET status = 'sent', wamid = 'wamid.h1', finished_at = now() WHERE id = dp;
-    UPDATE public.order_logistics SET status = 'ready_for_dispatch', evidence_document_id = ev, packaging_completed_at = now(), packaging_completed_by = u, completed_dispatch_id = dp WHERE order_id = o;
+    UPDATE public.order_logistics SET status = 'ready_for_dispatch', evidence_document_id = ev, packaging_completed_at = now(), packaging_completed_by = u, completed_dispatch_id = dp, version = version + 1 WHERE order_id = o;
   END;
   PERFORM pg_temp.expect('QA11 compatibility: manual registration of a ready_for_dispatch order still works as before',
     pg_temp.sm(pg_temp.rpc(format('select public.register_order_shipment(%L,%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('logi'), pg_temp.uid('h_ready'), '30000010', 'kk10'))) || '|' || pg_temp.sh('h_ready'),

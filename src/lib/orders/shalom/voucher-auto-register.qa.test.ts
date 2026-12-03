@@ -15,7 +15,7 @@ import { createWorld, pdfBytes, QA_ENABLED, type QaWorld } from '@/lib/orders/lo
 import { readShalomConfig } from '@/lib/orders/shalom/config'
 import { runShalomTick } from '@/lib/orders/shalom/poller'
 import { createFakeProvider, fakeResponse } from '@/lib/orders/shalom/providers'
-import { getShipmentPanel } from '@/lib/orders/shalom/service'
+import { correctShipment, getShipmentPanel } from '@/lib/orders/shalom/service'
 import { acquireQaLock, releaseQaLock } from '@/lib/orders/shalom/test-support/qa-lock'
 import { clearCredentialsBreaker } from '@/lib/orders/shalom/test-support/ready-order'
 import type { ShalomTrackingProvider } from '@/lib/orders/shalom/types'
