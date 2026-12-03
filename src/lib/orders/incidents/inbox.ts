@@ -77,11 +77,28 @@ async function typeTitles(supabase: SupabaseClient): Promise<Map<string, string>
   return new Map(((data ?? []) as Array<{ code: string; title: string }>).map((t) => [t.code, t.title]))
 }
 
-/** Customer names of the orders the CALLER may read (row-level security decides). */
-async function customerNames(ctx: AccountContext, orderIds: string[]): Promise<Map<string, string>> {
-  if (orderIds.length === 0) return new Map()
-  const { data } = await ctx.supabase.from('order_confirmations').select('id, customer_name').eq('account_id', ctx.accountId).in('id', orderIds)
-  return new Map(((data ?? []) as Array<{ id: string; customer_name: string }>).map((o) => [o.id, o.customer_name]))
+/** Order and shipment context available to this caller (RLS + account). Read-only, batched by page. */
+async function orderContext(ctx: AccountContext, orderIds: string[]) {
+  const orders = new Map<string, { customer_name: string; product: string | null }>()
+  const shipmentStatuses = new Map<string, string>()
+  if (orderIds.length === 0) return { orders, shipmentStatuses }
+
+  const [ordersResult, shipmentsResult] = await Promise.all([
+    ctx.supabase.from('order_confirmations').select('id, customer_name, product').eq('account_id', ctx.accountId).in('id', orderIds),
+    ctx.supabase.from('order_shipments').select('order_id, logistic_status').eq('account_id', ctx.accountId).in('order_id', orderIds),
+  ])
+  // Missing permissions/data never become invented facts. Incident listing still works.
+  if (!ordersResult.error) {
+    for (const o of (ordersResult.data ?? []) as Array<{ id: string; customer_name: string; product: string | null }>) {
+      orders.set(o.id, { customer_name: o.customer_name, product: o.product })
+    }
+  }
+  if (!shipmentsResult.error) {
+    for (const shipment of (shipmentsResult.data ?? []) as Array<{ order_id: string; logistic_status: string | null }>) {
+      if (shipment.logistic_status) shipmentStatuses.set(shipment.order_id, shipment.logistic_status)
+    }
+  }
+  return { orders, shipmentStatuses }
 }
 
 export async function listIncidents(ctx: AccountContext, params: URLSearchParams): Promise<ServiceResult<IncidentList>> {
@@ -120,13 +137,19 @@ export async function listIncidents(ctx: AccountContext, params: URLSearchParams
 
   const rows = (data ?? []) as unknown as IncidentRow[]
   const page = rows.slice(0, limit)
-  const [titles, names] = await Promise.all([typeTitles(ctx.supabase), customerNames(ctx, [...new Set(page.flatMap((r) => (r.order_id ? [r.order_id] : [])))])])
+  const [titles, context] = await Promise.all([typeTitles(ctx.supabase), orderContext(ctx, [...new Set(page.flatMap((r) => (r.order_id ? [r.order_id] : [])))])])
   const last = page[page.length - 1]
   return {
     ok: true,
     status: 200,
     body: {
-      incidents: page.map((r) => ({ ...r, type_title: titles.get(r.type_code) ?? r.type_code, customer_name: r.order_id ? (names.get(r.order_id) ?? null) : null })),
+      incidents: page.map((r) => ({
+        ...r,
+        type_title: titles.get(r.type_code) ?? r.type_code,
+        customer_name: r.order_id ? (context.orders.get(r.order_id)?.customer_name ?? null) : null,
+        product: r.order_id ? (context.orders.get(r.order_id)?.product ?? null) : null,
+        shalom_status: r.order_id ? (context.shipmentStatuses.get(r.order_id) ?? null) : null,
+      })),
       next_cursor: rows.length > limit && last ? encodeCursor({ t: last.detected_at, id: last.id }) : null,
       me: ctx.userId,
     },

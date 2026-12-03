@@ -4,7 +4,12 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createServerClient } from '@supabase/ssr'
 import { chromium } from 'playwright'
-import { createWorld } from '../../src/lib/orders/logistics/test-support/qa-env.ts'
+import * as qaEnvironment from '../../src/lib/orders/logistics/test-support/qa-env.ts'
+
+// Node/tsx may expose compiled TypeScript as CommonJS (default) or ESM (named).
+// Keep this test-only import compatible without changing application modules.
+const createWorld = qaEnvironment.createWorld ?? qaEnvironment.default?.createWorld
+if (typeof createWorld !== 'function') throw new Error('F3 QA fixture createWorld is unavailable')
 
 const APP = 'http://127.0.0.1:3000'
 if (process.env.APP_URL !== APP || process.env.LOCAL_URL !== 'http://127.0.0.1:55321' ||
@@ -47,8 +52,21 @@ async function smoke(role, actor, width) {
   const ctx = await contextFor(actor, width)
   const page = await ctx.newPage()
   let activeRoute = 'initialization'
+  const network = []
+  const record = (event, request, status) => {
+    try {
+      const url = new URL(request.url())
+      if (url.origin !== APP) return
+      // Only method, pathname, status and a bounded failure kind; never log cookies, query strings or headers.
+      network.push([event, request.method(), url.pathname, status].filter(v => v !== undefined).join(' '))
+      if (network.length > 30) network.shift()
+    } catch { /* diagnostics must never affect the test */ }
+  }
+  page.on('request', req => record('REQUEST', req))
+  page.on('response', res => record('RESPONSE', res.request(), res.status()))
+  page.on('requestfailed', req => record('FAILED', req, req.failure()?.errorText?.slice(0, 70) ?? 'unknown'))
+  const errors = []
   try {
-    const errors = []
     page.on('pageerror', e => errors.push(e.message.slice(0, 220)))
     for (const route of routes) {
       activeRoute = route.name
@@ -73,13 +91,62 @@ async function smoke(role, actor, width) {
       await page.waitForTimeout(500)
       ensure((await page.locator('body').innerText()).length > 50, role + ' ' + route.name + ': blank page')
       currentStage = role + '/' + width + '/' + route.name + '/layout'
-      const size = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: innerWidth }))
-      ensure(size.scrollWidth <= size.innerWidth + 4, role + ' ' + route.name + ': horizontal overflow ' + JSON.stringify(size))
+      // A deliberately wide table must scroll inside its card, not drag the
+      // whole mobile page. documentElement.scrollWidth alone also counts
+      // clipped descendants, so measure actual user-visible scroll behaviour.
+      const size = await page.evaluate(() => {
+        const viewport = window.innerWidth
+        const section = document.querySelector('main > section')
+        const table = section?.querySelector('table')
+        const tableScroller = table?.closest('[data-slot="card-content"]')
+        const sectionWidth = section?.getBoundingClientRect().width ?? null
+        const originalPageX = window.scrollX
+        window.scrollTo(500, window.scrollY)
+        const pageScrollX = window.scrollX
+        window.scrollTo(originalPageX, window.scrollY)
+        let tableScrollX = null
+        let tableClientWidth = null
+        let tableScrollWidth = null
+        if (tableScroller) {
+          tableClientWidth = tableScroller.clientWidth
+          tableScrollWidth = tableScroller.scrollWidth
+          const initial = tableScroller.scrollLeft
+          tableScroller.scrollLeft = 250
+          tableScrollX = tableScroller.scrollLeft
+          tableScroller.scrollLeft = initial
+        }
+        return {
+          viewport, documentScrollWidth: document.documentElement.scrollWidth,
+          sectionWidth, pageScrollX, tableClientWidth, tableScrollWidth, tableScrollX,
+        }
+      })
+      console.log('BROWSER_LAYOUT ' + role + '/' + width + '/' + route.name + '=' + JSON.stringify(size))
+      ensure(size.sectionWidth !== null && size.sectionWidth <= size.viewport + 4,
+        role + ' ' + route.name + ': content exceeds viewport ' + JSON.stringify(size))
+      ensure(size.pageScrollX <= 4,
+        role + ' ' + route.name + ': page scrolls horizontally ' + JSON.stringify(size))
+      if (size.tableScrollWidth !== null && size.tableScrollWidth > size.tableClientWidth + 4) {
+        ensure(size.tableScrollX > 0,
+          role + ' ' + route.name + ': wide table cannot scroll internally ' + JSON.stringify(size))
+      }
       await page.screenshot({ path: path.join(output, role + '-' + width + '-' + route.name + '.png'), fullPage: true, animations: 'disabled' })
       console.log('BROWSER_PASS role=' + role + ' viewport=' + width + ' route=' + route.path)
     }
     ensure(errors.length === 0, role + ' uncaught errors: ' + JSON.stringify(errors))
   } catch (error) {
+    // Read-only QA diagnostics. All values come from the disposable localhost app.
+    // Do not log request/response bodies, tokens, cookie values, headers or query strings.
+    let pathname = 'unavailable'
+    try { pathname = new URL(page.url()).pathname } catch {}
+    console.error('BROWSER_DIAGNOSTIC route=' + activeRoute + ' pathname=' + pathname)
+    console.error('BROWSER_DIAGNOSTIC pageerror_count=' + errors.length)
+    console.error('BROWSER_DIAGNOSTIC network=' + JSON.stringify(network))
+    try {
+      const access = await ctx.request.get(APP + '/api/orders/incidents/access', { timeout: 5000 })
+      console.error('BROWSER_DIAGNOSTIC access_status=' + access.status())
+    } catch (probeError) {
+      console.error('BROWSER_DIAGNOSTIC access_probe_failed=' + (probeError instanceof Error ? probeError.name : 'unknown'))
+    }
     try {
       await page.screenshot({ path: path.join(output, 'failure-' + role + '-' + width + '-' + activeRoute + '.png'), fullPage: true, animations: 'disabled', timeout: 5000 })
     } catch { /* avoid masking the original failure */ }
@@ -111,6 +178,14 @@ try {
   for (const account_id of [w.acc, w.accForeign]) {
     const { error } = await w.admin.from('logistics_incident_settings').insert({ account_id, enabled: true })
     if (error) throw new Error('synthetic feature switch fixture failed')
+    // These F3 modules are independently disabled by default. Enable them only
+    // on the disposable synthetic accounts, without changing production defaults.
+    const { error: lateError } = await w.admin.from('late_cancellation_settings')
+      .upsert({ account_id, requests_enabled: true }, { onConflict: 'account_id' })
+    if (lateError) throw new Error('synthetic late-cancellation switch fixture failed: ' + lateError.code)
+    const { error: recoveryError } = await w.admin.from('recovery_candidate_settings')
+      .upsert({ account_id, identification_enabled: true }, { onConflict: 'account_id' })
+    if (recoveryError) throw new Error('synthetic recovery-candidate switch fixture failed: ' + recoveryError.code)
   }
   const orderId = await w.mkOrder(w.acc, 'visual', { customer_name: 'Cliente QA Sintetico' })
   const { error } = await w.admin.rpc('create_logistics_incident', {

@@ -21,6 +21,10 @@ export interface IncidentListItem {
   order_id: string | null
   /** Null when there is no order or the caller may not see it. */
   customer_name: string | null
+  /** Optional read-only context; absent when RLS does not expose the order. */
+  product?: string | null
+  /** Current stored Shalom logistics status; not a live lookup or an arrival date. */
+  shalom_status?: string | null
   document_id: string | null
   priority: IncidentPriority
   status: IncidentStatus

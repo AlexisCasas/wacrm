@@ -3601,7 +3601,7 @@
   "RecoveryCandidates": {
     "title": "Candidatos de recuperación",
     "subtitle": "Pedidos marcados para una revisión interna (no recojo o cancelación tardía)",
-    "back": "Volver a las incidencias",
+
     "notice": "Un candidato no es un producto revendible ni autoriza recuperar, revender, reservar, devolver o cancelar. No hay inventario ni verificación física de la mercancía. Solo marca un pedido para revisión interna; las decisiones de negocio siguen pendientes.",
     "searchLabel": "Pedido o cliente",
     "searchPlaceholder": "Referencia del pedido o nombre del cliente",
@@ -3771,7 +3771,6 @@
   "LateCancellations": {
     "title": "Cancelaciones tardías",
     "subtitle": "Solicitudes de revisión de pedidos ya preparados, en tránsito o en la agencia",
-    "back": "Volver a las incidencias",
     "notice": "Registrar una solicitud no anula el pedido, no toca pagos ni el seguimiento de Shalom y no avisa al cliente. Solo deja el motivo y abre una incidencia AUD-12 para que una persona la revise.",
     "newTitle": "Nueva solicitud",
     "searchLabel": "Buscar pedido",
@@ -3899,6 +3898,10 @@
     }
   },
   "LogisticsIncidents": {
+    "colShalom": "Estado registrado en Shalom",
+    "noShalomState": "Sin datos",
+    "documentsShown": "Documentos recientes disponibles: {count} (máximo 20)",
+    "shalomStates": {"registered":"Registrado","at_origin":"En origen","in_transit":"En tránsito","at_destination":"En destino","delivered":"Entregado"},
     "summaryTitle": "Resumen de incidencias cargadas",
     "metricVisible": "Incidencias visibles",
     "metricHigh": "Prioridad alta",

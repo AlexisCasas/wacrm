@@ -120,7 +120,7 @@ export function RecoveryCandidatesWorkspace() {
   );
 
   return (
-    <section className="space-y-4" aria-labelledby="candidates-title">
+    <section className="w-full min-w-0 max-w-full space-y-4" aria-labelledby="candidates-title">
       <div className="flex flex-wrap items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden>
           <PackageSearch className="size-5" />
@@ -182,8 +182,8 @@ export function RecoveryCandidatesWorkspace() {
       {state === "ready" && !badSearch && candidates.length === 0 && <Notice text={filtering ? t("emptyFiltered") : t("empty")} />}
 
       {state === "ready" && candidates.length > 0 && (
-        <Card className="gap-0 overflow-hidden rounded-xl py-0">
-          <CardContent className="overflow-x-auto p-0">
+        <Card className="w-full min-w-0 max-w-full gap-0 overflow-hidden rounded-xl py-0">
+          <CardContent className="w-full min-w-0 max-w-full overflow-x-auto p-0">
             <table className="w-full min-w-[820px] text-sm">
               <thead className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>

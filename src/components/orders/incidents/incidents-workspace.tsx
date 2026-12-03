@@ -130,8 +130,14 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
   const visibleUnassigned = incidents.filter((i) => !i.assignee_user_id).length;
   const visibleInProgress = incidents.filter((i) => i.status === "in_progress").length;
   const typeLabel = (code: string) => t(`typeNames.${code}`);
-  // Age of an INCIDENT is not the time spent at a Shalom agency.
-  const incidentAgeDays = (value: string) => Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 86400000));
+  const shalomLabel = (value: string | null | undefined) => value && ["registered", "at_origin", "in_transit", "at_destination", "delivered"].includes(value) ? t(`shalomStates.${value}`) : t("noShalomState");
+  // Age of an INCIDENT at the last successful load, not time spent at a Shalom agency.
+  // Use a timestamp captured in the fetch effect; never read the clock during render.
+  const incidentAgeDays = (value: string) => {
+    const detectedAt = new Date(value).getTime();
+    const asOf = lastLoadedAt?.getTime() ?? detectedAt;
+    return Math.max(0, Math.floor((asOf - detectedAt) / 86400000));
+  };
   const assigneeLabel = (value: string) =>
     value === ALL ? t("allAssignees") : value === "me" ? t("mine") : value === "none" ? t("unassigned") : (assignees.find((a) => a.user_id === value)?.name ?? value);
 
@@ -151,7 +157,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
   );
 
   return (
-    <section className="space-y-4" aria-labelledby="incidents-title">
+    <section className="w-full min-w-0 max-w-full space-y-4" aria-labelledby="incidents-title">
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden>
           <ShieldAlert className="size-5" />
@@ -240,12 +246,12 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
       {state === "ready" && !badSearch && incidents.length === 0 && <Notice text={filtering ? t("emptyFiltered") : t(noPickupView ? "noPickupEmpty" : "empty")} />}
 
       {state === "ready" && incidents.length > 0 && (
-        <Card className="gap-0 overflow-hidden rounded-xl py-0">
-          <CardContent className="overflow-x-auto p-0">
+        <Card className="w-full min-w-0 max-w-full contain-paint gap-0 overflow-hidden rounded-xl py-0">
+          <CardContent className="w-full min-w-0 max-w-full overflow-x-auto p-0">
             <table className="w-full min-w-[860px] text-sm">
               <thead className="border-b border-border bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
-                  {["colDescription", "colOrder", "colAge", "colPriority", "colStatus", "colAssignee", "colDetected", "colUpdated"].map((key) => (
+                  {["colDescription", "colOrder", "colShalom", "colAge", "colPriority", "colStatus", "colAssignee", "colDetected", "colUpdated"].map((key) => (
                     <th key={key} className="px-3 py-2 font-medium">{t(key)}</th>
                   ))}
                   <th className="px-3 py-2"><span className="sr-only">{t("open")}</span></th>
@@ -262,12 +268,14 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
                       {i.order_id ? (
                         <>
                           <p className="text-foreground">{i.customer_name ?? t("orderNotVisible")}</p>
+                          {i.product ? <p className="max-w-48 truncate text-muted-foreground" title={i.product}>{i.product}</p> : null}
                           <p className="font-mono text-muted-foreground">{shortReference(i.order_id)}</p>
                         </>
                       ) : (
                         <p className="text-muted-foreground">{i.document_id ? t("voucherWithoutOrder", { ref: shortReference(i.document_id) }) : "—"}</p>
                       )}
                     </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-xs">{shalomLabel(i.shalom_status)}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs tabular-nums">{t("ageDays", { days: incidentAgeDays(i.detected_at) })}</td>
                     <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${PRIORITY_TONE[i.priority]}`}>{t(`priority.${i.priority}`)}</span></td>
                     <td className="px-3 py-2"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_TONE[i.status]}`}>{t(`status.${i.status}`)}</span></td>

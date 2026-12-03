@@ -105,12 +105,12 @@ describe('incidents inbox: list', () => {
   it('loads the next page with the cursor and never duplicates a row', async () => {
     server.list = (url) =>
       url.includes('cursor=next')
-        ? json({ incidents: [row(), row({ id: 'c0000000-0000-4000-8000-000000000002', type_title: 'Segunda' })], next_cursor: null, me: 'me' })
+        ? json({ incidents: [row(), row({ id: 'c0000000-0000-4000-8000-000000000002', type_code: 'AUD-08', type_title: 'No encontrado en Shalom' })], next_cursor: null, me: 'me' })
         : json({ incidents: [row()], next_cursor: 'next', me: 'me' })
     render(<IncidentsWorkspace />)
     fireEvent.click(await screen.findByRole('button', { name: 'loadMore' }))
-    await screen.findByText('Segunda')
-    expect(screen.getAllByText('Plantilla fallida')).toHaveLength(1)
+    await screen.findByText('typeNames.AUD-08')
+    expect(screen.getAllByText('typeNames.AUD-07')).toHaveLength(1)
     expect(screen.queryByRole('button', { name: 'loadMore' })).toBeNull()
   })
 

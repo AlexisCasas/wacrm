@@ -3601,7 +3601,7 @@
   "RecoveryCandidates": {
     "title": "Recovery candidates",
     "subtitle": "Orders flagged for an internal review (not picked up, or late cancellation)",
-    "back": "Back to incidents",
+
     "notice": "A candidate is not a resellable product and does not authorise recovering, reselling, reserving, refunding or cancelling. There is no inventory or physical check of the goods. It only flags an order for internal review; the business decisions are still pending.",
     "searchLabel": "Order or customer",
     "searchPlaceholder": "Order reference or customer name",
@@ -3771,7 +3771,6 @@
   "LateCancellations": {
     "title": "Late cancellations",
     "subtitle": "Review requests for orders already packed, in transit or at the agency",
-    "back": "Back to incidents",
     "notice": "Registering a request does not cancel the order, does not touch payments or Shalom tracking and does not notify the customer. It only records the reason and opens an AUD-12 incident for a person to review.",
     "newTitle": "New request",
     "searchLabel": "Find an order",
@@ -3899,6 +3898,10 @@
     }
   },
   "LogisticsIncidents": {
+    "colShalom": "Recorded Shalom status",
+    "noShalomState": "No data",
+    "documentsShown": "Recent documents available: {count} (up to 20)",
+    "shalomStates": {"registered":"Registered","at_origin":"At origin","in_transit":"In transit","at_destination":"At destination","delivered":"Delivered"},
     "summaryTitle": "Loaded incidents summary",
     "metricVisible": "Visible incidents",
     "metricHigh": "High priority",
