@@ -121,6 +121,35 @@ jobs:
             exit "$result"
           fi
           echo 'BASELINE_MIGRATIONS=PASS'
+      - name: Replay baseline plus manual migrations 00000 to 00007
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          shopt -s nullglob
+          later=(supabase/migrations/2026122200000[89]_*.sql supabase/migrations/2026122200001[0-5]_*.sql)
+          if [ "${#later[@]}" -ne 8 ]; then
+            echo "::error::Unexpected Otras agencias migration count for stage B"
+            exit 1
+          fi
+          for file in "${later[@]}"; do mv "$file" "$temp_dir/"; done
+          restore_later_sql() {
+            for file in "$temp_dir"/*.sql; do
+              [ -f "$file" ] || continue
+              mv "$file" supabase/migrations/
+            done
+          }
+          trap restore_later_sql EXIT
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-first-half.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::FIRST_HALF_FAIL: failure within manual migrations 00000..00007"
+            grep -E 'Applying migration|ERROR|Error|error:' /tmp/other-carriers-first-half.log | tail -n 90 || true
+            exit "$result"
+          fi
+          echo 'MANUAL_MIGRATIONS_00000_TO_00007=PASS'
       - name: Replay all migrations from scratch
         shell: bash
         run: |
