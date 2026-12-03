@@ -244,7 +244,7 @@ BEGIN
   RAISE NOTICE 'MANUAL_FLOW_SQL_PASS: Shalom fallback, selection, receipt, packing, confirmed synthetic template, transit, destination, finalize, replay, audit';
 EXCEPTION WHEN OTHERS THEN
   RAISE EXCEPTION 'MANUAL_FLOW_STAGE_FAIL stage=% sqlstate=% error=%', v_stage, SQLSTATE, SQLERRM;
-END
+END;
 $qa$;
 
 ROLLBACK;
