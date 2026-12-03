@@ -583,6 +583,28 @@
       ],
       "status": "pending",
       "note": "VOUCHER-DRAFTS-01: draft/discarded voucher states, 3 service_role RPCs, guard rules, audit event types (rebuilt from the current vocabulary). Additive; no row is rewritten; existing voucher RPCs untouched. Apply BEFORE the app that reads it; requires separate production approval. NOT applied anywhere."
+    },
+    {
+      "new_version": "20261220000000",
+      "new_file": "20261220000000_shalom_auto_register_validated_voucher.sql",
+      "sha256": "32d4e95f42009f421b24cb1deb9d54827a365652916e18d55e20de17d7dd7855",
+      "depends_on": [
+        "20261204000004",
+        "20261204000009",
+        "20261204000010",
+        "20261204000011",
+        "20261204000013",
+        "20261204000015",
+        "20261204000016",
+        "20261204000021",
+        "20261205000001",
+        "20261205000003",
+        "20261206000000",
+        "20261207000001",
+        "20261219000000"
+      ],
+      "status": "pending",
+      "note": "WACRM-SHALOM-H1: a validated Shalom voucher registers its tracking guide automatically, reversible suspension of questioned guides, shared duplicate-guide rule. Switch OFF by default. Redefines the 4 set-based message/alert jobs with one suspended_at condition. Not authorized for deployment before H2."
     }
   ]
 }

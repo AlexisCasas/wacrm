@@ -2794,7 +2794,14 @@
     "removeCancel": "Cancelar",
     "removeConfirm": "Quitar de la lista",
     "removeError": "No se pudo quitar el pedido. Sigue en la lista; inténtalo de nuevo.",
-    "stateBadge": {"confirmed": "Confirmado", "processed": "Procesado", "in_transit": "En tránsito", "at_destination": "En destino", "finalized": "Finalizado", "not_found": "No encontrado"},
+    "stateBadge": {
+      "confirmed": "Confirmado",
+      "processed": "Procesado",
+      "in_transit": "En tránsito",
+      "at_destination": "En destino",
+      "finalized": "Finalizado",
+      "not_found": "No encontrado"
+    },
     "title": "Pedidos confirmados",
     "subtitle": "Pedidos confirmados listos para gestión logística.",
     "statOrders": "Pedidos cargados",
@@ -3063,6 +3070,8 @@
       "association_refused": "El pedido ya no admite el voucher"
     },
     "err": {
+      "guide_in_use": "Esa guía ya pertenece a otro pedido.",
+      "suspended": "El seguimiento de esta guía está suspendido.",
       "not_draft": "Este voucher ya no es un borrador (otra persona lo envió o eliminó).",
       "order_cancelled": "El pedido está anulado: no admite vouchers.",
       "draft_requires_order": "Un borrador debe pertenecer a un pedido.",
@@ -3310,7 +3319,10 @@
       "destination_customer_message_failed": "Mensaje al cliente falló",
       "destination_customer_message_uncertain": "Mensaje al cliente: resultado incierto",
       "destination_customer_message_skipped": "Mensaje al cliente omitido",
-      "destination_customer_message_retry_requested": "Reintento del mensaje solicitado"
+      "destination_customer_message_retry_requested": "Reintento del mensaje solicitado",
+      "auto_registration_skipped": "No se agregó al seguimiento automáticamente: revisa la guía del voucher",
+      "tracking_suspended": "Seguimiento suspendido",
+      "tracking_resumed": "Seguimiento reanudado"
     },
     "outcome": {
       "ok": "Respuesta correcta",
@@ -3366,7 +3378,9 @@
       "send_uncertain": "No se pudo confirmar el envío: revisa la conversación.",
       "conversation_forbidden": "No tienes acceso a la conversación de este pedido.",
       "storage_failed": "No se pudo preparar el documento.",
-      "shalom_guide_unavailable": "El pedido no tiene guía registrada."
+      "shalom_guide_unavailable": "El pedido no tiene guía registrada.",
+      "guide_in_use": "Esa guía ya pertenece a otro pedido.",
+      "suspended": "El seguimiento de esta guía está suspendido."
     },
     "pickupTitle": "Recojo en destino",
     "shalomStatus": "Estado Shalom",
@@ -3421,7 +3435,20 @@
     "resolvedToast": "Resultado del mensaje registrado.",
     "alert15Short": "Alerta 15 días",
     "abandonedShort": "En abandono · {days} días",
-    "atDestinationShort": "En destino · {days} d"
+    "atDestinationShort": "En destino · {days} d",
+    "suspended": {
+      "voucher_contradiction": "Seguimiento suspendido: un voucher validado contradice esta guía. No se consulta ni se avisa al cliente. Corrige la guía o valida un voucher que coincida.",
+      "operator_pause": "Seguimiento pausado por operación. No se consulta ni se avisa al cliente."
+    },
+    "voucherPending": {
+      "title": "Seguimiento pendiente.",
+      "reason": {
+        "identifiers_missing": "El voucher validado no tiene número y código de Shalom.",
+        "identifiers_invalid": "El número o el código de Shalom del voucher validado no tiene un formato válido.",
+        "guide_in_use": "Esa guía ya pertenece a otro pedido.",
+        "eligible_register": "El voucher fue validado antes de activar el registro automático y espera la reconciliación."
+      }
+    }
   },
   "OrderPayments": {
     "title": "Pagos",

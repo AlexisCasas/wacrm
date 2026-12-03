@@ -58,6 +58,9 @@ export interface DocumentView {
 /** Maps a database refusal of a PR-04 RPC to an HTTP result. Cross-account and non-existent ids are deliberately indistinguishable (404). */
 export function mapRpcError(error: { code?: string; message?: string }): ServiceResult<never> {
   const message = error.message ?? ''
+  // WACRM-SHALOM-H1 guards on order_shipments / the notice ledgers
+  if (error.code === '23505' && message === 'guide_in_use') return fail(409, 'guide_in_use')
+  if (error.code === '55000' && message === 'shipment_suspended') return fail(409, 'suspended')
   if (error.code === '42501') return message.includes('feature_disabled') ? fail(403, 'feature_disabled') : fail(404, 'not_found')
   if (error.code === '22023') {
     if (message.includes('request_key_conflict')) return fail(409, 'request_key_conflict')

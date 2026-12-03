@@ -91,7 +91,10 @@ describe.skipIf(!QA_ENABLED)('PR-05A customer message at day 15 En destino', () 
     // the suite shares one account: park rows left by earlier tests so a tick only touches the message under test
     await w.admin.from('order_shipment_messages').update({ next_attempt_at: '2999-01-01T00:00:00Z' }).eq('account_id', w.acc).in('status', ['pending', 'failed'])
   })
+  const messagingGate = process.env.SHALOM_CUSTOMER_MESSAGES_ENABLED
   afterEach(() => {
+    if (messagingGate === undefined) delete process.env.SHALOM_CUSTOMER_MESSAGES_ENABLED
+    else process.env.SHALOM_CUSTOMER_MESSAGES_ENABLED = messagingGate
     sendCalls = []
     sendOk()
     meta.calls.length = 0
@@ -365,6 +368,8 @@ describe.skipIf(!QA_ENABLED)('PR-05A customer message at day 15 En destino', () 
     const limaDay15 = (iso: string) => Date.UTC(...(() => { const d = new Date(Date.parse(iso) - 5 * 3_600_000); return [d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()] as [number, number, number] })()) + 5 * 3_600_000 + 15 * 86_400_000
 
     it('day 14: 0 alert, 0 message. Day 15: 1 alert + 1 message attempt. Second tick the same day: 0 new alerts, 0 duplicate messages. Failed / uncertain never stop the tracking', async () => {
+      // the tick only sends customer messages with the global switch of the process ON (poller messaging gate); restored in afterEach
+      process.env.SHALOM_CUSTOMER_MESSAGES_ENABLED = 'true'
       clockMs = Date.parse('2027-03-01T15:00:00Z')
       const arrival = arrivalNow()
       const order = await o.ready('tick')

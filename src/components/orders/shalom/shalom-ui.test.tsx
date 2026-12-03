@@ -291,3 +291,29 @@ describe('DerivedLogisticsIndicator · the list shows the PR-05 status when a sh
     expect(screen.getByTestId('pr04-indicator')).toBeTruthy()
   })
 })
+
+describe('ShalomSection · WACRM-SHALOM-H1 indicators', () => {
+  it.each(['identifiers_missing', 'identifiers_invalid', 'guide_in_use', 'eligible_register'])('a validated voucher that is not in tracking (%s) is visible before ready_for_dispatch, without a form', async (reason) => {
+    stubFetch(() => ({ body: panel({ eligible: false, shipment: null, voucher_pending: reason }) }))
+    render(<ShalomSection orderId={ORDER} />)
+    expect(await screen.findByText(`voucherPending.reason.${reason}`)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'register' })).toBeNull()
+  })
+
+  it('a ready_for_dispatch order with a pending voucher keeps the manual form', async () => {
+    stubFetch(() => ({ body: panel({ eligible: true, shipment: null, voucher_pending: 'identifiers_missing' }) }))
+    render(<ShalomSection orderId={ORDER} />)
+    expect(await screen.findByText('voucherPending.reason.identifiers_missing')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'register' })).toBeTruthy()
+  })
+
+  it('a suspended guide says so, keeps its last status, cannot be refreshed and can still be corrected', async () => {
+    stubFetch(() => ({ body: panel({ shipment: shipment({ suspended_at: '2026-12-01T17:00:00Z', suspended_reason: 'voucher_contradiction', next_poll_at: null }) }) }))
+    render(<ShalomSection orderId={ORDER} />)
+    expect(await screen.findByText('suspended.voucher_contradiction')).toBeTruthy()
+    expect(screen.getByText('12345678')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'refresh' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'correct' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'sendVoucher' })).toBeNull()
+  })
+})

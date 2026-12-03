@@ -26,6 +26,8 @@ export interface ShipmentView {
   pickup_state: PickupState
   pickup_alerted_at: string | null
   pickup_abandoned_at: string | null
+  suspended_at?: string | null
+  suspended_reason?: 'voucher_contradiction' | 'operator_pause' | null
 }
 
 export interface ShipmentEventView {
@@ -98,6 +100,7 @@ export interface ShipmentPanelData {
   voucher_messages?: VoucherMessageView[]
   days_at_destination: number | null
   can_stop: boolean
+  voucher_pending?: 'identifiers_missing' | 'identifiers_invalid' | 'guide_in_use' | 'eligible_register' | null
 }
 
 export interface ShipmentSummaryData {
