@@ -211,20 +211,31 @@ BEGIN
      OR v_result->>'order_status' IS DISTINCT FROM 'processed' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: synthetic confirmed dispatch: %',v_result;
   END IF;
-  v_stage := 'walk_manual_statuses';
-  FOR v_events IN 1..3 LOOP
-    v_result := public.transition_manual_carrier_status(
-      v_account,v_logi,v_order,
-      CASE v_events WHEN 1 THEN 'mark_in_transit'
-        WHEN 2 THEN 'mark_at_destination' ELSE 'finalize' END,NULL);
-    IF v_result->>'ok' IS DISTINCT FROM 'true'
-       OR v_result->>'changed' IS DISTINCT FROM 'true'
-       OR v_result->>'status' IS DISTINCT FROM
-          CASE v_events WHEN 1 THEN 'in_transit'
-            WHEN 2 THEN 'at_destination' ELSE 'finalized' END THEN
-      RAISE EXCEPTION 'MANUAL_FLOW_FAIL: status progression step %: %',v_events,v_result;
-    END IF;
-  END LOOP;
+  -- Explicit transition checks make each failing step unambiguous.
+  v_stage := 'mark_in_transit';
+  v_result := public.transition_manual_carrier_status(
+    v_account,v_logi,v_order,'mark_in_transit',NULL);
+  IF v_result->>'ok' IS DISTINCT FROM 'true'
+     OR v_result->>'changed' IS DISTINCT FROM 'true'
+     OR v_result->>'status' IS DISTINCT FROM 'in_transit' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: mark_in_transit: %',v_result;
+  END IF;
+  v_stage := 'mark_at_destination';
+  v_result := public.transition_manual_carrier_status(
+    v_account,v_logi,v_order,'mark_at_destination',NULL);
+  IF v_result->>'ok' IS DISTINCT FROM 'true'
+     OR v_result->>'changed' IS DISTINCT FROM 'true'
+     OR v_result->>'status' IS DISTINCT FROM 'at_destination' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: mark_at_destination: %',v_result;
+  END IF;
+  v_stage := 'finalize_after_destination';
+  v_result := public.transition_manual_carrier_status(
+    v_account,v_logi,v_order,'finalize',NULL);
+  IF v_result->>'ok' IS DISTINCT FROM 'true'
+     OR v_result->>'changed' IS DISTINCT FROM 'true'
+     OR v_result->>'status' IS DISTINCT FROM 'finalized' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: finalize_after_destination: %',v_result;
+  END IF;
   v_stage := 'finalize_replay';
   v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'finalize',NULL);
   IF v_result->>'ok' IS DISTINCT FROM 'true'
