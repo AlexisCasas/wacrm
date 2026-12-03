@@ -40,18 +40,21 @@ beforeAll(async () => {
 const orderId = "11111111-1111-4111-8111-111111111111";
 const receipt = { id: "22222222-2222-4222-8222-222222222222", original_filename: "olva.pdf" };
 const success = (body: object) => ({ ok: true, status: 200, body });
+// The fixture returns stable synthetic responses. We verify that each
+// component requested only the expected read endpoints after rendering.
+const documentsUrl = `/api/orders/logistics/orders/${orderId}/manual-carrier-documents`;
+const statusUrl = `/api/orders/logistics/orders/${orderId}/manual-status`;
 function mockPacking(status: string) {
-  mockedApi.mockImplementation(async (path) => {
-    if (path.endsWith("/manual-carrier-documents")) return success({ documents: [receipt] }) as never;
-    if (path.endsWith("/manual-status")) return success({ status }) as never;
-    throw Error("Unexpected external request: " + path);
-  });
+  mockedApi
+    .mockResolvedValueOnce(success({ documents: [receipt] }) as never)
+    .mockResolvedValueOnce(success({ status }) as never);
 }
 function mockStatus(status: string, canReopen: boolean) {
-  mockedApi.mockImplementation(async (path) => {
-    if (path.endsWith("/manual-status")) return success({ status, can_reopen: canReopen }) as never;
-    throw Error("Unexpected external request: " + path);
-  });
+  mockedApi.mockResolvedValue(success({ status, can_reopen: canReopen }) as never);
+}
+function expectReadOnlyCalls(allowed: string[]) {
+  expect(mockedApi.mock.calls.map((args) => args[0])).toEqual(allowed);
+  expect(mockedApi.mock.calls.every((args) => args[1] === undefined)).toBe(true);
 }
 beforeEach(() => mockedApi.mockReset());
 afterEach(cleanup);
@@ -79,6 +82,7 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     render(<ManualPackagingQa orderId={orderId} />);
     expect(await screen.findByRole("button", { name: "Enviar plantilla de embalaje" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
   it("does not start or resend a processed manual order", async () => {
     mockPacking("processed");
@@ -86,23 +90,27 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(await screen.findByText(/pedido Procesado/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Enviar plantilla de embalaje" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
   it("blocks operations when the server returns an unexpected status", async () => {
     mockPacking("not-a-status");
     render(<ManualPackagingQa orderId={orderId} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Acciones bloqueadas");
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
   it("hides supervisor-only reopening from logistics operators", async () => {
     mockStatus("finalized", false);
     render(<ManualStatusQa orderId={orderId} />);
     await waitFor(() => expect(screen.getByText("Finalizado")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Reabrir a Procesado" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([statusUrl]);
   });
   it("requires a reason before allowing supervisor to reopen", async () => {
     mockStatus("finalized", true);
     render(<ManualStatusQa orderId={orderId} />);
     expect(await screen.findByRole("button", { name: "Reabrir a Procesado" })).toBeDisabled();
     expect(screen.getByLabelText("Motivo de reapertura (supervisor)")).toBeInTheDocument();
+    expectReadOnlyCalls([statusUrl]);
   });
 });
