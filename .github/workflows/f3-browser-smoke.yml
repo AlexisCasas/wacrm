@@ -87,12 +87,28 @@ jobs:
       - name: Start the application
         run: |
           set -euo pipefail
+          # Next.js standalone does not copy public assets or .next/static.
+          # Copy only into this disposable runner, never into the application repository.
+          test -d .next/standalone
+          test -d .next/static
+          mkdir -p .next/standalone/.next
+          cp -a .next/static .next/standalone/.next/static
+          if [ -d public ]; then cp -a public .next/standalone/public; fi
+          asset="$(find .next/standalone/.next/static/chunks -type f -name '*.js' -print -quit)"
+          test -n "$asset"
+          asset_url="/_next/static/${asset#*.next/standalone/.next/static/}"
           cd .next/standalone
           NODE_ENV=production PORT=3000 HOSTNAME=127.0.0.1 nohup node server.js >"$RUNNER_TEMP/app.log" 2>&1 &
           for attempt in $(seq 1 60); do
             code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:3000/api/orders/incidents/access || true)"
             # 401 = the route is up and refuses a request without a session
-            if [ "$code" = 401 ]; then echo "app ready after $attempt attempts"; exit 0; fi
+            if [ "$code" = 401 ]; then
+              # HTTP readiness alone can pass while the JS chunks are missing.
+              asset_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:3000$asset_url" || true)"
+              test "$asset_code" = 200 || { echo "static asset readiness failed: HTTP $asset_code"; exit 1; }
+              echo "app and static assets ready after $attempt attempts"
+              exit 0
+            fi
             sleep 2
           done
           echo "app not ready (last status $code)"; tail -n 40 "$RUNNER_TEMP/app.log"; exit 1
