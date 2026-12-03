@@ -70,11 +70,18 @@ export function ManualPendingPreview() {
     return () => window.removeEventListener(LOGISTICS_CHANGED_EVENT, invalidate);
   }, []);
 
+  // Whenever the manual panel is open and its data was invalidated by a
+  // logistics event, refresh automatically; do not require close/reopen.
+  // The inFlight guard prevents duplicate requests.
+  useEffect(() => {
+    if (!expanded || loaded || inFlight.current || busy || error) return;
+    void load(true);
+  }, [expanded, loaded, busy, error, load]);
+
   const toggle = () => {
     const willOpen = !expanded;
     setExpanded(willOpen);
     if (!willOpen) setOpenedId(null);
-    if (willOpen && !loaded && !inFlight.current) void load(true);
   };
 
   return (
