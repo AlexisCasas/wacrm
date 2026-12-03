@@ -1,7 +1,6 @@
 name: Other Carriers SQL QA
 
-# Ephemeral PostgreSQL/Supabase on the GitHub runner only.
-# No production credentials, no deploy, no VPS, no real customer data.
+# Only on isolated GitHub runners. Never use production credentials or data.
 on:
   push:
     branches:
@@ -22,7 +21,7 @@ concurrency:
 
 jobs:
   apply:
-    name: Replay migrations in fresh isolated Supabase
+    name: Replay migrations in isolated Supabase
     if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -43,71 +42,52 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          versions="$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | cut -d '_' -f1 | sort)"
-          duplicates="$(printf '%s\n' "$versions" | uniq -d)"
+          versions="$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\\n' | cut -d '_' -f1 | sort)"
+          duplicates="$(printf '%s\\n' "$versions" | uniq -d)"
           if [ -n "$duplicates" ]; then
-            printf 'Duplicate migration versions:\n%s\n' "$duplicates" >&2
+            printf 'Duplicate migration versions:\\n%s\\n' "$duplicates" >&2
             exit 1
           fi
+          echo 'MIGRATION_VERSIONS=PASS'
       - uses: supabase/setup-cli@v1
         with:
           version: 2.113.0
-      - name: Diagnose isolated runner prerequisites
+      - name: Diagnose runner prerequisites
         shell: bash
         run: |
           set -euo pipefail
-          echo "SUPABASE_CLI_VERSION=$(supabase --version)"
-          echo "DOCKER_SERVER_VERSION=$(docker version --format '{{.Server.Version}}')"
-          echo "DOCKER_DAEMON_STATE=$(docker info --format '{{.ServerVersion}}')"
+          supabase --version
+          docker version
+          docker info --format '{{.ServerVersion}}'
           df -h .
-          docker system df
-      - name: PostgreSQL 17 isolated container smoke test
+      - name: Smoke test PostgreSQL 17 image
         shell: bash
         run: |
           set -euo pipefail
           docker run --rm postgres:17-alpine postgres --version
-          echo 'POSTGRES_CONTAINER_RUNTIME=PASS'
-      - name: Verify isolated Supabase project configuration
+          echo 'POSTGRES_IMAGE_SMOKE=PASS'
+      - name: Verify project configuration
         shell: bash
         run: |
           set -euo pipefail
           test -f supabase/config.toml
-          grep -Eq '^major_version = 17        shell: bash
-        run: |
-          set -o pipefail
-          supabase db start --debug > /tmp/other-carriers-db-start.log 2>&1
-          result=$?
-          if [ "$result" -ne 0 ]; then
-            echo "::error::Supabase ephemeral database failed to start (exit $result)"
-            echo "=== Last Supabase startup output (redact if diagnostics ever contain secrets) ==="
-            tail -n 100 /tmp/other-carriers-db-start.log
-            echo "=== Docker containers ==="
-            docker ps -a --format '{{.Names}} {{.Status}}' || true
-            exit "$result"
-          fi
-          echo "EPHEMERAL_DB_START=PASS"
-      - name: Replay ALL migrations from empty ephemeral database
-        run: supabase db reset --local --no-seed
-      - name: Assert manual carrier schema, constraints and functions
-        run: supabase db query --local --file supabase/ci/verify-other-carriers-schema.sql
- supabase/config.toml
-          echo 'SUPABASE_PROJECT_CONFIG=PASS'
-      - name: Start isolated local Supabase database on runner
+          grep -Eq '^major_version = 17$' supabase/config.toml
+          echo 'SUPABASE_CONFIG=PASS'
+      - name: Start isolated Supabase database
         shell: bash
         run: |
-          set -o pipefail
+          set +e
           supabase db start --debug > /tmp/other-carriers-db-start.log 2>&1
           result=$?
+          set -e
           if [ "$result" -ne 0 ]; then
-            echo "::error::Supabase ephemeral database failed to start (exit $result)"
-            echo "=== Last Supabase startup output (redact if diagnostics ever contain secrets) ==="
+            echo "::error::Isolated Supabase failed to start (exit $result)"
             tail -n 100 /tmp/other-carriers-db-start.log
-            echo "=== Docker containers ==="
             docker ps -a --format '{{.Names}} {{.Status}}' || true
             exit "$result"
           fi
-          echo "EPHEMERAL_DB_START=PASS"
-      - name: Replay ALL migrations from empty ephemeral database
+          echo 'EPHEMERAL_DB_START=PASS'
+      - name: Replay all migrations from scratch
         run: supabase db reset --local --no-seed
-      - name: Assert manual carrier schema, constraints and functions
+      - name: Verify other-carrier schema
         run: supabase db query --local --file supabase/ci/verify-other-carriers-schema.sql
