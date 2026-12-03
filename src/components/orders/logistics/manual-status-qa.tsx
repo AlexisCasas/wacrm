@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { api, notifyLogisticsChanged } from "@/components/orders/logistics/api";
+import { api, LOGISTICS_CHANGED_EVENT, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
 const QA_STATUS = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
   process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS === "true";
@@ -34,8 +34,15 @@ export function ManualStatusQa({ orderId }: { orderId: string }) {
   useEffect(() => {
     if (!QA_STATUS) return;
     const handle = setTimeout(() => void load(), 0);
-    return () => clearTimeout(handle);
-  }, [load]);
+    const changed = (event: Event) => {
+      if ((event as CustomEvent<{ orderId?: string }>).detail?.orderId === orderId) void load();
+    };
+    window.addEventListener(LOGISTICS_CHANGED_EVENT, changed);
+    return () => {
+      clearTimeout(handle);
+      window.removeEventListener(LOGISTICS_CHANGED_EVENT, changed);
+    };
+  }, [load, orderId]);
 
   const transition = async (action: "finalize" | "reopen") => {
     if (!status || blocked || busy) return;

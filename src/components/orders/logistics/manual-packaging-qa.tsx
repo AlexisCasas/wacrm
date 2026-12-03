@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { api, newRequestKey, notifyLogisticsChanged } from "@/components/orders/logistics/api";
+import { api, LOGISTICS_CHANGED_EVENT, newRequestKey, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
 // Separate manual-only QA controls. Never rendered for Shalom or with preview off.
 // Both corresponding server endpoints must be independently enabled on isolated QA.
@@ -24,21 +24,41 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   useEffect(() => {
     if (!QA_PACKAGING) return;
     let cancelled = false;
+    let reading = false;
     const load = async () => {
-      const response = await api<{ documents: Receipt[] }>(
-        `/api/orders/logistics/orders/${orderId}/manual-carrier-documents`,
-      );
+      if (reading) return;
+      reading = true;
+      const [receipts, state] = await Promise.all([
+        api<{ documents: Receipt[] }>(
+          `/api/orders/logistics/orders/${orderId}/manual-carrier-documents`,
+        ),
+        api<{ status: string }>(
+          `/api/orders/logistics/orders/${orderId}/manual-status`,
+        ),
+      ]);
+      reading = false;
       if (cancelled) return;
-      if (!response.ok || !Array.isArray(response.body.documents)) {
-        setError("No se pudieron consultar las boletas del pedido.");
+      if (!receipts.ok || !Array.isArray(receipts.body.documents) || !state.ok ||
+          !["pending", "packing", "processed", "finalized"].includes(state.body.status)) {
+        setError("No se pudieron verificar boletas y estado. Acciones bloqueadas.");
         setPhase("blocked");
         return;
       }
-      setDocuments(response.body.documents);
-      setPhase("ready");
+      setDocuments(receipts.body.documents);
+      setReceiptId((previous) => receipts.body.documents.some((doc) => doc.id === previous) ? previous : "");
+      setError("");
+      setPhase(state.body.status === "packing" ? "packing" :
+        state.body.status === "processed" || state.body.status === "finalized" ? "processed" : "ready");
     };
+    const changed = (event: Event) => {
+      if ((event as CustomEvent<{ orderId?: string }>).detail?.orderId === orderId) void load();
+    };
+    window.addEventListener(LOGISTICS_CHANGED_EVENT, changed);
     void load();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      window.removeEventListener(LOGISTICS_CHANGED_EVENT, changed);
+    };
   }, [orderId]);
 
   const start = async () => {
