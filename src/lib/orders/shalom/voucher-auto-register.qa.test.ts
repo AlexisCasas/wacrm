@@ -114,6 +114,18 @@ describe.skipIf(!QA_ENABLED)('WACRM-SHALOM-H1 · validated voucher → tracking 
     expect(sendMessage).not.toHaveBeenCalled()
   })
 
+  it('OBS02 / OBS03: the panel explains a pending voucher; the manual correction cannot take a guide that belongs to another order', async () => {
+    const incomplete = await w.mkOrder(w.acc, 'h1-pending')
+    const doc = await upload(incomplete, 'h1-pending')
+    expect(await reviewDocument(ctx(), w.admin, doc, { action: 'validate', reviewedData: { dni: '12345678' } })).toMatchObject({ ok: true })
+    expect(await getShipmentPanel(ctx(), incomplete, false)).toMatchObject({ ok: true, body: { shipment: null, voucher_pending: 'identifiers_missing' } })
+    const first = await registered('dup-a')
+    const second = await registered('dup-b')
+    expect(await correctShipment(ctx(), w.admin, second.order, { numero: first.numero, codigo: 'QA01', expectedVersion: 1 })).toMatchObject({ ok: false, status: 409, error: 'guide_in_use' })
+    expect(await shipment(second.order)).toMatchObject({ tracking_number: second.numero, identifier_version: 1 })
+    expect(await getShipmentPanel(ctx(), first.order, false)).toMatchObject({ ok: true, body: { voucher_pending: null, shipment: { suspended_at: null } } })
+  })
+
   it('QA05 / QA22: the guide is corrected by a new voucher WHILE the old one is being queried: the late answer is ignored', async () => {
     const { order, numero } = await registered('late')
     const corrected = mkNum()

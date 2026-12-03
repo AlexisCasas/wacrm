@@ -2794,7 +2794,14 @@
     "removeCancel": "Cancel",
     "removeConfirm": "Remove from list",
     "removeError": "The order could not be removed. It is still in the list; try again.",
-    "stateBadge": {"confirmed": "Confirmed", "processed": "Processed", "in_transit": "In transit", "at_destination": "At destination", "finalized": "Completed", "not_found": "Not found"},
+    "stateBadge": {
+      "confirmed": "Confirmed",
+      "processed": "Processed",
+      "in_transit": "In transit",
+      "at_destination": "At destination",
+      "finalized": "Completed",
+      "not_found": "Not found"
+    },
     "title": "Confirmed orders",
     "subtitle": "Confirmed orders ready for logistics management.",
     "statOrders": "Loaded orders",
@@ -3311,7 +3318,9 @@
       "destination_customer_message_uncertain": "Customer message: outcome unknown",
       "destination_customer_message_skipped": "Customer message skipped",
       "destination_customer_message_retry_requested": "Message retry requested",
-      "auto_registration_skipped": "Not added to tracking automatically: review the voucher guide"
+      "auto_registration_skipped": "Not added to tracking automatically: review the voucher guide",
+      "tracking_suspended": "Tracking suspended",
+      "tracking_resumed": "Tracking resumed"
     },
     "outcome": {
       "ok": "Good answer",
@@ -3367,7 +3376,9 @@
       "send_uncertain": "The send could not be confirmed: check the conversation.",
       "conversation_forbidden": "You do not have access to the conversation of this order.",
       "storage_failed": "The document could not be prepared.",
-      "shalom_guide_unavailable": "The order has no registered guide."
+      "shalom_guide_unavailable": "The order has no registered guide.",
+      "guide_in_use": "That guide already belongs to another order.",
+      "suspended": "Tracking of this guide is suspended."
     },
     "pickupTitle": "Pickup at destination",
     "shalomStatus": "Shalom status",
@@ -3422,7 +3433,20 @@
     "resolvedToast": "Message outcome recorded.",
     "alert15Short": "15-day alert",
     "abandonedShort": "Abandoned · {days} days",
-    "atDestinationShort": "At destination · {days} d"
+    "atDestinationShort": "At destination · {days} d",
+    "suspended": {
+      "voucher_contradiction": "Tracking suspended: a validated voucher contradicts this guide. It is not queried and the customer is not notified. Correct the guide or validate a matching voucher.",
+      "operator_pause": "Tracking paused by operations. It is not queried and the customer is not notified."
+    },
+    "voucherPending": {
+      "title": "Tracking pending.",
+      "reason": {
+        "identifiers_missing": "The validated voucher has no Shalom number and code.",
+        "identifiers_invalid": "The Shalom number or code of the validated voucher is not well formed.",
+        "guide_in_use": "That guide already belongs to another order.",
+        "eligible_register": "The voucher was validated before automatic registration was enabled and awaits reconciliation."
+      }
+    }
   },
   "OrderPayments": {
     "title": "Payments",

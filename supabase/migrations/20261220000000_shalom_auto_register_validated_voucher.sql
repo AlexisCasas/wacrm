@@ -2,8 +2,8 @@
 -- 20261220000000_shalom_auto_register_validated_voucher  (WACRM-SHALOM-H1)
 --
 -- A VALIDATED Shalom voucher with correct identifiers puts its order into the tracking synchronizer by itself: no operator action, and no need to reach
--- `ready_for_dispatch` (voucher_validated and packing qualify too). ADDITIVE: no existing function is redefined, no existing row is touched, and NOTHING
--- changes until order_shipment_settings.shalom_auto_register_from_voucher is turned ON for an account (default FALSE, no UI: deploy gate / kill switch).
+-- `ready_for_dispatch` (voucher_validated and packing qualify too). No existing row is touched; the only existing functions redefined are the four set-based
+-- message / alert jobs (one `suspended_at IS NULL` condition each, section 3b). NOTHING changes until order_shipment_settings.shalom_auto_register_from_voucher is turned ON for an account (default FALSE, no UI: deploy gate / kill switch).
 --
 -- Where: a trigger on order_logistics, the row every voucher validation writes (review_order_document today, any future validation path too). It runs INSIDE
 -- the validating transaction, so:
@@ -39,7 +39,7 @@ BEGIN
   IF v_types IS NULL OR NOT ('shipment_registered' = ANY (v_types)) THEN
     RAISE EXCEPTION 'could not read the current event vocabulary' USING ERRCODE = '55000';
   END IF;
-  v_types := ARRAY(SELECT DISTINCT x FROM unnest(v_types || ARRAY['auto_registration_skipped']) x);
+  v_types := ARRAY(SELECT DISTINCT x FROM unnest(v_types || ARRAY['auto_registration_skipped', 'tracking_suspended', 'tracking_resumed']) x);
   ALTER TABLE public.order_shipment_events DROP CONSTRAINT order_shipment_events_type_check;
   EXECUTE format('ALTER TABLE public.order_shipment_events ADD CONSTRAINT order_shipment_events_type_check CHECK (event_type IN (%s))',
                  (SELECT string_agg(quote_literal(x), ', ' ORDER BY x) FROM unnest(v_types) x));
@@ -73,6 +73,333 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
 $$;
 ALTER FUNCTION public.order_shipments_auto_register_enabled(UUID) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.order_shipments_auto_register_enabled(UUID) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 3b. Reversible suspension of a QUESTIONED guide (OBS01) -----------------------------------------------------------------------------------
+-- Not a tracking_state: the shipment keeps its state, last logistic status, episode and history. While suspended_at is set there is no query, no new alert,
+-- no customer notice and no pickup progression for it. It ends by itself when the guide is corrected (new identifier_version) or when a validated voucher
+-- agrees with it again; stopping / delivering also clears it.
+ALTER TABLE public.order_shipments ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
+ALTER TABLE public.order_shipments ADD COLUMN IF NOT EXISTS suspended_reason TEXT;
+ALTER TABLE public.order_shipments ADD COLUMN IF NOT EXISTS suspended_document_id UUID;
+ALTER TABLE public.order_shipments DROP CONSTRAINT IF EXISTS order_shipments_suspension_check;
+ALTER TABLE public.order_shipments ADD CONSTRAINT order_shipments_suspension_check
+  CHECK ((suspended_at IS NULL) = (suspended_reason IS NULL) AND (suspended_reason IS NULL OR suspended_reason IN ('voucher_contradiction', 'operator_pause')));
+
+CREATE OR REPLACE FUNCTION public.order_shipments_suspension_guard()
+RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF OLD.suspended_at IS NOT NULL AND (NEW.identifier_version IS DISTINCT FROM OLD.identifier_version OR NEW.tracking_state IN ('stopped', 'delivered')) THEN
+    NEW.suspended_at := NULL;
+    NEW.suspended_reason := NULL;
+    NEW.suspended_document_id := NULL;
+  END IF;
+  IF NEW.suspended_at IS NOT NULL THEN
+    IF OLD.suspended_at IS NOT NULL AND NEW.refresh_requested_at IS DISTINCT FROM OLD.refresh_requested_at THEN
+      RAISE EXCEPTION 'shipment_suspended' USING ERRCODE = '55000';
+    END IF;
+    -- not claimable, and an answer already in flight loses its claim (ignored by apply_shipment_poll)
+    NEW.next_poll_at := NULL;
+    NEW.claim_token := NULL;
+    NEW.lease_until := NULL;
+  ELSIF OLD.suspended_at IS NOT NULL AND NEW.tracking_state = 'active' AND NEW.next_poll_at IS NULL THEN
+    NEW.next_poll_at := now();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+ALTER FUNCTION public.order_shipments_suspension_guard() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.order_shipments_suspension_guard() FROM PUBLIC, anon, authenticated, service_role;
+-- "zz": after the existing BEFORE UPDATE triggers
+DROP TRIGGER IF EXISTS order_shipments_zz_suspension ON public.order_shipments;
+CREATE TRIGGER order_shipments_zz_suspension BEFORE UPDATE ON public.order_shipments FOR EACH ROW EXECUTE FUNCTION public.order_shipments_suspension_guard();
+
+CREATE OR REPLACE FUNCTION public.order_shipments_suspension_audit()
+RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF NEW.suspended_at IS NOT NULL AND (OLD.suspended_at IS NULL OR OLD.suspended_reason IS DISTINCT FROM NEW.suspended_reason) THEN
+    PERFORM public.order_shipments_log(NEW.account_id, NEW.order_id, 'tracking_suspended', NEW.logistic_status, NULL, NEW.identifier_version, NULL, 'system',
+      jsonb_strip_nulls(jsonb_build_object('reason', NEW.suspended_reason, 'document_id', NEW.suspended_document_id)));
+  ELSIF OLD.suspended_at IS NOT NULL AND NEW.suspended_at IS NULL AND NEW.tracking_state NOT IN ('stopped', 'delivered') THEN
+    PERFORM public.order_shipments_log(NEW.account_id, NEW.order_id, 'tracking_resumed', NULL, NEW.logistic_status, NEW.identifier_version, NULL, 'system',
+      jsonb_build_object('reason', CASE WHEN NEW.identifier_version IS DISTINCT FROM OLD.identifier_version THEN 'guide_corrected' ELSE 'confirmed' END,
+                         'was', OLD.suspended_reason));
+  END IF;
+  RETURN NULL;
+END;
+$$;
+ALTER FUNCTION public.order_shipments_suspension_audit() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.order_shipments_suspension_audit() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS order_shipments_suspension_audit ON public.order_shipments;
+CREATE TRIGGER order_shipments_suspension_audit AFTER UPDATE ON public.order_shipments
+  FOR EACH ROW WHEN (OLD.suspended_at IS DISTINCT FROM NEW.suspended_at OR OLD.suspended_reason IS DISTINCT FROM NEW.suspended_reason) EXECUTE FUNCTION public.order_shipments_suspension_audit();
+
+-- a suspended guide never reaches WhatsApp: no new ledger row, no step into sending / no new voucher claim. The existing rows are kept as they are.
+CREATE OR REPLACE FUNCTION public.order_shipment_suspended_message_guard()
+RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.order_shipments s WHERE s.order_id = NEW.order_id AND s.suspended_at IS NOT NULL) THEN
+    IF TG_OP = 'INSERT' OR (NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('claimed', 'sending')) THEN
+      RAISE EXCEPTION 'shipment_suspended' USING ERRCODE = '55000';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+ALTER FUNCTION public.order_shipment_suspended_message_guard() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.order_shipment_suspended_message_guard() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS order_shipment_messages_zz_suspended ON public.order_shipment_messages;
+CREATE TRIGGER order_shipment_messages_zz_suspended BEFORE INSERT OR UPDATE OF status ON public.order_shipment_messages
+  FOR EACH ROW EXECUTE FUNCTION public.order_shipment_suspended_message_guard();
+DROP TRIGGER IF EXISTS order_shipment_voucher_messages_zz_suspended ON public.order_shipment_voucher_messages;
+CREATE TRIGGER order_shipment_voucher_messages_zz_suspended BEFORE INSERT OR UPDATE OF status ON public.order_shipment_voucher_messages
+  FOR EACH ROW EXECUTE FUNCTION public.order_shipment_suspended_message_guard();
+
+-- The four set-based jobs skip suspended shipments. Bodies are IDENTICAL to 20261204000013 / 15 / 16 except for the lines marked H1.
+CREATE OR REPLACE FUNCTION public.evaluate_destination_alerts(p_now TIMESTAMPTZ DEFAULT now(), p_days INTEGER DEFAULT 15)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  r RECORD;
+  v_id UUID;
+  v_created INTEGER := 0;
+  v_notified INTEGER := 0;
+  v_ids UUID[] := ARRAY[]::UUID[];
+  v_due DATE;
+BEGIN
+  IF p_days IS NULL OR p_days < 1 THEN RAISE EXCEPTION 'invalid_request' USING ERRCODE = '22023'; END IF;
+  FOR r IN
+    SELECT s.id, s.account_id, s.order_id, s.destination_episode, s.destination_entered_at, s.identifier_version
+      FROM public.order_shipments s
+      JOIN public.order_shipment_settings st ON st.account_id = s.account_id AND st.shalom_tracking_enabled
+      JOIN public.order_integration_settings ois ON ois.account_id = s.account_id AND ois.logistics_mvp_enabled
+     WHERE s.tracking_state IN ('active', 'requires_attention')
+       AND s.suspended_at IS NULL -- H1
+       AND s.logistic_status = 'at_destination' AND s.destination_entered_at IS NOT NULL
+       AND (p_now AT TIME ZONE 'America/Lima')::date >= (s.destination_entered_at AT TIME ZONE 'America/Lima')::date + p_days
+  LOOP
+    v_due := (r.destination_entered_at AT TIME ZONE 'America/Lima')::date + p_days;
+    v_id := NULL;
+    INSERT INTO public.order_shipment_alerts (account_id, order_id, destination_episode, due_date, created_at)
+    VALUES (r.account_id, r.order_id, r.destination_episode, v_due, p_now)
+    ON CONFLICT (order_id, destination_episode, kind) DO NOTHING
+    RETURNING id INTO v_id;
+    IF v_id IS NOT NULL THEN
+      v_created := v_created + 1;
+      v_ids := v_ids || v_id;
+      PERFORM public.order_shipments_log(r.account_id, r.order_id, 'alert_created', NULL, 'at_destination', r.identifier_version, NULL, 'system',
+        jsonb_build_object('alert_id', v_id, 'episode', r.destination_episode, 'kind', 'destination_15d', 'due_date', v_due));
+      v_notified := v_notified + public.order_shipments_notify_alert(r.account_id, r.order_id, p_days);
+    END IF;
+  END LOOP;
+  RETURN jsonb_build_object('created', v_created, 'notified', v_notified, 'alert_ids', to_jsonb(v_ids));
+END;
+$$;
+ALTER FUNCTION public.evaluate_destination_alerts(TIMESTAMPTZ, INTEGER) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.evaluate_destination_alerts(TIMESTAMPTZ, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.evaluate_destination_alerts(TIMESTAMPTZ, INTEGER) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.evaluate_pickup_day15(p_now TIMESTAMPTZ DEFAULT now(), p_days INTEGER DEFAULT 15)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  r RECORD;
+  v_alerted INTEGER := 0;
+  v_due INTEGER := 0;
+  v_id UUID;
+BEGIN
+  IF p_days IS NULL OR p_days < 1 THEN RAISE EXCEPTION 'invalid_request' USING ERRCODE = '22023'; END IF;
+
+  -- 1. the pickup condition reaches alerted_15d (independent of the message switch)
+  WITH moved AS (
+    UPDATE public.order_shipments s SET pickup_state = 'alerted_15d', pickup_state_at = p_now, pickup_alerted_at = p_now
+      FROM public.order_shipment_settings st, public.order_integration_settings ois
+     WHERE st.account_id = s.account_id AND st.shalom_tracking_enabled AND ois.account_id = s.account_id AND ois.logistics_mvp_enabled
+       AND s.tracking_state IN ('active', 'requires_attention') AND s.logistic_status = 'at_destination' AND s.pickup_state = 'waiting_pickup'
+       AND s.suspended_at IS NULL -- H1
+       AND s.destination_entered_at IS NOT NULL
+       AND (p_now AT TIME ZONE 'America/Lima')::date >= (s.destination_entered_at AT TIME ZONE 'America/Lima')::date + p_days
+    RETURNING s.id
+  )
+  SELECT count(*) INTO v_alerted FROM moved;
+
+  -- 2. the customer message becomes DUE (ledger row) when the switch is ON; once per episode
+  FOR r IN
+    SELECT s.account_id, s.order_id, s.destination_episode, s.identifier_version, o.conversation_id,
+           st.customer_message_template_name AS tname, st.customer_message_template_language AS tlang, st.customer_message_template_params AS tparams
+      FROM public.order_shipments s
+      JOIN public.order_shipment_settings st ON st.account_id = s.account_id AND st.shalom_tracking_enabled AND st.destination_customer_message_enabled
+      JOIN public.order_integration_settings ois ON ois.account_id = s.account_id AND ois.logistics_mvp_enabled
+      JOIN public.order_confirmations o ON o.id = s.order_id AND o.account_id = s.account_id
+     WHERE s.tracking_state IN ('active', 'requires_attention') AND s.logistic_status = 'at_destination' AND s.pickup_state = 'alerted_15d'
+       AND s.suspended_at IS NULL -- H1
+       AND NOT EXISTS (SELECT 1 FROM public.order_shipment_messages m WHERE m.order_id = s.order_id AND m.destination_episode = s.destination_episode AND m.kind = 'destination_15d_customer')
+  LOOP
+    v_id := NULL;
+    INSERT INTO public.order_shipment_messages (account_id, order_id, destination_episode, conversation_id, template_name, template_language, template_params, next_attempt_at, created_at)
+    VALUES (r.account_id, r.order_id, r.destination_episode, r.conversation_id, r.tname, r.tlang, r.tparams, p_now, p_now)
+    ON CONFLICT (order_id, destination_episode, kind) DO NOTHING
+    RETURNING id INTO v_id;
+    IF v_id IS NOT NULL THEN
+      v_due := v_due + 1;
+      PERFORM public.order_shipments_log(r.account_id, r.order_id, 'destination_customer_message_due', NULL, 'at_destination', r.identifier_version, NULL, 'system',
+        jsonb_build_object('episode', r.destination_episode, 'message_id', v_id, 'kind', 'destination_15d_customer'));
+    END IF;
+  END LOOP;
+  RETURN jsonb_build_object('alerted', v_alerted, 'messages_due', v_due);
+END;
+$$;
+ALTER FUNCTION public.evaluate_pickup_day15(TIMESTAMPTZ, INTEGER) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.evaluate_pickup_day15(TIMESTAMPTZ, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.evaluate_pickup_day15(TIMESTAMPTZ, INTEGER) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.claim_shipment_messages(
+  p_limit INTEGER DEFAULT 5, p_lease_seconds INTEGER DEFAULT 600, p_max_attempts INTEGER DEFAULT 3, p_order UUID DEFAULT NULL, p_now TIMESTAMPTZ DEFAULT now()
+) RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  r RECORD;
+  v_rows JSONB;
+BEGIN
+  IF p_limit IS NULL OR p_limit < 1 OR p_limit > 50 OR p_lease_seconds IS NULL OR p_lease_seconds < 5 OR p_max_attempts IS NULL OR p_max_attempts < 1 THEN
+    RAISE EXCEPTION 'invalid_request' USING ERRCODE = '22023';
+  END IF;
+  -- a send whose process died is NOT retried: it may have reached WhatsApp, so a person confirms it
+  FOR r IN
+    UPDATE public.order_shipment_messages m SET status = 'uncertain', error_code = 'process_interrupted', finished_at = p_now, claim_token = NULL, lease_until = NULL
+     WHERE m.status = 'sending' AND m.lease_until < p_now AND (p_order IS NULL OR m.order_id = p_order)
+    RETURNING m.account_id, m.order_id, m.id, m.destination_episode
+  LOOP
+    PERFORM public.order_shipments_log(r.account_id, r.order_id, 'destination_customer_message_uncertain', NULL, NULL,
+      (SELECT s.identifier_version FROM public.order_shipments s WHERE s.order_id = r.order_id), NULL, 'system',
+      jsonb_build_object('episode', r.destination_episode, 'message_id', r.id, 'error_code', 'process_interrupted'));
+  END LOOP;
+
+  WITH picked AS (
+    SELECT m.id
+      FROM public.order_shipment_messages m
+      JOIN public.order_shipment_settings st ON st.account_id = m.account_id AND st.shalom_tracking_enabled AND st.destination_customer_message_enabled
+      JOIN public.order_integration_settings ois ON ois.account_id = m.account_id AND ois.logistics_mvp_enabled
+     WHERE ((m.status = 'pending' AND m.next_attempt_at <= p_now)
+         OR (m.status = 'failed' AND m.attempt < p_max_attempts AND m.next_attempt_at IS NOT NULL AND m.next_attempt_at <= p_now)
+         OR (m.status = 'claimed' AND m.lease_until < p_now))
+       AND (p_order IS NULL OR m.order_id = p_order)
+       AND NOT EXISTS (SELECT 1 FROM public.order_shipments h WHERE h.order_id = m.order_id AND h.suspended_at IS NOT NULL) -- H1
+     ORDER BY m.created_at, m.id
+     LIMIT p_limit
+     FOR UPDATE OF m SKIP LOCKED
+  ), claimed AS (
+    UPDATE public.order_shipment_messages m
+       SET status = 'claimed', claim_token = gen_random_uuid(), lease_until = p_now + make_interval(secs => p_lease_seconds), claimed_at = p_now,
+           attempt = CASE WHEN m.status = 'claimed' THEN m.attempt ELSE m.attempt + 1 END
+      FROM picked WHERE m.id = picked.id
+    RETURNING m.id, m.account_id, m.order_id, m.destination_episode, m.conversation_id, m.template_name, m.template_language, m.template_params, m.claim_token, m.attempt
+  )
+  SELECT COALESCE(jsonb_agg(to_jsonb(c)), '[]'::jsonb) INTO v_rows FROM claimed c;
+  RETURN v_rows;
+END;
+$$;
+ALTER FUNCTION public.claim_shipment_messages(INTEGER, INTEGER, INTEGER, UUID, TIMESTAMPTZ) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.claim_shipment_messages(INTEGER, INTEGER, INTEGER, UUID, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_shipment_messages(INTEGER, INTEGER, INTEGER, UUID, TIMESTAMPTZ) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.evaluate_pickup_abandonment(p_now TIMESTAMPTZ DEFAULT now(), p_days INTEGER DEFAULT 20)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  r RECORD;
+  v_abandoned INTEGER := 0;
+BEGIN
+  IF p_days IS NULL OR p_days < 1 THEN RAISE EXCEPTION 'invalid_request' USING ERRCODE = '22023'; END IF;
+  FOR r IN
+    SELECT s.id, s.account_id, s.order_id, s.destination_episode, s.identifier_version, s.destination_entered_at
+      FROM public.order_shipments s
+      JOIN public.order_shipment_settings st ON st.account_id = s.account_id AND st.shalom_tracking_enabled
+      JOIN public.order_integration_settings ois ON ois.account_id = s.account_id AND ois.logistics_mvp_enabled
+     WHERE s.tracking_state IN ('active', 'requires_attention') AND s.logistic_status = 'at_destination' AND s.pickup_state IN ('waiting_pickup', 'alerted_15d')
+       AND s.suspended_at IS NULL -- H1
+       AND s.destination_entered_at IS NOT NULL
+       AND (p_now AT TIME ZONE 'America/Lima')::date >= (s.destination_entered_at AT TIME ZONE 'America/Lima')::date + p_days
+     ORDER BY s.destination_entered_at, s.id
+       FOR UPDATE OF s SKIP LOCKED
+  LOOP
+    UPDATE public.order_shipments SET pickup_state = 'abandoned', pickup_state_at = p_now, pickup_abandoned_at = p_now WHERE id = r.id;
+    v_abandoned := v_abandoned + 1;
+    PERFORM public.order_shipments_log(r.account_id, r.order_id, 'pickup_abandoned', 'at_destination', 'at_destination', r.identifier_version, NULL, 'system',
+      jsonb_build_object('episode', r.destination_episode, 'days', p_days, 'entered_at', r.destination_entered_at, 'abandoned_at', p_now));
+  END LOOP;
+  RETURN jsonb_build_object('abandoned', v_abandoned);
+END;
+$$;
+ALTER FUNCTION public.evaluate_pickup_abandonment(TIMESTAMPTZ, INTEGER) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.evaluate_pickup_abandonment(TIMESTAMPTZ, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.evaluate_pickup_abandonment(TIMESTAMPTZ, INTEGER) TO service_role;
+
+-- 3c. ONE definition of "this guide belongs to another order", shared by the automatic and the manual registration (OBS03) -------------------
+CREATE OR REPLACE FUNCTION public.order_shipments_guide_in_use(p_account UUID, p_order UUID, p_number TEXT, p_code TEXT)
+RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (
+      SELECT 1 FROM public.order_shipments x
+       WHERE x.account_id = p_account AND x.tracking_number = p_number AND x.tracking_code = p_code AND x.order_id <> p_order
+         AND x.tracking_state <> 'stopped'
+         AND NOT EXISTS (SELECT 1 FROM public.order_cancellations c WHERE c.order_id = x.order_id AND c.account_id = p_account)
+    ) OR EXISTS (
+      SELECT 1 FROM public.order_documents o
+        JOIN public.order_logistics l ON l.voucher_document_id = o.id AND l.account_id = o.account_id
+       WHERE o.account_id = p_account AND o.kind = 'voucher' AND o.status = 'validated' AND o.order_id <> p_order
+         AND btrim(o.reviewed_data ->> 'shalom_number') = p_number AND upper(btrim(o.reviewed_data ->> 'shalom_code')) = p_code
+         AND NOT EXISTS (SELECT 1 FROM public.order_cancellations c WHERE c.order_id = o.order_id AND c.account_id = p_account)
+    )
+$$;
+ALTER FUNCTION public.order_shipments_guide_in_use(UUID, UUID, TEXT, TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.order_shipments_guide_in_use(UUID, UUID, TEXT, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.order_shipments_guide_lock(p_account UUID, p_number TEXT, p_code TEXT)
+RETURNS VOID
+LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended('order_shipments_guide:' || p_account::text || ':' || p_number || '|' || p_code, 0))
+$$;
+ALTER FUNCTION public.order_shipments_guide_lock(UUID, TEXT, TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.order_shipments_guide_lock(UUID, TEXT, TEXT) FROM PUBLIC, anon, authenticated, service_role;
+
+-- every writer of a guide (register_order_shipment, correct_order_shipment_identifier, the automation) passes here; only with the account's switch ON
+CREATE OR REPLACE FUNCTION public.order_shipments_unique_guide()
+RETURNS TRIGGER
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' AND (NEW.tracking_number, NEW.tracking_code) IS NOT DISTINCT FROM (OLD.tracking_number, OLD.tracking_code) THEN
+    RETURN NEW;
+  END IF;
+  IF NOT public.order_shipments_auto_register_enabled(NEW.account_id) THEN
+    RETURN NEW;
+  END IF;
+  PERFORM public.order_shipments_guide_lock(NEW.account_id, NEW.tracking_number, NEW.tracking_code);
+  IF public.order_shipments_guide_in_use(NEW.account_id, NEW.order_id, NEW.tracking_number, NEW.tracking_code) THEN
+    RAISE EXCEPTION 'guide_in_use' USING ERRCODE = '23505';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+ALTER FUNCTION public.order_shipments_unique_guide() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.order_shipments_unique_guide() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS order_shipments_zz_unique_guide ON public.order_shipments;
+CREATE TRIGGER order_shipments_zz_unique_guide BEFORE INSERT OR UPDATE OF tracking_number, tracking_code ON public.order_shipments
+  FOR EACH ROW EXECUTE FUNCTION public.order_shipments_unique_guide();
 
 -- 4. Classification: what would happen to ONE order. Read only (the dry run of the reconciliation is exactly this) ----------------------------
 --    p_historical adds the two exclusions that only make sense for old data: hidden by an operator from the list, and a second voucher still waiting for
@@ -122,22 +449,11 @@ BEGIN
   END IF;
 
   -- the same guide on another live order of the SAME account (tracked, or on its validated voucher): never resolved by picking one
-  v_in_use := EXISTS (
-      SELECT 1 FROM public.order_shipments x
-       WHERE x.account_id = p_account AND x.tracking_number = g.guide_number AND x.tracking_code = g.guide_code AND x.order_id <> p_order
-         AND x.tracking_state <> 'stopped'
-         AND NOT EXISTS (SELECT 1 FROM public.order_cancellations c WHERE c.order_id = x.order_id AND c.account_id = p_account)
-    ) OR EXISTS (
-      SELECT 1 FROM public.order_documents o
-        JOIN public.order_logistics l ON l.voucher_document_id = o.id AND l.account_id = o.account_id
-       WHERE o.account_id = p_account AND o.kind = 'voucher' AND o.status = 'validated' AND o.order_id <> p_order
-         AND btrim(o.reviewed_data ->> 'shalom_number') = g.guide_number AND upper(btrim(o.reviewed_data ->> 'shalom_code')) = g.guide_code
-         AND NOT EXISTS (SELECT 1 FROM public.order_cancellations c WHERE c.order_id = o.order_id AND c.account_id = p_account)
-    );
+  v_in_use := public.order_shipments_guide_in_use(p_account, p_order, g.guide_number, g.guide_code);
 
   SELECT * INTO s FROM public.order_shipments x WHERE x.order_id = p_order AND x.account_id = p_account;
   IF s.id IS NOT NULL THEN
-    v_out := v_out || jsonb_build_object('identifier_version', s.identifier_version);
+    v_out := v_out || jsonb_build_object('identifier_version', s.identifier_version, 'suspended', s.suspended_at IS NOT NULL);
     IF s.tracking_state = 'stopped' THEN
       RETURN v_out || jsonb_build_object('outcome', 'tracking_closed');
     END IF;
@@ -195,7 +511,7 @@ BEGIN
   c := public.order_shipments_classify_voucher(p_account, p_order, p_historical);
   v_guide := COALESCE(c ->> 'number', '') || '|' || COALESCE(c ->> 'code', '');
   IF v_guide <> '|' THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended('order_shipments_guide:' || p_account::text || ':' || v_guide, 0));
+    PERFORM public.order_shipments_guide_lock(p_account, c ->> 'number', c ->> 'code');
     c := public.order_shipments_classify_voucher(p_account, p_order, p_historical);
   END IF;
   v_outcome := c ->> 'outcome';
@@ -224,6 +540,16 @@ BEGIN
     SELECT p.full_name INTO v_name FROM public.profiles p WHERE p.user_id = p_actor AND p.account_id = p_account;
     PERFORM public.order_shipments_log(p_account, p_order, 'auto_registration_skipped', NULL, NULL, (c ->> 'identifier_version')::integer, p_actor, v_name,
       jsonb_build_object('reason', v_outcome, 'document_id', c ->> 'document_id', 'reconciliation', p_historical));
+  END IF;
+  -- OBS01: a LIVE voucher that contradicts the active guide and cannot replace it questions that guide; a voucher that agrees again releases it.
+  -- The historical reconciliation only reports: it never suspends what is already running.
+  IF NOT p_historical AND v_outcome IN ('identifier_conflict', 'guide_in_use') THEN
+    UPDATE public.order_shipments SET suspended_at = p_now, suspended_reason = 'voucher_contradiction', suspended_document_id = (c ->> 'document_id')::uuid
+     WHERE order_id = p_order AND account_id = p_account AND tracking_state IN ('active', 'requires_attention')
+       AND (suspended_at IS NULL OR suspended_reason <> 'voucher_contradiction');
+  ELSIF NOT p_historical AND v_outcome = 'already_tracked' THEN
+    UPDATE public.order_shipments SET suspended_at = NULL, suspended_reason = NULL, suspended_document_id = NULL, next_poll_at = CASE WHEN tracking_state = 'active' THEN p_now END
+     WHERE order_id = p_order AND account_id = p_account AND suspended_reason = 'voucher_contradiction';
   END IF;
   RETURN c || jsonb_build_object('outcome', v_outcome);
 END;
@@ -339,3 +665,24 @@ $$;
 ALTER FUNCTION public.reconcile_shalom_voucher_shipments(UUID, UUID, BOOLEAN, INTEGER, UUID, TIMESTAMPTZ) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.reconcile_shalom_voucher_shipments(UUID, UUID, BOOLEAN, INTEGER, UUID, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.reconcile_shalom_voucher_shipments(UUID, UUID, BOOLEAN, INTEGER, UUID, TIMESTAMPTZ) TO service_role;
+
+-- 8. What the operator sees (OBS02): why a validated voucher is NOT in tracking. Read only, same access rule as the tracking panel --------------
+CREATE OR REPLACE FUNCTION public.order_voucher_tracking_pending(p_account_id UUID, p_order UUID)
+RETURNS JSONB
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE c JSONB;
+BEGIN
+  IF NOT COALESCE(public.order_shipments_access(p_account_id), FALSE) OR NOT public.order_shipments_auto_register_enabled(p_account_id)
+     OR EXISTS (SELECT 1 FROM public.order_shipments s WHERE s.order_id = p_order AND s.account_id = p_account_id) THEN
+    RETURN jsonb_build_object('pending', FALSE);
+  END IF;
+  c := public.order_shipments_classify_voucher(p_account_id, p_order, FALSE);
+  IF (c ->> 'outcome') IN ('identifiers_missing', 'identifiers_invalid', 'guide_in_use', 'eligible_register') THEN
+    RETURN jsonb_build_object('pending', TRUE, 'reason', c ->> 'outcome');
+  END IF;
+  RETURN jsonb_build_object('pending', FALSE);
+END;
+$$;
+ALTER FUNCTION public.order_voucher_tracking_pending(UUID, UUID) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.order_voucher_tracking_pending(UUID, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.order_voucher_tracking_pending(UUID, UUID) TO authenticated, service_role;

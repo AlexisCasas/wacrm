@@ -1,5 +1,6 @@
 // Test support for the PR-05 DB-level suites (real local stack): a tiny toolkit over the PR-05 RPCs with explicit clocks. Test code only.
 import type { QaActor, QaWorld } from '@/lib/orders/logistics/test-support/qa-env'
+import { alignArrivalNotice } from '@/lib/orders/shalom/test-support/arrival-clock'
 import { mkReadyOrder } from '@/lib/orders/shalom/test-support/ready-order'
 
 export const BASE = Date.parse('2026-12-01T15:00:00Z') // 10:00 in Lima
@@ -34,12 +35,18 @@ export function shalomOps(w: QaWorld) {
     if (error) throw error
     return data as Claimed[]
   }
-  const apply = (c: Claimed, over: Record<string, unknown> = {}) =>
+  const rawApply = (c: Claimed, over: Record<string, unknown>) =>
     w.admin.rpc('apply_shipment_poll', {
       p_account: c.account_id, p_order: c.order_id, p_claim_token: c.claim_token, p_identifier_version: c.identifier_version,
       p_started_at: at(1), p_finished_at: at(2), p_trigger: 'cron', p_outcome: 'ok', p_http_status: 200, p_latency_ms: 40, p_normalized: 'at_origin',
       p_raw_summary: { origen: true }, p_raw_hash: 'h-origin', p_destination_at: null, p_next_poll_at: at(180), p_attention: false, p_error_code: null, p_now: at(2), ...over,
     })
+  /** apply_shipment_poll with the explicit clock; an answer that reaches En destino also puts the notice it just created on that clock (see arrival-clock). */
+  const apply = async (c: Claimed, over: Record<string, unknown> = {}) => {
+    const result = await rawApply(c, over)
+    if (over.p_normalized === 'at_destination' && (result.data as { applied?: boolean } | null)?.applied === true) await alignArrivalNotice(w, c.order_id, at(0))
+    return result
+  }
   /** A registered shipment brought to `status` by ONE applied answer at `finishedAt`. */
   async function shipAt(label: string, status: 'at_origin' | 'in_transit' | 'at_destination' | 'delivered', opts: { destinationAt?: string | null; finishedAt?: string; acc?: string; actor?: QaActor } = {}) {
     const acc = opts.acc ?? w.acc

@@ -6,6 +6,7 @@ set -euo pipefail
 #   B: two orders validated at once with the SAME guide    -> exactly one shipment, the other one recorded as guide_in_use (QA08 / QA15)
 #   C: validate vs cancel                                  -> a cancelled order never keeps an active shipment, whoever wins
 #   D: two reconciliation runs at once                     -> every order registered exactly once
+#   F: manual correction vs validation of the same guide   -> one single holder (OBS03)
 # Then the operator script itself: dry run (READ ONLY transactions) -> apply -> dry run, as evidence of the historical reconciliation.
 # A third session holds an advisory lock as a starting gate so both racers hit the database at the same instant.
 cd "$(dirname "$0")/../../.."
@@ -81,6 +82,12 @@ for i in $(seq 1 "$rounds"); do
   check "C$i validate vs cancel: the order is cancelled" "$(q -c "SELECT count(*) FROM public.order_cancellations WHERE order_id='$o'")" "1"
   check "C$i validate vs cancel: no active shipment survives" "$(q -c "SELECT count(*) FROM public.order_shipments WHERE order_id='$o' AND tracking_state<>'stopped'")" "0"
   check "C$i validate vs cancel: no deadlock" "$(cat "$tmp/a" "$tmp/b" | grep -c 'deadlock' || true)" "0"
+
+  read -r o1 d1 <<<"$(new_voucher)"; num; q -c "$(validate_sql "$d1" "$NUM")" >/dev/null
+  read -r o2 d2 <<<"$(new_voucher)"; num
+  race "SELECT public.correct_order_shipment_identifier('$account','$user','$o1','$NUM','RC01')::text" "$(validate_sql "$d2" "$NUM")"
+  check "F$i manual correction vs validation of the same guide: held by exactly one order" "$(q -c "SELECT count(*) FROM public.order_shipments WHERE account_id='$account' AND tracking_number='$NUM'")" "1"
+  check "F$i manual vs automatic: no deadlock" "$(cat "$tmp/a" "$tmp/b" | grep -c 'deadlock' || true)" "0"
 done
 
 # historical data: vouchers validated while the switch was OFF

@@ -67,7 +67,8 @@ export function ShalomSection({ orderId }: { orderId: string }) {
   }
   const { panel } = view;
   const s = panel.shipment;
-  if (!s && !panel.eligible) return null;
+  const pending = !s ? panel.voucher_pending ?? null : null;
+  if (!s && !panel.eligible && !pending) return null;
 
   const run = async (kind: NonNullable<typeof busy>, path: string, payload: unknown, okMessage?: string) => {
     setBusy(kind);
@@ -122,8 +123,19 @@ export function ShalomSection({ orderId }: { orderId: string }) {
           <Truck className="size-4 text-muted-foreground" aria-hidden />
           {t("guideTitle")}
         </h4>
-        <p className="text-xs text-muted-foreground">{t("registerHint")}</p>
-        {form(t("register"), () => void run("register", base, { action: "register", numero_orden: numero.trim(), codigo: codigo.trim() }, t("registeredToast")).then((ok) => ok && (setNumero(""), setCodigo(""))))}
+        {pending ? (
+          <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200" role="status">
+            <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+            <span><span className="font-semibold">{t("voucherPending.title")}</span> {t(`voucherPending.reason.${pending}`)}</span>
+          </p>
+        ) : null}
+        {/* the manual form keeps its existing rule: only for orders PR-04 left ready_for_dispatch */}
+        {panel.eligible ? (
+          <>
+            <p className="text-xs text-muted-foreground">{t("registerHint")}</p>
+            {form(t("register"), () => void run("register", base, { action: "register", numero_orden: numero.trim(), codigo: codigo.trim() }, t("registeredToast")).then((ok) => ok && (setNumero(""), setCodigo(""))))}
+          </>
+        ) : null}
       </section>
     );
   }
@@ -139,7 +151,7 @@ export function ShalomSection({ orderId }: { orderId: string }) {
   const episodeMessage = episodeMessages.find((m) => m.kind !== "destination_arrival_customer") ?? null;
   // P0 parity: the voucher notice of the CURRENT guide (manual, one per guide). A guide corrected after a send is a new notice.
   const voucherMessage = (panel.voucher_messages ?? []).find((m) => m.identifier_version === s.identifier_version) ?? null;
-  const canSendVoucher = !closed && voucherMessage === null;
+  const canSendVoucher = !s.suspended_at && !closed && voucherMessage === null;
   const actionableMessages = [arrivalMessage, episodeMessage].filter((m): m is NonNullable<typeof m> => m !== null && (m.status === "failed" || m.status === "uncertain"));
   const episodeAlert = panel.alerts.find((a) => a.destination_episode === s.destination_episode) ?? null;
   const showPickup = (s.pickup_state ?? "none") !== "none" || (s.logistic_status === "at_destination" && s.tracking_state !== "stopped");
@@ -194,6 +206,12 @@ export function ShalomSection({ orderId }: { orderId: string }) {
         <p className="flex items-center gap-1.5 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-400">
           <PackageCheck className="size-4" aria-hidden />
           {t("deliveredBanner")}
+        </p>
+      ) : null}
+      {s.suspended_at ? (
+        <p className="flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200" role="alert">
+          <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+          {t(`suspended.${s.suspended_reason ?? "voucher_contradiction"}`)}
         </p>
       ) : null}
       {s.tracking_state === "stopped" ? <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">{t("stoppedBanner", { reason: s.stop_reason ?? "-" })}</p> : null}
@@ -276,7 +294,7 @@ export function ShalomSection({ orderId }: { orderId: string }) {
         <dd className="text-foreground">{when(s.status_changed_at)}</dd>
         <dt className="text-muted-foreground">{t("voucherNotice")}</dt>
         <dd className="text-foreground">{t(`voucherStatus.${voucherMessage?.status === "claimed" || voucherMessage?.status === "sending" ? "sending" : voucherMessage?.status ?? "none"}`)}</dd>
-        {!closed && s.tracking_state !== "requires_attention" ? (
+        {!closed && !s.suspended_at && s.tracking_state !== "requires_attention" ? (
           <>
             <dt className="text-muted-foreground">{t("nextPoll")}</dt>
             <dd className="text-foreground">{when(s.next_poll_at)}</dd>
@@ -292,7 +310,7 @@ export function ShalomSection({ orderId }: { orderId: string }) {
 
       {!closed ? (
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-[11px]" disabled={busy !== null} onClick={() => void run("refresh", base, { action: "refresh" }, t("refreshedToast"))}>
+          <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-[11px]" disabled={busy !== null || Boolean(s.suspended_at)} onClick={() => void run("refresh", base, { action: "refresh" }, t("refreshedToast"))}>
             {busy === "refresh" ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" aria-hidden />}
             {t("refresh")}
           </Button>

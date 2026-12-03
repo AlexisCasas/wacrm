@@ -45,15 +45,56 @@ Condiciones para registrar: pedido de la cuenta; voucher `validated` vigente; `s
 | Revalidar el mismo documento | Sin cambios (`changed=false`) |
 | Nuevo voucher, misma guía | `already_tracked` |
 | Nuevo voucher, otra guía, envío creado por voucher | `corrected`: reutiliza `correct_order_shipment_identifier` (`identifier_version+1`, respuestas en vuelo ignoradas, auditoría enmascarada) |
-| Nuevo voucher, otra guía, envío escrito a mano | `identifier_conflict`: no se sobrescribe |
-| Nuevo voucher con datos incompletos | `identifiers_missing` / `identifiers_invalid`: la guía vigente se conserva |
-| Misma guía en otro pedido no anulado de la cuenta (envío no detenido o voucher validado) | `guide_in_use`: no se elige |
+| Nuevo voucher, otra guía, envío escrito o corregido a mano | `identifier_conflict`: no se sobrescribe y la guía activa queda **suspendida** (§4.1) |
+| Nuevo voucher con datos incompletos o mal formados | `identifiers_missing` / `identifiers_invalid`: no contradice nada; la guía vigente se conserva y sigue |
+| Misma guía en otro pedido no anulado de la cuenta (envío no detenido o voucher validado) | `guide_in_use`: no se elige; si el pedido ya seguía otra guía, queda **suspendida** |
 | Envío detenido, o entregado con guía distinta | `tracking_closed`: no se reactiva |
 | Anulado / finalizado / entregado manualmente | No se registra |
 | (solo histórico) pedido ocultado de la lista | `list_excluded` |
 | (solo histórico) otro voucher pendiente con guía distinta | `voucher_conflict` |
 
 Origen nuevo: `identifier_source = 'voucher_auto'`. Evento nuevo: `auto_registration_skipped` (motivo + documento; uno por pedido, voucher y motivo).
+
+### 4.1 Suspensión reversible de una guía cuestionada (OBS01)
+
+`order_shipments.suspended_at / suspended_reason / suspended_document_id`. **No es un estado terminal ni un `tracking_state`**: se conservan estado, último estado
+logístico, episodio, versión e historial. Mientras dura:
+
+* no hay consultas (`next_poll_at`, claim y lease en NULL; la respuesta en vuelo se descarta como `claim_lost`) y “actualizar ahora” se rechaza (`suspended`);
+* no se crean alertas de destino, aviso de 15 días ni abandono, y los avisos ya pendientes no se reclaman (se conservan intactos);
+* no puede iniciarse ni pasar a envío ningún mensaje al cliente (llegada, 15 días, voucher).
+
+Termina sola cuando (a) se corrige la guía (`identifier_version + 1`) o (b) se valida un voucher que coincide con la guía activa; detener o entregar también la
+limpia. Eventos `tracking_suspended` / `tracking_resumed`. Los plazos siguen contando desde la llegada real: al reanudar, una alerta o aviso ya vencido puede
+generarse en el siguiente tick. Solo la validación **en vivo** suspende; la reconciliación histórica únicamente informa. Un mensaje que ya estaba en `sending`
+en el instante de la suspensión termina su ciclo.
+
+Alcance: PR-04 no permite validar otro voucher en `packing` / `ready_for_dispatch` (`order_locked`), así que la contradicción en vivo ocurre mientras el pedido
+sigue en `voucher_validated`. No se suspende la guía de **otro** pedido por un voucher ajeno que la repita: ese voucher queda como `guide_in_use`.
+
+### 4.2 Indicador para el operador (OBS02)
+
+La sección Shalom del pedido muestra “Seguimiento pendiente” y el motivo (`identifiers_missing`, `identifiers_invalid`, `guide_in_use`,
+`eligible_register` = validado antes de activar, espera reconciliación) cuando hay voucher validado sin envío, con el switch encendido. Lo calcula
+`order_voucher_tracking_pending` (solo lectura, mismo permiso que el panel). El formulario manual mantiene su regla (`ready_for_dispatch`). Con datos correctos
+no aparece nada ni se pide ninguna acción. Una guía suspendida muestra su propio aviso y cuenta como “requiere atención” en la lista. No hay indicador en la
+lista para pedidos sin envío.
+
+### 4.3 Guías duplicadas (OBS03)
+
+`order_shipments_guide_in_use` es la única definición; el trigger `order_shipments_zz_unique_guide` la aplica a **todo** escritor (registro manual, corrección
+manual, automatización), bajo el mismo advisory lock por cuenta + guía. El manual recibe `409 guide_in_use`. Solo rige con el switch de la cuenta encendido
+(apagado = comportamiento anterior). No es retroactiva: duplicados ya existentes no se tocan. Si la guía figura por error en el voucher validado de otro pedido,
+hay que reemplazar ese voucher antes.
+
+### 4.4 Registro anticipado en packing (OBS04)
+
+Probado: un solo aviso de llegada y uno de 15 días por episodio aunque se repitan consultas y evaluaciones; entregado sin pago **no** finaliza; pagado sin entrega
+**no** finaliza; el transportista nunca completa el embalaje.
+
+**Decisión comercial pendiente (no se modificó):** la regla vigente de PR-06 finaliza un pedido *pagado + entregado por Shalom* aunque el embalaje no se haya
+cerrado (queda en `packing`). Antes de H1 ese caso no podía darse porque no existía envío antes de `ready_for_dispatch`. Opciones: aceptarlo (la entrega física
+prueba que salió) o exigir embalaje completo para finalizar. Requiere decisión del dueño antes de activar.
 
 ## 5. Comportamiento ante errores
 
@@ -64,8 +105,13 @@ Origen nuevo: `identifier_source = 'voucher_auto'`. Evento nuevo: `auto_registra
 
 ## 6. Cambios SQL y archivos
 
-* `supabase/migrations/20261220000000_shalom_auto_register_validated_voucher.sql` (columna, 2 CHECK ampliados, 3 índices, 7 funciones, 2 triggers). No redefine
-  funciones existentes ni toca filas. La versión `20261220000000` es posterior a `20261219000000` (última aplicada) y no colisiona con las `20261222*` de la línea
+* `supabase/migrations/20261220000000_shalom_auto_register_validated_voucher.sql` (4 columnas, CHECKs, 3 índices, funciones y triggers de registro, suspensión y
+  duplicados). **Redefine 4 funciones existentes** (`claim_shipment_messages`, `evaluate_pickup_day15`, `evaluate_destination_alerts`,
+  `evaluate_pickup_abandonment`) añadiendo solo una condición `suspended_at IS NULL` (líneas marcadas `H1`). No modifica filas. Cualquier línea futura que
+  redefina esas funciones debe conservar la condición.
+* `supabase/release/migration-manifest.json`: entrada en `patch_migrations`, estado `pending`.
+* `scripts/ops/shalom-h1/{PAUSE,RESUME}.sql`
+* La versión `20261220000000` es posterior a `20261219000000` (última aplicada) y no colisiona con las `20261222*` de la línea
   de otros transportistas; al unir líneas, `order_shipment_events_type_check` se reconstruye desde el vocabulario vigente.
 * `scripts/ops/shalom-h1/reconcile.sh`, `scripts/ops/shalom-h1/ROLLBACK.sql`
 * `supabase/ci/shalom-auto-register-test.sql`, `scripts/qa/shalom-h1/{run-sql,verify-concurrency}.sh`
@@ -93,12 +139,31 @@ Origen nuevo: `identifier_source = 'voucher_auto'`. Evento nuevo: `auto_registra
 | 14 | Fallo de persistencia | SQL |
 | 15 | Vouchers contradictorios | SQL, concurrencia |
 | 16 | Respuesta simulada actualiza estado | SQL, TS |
-| 17 | Sin notificaciones duplicadas ni envíos reales | TS + `arrival-message` / `customer-message` existentes |
+| 17 | Sin notificaciones duplicadas ni envíos reales | TS + SQL (OBS04) + `arrival-message` / `customer-message` existentes |
 | 18 | Regresión embalaje | `shalom-h1-qa.yml` (`src/lib/orders/logistics`) |
 | 19 | Regresión pagos | `shalom-h1-qa.yml` (`src/lib/orders/payments`) |
 | 20 | Regresión tracking | `shalom-h1-qa.yml` (`src/lib/orders/shalom`) |
 | 21 | Asociación posterior | SQL, TS. Nota: la base no permite validar sin asociar ni asociar después de validar; el caso real es asociar → validar, y los vouchers validados antes de H1 se recuperan por reconciliación |
 | 22 | Respuesta tardía tras corrección | SQL, TS |
+| OBS01 | Suspensión y recuperación | SQL, UI |
+| OBS02 | Indicador de pendiente | SQL, TS, UI |
+| OBS03 | Duplicados manual / automático, cuentas, carrera | SQL, TS, concurrencia (F) |
+| OBS04 | Packing sin duplicados ni finalización indebida | SQL |
+| Switch | Apagar no detiene envíos; PAUSE / RESUME | SQL (ejecuta los scripts reales) |
+
+## 7.1 Fallos de CI del primer envío (eb1f3cd4) y su causa
+
+| Fallo | Causa | Corrección |
+|---|---|---|
+| CI: 2 pruebas de `release-manifest` | La migración nueva no estaba en el manifiesto | Entrada en `patch_migrations`; entradas previas intactas |
+| Migrations: QA07 | La expectativa omitía el motivo (`tracking_stopped:manual`) | Expectativa corregida |
+| Integración: 18 pruebas (Shalom y pagos) | El aviso de llegada nace con `next_attempt_at = now()` real y las pruebas reclaman con un reloj simulado fijo (01/12/2026 15:00Z), ya pasado | Fixture `arrival-clock.ts` alinea la fila al reloj simulado; no cambia ninguna regla productiva |
+| Integración: 1 prueba (tick día 15) | Fixture anterior a la compuerta `SHALOM_CUSTOMER_MESSAGES_ENABLED` | La prueba fija la variable y la restaura |
+
+Reproducción sobre la base `893f4a5c` sin H1, en un stack desechable de Actions
+([run 47121284557](https://github.com/AlexisCasas/wacrm/actions/runs/47121284557)): pruebas originales **19 fallidas, 44 aprobadas**; mismas fuentes con solo los
+fixtures corregidos **63/63**. Diagnóstico: `next_attempt_at` = reloj real; `claim` con `p_now` simulado reclama 0 y con reloj real 1. Los fallos de permisos
+(`42501`) e idempotencia eran consecuencia de `claimed: 0`: pasan con el fixture.
 
 ## 8. Reconciliación histórica
 
@@ -121,10 +186,10 @@ SQLSTATE sin abortar el lote). **Encender el switch activa a la vez el registro 
 4. **Aviso de voucher Shalom:** el botón manual aparece también en pedidos en `packing`; puede duplicar la plantilla de “voucher validado” al cliente.
 5. **Avisos de llegada:** los pedidos en `packing` quedan sujetos a las reglas existentes de aviso al cliente cuando la cuenta las tiene activas.
 6. **Finalización:** pagado + entregado por Shalom finaliza el pedido aunque el embalaje no esté completo (regla existente, sin cambios).
-7. **Guía reemplazada por voucher incompleto o en conflicto:** la anterior sigue consultándose; solo queda el evento de omisión.
-8. **Visibilidad de omisiones:** un pedido omitido sin envío y fuera de `ready_for_dispatch` no muestra la sección Shalom; las omisiones se revisan con el dry-run o en la auditoría. No hay UI nueva en H1.
+7. **Voucher incompleto:** la guía anterior sigue consultándose (no la contradice); queda el evento de omisión.
+8. **Visibilidad:** el indicador está en el detalle del pedido; el listado de omisiones de varios pedidos sigue siendo el dry-run.
 9. **Guía manual errónea existente en producción:** no se toca; la reconciliación la reporta como `identifier_conflict`. Se corrige a mano cuando se autorice.
-10. **Registro manual** (`register_order_shipment`) no valida guías repetidas entre pedidos; sin cambios en H1.
+10. **Falsos positivos:** un voucher mal digitado que apunte a la guía de otro pedido suspende la guía propia hasta que se valide el correcto o se corrija.
 11. **Concurrencia anulación/revalidación:** en un caso extremo Postgres puede abortar una de las dos transacciones por deadlock; ambas quedan íntegras y se reintenta.
 
 ## 10. Despliegue (NO autorizado)
@@ -134,9 +199,14 @@ todas las cuentas → la aplicación solo necesita redeploy por la etiqueta i18n
 
 ## 11. Rollback
 
-1. Inmediato y sin cambios de esquema: `UPDATE public.order_shipment_settings SET shalom_auto_register_from_voucher = FALSE;`
-2. Retirar el código SQL: `scripts/ops/shalom-h1/ROLLBACK.sql` (conserva envíos, eventos, columna, vocabularios e índices).
-3. Detener envíos ya creados es una decisión aparte, con supervisor (`stop_order_shipment`).
+1. Detener **nuevos** registros: `UPDATE public.order_shipment_settings SET shalom_auto_register_from_voucher = FALSE;`
+   **Esto no detiene los envíos ya registrados**: siguen consultándose y pueden generar los avisos configurados (probado en SQL).
+2. Pausar de forma reversible los registrados automáticamente en una cuenta (sin consultas, alertas ni mensajes; historial intacto):
+   `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v account=<uuid> -f scripts/ops/shalom-h1/PAUSE.sql`; deshacer con `RESUME.sql` (no libera guías cuestionadas).
+   Revisar antes el resultado con `SELECT count(*) ... WHERE suspended_reason = 'operator_pause'`. Los mensajes ya en `sending` terminan.
+3. Corte general de mensajes al cliente sin tocar la base: variable `SHALOM_CUSTOMER_MESSAGES_ENABLED` distinta de `true` (decisión operativa aparte).
+4. Retirar el código SQL: `scripts/ops/shalom-h1/ROLLBACK.sql` (conserva envíos, eventos, columnas, vocabularios, índices y las protecciones de suspensión).
+5. Terminar envíos es terminal y va aparte, con supervisor (`stop_order_shipment`). Apagar `shalom_tracking_enabled` pausa **todo** el tracking de la cuenta.
 
 ## 12. Dependencias H2 (compuerta de activación)
 

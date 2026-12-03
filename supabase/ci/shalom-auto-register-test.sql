@@ -126,10 +126,10 @@ BEGIN
     (SELECT column_default || '/' || is_nullable FROM information_schema.columns WHERE table_schema='public' AND table_name='order_shipment_settings' AND column_name='shalom_auto_register_from_voucher'), 'false/NO');
   PERFORM pg_temp.expect('no browser role may execute any H1 function',
     (SELECT count(*)::text FROM information_schema.routine_privileges WHERE routine_schema='public' AND grantee IN ('anon','authenticated','PUBLIC')
-       AND routine_name IN ('order_shipments_voucher_guide','order_shipments_auto_register_enabled','order_shipments_classify_voucher','order_shipments_apply_voucher','order_logistics_voucher_tracking','order_logistics_voucher_tracking_lock','reconcile_shalom_voucher_shipments')), '0');
+       AND routine_name IN ('order_shipments_voucher_guide','order_shipments_auto_register_enabled','order_shipments_classify_voucher','order_shipments_apply_voucher','order_logistics_voucher_tracking','order_logistics_voucher_tracking_lock','reconcile_shalom_voucher_shipments','order_shipments_suspension_guard','order_shipments_suspension_audit','order_shipment_suspended_message_guard','order_shipments_guide_in_use','order_shipments_guide_lock','order_shipments_unique_guide')), '0');
   PERFORM pg_temp.expect('service_role reaches only the reconciliation (the internals are owner-only)',
     (SELECT string_agg(DISTINCT routine_name, ',') FROM information_schema.routine_privileges WHERE routine_schema='public' AND grantee='service_role'
-       AND routine_name IN ('order_shipments_voucher_guide','order_shipments_auto_register_enabled','order_shipments_classify_voucher','order_shipments_apply_voucher','order_logistics_voucher_tracking','order_logistics_voucher_tracking_lock','reconcile_shalom_voucher_shipments')), 'reconcile_shalom_voucher_shipments');
+       AND routine_name IN ('order_shipments_voucher_guide','order_shipments_auto_register_enabled','order_shipments_classify_voucher','order_shipments_apply_voucher','order_logistics_voucher_tracking','order_logistics_voucher_tracking_lock','reconcile_shalom_voucher_shipments','order_shipments_suspension_guard','order_shipments_suspension_audit','order_shipment_suspended_message_guard','order_shipments_guide_in_use','order_shipments_guide_lock','order_shipments_unique_guide')), 'reconcile_shalom_voucher_shipments');
   PERFORM pg_temp.expect('the event vocabulary kept the previous types and gained the new one',
     (SELECT count(*)::text FROM unnest(ARRAY['shipment_registered','identifier_corrected','destination_arrival_message_due','shipment_voucher_resolved','pickup_abandoned','auto_registration_skipped']) x
       WHERE pg_get_constraintdef((SELECT oid FROM pg_constraint WHERE conname='order_shipment_events_type_check' AND conrelid='public.order_shipment_events'::regclass)) LIKE '%''' || x || '''%'), '6');
@@ -185,7 +185,7 @@ BEGIN
   PERFORM pg_temp.done('q7', '20000007', 'DD07');
   PERFORM public.stop_order_shipment(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('q7'), 'manual');
   PERFORM pg_temp.voucher('q7-v2', 'q7');
-  PERFORM pg_temp.expect('QA07 a stopped tracking is not reactivated by a new voucher', pg_temp.validate('q7-v2', pg_temp.g('20000077', 'DD77')) || '|' || pg_temp.sh('q7') || '|' || pg_temp.ev('q7'), 'ok:changed=true|20000007/DD07/1/voucher_auto/stopped/-|shipment_registered,tracking_stopped,auto_registration_skipped:tracking_closed');
+  PERFORM pg_temp.expect('QA07 a stopped tracking is not reactivated by a new voucher', pg_temp.validate('q7-v2', pg_temp.g('20000077', 'DD77')) || '|' || pg_temp.sh('q7') || '|' || pg_temp.ev('q7'), 'ok:changed=true|20000007/DD07/1/voucher_auto/stopped/-|shipment_registered,tracking_stopped:manual,auto_registration_skipped:tracking_closed');
   PERFORM pg_temp.done('q7b', '20000078', 'DD78');
   PERFORM pg_temp.apply('q7b', pg_temp.claimed('q7b'), 'delivered');
   PERFORM pg_temp.voucher('q7b-v2', 'q7b');
@@ -321,6 +321,160 @@ BEGIN
   r := pg_temp.rpc(format('select public.cancel_order_confirmation(%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('h_val'), 'synthetic'));
   PERFORM pg_temp.expect('QA06 the cancelled order is stopped and never claimed again', pg_temp.sm(r) || '|' || pg_temp.sh('h_val') || '|' || jsonb_array_length(pg_temp.claimed('h_val'))::text || '|' || pg_temp.item(pg_temp.recon(TRUE), 'h_val'),
     'ok:changed=true|30000002/KK02/1/voucher_auto/stopped/-|0|cancelled');
+END $$;
+
+-- OBS helpers
+CREATE FUNCTION pg_temp.susp(p_order text) RETURNS text LANGUAGE sql AS $$
+  SELECT COALESCE((SELECT suspended_reason FROM public.order_shipments WHERE order_id = pg_temp.uid(p_order)), '-') $$;
+CREATE FUNCTION pg_temp.n_ev(p_order text, p_type text) RETURNS text LANGUAGE sql AS $$
+  SELECT count(*)::text FROM public.order_shipment_events WHERE order_id = pg_temp.uid(p_order) AND event_type = p_type $$;
+CREATE FUNCTION pg_temp.msgs(p_order text) RETURNS text LANGUAGE sql AS $$
+  SELECT COALESCE(string_agg(kind || ':' || status, ',' ORDER BY kind), '-') FROM public.order_shipment_messages WHERE order_id = pg_temp.uid(p_order) $$;
+CREATE FUNCTION pg_temp.claim_at(p_order text, p_after interval) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.claim_shipment_polls(5, 600, pg_temp.uid(p_order), now() + p_after) $$;
+CREATE FUNCTION pg_temp.apply_at(p_order text, p_claim jsonb, p_status text, p_after interval) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.apply_shipment_poll(
+    p_account => pg_temp.uid('acc'), p_order => pg_temp.uid(p_order), p_claim_token => (p_claim -> 0 ->> 'claim_token')::uuid,
+    p_identifier_version => (p_claim -> 0 ->> 'identifier_version')::integer, p_started_at => now() + p_after, p_finished_at => now() + p_after,
+    p_trigger => 'cron', p_outcome => 'ok', p_http_status => 200, p_latency_ms => 10, p_normalized => p_status, p_raw_summary => '{"origen":true}'::jsonb,
+    p_raw_hash => 'h-' || p_status, p_destination_at => NULL, p_next_poll_at => CASE WHEN p_status = 'delivered' THEN NULL ELSE now() + p_after + interval '3 hours' END,
+    p_attention => FALSE, p_error_code => NULL, p_now => now() + p_after) $$;
+CREATE FUNCTION pg_temp.revalidate(p_order text, p_doc text, p_number text, p_code text) RETURNS text LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM pg_temp.voucher(p_doc, p_order);
+  RETURN pg_temp.validate(p_doc, pg_temp.g(p_number, p_code));
+END $$;
+CREATE FUNCTION pg_temp.correct(p_order text, p_number text, p_code text) RETURNS text LANGUAGE sql AS $$
+  SELECT pg_temp.sm(pg_temp.rpc(format('select public.correct_order_shipment_identifier(%L,%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('logi'), pg_temp.uid(p_order), p_number, p_code))) $$;
+CREATE FUNCTION pg_temp.pending(p_order text, p_user text DEFAULT 'logi') RETURNS text LANGUAGE plpgsql AS $$
+DECLARE r jsonb;
+BEGIN
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', pg_temp.uid(p_user), 'role', 'authenticated')::text, TRUE);
+  PERFORM set_config('request.jwt.claim.sub', pg_temp.uid(p_user)::text, TRUE);
+  r := public.order_voucher_tracking_pending(pg_temp.uid('acc'), pg_temp.uid(p_order));
+  RETURN (r ->> 'pending') || ':' || COALESCE(r ->> 'reason', '-');
+END $$;
+
+DO $$
+DECLARE r jsonb; c jsonb;
+BEGIN
+  -- ============ OBS01: a contradicting voucher SUSPENDS the active guide, reversibly ============
+  UPDATE public.order_payment_settings SET activated_at = COALESCE(activated_at, now()) WHERE account_id = pg_temp.uid('acc');
+  UPDATE public.order_shipment_settings SET destination_customer_message_enabled = TRUE,
+         customer_message_template_name = 'h1_day15', customer_message_template_language = 'es',
+         arrival_message_template_name = 'h1_arrival', arrival_message_template_language = 'es',
+         voucher_message_template_name = 'h1_voucher', voucher_message_template_language = 'es'
+   WHERE account_id = pg_temp.uid('acc');
+  PERFORM pg_temp.expect('OBS01 incomplete vouchers never suspend the guide', pg_temp.susp('q5'), '-');
+  PERFORM pg_temp.expect('OBS01 the historical reconciliation reports a conflict without suspending', pg_temp.susp('q15m'), '-');
+  PERFORM pg_temp.auto(FALSE);
+  PERFORM pg_temp.done('lm', '40000090', 'LM01');
+  INSERT INTO public.order_shipments (order_id, account_id, tracking_number, tracking_code, identifier_source, next_poll_at, created_by)
+    VALUES (pg_temp.uid('lm'), pg_temp.uid('acc'), '88888888', 'LM01', 'manual', now(), pg_temp.uid('logi'));
+  PERFORM pg_temp.auto(TRUE);
+  PERFORM pg_temp.expect('OBS01 a LIVE voucher contradicting a typed guide suspends it and keeps it',
+    pg_temp.revalidate('lm', 'lm-v2', '40000091', 'LM02') || '|' || pg_temp.sh('lm') || '|' || pg_temp.susp('lm'), 'ok:changed=true|88888888/LM01/1/manual/active/-|voucher_contradiction');
+  PERFORM pg_temp.done('s1', '40000001', 'SS01'); PERFORM pg_temp.done('s2', '40000002', 'SS02');
+  PERFORM pg_temp.apply('s1', pg_temp.claimed('s1'), 'in_transit');
+  c := pg_temp.claim_at('s1', interval '4 hours');
+  PERFORM pg_temp.expect('OBS01 the guide of another order on a new voucher suspends: state, last status and version are preserved',
+    pg_temp.revalidate('s1', 's1-v2', '40000002', 'SS02') || '|' || pg_temp.sh('s1') || '|' || pg_temp.susp('s1') || '|' || pg_temp.n_ev('s1', 'tracking_suspended') || '|' || pg_temp.n_ev('s1', 'status_changed'),
+    'ok:changed=true|40000001/SS01/1/voucher_auto/active/in_transit|voucher_contradiction|1|1');
+  r := pg_temp.apply_at('s1', c, 'delivered', interval '4 hours');
+  PERFORM pg_temp.expect('OBS01 an answer already in flight is ignored', (r ->> 'applied') || '|' || pg_temp.sh('s1'), 'false|40000001/SS01/1/voucher_auto/active/in_transit');
+  PERFORM pg_temp.expect('OBS01 a suspended guide is never claimed', jsonb_array_length(pg_temp.claim_at('s1', interval '30 days'))::text, '0');
+  r := pg_temp.rpc(format('select public.request_shipment_refresh(%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid('logi'), pg_temp.uid('s1')));
+  PERFORM pg_temp.expect('OBS01 a manual refresh does not lift the suspension', pg_temp.sm(r) || '|' || pg_temp.susp('s1'), 'ERR:55000:shipment_suspended|voucher_contradiction');
+  PERFORM pg_temp.expect('OBS01 correcting the guide releases it (new version)',
+    pg_temp.correct('s1', '40000011', 'SS11') || '|' || pg_temp.sh('s1') || '|' || pg_temp.susp('s1') || '|' || pg_temp.n_ev('s1', 'tracking_resumed') || '|' || jsonb_array_length(pg_temp.claim_at('s1', interval '1 second'))::text,
+    'ok:changed=true|40000011/SS11/2/manual/active/-|-|1|1');
+
+  -- notices and timers of a suspended guide
+  PERFORM pg_temp.done('s3', '40000003', 'SS03');
+  PERFORM pg_temp.apply('s3', pg_temp.claimed('s3'), 'at_destination');
+  PERFORM pg_temp.expect('OBS01 fixture: one arrival notice is pending', pg_temp.msgs('s3'), 'destination_arrival_customer:pending');
+  PERFORM pg_temp.revalidate('s3', 's3-v2', '40000002', 'SS02');
+  PERFORM pg_temp.expect('OBS01 the pending notice of a questioned guide is not claimed', jsonb_array_length(public.claim_shipment_messages(5, 600, 3, pg_temp.uid('s3'), now() + interval '1 day'))::text || '|' || pg_temp.msgs('s3'), '0|destination_arrival_customer:pending');
+  PERFORM public.evaluate_pickup_day15(now() + interval '16 days');
+  PERFORM public.evaluate_destination_alerts(now() + interval '16 days');
+  PERFORM public.evaluate_pickup_abandonment(now() + interval '21 days');
+  PERFORM pg_temp.expect('OBS01 no day-15 notice, no alert, no abandonment while suspended',
+    pg_temp.msgs('s3') || '|' || (SELECT count(*)::text FROM public.order_shipment_alerts WHERE order_id = pg_temp.uid('s3')) || '|' || (SELECT pickup_state FROM public.order_shipments WHERE order_id = pg_temp.uid('s3')),
+    'destination_arrival_customer:pending|0|waiting_pickup');
+  r := pg_temp.rpc(format('with i as (insert into public.order_shipment_voucher_messages (account_id, order_id, identifier_version, status, claim_token, lease_until) values (%L,%L,1,''claimed'',gen_random_uuid(),now()) returning 1) select to_jsonb(count(*)) from i',
+    pg_temp.uid('acc'), pg_temp.uid('s3')));
+  PERFORM pg_temp.expect('OBS01 no voucher notice can be claimed for a suspended guide', pg_temp.sm(r) || '|' || (SELECT count(*)::text FROM public.order_shipment_voucher_messages WHERE order_id = pg_temp.uid('s3')), 'ERR:55000:shipment_suspended|0');
+  PERFORM pg_temp.expect('OBS01 a voucher agreeing again releases it: same version, same episode, the same single notice becomes claimable',
+    pg_temp.revalidate('s3', 's3-v3', '40000003', 'SS03') || '|' || pg_temp.sh('s3') || '|' || pg_temp.susp('s3') || '|' || (SELECT destination_episode::text FROM public.order_shipments WHERE order_id = pg_temp.uid('s3'))
+      || '|' || jsonb_array_length(pg_temp.claim_at('s3', interval '1 second'))::text || '|' || jsonb_array_length(public.claim_shipment_messages(5, 600, 3, pg_temp.uid('s3'), now() + interval '1 day'))::text || '|' || pg_temp.msgs('s3'),
+    'ok:changed=true|40000003/SS03/1/voucher_auto/active/at_destination|-|1|1|1|destination_arrival_customer:claimed');
+  PERFORM pg_temp.revalidate('s3', 's3-v4', '40000002', 'SS02');
+  PERFORM public.stop_order_shipment(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('s3'), 'manual');
+  PERFORM pg_temp.expect('OBS01 stopping a suspended guide stays possible', pg_temp.susp('s3') || '|' || (SELECT tracking_state FROM public.order_shipments WHERE order_id = pg_temp.uid('s3')), '-|stopped');
+
+  -- ============ OBS02: the operator sees why a validated voucher is not in tracking ============
+  PERFORM pg_temp.expect('OBS02 pending reasons', concat_ws(',', pg_temp.pending('q4a'), pg_temp.pending('q4c'), pg_temp.pending('q15b')), 'true:identifiers_missing,true:identifiers_invalid,true:guide_in_use');
+  PERFORM pg_temp.expect('OBS02 nothing pending for a tracked or cancelled order', pg_temp.pending('q1') || ',' || pg_temp.pending('h_canc'), 'false:-,false:-');
+  PERFORM pg_temp.expect('OBS02 no information for commercial or another account', pg_temp.pending('q4a', 'comm') || ',' || pg_temp.pending('q4a', 'foreign'), 'false:-,false:-');
+  PERFORM pg_temp.auto(FALSE);
+  PERFORM pg_temp.expect('OBS02 silent with the switch OFF', pg_temp.pending('q4a'), 'false:-');
+  PERFORM pg_temp.done('vo', '41000001', 'VO01');
+  PERFORM pg_temp.auto(TRUE);
+  PERFORM pg_temp.expect('OBS02 a voucher validated before activation shows as awaiting reconciliation', pg_temp.pending('vo'), 'true:eligible_register');
+
+  -- ============ OBS03: manual and automatic registration share one duplicate rule ============
+  PERFORM pg_temp.expect('OBS03 a manual correction cannot take the guide of another tracked order', pg_temp.correct('b1', '21000002', 'GG02') || '|' || pg_temp.sh('b1'), 'ERR:23505:guide_in_use|21000001/GG01/1/voucher_auto/active/-');
+  PERFORM pg_temp.expect('OBS03 nor a guide on another order''s validated voucher', pg_temp.correct('b1', '41000001', 'VO01'), 'ERR:23505:guide_in_use');
+  PERFORM pg_temp.mko('dupm');
+  r := pg_temp.rpc(format('with i as (insert into public.order_shipments (order_id, account_id, tracking_number, tracking_code, identifier_source, next_poll_at, created_by) values (%L,%L,%L,%L,%L,now(),%L) returning 1) select to_jsonb(count(*)) from i',
+    pg_temp.uid('dupm'), pg_temp.uid('acc'), '21000002', 'GG02', 'manual', pg_temp.uid('logi')));
+  PERFORM pg_temp.expect('OBS03 no new row can duplicate a guide', pg_temp.sh('dupm'), 'none');
+  PERFORM pg_temp.done('iso', '41000002', 'VO02', 'acc_f', 'foreign');
+  PERFORM pg_temp.expect('OBS03 the rule is isolated by account', pg_temp.correct('b2', '41000002', 'VO02'), 'ok:changed=true');
+  PERFORM pg_temp.auto(FALSE);
+  PERFORM pg_temp.expect('OBS03 with the switch OFF manual behaviour is the previous one', pg_temp.correct('b3', '41000001', 'VO01'), 'ok:changed=true');
+  PERFORM pg_temp.auto(TRUE);
+
+  -- ============ OBS04: early registration in packing: no duplicate notices, no undue finalization ============
+  PERFORM pg_temp.done('p1', '42000001', 'PP01'); PERFORM public.start_order_packaging(pg_temp.uid('acc'), pg_temp.uid('logi'), pg_temp.uid('p1'));
+  PERFORM pg_temp.apply('p1', pg_temp.claimed('p1'), 'at_destination');
+  PERFORM pg_temp.apply_at('p1', pg_temp.claim_at('p1', interval '4 hours'), 'at_destination', interval '4 hours');
+  PERFORM public.evaluate_pickup_day15(now() + interval '16 days');
+  PERFORM public.evaluate_pickup_day15(now() + interval '16 days');
+  PERFORM pg_temp.expect('OBS04 one arrival and one day-15 notice, whatever the repetitions', pg_temp.msgs('p1') || '|' || pg_temp.n_ev('p1', 'destination_arrival_message_due') || '|' || pg_temp.ls('p1'),
+    'destination_15d_customer:pending,destination_arrival_customer:pending|1|packing');
+  PERFORM pg_temp.apply_at('p1', pg_temp.claim_at('p1', interval '17 days'), 'delivered', interval '17 days');
+  PERFORM public.evaluate_order_finalizations(now() + interval '18 days', 200, pg_temp.uid('acc'));
+  PERFORM pg_temp.expect('OBS04 delivered but NOT paid does not finalize, and packaging is not completed by the carrier',
+    (SELECT count(*)::text FROM public.order_finalizations WHERE order_id = pg_temp.uid('p1')) || '|' || pg_temp.ls('p1'), '0|packing');
+  PERFORM pg_temp.done('p2', '42000002', 'PP02'); PERFORM public.start_order_packaging(pg_temp.uid('acc'), pg_temp.uid('logi'), pg_temp.uid('p2'));
+  r := public.register_order_payment(pg_temp.uid('acc'), pg_temp.uid('logi'), pg_temp.uid('p2'), 'h1-pay', '10.00', 'full', 'yape', 'H1OP1', now(), NULL, NULL);
+  PERFORM public.confirm_order_payment(pg_temp.uid('acc'), pg_temp.uid('logi'), (r ->> 'payment_id')::uuid);
+  PERFORM pg_temp.expect('OBS04 paid but not delivered does not finalize', (SELECT count(*)::text FROM public.order_finalizations WHERE order_id = pg_temp.uid('p2')), '0');
+  PERFORM pg_temp.apply('p2', pg_temp.claimed('p2'), 'delivered');
+  PERFORM public.evaluate_order_finalizations(now() + interval '1 day', 200, pg_temp.uid('acc'));
+  PERFORM pg_temp.expect('OBS04 EXISTING rule, unchanged: paid + delivered by Shalom finalizes even if packaging was not closed',
+    (SELECT count(*)::text FROM public.order_finalizations WHERE order_id = pg_temp.uid('p2')) || '|' || pg_temp.ls('p2'), '1|packing');
+
+  -- ============ switch OFF does not stop what is already registered ============
+  PERFORM pg_temp.done('w1', '43000001', 'WW01');
+  PERFORM pg_temp.auto(FALSE);
+  PERFORM pg_temp.expect('SWITCH OFF: an already registered shipment is still claimed by the poller', jsonb_array_length(pg_temp.claimed('w1'))::text, '1');
+  UPDATE public.order_shipments SET claim_token = NULL, lease_until = NULL WHERE order_id = pg_temp.uid('w1');
+END $$;
+
+-- the operational pause / resume scripts, exactly as an operator runs them
+SELECT v AS account FROM ids WHERE k = 'acc' \gset
+\i scripts/ops/shalom-h1/PAUSE.sql
+DO $$
+BEGIN
+  PERFORM pg_temp.expect('PAUSE.sql: the automatic shipments stop being claimed, history kept', pg_temp.susp('w1') || '|' || jsonb_array_length(pg_temp.claimed('w1'))::text || '|' || pg_temp.n_ev('w1', 'shipment_registered'), 'operator_pause|0|1');
+  PERFORM pg_temp.expect('PAUSE.sql leaves typed guides and questioned guides as they were', pg_temp.susp('h_ready') || '|' || pg_temp.susp('lm'), '-|voucher_contradiction');
+END $$;
+\i scripts/ops/shalom-h1/RESUME.sql
+DO $$
+BEGIN
+  PERFORM pg_temp.expect('RESUME.sql releases only the operator pause', pg_temp.susp('w1') || '|' || jsonb_array_length(pg_temp.claimed('w1'))::text || '|' || pg_temp.susp('lm'), '-|1|voucher_contradiction');
 END $$;
 
 ROLLBACK;

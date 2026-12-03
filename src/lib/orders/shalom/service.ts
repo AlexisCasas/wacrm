@@ -106,7 +106,7 @@ export async function acknowledgeAlert(ctx: ShipmentCaller, admin: SupabaseClien
 
 /** Columns the browser may see. Never the claim token / lease. */
 export const SHIPMENT_COLUMNS =
-  'id, order_id, tracking_number, tracking_code, identifier_version, identifier_source, logistic_status, tracking_state, stop_reason, stopped_at, status_changed_at, destination_episode, destination_entered_at, destination_entered_source, last_raw, last_polled_at, last_success_at, next_poll_at, consecutive_failures, first_failure_at, last_error_kind, last_error_code, pickup_state, pickup_state_at, pickup_alerted_at, pickup_abandoned_at, created_at, updated_at' as const
+  'id, order_id, tracking_number, tracking_code, identifier_version, identifier_source, logistic_status, tracking_state, stop_reason, stopped_at, status_changed_at, destination_episode, destination_entered_at, destination_entered_source, last_raw, last_polled_at, last_success_at, next_poll_at, consecutive_failures, first_failure_at, last_error_kind, last_error_code, pickup_state, pickup_state_at, pickup_alerted_at, pickup_abandoned_at, suspended_at, suspended_reason, created_at, updated_at' as const
 
 export type PickupState = 'none' | 'waiting_pickup' | 'alerted_15d' | 'abandoned' | 'completed'
 
@@ -152,6 +152,9 @@ export interface ShipmentView {
   pickup_abandoned_at: string | null
   created_at: string
   updated_at: string
+  /** WACRM-SHALOM-H1: set while the guide is suspended (no query, no notice). */
+  suspended_at: string | null
+  suspended_reason: 'voucher_contradiction' | 'operator_pause' | null
 }
 
 export interface ShipmentEventView {
@@ -211,6 +214,8 @@ export interface ShipmentPollView {
   ignored_reason: string | null
 }
 
+export type VoucherPendingReason = 'identifiers_missing' | 'identifiers_invalid' | 'guide_in_use' | 'eligible_register'
+
 export interface ShipmentPanel {
   /** The order is ready_for_dispatch in PR-04: only then can a guide be registered. */
   eligible: boolean
@@ -224,6 +229,8 @@ export interface ShipmentPanel {
   /** Complete calendar days En destino (null when not En destino). */
   days_at_destination: number | null
   can_stop: boolean
+  /** WACRM-SHALOM-H1: why the validated voucher of this order is not in tracking yet (null: nothing pending). */
+  voucher_pending: VoucherPendingReason | null
 }
 
 /** The second wall for reads: the database says whether THIS person works tracking in THIS account (both flags + area + role). */
@@ -259,6 +266,13 @@ export async function getShipmentPanel(ctx: LogisticsCaller, orderId: string, ca
   }
   const status = (logistics.data as { status: string } | null)?.status
   const view = (shipment.data as ShipmentView | null) ?? null
+  let voucherPending: VoucherPendingReason | null = null
+  if (!view) {
+    const pending = await ctx.supabase.rpc('order_voucher_tracking_pending', { p_account_id: ctx.accountId, p_order: orderId })
+    // an indicator only: its failure never hides the tracking panel
+    if (pending.error) console.error('[shalom] voucher pending read failed:', pending.error.code)
+    else voucherPending = (pending.data as { reason?: VoucherPendingReason } | null)?.reason ?? null
+  }
   return {
     ok: true,
     status: 200,
@@ -272,6 +286,7 @@ export async function getShipmentPanel(ctx: LogisticsCaller, orderId: string, ca
       voucher_messages: (voucherMessages.data ?? []) as VoucherMessageView[],
       days_at_destination: view?.logistic_status === 'at_destination' ? daysAtDestination(view.destination_entered_at) : null,
       can_stop: canStop,
+      voucher_pending: voucherPending,
     },
   }
 }
@@ -294,14 +309,14 @@ export async function getShipmentSummary(ctx: LogisticsCaller, ids: string[]): P
   const denied = await denyUnlessShipments(ctx)
   if (denied) return denied
   const [shipments, alerts] = await Promise.all([
-    ctx.supabase.from('order_shipments').select('order_id, logistic_status, tracking_state, last_error_kind, pickup_state, destination_entered_at').eq('account_id', ctx.accountId).in('order_id', unique),
+    ctx.supabase.from('order_shipments').select('order_id, logistic_status, tracking_state, last_error_kind, pickup_state, destination_entered_at, suspended_at').eq('account_id', ctx.accountId).in('order_id', unique),
     ctx.supabase.from('order_shipment_alerts').select('order_id').eq('account_id', ctx.accountId).in('order_id', unique).neq('status', 'resolved'),
   ])
   if (shipments.error || alerts.error) return fail(500, 'internal_error')
   const open = new Set(((alerts.data ?? []) as Array<{ order_id: string }>).map((a) => a.order_id))
   const summaries: Record<string, ShipmentSummary> = {}
   for (const s of (shipments.data ?? []) as Array<{ order_id: string; logistic_status: ShipmentSummary['logistic_status']; tracking_state: ShipmentSummary['tracking_state']; last_error_kind: string | null; pickup_state: PickupState; destination_entered_at: string | null }>) {
-    summaries[s.order_id] = { logistic_status: s.logistic_status, tracking_state: s.tracking_state, alert_open: open.has(s.order_id), needs_attention: s.tracking_state === 'requires_attention' || s.last_error_kind === 'exception', pickup_state: s.pickup_state, days_at_destination: s.logistic_status === 'at_destination' ? daysAtDestination(s.destination_entered_at) : null }
+    summaries[s.order_id] = { logistic_status: s.logistic_status, tracking_state: s.tracking_state, alert_open: open.has(s.order_id), needs_attention: s.tracking_state === 'requires_attention' || s.last_error_kind === 'exception' || Boolean(s.suspended_at), pickup_state: s.pickup_state, days_at_destination: s.logistic_status === 'at_destination' ? daysAtDestination(s.destination_entered_at) : null }
   }
   return { ok: true, status: 200, body: { summaries } }
 }
