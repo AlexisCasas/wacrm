@@ -198,11 +198,231 @@ describe('VoucherSection · upload from the order', () => {
     expect(forms[1].get('allow_duplicate')).toBe('true')
   })
 
+  describe('drag & drop', () => {
+    const zone = () => screen.getByLabelText('uploadVoucher').closest('section') as HTMLElement
+    const drag = (files: File[]) => ({ dataTransfer: { types: ['Files'], files } })
+    const posts = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'POST')
+    const okFetch = () => stubFetch((url, init) => (init?.method === 'POST' ? { status: 201, body: { created: true, document: doc() } } : { body: { url: 'u', document: doc(), ocr: null, reviewed_data: null, comparison: [] } }))
+
+    it('shows the hint while dragging, uploads ONCE on drop through the same endpoint and form as the button', async () => {
+      const f = okFetch()
+      render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.dragEnter(zone(), drag([file()]))
+      expect(screen.getByText('dropHere')).toBeTruthy()
+      expect(posts(f)).toHaveLength(0)
+      fireEvent.drop(zone(), drag([file()]))
+      expect(screen.queryByText('dropHere')).toBeNull()
+      await waitFor(() => expect(posts(f)).toHaveLength(1))
+      const form = (posts(f)[0][1] as RequestInit).body as FormData
+      expect([...form.keys()].sort()).toEqual(['file', 'order_id', 'request_key'])
+      expect(form.get('order_id')).toBe(ORDER)
+    })
+
+    it('a drag that leaves the zone removes the hint and sends nothing', () => {
+      const f = okFetch()
+      render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.dragEnter(zone(), drag([]))
+      fireEvent.dragLeave(zone(), drag([]))
+      expect(screen.queryByText('dropHere')).toBeNull()
+      expect(posts(f)).toHaveLength(0)
+    })
+
+    it('rejects an unsupported type or several files without calling the server', () => {
+      const f = okFetch()
+      render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.drop(zone(), drag([new File(['x'], 'a.exe', { type: 'application/x-msdownload' })]))
+      fireEvent.drop(zone(), drag([file(), file()]))
+      expect(posts(f)).toHaveLength(0)
+    })
+
+    it('a network error is reported and the same file can be retried with the same key', async () => {
+      let n = 0
+      const f = stubFetch((_u, init) => {
+        if (init?.method !== 'POST') return { body: {} }
+        n += 1
+        if (n === 1) throw new Error('offline')
+        return { status: 201, body: { created: true, document: doc() } }
+      })
+      render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.drop(zone(), drag([file()]))
+      await waitFor(() => expect(n).toBe(1))
+      fireEvent.drop(zone(), drag([file()]))
+      await waitFor(() => expect(n).toBe(2))
+      const keys = posts(f).map(([, i]) => ((i as RequestInit).body as FormData).get('request_key'))
+      expect(keys[1]).toBe(keys[0])
+    })
+
+    it('a file dropped OUTSIDE the zone is cancelled (browser will not open it) and uploads nothing; text drags are untouched', () => {
+      const f = okFetch()
+      render(
+        <div>
+          <p>elsewhere</p>
+          <VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />
+        </div>,
+      )
+      const outside = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(outside, 'dataTransfer', { value: { types: ['Files'], files: [file()] } })
+      screen.getByText('elsewhere').dispatchEvent(outside)
+      expect(outside.defaultPrevented).toBe(true)
+      const text = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(text, 'dataTransfer', { value: { types: ['text/plain'], files: [] } })
+      screen.getByText('elsewhere').dispatchEvent(text)
+      expect(text.defaultPrevented).toBe(false)
+      expect(posts(f)).toHaveLength(0)
+    })
+
+    it('once packaging started a drop does nothing', () => {
+      const f = okFetch()
+      render(<VoucherSection orderId={ORDER} status="packing" vouchers={[]} onChanged={() => undefined} />)
+      fireEvent.drop(screen.getByText('vouchersClosed').closest('section') as HTMLElement, drag([file()]))
+      expect(posts(f)).toHaveLength(0)
+    })
+  })
+
   it('once packaging started there is no upload control', () => {
     stubFetch(() => undefined)
     render(<VoucherSection orderId={ORDER} status="packing" vouchers={[doc({ status: 'validated', version: 1 })] as never} onChanged={() => undefined} />)
     expect(screen.queryByLabelText('uploadVoucher')).toBeNull()
     expect(screen.getByText('vouchersClosed')).toBeTruthy()
+  })
+})
+
+describe('VoucherSection · drafts (VOUCHER-DRAFTS-01)', () => {
+  const file = () => new File(['%PDF-1.7'], 'borrador.pdf', { type: 'application/pdf' })
+  const DOC_ID = '33333333-3333-4333-8333-333333333333'
+  const draft = (over: Record<string, unknown> = {}) => doc({ status: 'draft', original_filename: 'borrador.pdf', ...over })
+  const postsOf = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'POST')
+
+  it('picking a file only opens the preview: NOTHING is sent until "saveDraft"; cancel sends nothing at all', async () => {
+    const f = stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+    fireEvent.change(screen.getByLabelText('saveDraft'), { target: { files: [file()] } })
+    expect(await screen.findByText('borrador.pdf')).toBeTruthy()
+    expect(screen.getByText('draftDialogTitle')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    await waitFor(() => expect(screen.queryByText('draftDialogTitle')).toBeNull())
+    expect(f).not.toHaveBeenCalled()
+  })
+
+  it('saving posts the file as a draft of THIS order with a request key; it never opens the review dialog', async () => {
+    const f = stubFetch((_url, init) => (init?.method === 'POST' ? { status: 201, body: { created: true, document: draft() } } : undefined))
+    const changed = vi.fn()
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={changed} />)
+    fireEvent.change(screen.getByLabelText('saveDraft'), { target: { files: [file()] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'saveDraft' }))
+    await waitFor(() => expect(changed).toHaveBeenCalled())
+    const posts = postsOf(f)
+    expect(posts).toHaveLength(1)
+    const form = (posts[0][1] as RequestInit).body as FormData
+    expect(form.get('as_draft')).toBe('true')
+    expect(form.get('order_id')).toBe(ORDER)
+    expect(String(form.get('request_key')).length).toBeGreaterThan(8)
+    expect(f.mock.calls.some(([u]) => String(u).includes(`/documents/${DOC_ID}`))).toBe(false)
+  })
+
+  it('a network failure is a controlled error: the dialog stays and a retry reuses the SAME key', async () => {
+    let n = 0
+    const f = vi.fn(async (_u: string, init?: RequestInit) => {
+      void init
+      n += 1
+      if (n === 1) throw new TypeError('network')
+      return new Response(JSON.stringify({ created: true, document: draft() }), { status: 201 })
+    })
+    vi.stubGlobal('fetch', f)
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+    fireEvent.change(screen.getByLabelText('saveDraft'), { target: { files: [file()] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'saveDraft' }))
+    await waitFor(() => expect(n).toBe(1))
+    expect(screen.getByText('draftDialogTitle')).toBeTruthy()
+    fireEvent.click(await screen.findByRole('button', { name: 'saveDraft' }))
+    await waitFor(() => expect(n).toBe(2))
+    const keys = f.mock.calls.map(([, i]) => ((i as RequestInit).body as FormData).get('request_key'))
+    expect(keys[1]).toBe(keys[0])
+  })
+
+  it('a draft shows its own label and a menu (mark as validated / edit detail / delete); other states only offer the detail', async () => {
+    stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[draft(), doc({ id: 'a', status: 'pending_review' }), doc({ id: 'b', status: 'validated', version: 1 })] as never} onChanged={() => undefined} />)
+    expect(screen.getByText('docStatus.draft')).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'moreActions' })).toHaveLength(3)
+    fireEvent.click(screen.getAllByRole('button', { name: 'moreActions' })[0])
+    expect(await screen.findByText('submitDraft')).toBeTruthy()
+    expect(screen.getByText('editDetail')).toBeTruthy()
+    expect(screen.getByText('deleteDraft')).toBeTruthy()
+    expect(screen.getByText('draftNote')).toBeTruthy()
+  })
+
+  it('once packaging started a draft can be neither sent nor deleted from the UI (no exception to the lock)', () => {
+    stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="packing" vouchers={[draft()] as never} onChanged={() => undefined} />)
+    expect(screen.queryByLabelText('saveDraft')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    expect(screen.queryByText('submitDraft')).toBeNull()
+    expect(screen.queryByText('deleteDraft')).toBeNull()
+    expect(screen.queryByText('draftNote')).toBeNull()
+  })
+
+  it('"submitDraft" posts submit with the row version the person saw', async () => {
+    const f = stubFetch((_u, init) => (init?.method === 'POST' ? { body: { changed: true, status: 'pending_review', document: doc() } } : undefined))
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[draft({ row_version: 4 })] as never} onChanged={() => undefined} />)
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    fireEvent.click(await screen.findByText('submitDraft'))
+    await waitFor(() => expect(postsOf(f)).toHaveLength(1))
+    expect(String(postsOf(f)[0][0])).toContain(`/documents/${DOC_ID}/draft`)
+    expect(JSON.parse(String((postsOf(f)[0][1] as RequestInit).body))).toEqual({ action: 'submit', expected_row_version: 4 })
+  })
+
+  it('deleting asks first: cancel keeps the draft (no request); confirming posts discard', async () => {
+    const f = stubFetch((_u, init) => (init?.method === 'POST' ? { body: { changed: true, status: 'discarded', document: null } } : undefined))
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[draft()] as never} onChanged={() => undefined} />)
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    fireEvent.click(await screen.findByText('deleteDraft'))
+    expect(await screen.findByText('deleteDraftTitle')).toBeTruthy()
+    expect(screen.getByText('deleteDraftBody')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'cancel' }))
+    await waitFor(() => expect(screen.queryByText('deleteDraftTitle')).toBeNull())
+    expect(postsOf(f)).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    fireEvent.click(await screen.findByText('deleteDraft'))
+    fireEvent.click(await screen.findByRole('button', { name: 'confirmDelete' }))
+    await waitFor(() => expect(postsOf(f)).toHaveLength(1))
+    expect(JSON.parse(String((postsOf(f)[0][1] as RequestInit).body))).toMatchObject({ action: 'discard' })
+  })
+})
+
+describe('VoucherSection · drag & drop + drafts together (integration)', () => {
+  const pdf = () => new File(['%PDF-1.7'], 'arrastrado.pdf', { type: 'application/pdf' })
+  const drag = (files: File[]) => ({ dataTransfer: { types: ['Files'], files } })
+  const posts = (f: ReturnType<typeof stubFetch>) => f.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'POST')
+
+  it('a file DROPPED on the section is a direct upload (the existing flow), never a draft', async () => {
+    const f = stubFetch((_u, init) => (init?.method === 'POST' ? { status: 201, body: { created: true, document: doc() } } : { body: { url: 'u', document: doc(), ocr: null, reviewed_data: null, comparison: [] } }))
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+    fireEvent.drop(screen.getByLabelText('uploadVoucher').closest('section') as HTMLElement, drag([pdf()]))
+    await waitFor(() => expect(posts(f)).toHaveLength(1))
+    const form = (posts(f)[0][1] as RequestInit).body as FormData
+    expect(form.get('as_draft')).toBeNull()
+    expect(form.get('order_id')).toBe(ORDER)
+  })
+
+  it('a drop INSIDE the open draft dialog (portal, but React-bubbled to the section) does not upload anything', async () => {
+    const f = stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[]} onChanged={() => undefined} />)
+    fireEvent.change(screen.getByLabelText('saveDraft'), { target: { files: [pdf()] } })
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.dragEnter(dialog, drag([pdf()]))
+    expect(screen.queryByText('dropHere')).toBeNull()
+    fireEvent.drop(dialog, drag([pdf()]))
+    expect(posts(f)).toHaveLength(0)
+  })
+
+  it('a draft row still has its menu while the drop zone is active, and drafts do not break the drop hint', async () => {
+    stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="pending_voucher" vouchers={[doc({ status: 'draft', original_filename: 'borrador.pdf' })] as never} onChanged={() => undefined} />)
+    fireEvent.dragEnter(screen.getByLabelText('uploadVoucher').closest('section') as HTMLElement, drag([pdf()]))
+    expect(screen.getByText('dropHere')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'moreActions' })).toBeTruthy()
   })
 })
 

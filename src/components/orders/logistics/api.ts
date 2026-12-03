@@ -36,7 +36,7 @@ export interface DocumentView {
   id: string
   order_id: string | null
   kind: 'voucher' | 'evidence'
-  status: 'pending_review' | 'validated' | 'rejected' | 'superseded' | 'active'
+  status: 'draft' | 'pending_review' | 'validated' | 'rejected' | 'superseded' | 'active' | 'discarded'
   association: 'direct' | 'auto' | 'manual' | 'pending'
   version: number | null
   row_version: number

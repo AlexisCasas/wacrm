@@ -240,6 +240,10 @@
       "noCustomerMessages": "고객 메시지 없음"
     },
     "composer": {
+      "takePhoto": "사진 촬영",
+      "cameraUnsupportedType": "카메라가 이미지가 아닌 파일을 반환했습니다.",
+      "cameraPhotoTooLarge": "사진을 줄여도 너무 큽니다. 더 낮은 해상도로 다시 촬영하세요.",
+      "cameraPhotoFailed": "사진을 준비하지 못했습니다. 다시 시도하거나 갤러리에서 첨부하세요.",
       "draftHint": "✨를 눌러 AI로 답장 초안을 작성하세요 — 보내기 전에 수정할 수 있습니다",
       "sessionExpiredHint": "24시간 세션이 만료되었습니다. 다시 연결하려면 템플릿을 사용하세요.",
       "contactBlockedHint": "이 연락처는 차단되었습니다. 다시 메시지를 보내려면 차단을 해제하세요.",

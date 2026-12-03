@@ -382,6 +382,10 @@
       "noCustomerMessages": "Sin mensajes del cliente"
     },
     "composer": {
+      "takePhoto": "Tomar foto",
+      "cameraUnsupportedType": "La cámara devolvió un archivo que no es una imagen.",
+      "cameraPhotoTooLarge": "La foto es demasiado grande incluso reducida. Toma otra con menos resolución.",
+      "cameraPhotoFailed": "No se pudo preparar la foto. Inténtalo de nuevo o adjúntala desde la galería.",
       "draftHint": "Toca ✨ para redactar una respuesta con IA — puedes editarla antes de enviar",
       "sessionExpiredHint": "La sesión de 24 horas expiró. Usa una plantilla para reconectar.",
       "contactBlockedHint": "Este contacto está bloqueado. Desbloquéalo para volver a enviar mensajes.",
@@ -2883,8 +2887,30 @@
       "packing": "Embalaje en proceso",
       "ready_for_dispatch": "Listo para despacho"
     },
+    "saveDraft": "Guardar borrador",
+    "draftDialogTitle": "Guardar voucher como borrador",
+    "draftDialogHint": "El borrador no se envía a revisión ni avanza el pedido. Podrás revisarlo y enviarlo cuando quieras.",
+    "draftFile": "Archivo seleccionado",
+    "draftNoPreview": "Sin vista previa para este formato.",
+    "cancel": "Cancelar",
+    "savingDraft": "Guardando…",
+    "draftSavedToast": "Borrador guardado. Aún no se envió a revisión.",
+    "submitDraft": "Enviar a revisión",
+    "draftSubmittedToast": "Borrador enviado a revisión.",
+    "deleteDraft": "Eliminar voucher",
+    "deleteDraftTitle": "Eliminar voucher",
+    "deleteDraftBody": "¿Estás seguro de eliminar este voucher? Esta acción no se puede deshacer.",
+    "draftDeletedToast": "Borrador eliminado.",
+    "moreActions": "Más acciones",
+    "editDetail": "Editar detalle",
+    "viewDetail": "Ver detalle",
+    "draftNote": "El borrador no se envía ni se considera para la validación hasta que lo envíes a revisión.",
+    "confirmDelete": "Eliminar",
+    "draftHint": "Borrador: aún no se envió a revisión. Revísalo y envíalo desde el menú ··· del voucher.",
     "voucherTitle": "Voucher",
     "uploadVoucher": "Subir voucher",
+    "dropHere": "Suelta aquí para subir el voucher",
+    "dropOneFile": "Suelta un solo archivo a la vez.",
     "noVouchers": "Aún no hay vouchers para este pedido.",
     "vouchersClosed": "El embalaje ya empezó: no se pueden subir ni validar más vouchers.",
     "uploadedToast": "Voucher subido. Revísalo y valídalo.",
@@ -2894,11 +2920,13 @@
     "reviewAndValidate": "Revisar y validar",
     "version": "v{n}",
     "docStatus": {
+      "draft": "Borrador",
       "pending_review": "En revisión",
       "validated": "Validado",
       "rejected": "Rechazado",
       "superseded": "Reemplazado",
-      "active": "Vigente"
+      "active": "Vigente",
+      "discarded": "Eliminado"
     },
     "association": {
       "direct": "Subido desde el pedido",
@@ -3035,6 +3063,9 @@
       "association_refused": "El pedido ya no admite el voucher"
     },
     "err": {
+      "not_draft": "Este voucher ya no es un borrador (otra persona lo envió o eliminó).",
+      "order_cancelled": "El pedido está anulado: no admite vouchers.",
+      "draft_requires_order": "Un borrador debe pertenecer a un pedido.",
       "generic": "No se pudo completar la acción. Inténtalo de nuevo.",
       "network_error": "Sin conexión con el servidor.",
       "internal_error": "Ocurrió un error inesperado.",
