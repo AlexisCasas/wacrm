@@ -27,6 +27,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       sql_error: ${{ steps.capture_sql_error.outputs.summary }}
+      shalom_error: ${{ steps.shalom_regression.outputs.summary }}
     env:
       CI: 'true'
       WACRM_MANUAL_CARRIER_WRITE_ENABLED: 'false'
@@ -295,14 +296,76 @@ jobs:
         if: success() || failure()
         run: supabase db query --local --file supabase/ci/verify-manual-privileges.sql
       - name: Regression - existing Shalom logistics behavior (synthetic rollback)
+        id: shalom_regression
         shell: bash
         run: |
           set -euo pipefail
           file=supabase/ci/order-logistics-test.sql
           test -f "$file"
-          grep -Eq '^BEGIN;$' "$file"
-          grep -Eq '^ROLLBACK;$' "$file"
-          supabase db query --local --file "$file"
+          grep -Eq '^BEGIN;      - name: Attach isolated migration diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: other-carriers-sql-failure-logs
+          path: |
+            /tmp/other-carriers-00000-schema.log
+            /tmp/other-carriers-foundation.log
+            /tmp/other-carriers-first-quarter.log
+            /tmp/other-carriers-first-half.log
+            /tmp/other-carriers-baseline.log
+            /tmp/other-carriers-db-reset.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  diagnostic:
+    name: "SQL diagnostic - ${{ needs.apply.outputs.sql_error }}"
+    if: always() && needs.apply.outputs.sql_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show sanitized migration failure category
+        run: echo "Review the SQL diagnostic in this job name; no database actions performed."
+ "$file"
+          grep -Eq '^ROLLBACK;      - name: Attach isolated migration diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: other-carriers-sql-failure-logs
+          path: |
+            /tmp/other-carriers-00000-schema.log
+            /tmp/other-carriers-foundation.log
+            /tmp/other-carriers-first-quarter.log
+            /tmp/other-carriers-first-half.log
+            /tmp/other-carriers-baseline.log
+            /tmp/other-carriers-db-reset.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  diagnostic:
+    name: "SQL diagnostic - ${{ needs.apply.outputs.sql_error }}"
+    if: always() && needs.apply.outputs.sql_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show sanitized migration failure category
+        run: echo "Review the SQL diagnostic in this job name; no database actions performed."
+ "$file"
+          set +e
+          supabase db query --local --file "$file" > /tmp/other-carriers-shalom-regression.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::SHALOM_REGRESSION_FAIL: existing behavior test returned code $result"
+            grep -im 1 -E 'FAIL |ERROR:|Error:|SQLSTATE|error:|failed' /tmp/other-carriers-shalom-regression.log || true
+            tail -n 45 /tmp/other-carriers-shalom-regression.log
+            detail="$(grep -im 1 -E 'FAIL |ERROR:|Error:|SQLSTATE|error:|failed' /tmp/other-carriers-shalom-regression.log || true)"
+            if [ -z "$detail" ]; then detail="NO_SQL_ERROR_LINE_AVAILABLE"; fi
+            summary="$(printf '%s' "$detail" | tr -cd '[:alnum:] _.:,()=+-' | cut -c 1-105)"
+            printf 'summary=%s\n' "$summary" >> "$GITHUB_OUTPUT"
+            exit "$result"
+          fi
           echo 'SHALOM_EXISTING_LOGISTICS_REGRESSION=PASS'
       - name: Attach isolated migration diagnostic logs
         if: failure()
@@ -328,3 +391,13 @@ jobs:
     steps:
       - name: Show sanitized migration failure category
         run: echo "Review the SQL diagnostic in this job name; no database actions performed."
+
+  shalom_diagnostic:
+    name: "Shalom regression error - ${{ needs.apply.outputs.shalom_error }}"
+    if: always() && needs.apply.outputs.shalom_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Display sanitized regression failure category
+        run: echo "Read the sanitized error in this job name; only synthetic rollback tests were used."
