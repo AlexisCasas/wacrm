@@ -35,11 +35,14 @@ npm run lint -- \
   src/lib/orders/manual-carrier-template-safety.ts \
   src/lib/orders/manual-carrier-template-safety.test.ts \
   src/lib/orders/manual-carrier-route-gates.test.ts \
+  src/lib/orders/manual-pending-page.ts \
+  src/lib/orders/manual-pending-page.test.ts \
   src/lib/orders/manual-packaging-send.ts \
   src/lib/orders/manual-carrier-documents.ts \
   src/lib/orders/manual-carrier-receipt-send.ts \
   src/components/orders/logistics/carrier-order-sections.tsx \
   src/components/orders/logistics/manual-tracking-selector.tsx \
+  src/components/orders/logistics/manual-pending-preview.tsx \
   src/components/orders/logistics/manual-carrier-documents-preview.tsx \
   src/components/orders/logistics/logistics-panel.tsx \
   src/components/orders/confirmed-orders-workspace.tsx
@@ -50,6 +53,7 @@ npx --no-install vitest run \
   src/lib/orders/tracking-mode.test.ts \
   src/lib/orders/tracking-mode-validation.test.ts \
   src/lib/orders/manual-carrier-template-safety.test.ts \
-  src/lib/orders/manual-carrier-route-gates.test.ts
+  src/lib/orders/manual-carrier-route-gates.test.ts \
+  src/lib/orders/manual-pending-page.test.ts
 printf '\nSTATIC_QA_PASS: typecheck, targeted ESLint and pure unit tests passed.\n'
 printf 'NOT VERIFIED: SQL migrations, integration, RLS, browser, WhatsApp or Shalom regression.\n'
