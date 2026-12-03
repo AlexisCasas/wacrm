@@ -1,67 +1,77 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Loader2, Truck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { api } from "@/components/orders/logistics/api";
+import { api, LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
+import { mergeManualPendingRows, parseManualPendingPage, type ManualPendingRow } from "@/lib/orders/manual-pending-page";
 
-// Standalone, read-only QA preview. This NEVER changes the existing Confirmados
-// search, state, financial filters, exclusions, or Shalom API.
-type ManualOrder = {
-  id: string;
-  customer_name: string;
-  product_summary: string;
-  confirmed_at: string;
-  manual_agency_name: string;
-  manual_tracking_status: "pending" | "packing" | "processed";
-};
-
-type ManualPage = {
-  orders: ManualOrder[];
-  next_cursor: string | null;
-};
-
+// Read-only QA preview. Never modifies Confirmados state/financial filters,
+// Shalom APIs or logistics status. Fetches only when the panel is opened.
 export function ManualPendingPreview() {
   const [expanded, setExpanded] = useState(false);
-  const [orders, setOrders] = useState<ManualOrder[]>([]);
+  const [orders, setOrders] = useState<ManualPendingRow[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedCursor, setFailedCursor] = useState<string | null>(null);
+  const generation = useRef(0);
+  const inFlight = useRef(false);
+  const cursorRef = useRef<string | null>(null);
 
-  const load = useCallback(async (reset: boolean) => {
-    if (busy) return;
+  const load = useCallback(async (reset: boolean, retryCursor?: string | null) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const ticket = ++generation.current;
+    const cursor = reset ? null : retryCursor === undefined ? cursorRef.current : retryCursor;
     setBusy(true);
     setError(null);
     const params = new URLSearchParams({ limit: "20" });
-    if (!reset && nextCursor) params.set("cursor", nextCursor);
-    const result = await api<ManualPage>(`/api/orders/logistics/manual-pending?${params.toString()}`);
+    if (cursor) params.set("cursor", cursor);
+    const result = await api<unknown>(`/api/orders/logistics/manual-pending?${params.toString()}`);
+    if (ticket !== generation.current) return;
+    inFlight.current = false;
     setBusy(false);
-    if (!result.ok || !Array.isArray(result.body.orders) ||
-      (result.body.next_cursor !== null && typeof result.body.next_cursor !== "string")) {
-      setError("No se pudo consultar el seguimiento manual.");
+    const page = result.ok ? parseManualPendingPage(result.body) : null;
+    if (!page) {
+      setFailedCursor(cursor);
+      setError(result.status === 401 || result.status === 403
+        ? "No tienes autorización para consultar estos pedidos."
+        : "No se pudo consultar el seguimiento manual.");
       return;
     }
-    const rows = result.body.orders;
-    if (rows.some((order) => order.manual_tracking_status === undefined ||
-      typeof order.id !== "string" || typeof order.manual_agency_name !== "string")) {
-      setError("La respuesta contiene datos de seguimiento incompletos.");
-      return;
-    }
-    setOrders((prev) => {
-      if (reset) return rows;
-      const seen = new Set(prev.map((o) => o.id));
-      return [...prev, ...rows.filter((order) => !seen.has(order.id))];
-    });
-    setNextCursor(result.body.next_cursor);
+    setOrders((prev) => reset ? page.orders : mergeManualPendingRows(prev, page.orders));
+    cursorRef.current = page.next_cursor;
+    setNextCursor(page.next_cursor);
+    setFailedCursor(null);
     setLoaded(true);
-  }, [busy, nextCursor]);
+  }, []);
+
+  useEffect(() => () => { generation.current++; }, []);
+
+  // A manual order can be finalized/reopened outside the list. Mark this
+  // independent read model stale; reload it only when operator opens it.
+  useEffect(() => {
+    const invalidate = () => {
+      generation.current++;
+      inFlight.current = false;
+      setBusy(false);
+      setLoaded(false);
+      setOrders([]);
+      setNextCursor(null);
+      cursorRef.current = null;
+      setError(null);
+    };
+    window.addEventListener(LOGISTICS_CHANGED_EVENT, invalidate);
+    return () => window.removeEventListener(LOGISTICS_CHANGED_EVENT, invalidate);
+  }, []);
 
   const toggle = () => {
     const willOpen = !expanded;
     setExpanded(willOpen);
-    if (willOpen && !loaded && !busy) void load(true);
+    if (willOpen && !loaded && !inFlight.current) void load(true);
   };
 
   return (
@@ -87,7 +97,8 @@ export function ManualPendingPreview() {
           </p>}
           {error && <div className="flex items-center justify-between gap-2">
             <p role="alert" className="text-xs text-destructive">{error}</p>
-            <Button size="sm" variant="outline" onClick={() => void load(true)} disabled={busy}>Reintentar</Button>
+            <Button type="button" size="sm" variant="outline"
+              onClick={() => void load(failedCursor === null, failedCursor)} disabled={busy}>Reintentar</Button>
           </div>}
           {loaded && !error && orders.length === 0 &&
             <p className="text-xs text-muted-foreground">No hay pedidos manuales pendientes.</p>}
@@ -103,7 +114,7 @@ export function ManualPendingPreview() {
               </span>
             </div>
           ))}
-          {loaded && nextCursor && <Button type="button" variant="outline" size="sm"
+          {loaded && !error && nextCursor && <Button type="button" variant="outline" size="sm"
             disabled={busy} onClick={() => void load(false)}>Ver más pedidos</Button>}
           <p className="text-[11px] text-muted-foreground">
             Los pedidos finalizados no aparecen. Esta vista no altera los filtros de Shalom.
