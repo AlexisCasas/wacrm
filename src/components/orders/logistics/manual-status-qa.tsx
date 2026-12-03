@@ -4,12 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api, LOGISTICS_CHANGED_EVENT, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
-const QA_STATUS = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS === "true";
 type ManualState = "pending" | "packing" | "processed" | "finalized";
 type StatusView = { status: ManualState; can_reopen: boolean };
 
 export function ManualStatusQa({ orderId }: { orderId: string }) {
+  const qaStatus = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_qaStatus === "true";
   const [status, setStatus] = useState<StatusView | null>(null);
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
@@ -32,7 +32,7 @@ export function ManualStatusQa({ orderId }: { orderId: string }) {
   }, [orderId]);
 
   useEffect(() => {
-    if (!QA_STATUS) return;
+    if (!qaStatus) return;
     const handle = setTimeout(() => void load(), 0);
     const changed = (event: Event) => {
       if ((event as CustomEvent<{ orderId?: string }>).detail?.orderId === orderId) void load();
@@ -42,7 +42,7 @@ export function ManualStatusQa({ orderId }: { orderId: string }) {
       clearTimeout(handle);
       window.removeEventListener(LOGISTICS_CHANGED_EVENT, changed);
     };
-  }, [load, orderId]);
+  }, [load, orderId, qaStatus]);
 
   const transition = async (action: "finalize" | "reopen") => {
     if (!status || blocked || busy) return;
@@ -74,7 +74,7 @@ export function ManualStatusQa({ orderId }: { orderId: string }) {
     notifyLogisticsChanged(orderId);
   };
 
-  if (!QA_STATUS) return null;
+  if (!qaStatus) return null;
   return (
     <section className="space-y-3 rounded-lg border border-border p-3"
       aria-label="Estado de seguimiento manual — QA">

@@ -7,13 +7,13 @@ import { api, LOGISTICS_CHANGED_EVENT, newRequestKey, notifyLogisticsChanged } f
 
 // Separate manual-only QA controls. Never rendered for Shalom or with preview off.
 // Both corresponding server endpoints must be independently enabled on isolated QA.
-const QA_PACKAGING = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING === "true";
 
 type Receipt = { id: string; original_filename: string };
 type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
 
 export function ManualPackagingQa({ orderId }: { orderId: string }) {
+  const qaPackaging = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_qaPackaging === "true";
   const [documents, setDocuments] = useState<Receipt[]>([]);
   const [receiptId, setReceiptId] = useState("");
   const [phase, setPhase] = useState<Phase>("loading");
@@ -22,7 +22,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const sendKeyRef = useRef(newRequestKey());
 
   useEffect(() => {
-    if (!QA_PACKAGING) return;
+    if (!qaPackaging) return;
     let cancelled = false;
     let reading = false;
     const load = async () => {
@@ -59,7 +59,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
       cancelled = true;
       window.removeEventListener(LOGISTICS_CHANGED_EVENT, changed);
     };
-  }, [orderId]);
+  }, [orderId, qaPackaging]);
 
   const start = async () => {
     if (phase !== "ready" || !receiptId || busy) return;
@@ -103,7 +103,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     notifyLogisticsChanged(orderId);
   };
 
-  if (!QA_PACKAGING) return null;
+  if (!qaPackaging) return null;
   return (
     <section className="space-y-3 rounded-lg border border-border p-3"
       aria-label="Embalaje de otras agencias — QA">
