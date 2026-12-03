@@ -266,3 +266,17 @@ jobs:
           echo 'FULL_MIGRATION_REPLAY=PASS'
       - name: Verify other-carrier schema
         run: supabase db query --local --file supabase/ci/verify-other-carriers-schema.sql
+      - name: Attach isolated migration diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: other-carriers-sql-failure-logs
+          path: |
+            /tmp/other-carriers-00000-schema.log
+            /tmp/other-carriers-foundation.log
+            /tmp/other-carriers-first-quarter.log
+            /tmp/other-carriers-first-half.log
+            /tmp/other-carriers-baseline.log
+            /tmp/other-carriers-db-reset.log
+          if-no-files-found: warn
+          retention-days: 7
