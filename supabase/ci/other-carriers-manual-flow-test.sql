@@ -42,6 +42,32 @@ BEGIN
   VALUES (v_order,v_account,NULL,'Cliente QA Olva','900000000',
     'Producto ficticio',1,10,'Lima','QA','QA','manual-qa-' || v_order::text,'held');
 
+  -- Fail with a precise fixture diagnosis before calling service-role RPCs.
+  -- Do not grant or bypass application permissions in this test.
+  v_stage := 'fixture_assert_actor';
+  IF NOT EXISTS (
+    SELECT 1 FROM public.profiles p
+    WHERE p.user_id = v_logi AND p.account_id = v_account
+      AND p.operational_role = 'logistics'
+      AND p.account_role IN ('owner','admin','agent')
+  ) THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FIXTURE_FAIL: logistics actor profile/account/role mismatch';
+  END IF;
+  v_stage := 'fixture_assert_feature';
+  IF NOT EXISTS (
+    SELECT 1 FROM public.order_integration_settings s
+    WHERE s.account_id = v_account AND s.logistics_mvp_enabled IS TRUE
+  ) THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FIXTURE_FAIL: logistics feature disabled';
+  END IF;
+  v_stage := 'fixture_assert_order';
+  IF NOT EXISTS (
+    SELECT 1 FROM public.order_confirmations o
+    WHERE o.id = v_order AND o.account_id = v_account
+  ) THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FIXTURE_FAIL: synthetic order account mismatch';
+  END IF;
+
   -- No tracking row means Shalom; manual packaging fails closed.
   IF EXISTS (SELECT 1 FROM public.order_tracking_modes
              WHERE account_id=v_account AND order_id=v_order) THEN
