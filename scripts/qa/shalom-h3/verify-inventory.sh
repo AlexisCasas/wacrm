@@ -24,7 +24,10 @@ for i in 1 2 3 4; do
  *) guide='{"shalom_number":"86000003","shalom_code":"H303"}';;
  esac
  q -c "SELECT public.review_order_document('$account','$user','$d','validate',NULL,'$guide'::jsonb)->>'ok'" | grep -qx true
- if [[ "$i" == 1 ]]; then q -c "SELECT public.start_order_packaging('$account','$user','$o')" >/dev/null; fi
+ if [[ "$i" == 1 ]]; then
+   pilot_order="$o"; pilot_doc="$d"
+   q -c "SELECT public.start_order_packaging('$account','$user','$o')" >/dev/null
+ fi
 done
 fingerprint(){ q -c "SELECT md5(COALESCE(string_agg(to_jsonb(s)::text,',' ORDER BY s.id),'')) FROM public.order_shipments s WHERE account_id='$account'"; }
 before="$(fingerprint)"
@@ -37,3 +40,19 @@ jq -e '.ok==true and .applied==false and .processed==4 and .counts.eligible_regi
 [[ "$(q -c "SELECT count(*) FROM public.order_shipment_messages WHERE account_id='$account'")" == 0 ]]
 if grep -Eq '8600000[123]|H30[13]|900000001|H3 synthetic' <<<"$result"; then echo "H3 unexpected identifying output"; exit 1; fi
 echo "H3_INVENTORY_QA=PASS (4 synthetic vouchers; 1 eligible, 1 incomplete, 2 conflicts; exact H1 dry-run agrees; no shipment, poll or message writes)"
+
+# Exercise the exact approved-order gate, with no provider or customer calls.
+pilot(){ q -v account="$account" -v actor="$user" -v order_id="$pilot_order" -v document_id="$1" -v apply="$2" -f scripts/ops/shalom-h3/pilot-register.sql; }
+pilot "$pilot_doc" false
+[[ "$(fingerprint)" == "$before" ]]
+if pilot '00000000-0000-4000-8000-000000000001' true; then echo "stale approved document was accepted"; exit 1; fi
+[[ "$(fingerprint)" == "$before" ]]
+q -c "UPDATE public.order_shipment_settings SET shalom_auto_register_from_voucher=true WHERE account_id='$account'" >/dev/null
+pilot "$pilot_doc" true
+[[ "$(q -c "SELECT count(*) FROM public.order_shipments WHERE account_id='$account' AND order_id='$pilot_order' AND identifier_source='voucher_auto'")" == 1 ]]
+[[ "$(q -c "SELECT count(*) FROM public.order_shipments WHERE account_id='$account'")" == 1 ]]
+if pilot "$pilot_doc" true; then echo "already registered pilot unexpectedly accepted"; exit 1; fi
+[[ "$(q -c "SELECT count(*) FROM public.order_shipments WHERE account_id='$account'")" == 1 ]]
+[[ "$(q -c "SELECT count(*) FROM public.order_shipment_polls WHERE account_id='$account'")" == 0 ]]
+[[ "$(q -c "SELECT count(*) FROM public.order_shipment_messages WHERE account_id='$account'")" == 0 ]]
+echo "H3_PILOT_QA=PASS (exact target, stale voucher refused, repeated apply refused, no external calls)"
