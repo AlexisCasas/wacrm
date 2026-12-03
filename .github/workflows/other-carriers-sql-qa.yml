@@ -334,6 +334,92 @@ jobs:
             exit "$result"
           fi
           echo 'SHALOM_EXISTING_LOGISTICS_REGRESSION=PASS'
+      - name: Behavioral smoke - manual Olva order (synthetic rollback)
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=supabase/ci/other-carriers-manual-flow-test.sql
+          test -f "$file"
+          grep -Eq '^BEGIN;        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: other-carriers-sql-failure-logs
+          path: |
+            /tmp/other-carriers-00000-schema.log
+            /tmp/other-carriers-foundation.log
+            /tmp/other-carriers-first-quarter.log
+            /tmp/other-carriers-first-half.log
+            /tmp/other-carriers-baseline.log
+            /tmp/other-carriers-db-reset.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  diagnostic:
+    name: "SQL diagnostic - ${{ needs.apply.outputs.sql_error }}"
+    if: always() && needs.apply.outputs.sql_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show sanitized migration failure category
+        run: echo "Review the SQL diagnostic in this job name; no database actions performed."
+
+  shalom_diagnostic:
+    name: "Shalom regression error - ${{ needs.apply.outputs.shalom_error }}"
+    if: always() && needs.apply.outputs.shalom_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Display sanitized regression failure category
+        run: echo "Read the sanitized error in this job name; only synthetic rollback tests were used."
+ "$file"
+          grep -Eq '^ROLLBACK;        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: other-carriers-sql-failure-logs
+          path: |
+            /tmp/other-carriers-00000-schema.log
+            /tmp/other-carriers-foundation.log
+            /tmp/other-carriers-first-quarter.log
+            /tmp/other-carriers-first-half.log
+            /tmp/other-carriers-baseline.log
+            /tmp/other-carriers-db-reset.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  diagnostic:
+    name: "SQL diagnostic - ${{ needs.apply.outputs.sql_error }}"
+    if: always() && needs.apply.outputs.sql_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show sanitized migration failure category
+        run: echo "Review the SQL diagnostic in this job name; no database actions performed."
+
+  shalom_diagnostic:
+    name: "Shalom regression error - ${{ needs.apply.outputs.shalom_error }}"
+    if: always() && needs.apply.outputs.shalom_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Display sanitized regression failure category
+        run: echo "Read the sanitized error in this job name; only synthetic rollback tests were used."
+ "$file"
+          mapfile -t qa_dbs < <(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
+          if [ "${#qa_dbs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one isolated Supabase DB; found ${#qa_dbs[@]}"
+            exit 1
+          fi
+          if ! docker exec -i "${qa_dbs[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$file" > /tmp/other-carriers-manual-flow.log 2>&1; then
+            echo "::error::MANUAL_FLOW_SQL_FAIL: synthetic behavior test failed"
+            grep -E 'MANUAL_FLOW_FAIL|ERROR:|DETAIL:' /tmp/other-carriers-manual-flow.log | tail -n 25 || true
+            exit 1
+          fi
+          grep -q 'MANUAL_FLOW_SQL_PASS' /tmp/other-carriers-manual-flow.log
+          echo 'MANUAL_FLOW_SQL=PASS'
       - name: Attach isolated migration diagnostic logs
         if: failure()
         uses: actions/upload-artifact@v4

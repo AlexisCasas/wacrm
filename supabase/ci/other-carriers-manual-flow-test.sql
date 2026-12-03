@@ -1,0 +1,119 @@
+-- Other carriers: isolated, synthetic behavioral integration smoke.
+-- PostgreSQL only, no Storage/Meta/WhatsApp/production credentials.
+-- Runs against the ephemeral Supabase created by other-carriers-sql-qa.yml.
+-- ON_ERROR_STOP=1 must be passed to psql. ROLLBACK ensures zero persistence.
+BEGIN;
+
+DO $qa$
+DECLARE
+  v_owner uuid := gen_random_uuid();
+  v_logi uuid := gen_random_uuid();
+  v_account uuid;
+  v_order uuid := gen_random_uuid();
+  v_doc uuid := gen_random_uuid();
+  v_result jsonb;
+  v_events integer;
+  v_locked boolean := false;
+BEGIN
+  -- Auth trigger creates synthetic profiles/accounts just as the existing
+  -- order-logistics-test.sql fixture does.
+  INSERT INTO auth.users(id,email) VALUES
+    (v_owner,'manual-qa-owner-' || v_owner::text || '@example.invalid'),
+    (v_logi,'manual-qa-logi-' || v_logi::text || '@example.invalid');
+  SELECT account_id INTO STRICT v_account
+    FROM public.profiles WHERE user_id=v_owner;
+  UPDATE public.profiles
+     SET account_id=v_account, account_role='agent', operational_role='logistics'
+   WHERE user_id=v_logi;
+  INSERT INTO public.order_integration_settings
+    (account_id,confirm_enabled,logistics_mvp_enabled,multiproduct_enabled)
+  VALUES (v_account,true,true,true)
+  ON CONFLICT(account_id) DO UPDATE
+    SET confirm_enabled=true,logistics_mvp_enabled=true,multiproduct_enabled=true;
+
+  INSERT INTO public.order_confirmations
+    (id,account_id,conversation_id,customer_name,phone,product,quantity,price,
+     destination,seller_name,confirmed_by_name,request_key,delivery_status)
+  VALUES (v_order,v_account,NULL,'Cliente QA Olva','900000000',
+    'Producto ficticio',1,10,'Lima','QA','QA','manual-qa-' || v_order::text,'held');
+
+  -- No tracking row means Shalom; manual packaging fails closed.
+  IF EXISTS (SELECT 1 FROM public.order_tracking_modes
+             WHERE account_id=v_account AND order_id=v_order) THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: unexpected tracking mode';
+  END IF;
+  v_result := public.start_manual_carrier_packaging(v_account,v_logi,v_order,v_doc);
+  IF v_result->>'reason' IS DISTINCT FROM 'manual_mode_required' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: Shalom fallback accepted manual packing: %',v_result;
+  END IF;
+
+  v_result := public.configure_order_tracking_mode(v_account,v_logi,v_order,'manual',' Olva ');
+  IF v_result->>'ok' IS DISTINCT FROM 'true'
+     OR v_result->>'changed' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: configure Olva: %',v_result;
+  END IF;
+  IF (SELECT manual_agency_name FROM public.order_tracking_modes
+      WHERE account_id=v_account AND order_id=v_order) IS DISTINCT FROM 'Olva' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: agency normalization';
+  END IF;
+
+  v_result := public.configure_order_tracking_mode(v_account,v_logi,v_order,'manual','Olva');
+  IF v_result->>'changed' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: repeated selection not idempotent: %',v_result;
+  END IF;
+  SELECT count(*) INTO v_events FROM public.order_tracking_mode_events
+    WHERE account_id=v_account AND order_id=v_order;
+  IF v_events<>1 THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: repeated selection wrote % audit events',v_events;
+  END IF;
+
+  v_result := public.start_manual_carrier_packaging(v_account,v_logi,v_order,v_doc);
+  IF v_result->>'reason' IS DISTINCT FROM 'manual_receipt_required' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: missing boleta not blocked: %',v_result;
+  END IF;
+
+  v_result := public.register_manual_carrier_document(
+    v_account,v_logi,v_order,v_doc,'manual-qa-receipt',
+    'account-' || v_account::text || '/orders/' || v_order::text || '/manual-carrier/qa.jpg',
+    'qa.jpg','image/jpeg',1024,repeat('a',64));
+  IF v_result->>'ok' IS DISTINCT FROM 'true'
+     OR v_result->>'created' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: register synthetic receipt: %',v_result;
+  END IF;
+  v_result := public.register_manual_carrier_document(
+    v_account,v_logi,v_order,v_doc,'manual-qa-receipt',
+    'account-' || v_account::text || '/orders/' || v_order::text || '/manual-carrier/qa.jpg',
+    'qa.jpg','image/jpeg',1024,repeat('a',64));
+  IF v_result->>'created' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: receipt replay not idempotent: %',v_result;
+  END IF;
+
+  v_result := public.start_manual_carrier_packaging(v_account,v_logi,v_order,v_doc);
+  IF v_result->>'ok' IS DISTINCT FROM 'true'
+     OR v_result->>'changed' IS DISTINCT FROM 'true'
+     OR v_result->>'status' IS DISTINCT FROM 'packing' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: start packing: %',v_result;
+  END IF;
+  v_result := public.start_manual_carrier_packaging(v_account,v_logi,v_order,v_doc);
+  IF v_result->>'changed' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: packing replay not idempotent: %',v_result;
+  END IF;
+
+  -- The database must also enforce this guard, not just the UI.
+  BEGIN
+    v_result := public.configure_order_tracking_mode(v_account,v_logi,v_order,'manual','Mercosur');
+  EXCEPTION WHEN SQLSTATE '23514' THEN
+    v_locked := true;
+  END;
+  IF NOT v_locked THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: carrier changed after packing: %',v_result;
+  END IF;
+  IF (SELECT manual_agency_name FROM public.order_tracking_modes
+      WHERE account_id=v_account AND order_id=v_order) IS DISTINCT FROM 'Olva' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: agency changed despite lock';
+  END IF;
+  RAISE NOTICE 'MANUAL_FLOW_SQL_PASS: Shalom fallback, selection, receipt, packing, replay, mode lock';
+END
+$qa$;
+
+ROLLBACK;
