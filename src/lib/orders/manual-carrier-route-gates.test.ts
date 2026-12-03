@@ -47,7 +47,8 @@ describe('all manual-carrier write routes are disabled by default', () => {
     const beforeAuth = handler.slice(0, auth)
     expect(beforeAuth).toContain("WACRM_MANUAL_CARRIER_WRITE_ENABLED !== 'true'")
     expect(beforeAuth).toContain(`${feature} !== 'true'`)
-    // Formatting can vary; the response must still reject before auth.\n    expect(beforeAuth).toMatch(/status\\s*:\\s*403\\b/)
+    // Whitespace in the API source is irrelevant to the HTTP status check.
+    expect(beforeAuth).toMatch(/status\s*:\s*403\b/)
   })
 
   it('configure route requires global write gate before auth', () => {
