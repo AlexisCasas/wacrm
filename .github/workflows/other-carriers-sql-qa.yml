@@ -25,6 +25,8 @@ jobs:
     if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      sql_error: ${{ steps.capture_sql_error.outputs.summary }}
     env:
       CI: 'true'
       WACRM_MANUAL_CARRIER_WRITE_ENABLED: 'false'
@@ -193,6 +195,23 @@ jobs:
             exit "$result"
           fi
           echo 'MANUAL_MIGRATION_00000=PASS'
+      - name: Export sanitized foundation SQL error for CI diagnosis
+        id: capture_sql_error
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=/tmp/other-carriers-foundation.log
+          line='NO_POSTGRES_ERROR_LINE_AVAILABLE'
+          if [ -s "$file" ]; then
+            match="$(grep -im 1 -E 'ERROR:|error:|SQLSTATE|failed to parse' "$file" || true)"
+            if [ -n "$match" ]; then line="$match"; fi
+          fi
+          # The runner uses only generated/synthetic data. Avoid arbitrary
+          # GitHub command injection and keep the job name compact.
+          summary="$(printf '%s' "$line" | tr -cd '[:alnum:] _.:,()=+-' | cut -c 1-105)"
+          printf 'summary=%s\n' "$summary" >> "$GITHUB_OUTPUT"
+          echo "Diagnostic summary recorded without repository writes"
       - name: Replay baseline plus manual migrations 00000 to 00003
         shell: bash
         run: |
@@ -280,3 +299,13 @@ jobs:
             /tmp/other-carriers-db-reset.log
           if-no-files-found: warn
           retention-days: 7
+
+  diagnostic:
+    name: "SQL diagnostic - ${{ needs.apply.outputs.sql_error }}"
+    if: always() && needs.apply.outputs.sql_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show sanitized migration failure category
+        run: echo "Review the SQL diagnostic in this job name; no database actions performed."
