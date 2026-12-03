@@ -34,6 +34,7 @@ npm run lint -- \
   src/lib/orders/manual-packaging-template.ts \
   src/lib/orders/manual-carrier-template-safety.ts \
   src/lib/orders/manual-carrier-template-safety.test.ts \
+  src/lib/orders/manual-carrier-route-gates.test.ts \
   src/lib/orders/manual-packaging-send.ts \
   src/lib/orders/manual-carrier-documents.ts \
   src/lib/orders/manual-carrier-receipt-send.ts \
@@ -48,6 +49,7 @@ npx --no-install vitest run \
   src/lib/orders/manual-tracking-configuration.test.ts \
   src/lib/orders/tracking-mode.test.ts \
   src/lib/orders/tracking-mode-validation.test.ts \
-  src/lib/orders/manual-carrier-template-safety.test.ts
+  src/lib/orders/manual-carrier-template-safety.test.ts \
+  src/lib/orders/manual-carrier-route-gates.test.ts
 printf '\nSTATIC_QA_PASS: typecheck, targeted ESLint and pure unit tests passed.\n'
 printf 'NOT VERIFIED: SQL migrations, integration, RLS, browser, WhatsApp or Shalom regression.\n'
