@@ -1,0 +1,51 @@
+name: WACRM-SHALOM-H1 baseline reproduction (893f4a5c)
+
+# Temporary QA branch, never merged. Disposable Supabase on the runner, synthetic data, fake provider.
+# 1) the three failing suites on the UNMODIFIED base commit; 2) the clock diagnostic; 3) the same suites with ONLY the test fixtures replaced.
+on:
+  push:
+    branches: [qa/shalom-h1-baseline-893f4a5c]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SUITES: src/lib/orders/shalom/arrival-message.qa.test.ts src/lib/orders/shalom/customer-message.qa.test.ts src/lib/orders/payments/balance-variants.qa.test.ts
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: npm ci
+      - name: Prove that application code and migrations are those of the base commit
+        run: git diff --exit-code 893f4a5ce85ce88a824b2c629b00a1761c63c998 HEAD -- src/lib/orders supabase ':!src/lib/orders/shalom/zz-clock-diagnostic.qa.test.ts'
+      - name: Start a disposable stack (base migrations only)
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          { echo "LOCAL_URL=$API_URL"; echo "LOCAL_ANON=$ANON_KEY"; echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"; } >> "$GITHUB_ENV"
+      - name: Clock diagnostic
+        run: npx vitest run src/lib/orders/shalom/zz-clock-diagnostic.qa.test.ts
+      - name: Base commit, unmodified tests (the 19 failures must reproduce)
+        run: |
+          npx vitest run $SUITES --no-file-parallelism --reporter=default --reporter=json --outputFile=base.json || true
+          node qa-baseline/check.cjs base.json 19
+      - name: Same base, ONLY the corrected test fixtures (everything must pass)
+        run: |
+          cp qa-baseline/overlay/shalom-ops.ts.overlay src/lib/orders/shalom/test-support/shalom-ops.ts
+          cp qa-baseline/overlay/arrival-clock.ts.overlay src/lib/orders/shalom/test-support/arrival-clock.ts
+          cp qa-baseline/overlay/customer-message.qa.test.ts.overlay src/lib/orders/shalom/customer-message.qa.test.ts
+          git status --short
+          npx vitest run $SUITES --no-file-parallelism --reporter=default --reporter=json --outputFile=fixed.json || true
+          node qa-baseline/check.cjs fixed.json 0
