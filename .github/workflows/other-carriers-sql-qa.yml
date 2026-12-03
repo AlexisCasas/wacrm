@@ -305,7 +305,16 @@ jobs:
           grep -Eq '^BEGIN;$' "$file"
           grep -Eq '^ROLLBACK;$' "$file"
           set +e
-          supabase db query --local --file "$file" > /tmp/other-carriers-shalom-regression.log 2>&1
+          # This existing regression test is a multi-statement psql script:
+          # BEGIN, temp helpers, DO blocks and ROLLBACK. The Supabase query CLI
+          # sends it as a prepared statement and rejects multiple commands.
+          # Execute in the isolated Supabase PostgreSQL container instead.
+          mapfile -t qa_dbs < <(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
+          if [ "${#qa_dbs[@]}" -ne 1 ]; then
+            echo "::error::Expected one isolated Supabase DB container; found ${#qa_dbs[@]}"
+            exit 1
+          fi
+          docker exec -i "${qa_dbs[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$file" > /tmp/other-carriers-shalom-regression.log 2>&1
           result=$?
           set -e
           if [ "$result" -ne 0 ]; then
