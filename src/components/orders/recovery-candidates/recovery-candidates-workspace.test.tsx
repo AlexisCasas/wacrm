@@ -84,7 +84,7 @@ describe('inbox', () => {
     expect(within(table).getByText('blocker.business_rules_pending')).toBeTruthy()
     expect(within(table).getByText('blocker.cancellation_unapproved')).toBeTruthy()
     expect(screen.getByText('notice')).toBeTruthy()
-    expect(screen.getByRole('link', { name: /back/ }).getAttribute('href')).toBe('/logistics-audit')
+    expect(screen.getByRole('link', { name: 'allIncidentsLink' }).getAttribute('href')).toBe('/logistics-audit')
   })
 
   it('says so when the order cannot be read', async () => {

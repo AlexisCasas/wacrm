@@ -92,7 +92,7 @@ describe('list of requests', () => {
     expect(within(table).getByText('role.logistics')).toBeTruthy()
     expect(within(table).getByText('incidentStatus.detected')).toBeTruthy()
     expect(within(table).getByText(`incidentRef:${JSON.stringify({ ref: INC.slice(0, 8) })}`)).toBeTruthy()
-    expect(screen.getByRole('link', { name: /back/ }).getAttribute('href')).toBe('/logistics-audit')
+    expect(screen.getByRole('link', { name: 'allIncidentsLink' }).getAttribute('href')).toBe('/logistics-audit')
   })
 
   it('says so when the order or the incident cannot be read', async () => {
