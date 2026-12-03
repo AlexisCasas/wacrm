@@ -65,8 +65,8 @@ async function smoke(role, actor, width) {
   page.on('request', req => record('REQUEST', req))
   page.on('response', res => record('RESPONSE', res.request(), res.status()))
   page.on('requestfailed', req => record('FAILED', req, req.failure()?.errorText?.slice(0, 70) ?? 'unknown'))
+  const errors = []
   try {
-    const errors = []
     page.on('pageerror', e => errors.push(e.message.slice(0, 220)))
     for (const route of routes) {
       activeRoute = route.name
