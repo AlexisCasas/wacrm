@@ -17,14 +17,15 @@ async function user(label) {
   const email = tag+'-'+label+'@example.invalid', password = crypto.randomBytes(24).toString('base64url')
   const { user: u } = await data(admin.auth.admin.createUser({ email, password, email_confirm: true }))
   const p = await data(admin.from('profiles').select('account_id').eq('user_id',u.id).single())
-  const client = createClient(url,process.env.LOCAL_ANON,opts)
-  await data(client.auth.signInWithPassword({email,password}))
-  return users[label]={id:u.id,account:p.account_id,client,events:[]}
+  return users[label]={id:u.id,account:p.account_id,email,password,events:[]}
 }
 async function main() {
   for(const name of ['owner','sup','comm','logi','none','viewer','foreign']) await user(name)
   const a=users.owner.account, b=users.foreign.account
-  const patch = (name, fields) => data(admin.from('profiles').update(fields).eq('user_id',users[name].id).select('user_id').single())
+  const patch = async (name, fields) => {
+    const r=await data(admin.from('profiles').update(fields).eq('user_id',users[name].id).select('user_id,account_id,account_role,operational_role').single())
+    for(const [key,value] of Object.entries(fields)) assert.equal(r[key],value,'fixture '+name+' '+key)
+  }
   for(const [name,role,area] of [['sup','agent','supervisor'],['comm','agent','commercial'],['logi','agent','logistics'],['none','agent',null],['viewer','viewer','supervisor']]) await patch(name,{account_id:a,account_role:role,operational_role:area})
   await patch('owner',{operational_role:null})
   await patch('foreign',{operational_role:'supervisor'})
@@ -37,15 +38,41 @@ async function main() {
   const fv=await data(admin.from('conversations').insert({user_id:users.foreign.id,account_id:b,contact_id:fc.id}).select('id').single())
   const message = text => data(admin.from('messages').insert({conversation_id:v.id,sender_type:'customer',content_type:'text',content_text:text}).select('id').single())
   await message('initial history')
-  const order=await data(admin.from('order_confirmations').insert({account_id:a,contact_id:c.id,conversation_id:v.id,customer_name:'QA',phone:'900000001',product:'QA',quantity:1,price:10,destination:'Lima',seller_name:'QA',confirmed_by_name:'QA',request_key:tag,delivery_status:'held'}).select('id').single())
-  // Explicit routing, same internal handoff as the production confirm path.
-  const route=()=>data(admin.rpc('apply_order_confirmed_routing',{p_account:a,p_conversation:v.id,p_actor:null,p_actor_name:'QA',p_order:order.id}))
+  // Create the order only at handoff, just like the proven baseline SQL suite.
+  const route=async()=>{
+    const order=await data(admin.from('order_confirmations').insert({account_id:a,contact_id:c.id,conversation_id:v.id,customer_name:'QA',phone:'900000001',product:'QA',quantity:1,price:10,destination:'Lima',seller_name:'QA',confirmed_by_name:'QA',request_key:tag,delivery_status:'held'}).select('id').single())
+    return data(admin.rpc('apply_order_confirmed_routing',{p_account:a,p_conversation:v.id,p_actor:null,p_actor_name:'QA',p_order:order.id}))
+  }
   const names=['owner','sup','comm','logi','none','viewer','foreign']
+  // Sign in after initial fixture provisioning; bind a separate immutable user
+  // JWT to each data client and its WebSocket, never the admin/service key.
+  // Subsequent role/tenant changes deliberately retain the same JWT.
+  for(const n of names){
+    const u=users[n]
+    const login=createClient(url,process.env.LOCAL_ANON,{auth:{...opts.auth,storageKey:'qa-'+tag+'-'+n}})
+    const session=await data(login.auth.signInWithPassword({email:u.email,password:u.password}))
+    assert.equal(session.user.id,u.id,'login identity '+n)
+    const token=session.session.access_token
+    const claims=JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString())
+    assert.equal(claims.sub,u.id,'JWT sub '+n)
+    assert.equal(claims.role,'authenticated','JWT role '+n)
+    u.client=createClient(url,process.env.LOCAL_ANON,{accessToken:async()=>token})
+    await u.client.realtime.setAuth(token)
+    console.log('FIXTURE identity verified '+n)
+  }
+  ok('pre fixture no routing row',(await data(admin.from('conversation_routing').select('conversation_id').eq('conversation_id',v.id))).length===0)
   const checkReads=async (label,allowed)=>{
     for(const n of names){
       const cl=users[n].client, yes=allowed.includes(n)
       const cs=await data(cl.from('conversations').select('id').eq('id',v.id))
       const ms=await data(cl.from('messages').select('id').eq('conversation_id',v.id))
+      // Print only counts and synthetic role/tenant checks; no JWT or IDs.
+      console.log('READ phase='+label+' role='+n+' expected='+Number(yes)+' conversations='+cs.length+' messages='+ms.length)
+      if(cs.length!==Number(yes)||(ms.length>0)!==yes){
+        const profile=await data(admin.from('profiles').select('account_id,account_role,operational_role').eq('user_id',users[n].id).single())
+        const access=await cl.rpc('conversation_operational_access',{p_account_id:a,p_conversation_id:v.id})
+        console.log('DIAG role='+n+' memberA='+(profile.account_id===a)+' account_role='+profile.account_role+' area='+profile.operational_role+' helper='+String(access.data)+' helper_error='+(access.error?.code??'none'))
+      }
       ok(label+' '+n+' conversation/history',cs.length===Number(yes)&&(ms.length>0)===yes)
       const foreignVisible=n==='foreign'||(label==='tenant-moved'&&n==='comm')
       ok(label+' '+n+' second tenant visibility',(await data(cl.from('conversations').select('id').eq('id',fv.id))).length===Number(foreignVisible))
