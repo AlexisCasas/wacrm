@@ -1,4 +1,4 @@
-name: RELEASE-02 candidate image (Olva FIX-01 + Pago pendiente 24h)
+name: RELEASE-03 candidate image (Olva + Pago pendiente + Inbox DNI)
 
 # Builds an UNDEPLOYED candidate on a GitHub runner (never on the production VPS).
 # Public build config is the same as release 759305fb; server flags stay runtime-only.
@@ -38,7 +38,7 @@ jobs:
           git merge-base --is-ancestor "$REL_SHA" "$sha"
           echo "SRC_SHA=$sha" >> "$GITHUB_ENV"
           fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
-          # no existing migration modified/deleted/renamed; exactly the two incremental ones added
+          # no existing migration modified/deleted/renamed; exactly the three incremental ones added
           changed="$(git diff --name-only --diff-filter=DMRT "$REL_SHA" "$sha" -- supabase/migrations/)"
           [ -z "$changed" ] || fail "existing migrations touched: $changed"
           expected=$'supabase/migrations/20261223000000_manual_packaging_evidence.sql\nsupabase/migrations/20261223000001_commercial_payment_pending.sql\nsupabase/migrations/20261223000002_inbox_confirmed_dni_exact_index.sql'
@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           git checkout --detach "$SRC_SHA"
-          tag="wacrm-app:olva-paypending-${SRC_SHA:0:8}"
+          tag="wacrm-app:olva-paypending-dni-${SRC_SHA:0:8}"
           tree="$(git rev-parse HEAD^{tree})"
           docker build --platform linux/amd64 --pull \
             --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
@@ -101,7 +101,7 @@ jobs:
           (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: olva-paypending-candidate-${{ env.SRC_SHA }}
+          name: olva-paypending-dni-candidate-${{ env.SRC_SHA }}
           path: release/
           if-no-files-found: error
           retention-days: 7
