@@ -135,7 +135,7 @@ BEGIN
     (SELECT count(*)::text FROM public.commercial_payment_pending WHERE conversation_id = c3), '0');
 
   -- ---------- exact expiry boundary ----------
-  UPDATE public.commercial_payment_pending SET expires_at = now() WHERE account_id = acc AND conversation_id = c1;
+  UPDATE public.commercial_payment_pending SET sent_at = now() - interval '24 hours', expires_at = now() WHERE account_id = acc AND conversation_id = c1;
   PERFORM pg_temp.expect('row with expires_at = now() is not active (filter is strictly greater)',
     (SELECT count(*)::text FROM public.commercial_payment_pending WHERE conversation_id = c1 AND expires_at > clock_timestamp()), '0');
 
