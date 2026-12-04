@@ -70,44 +70,53 @@ jobs:
         run: npm test -- src/lib/flows
 
       # Temporary root-cause isolation. Restore original "Test" step after diagnosis.
-      - name: Diagnose src/lib/orders
-        id: diagnose_orders
+      - name: Order root tests
+        id: order_root
         continue-on-error: true
-        run: npm test -- src/lib/orders
+        run: npm test -- src/lib/orders/*.test.ts
 
-      - name: Diagnose src/lib/whatsapp
-        id: diagnose_whatsapp
+      - name: Order logistics tests
+        id: order_logistics
         continue-on-error: true
-        run: npm test -- src/lib/whatsapp
+        run: npm test -- src/lib/orders/logistics
 
-      - name: Diagnose src/lib/contacts
-        id: diagnose_contacts
+      - name: Order payments tests
+        id: order_payments
         continue-on-error: true
-        run: npm test -- src/lib/contacts
+        run: npm test -- src/lib/orders/payments
 
-      - name: Diagnose remaining src/lib modules
-        id: diagnose_remaining
+      - name: Order Shalom tests
+        id: order_shalom
         continue-on-error: true
-        run: npm test -- src/lib/flows src/lib/audio-guide src/lib/ai src/lib/automations src/lib/meta-ads src/lib/media src/lib/auth src/lib/inbox src/lib/webhooks src/lib/conversations src/lib/api src/lib/api-keys src/lib/manychat src/lib/dashboard src/lib/integration src/lib/meta-capi src/lib/storage src/lib/supabase src/lib/variables src/lib/*.test.ts
+        run: npm test -- src/lib/orders/shalom
 
-      - name: Diagnostic FAILURE marker - Orders
-        if: ${{ steps.diagnose_orders.outcome == 'failure' }}
-        run: echo 'Orders group failed'
+      - name: Order sheets tests
+        id: order_sheets
+        continue-on-error: true
+        run: npm test -- src/lib/orders/sheets
 
-      - name: Diagnostic FAILURE marker - WhatsApp
-        if: ${{ steps.diagnose_whatsapp.outcome == 'failure' }}
-        run: echo 'WhatsApp group failed'
+      - name: Diagnostic FAILED - Order root tests
+        if: ${{ steps.order_root.outcome == 'failure' }}
+        run: echo 'Failure in order_root'
 
-      - name: Diagnostic FAILURE marker - Contacts
-        if: ${{ steps.diagnose_contacts.outcome == 'failure' }}
-        run: echo 'Contacts group failed'
+      - name: Diagnostic FAILED - Order logistics tests
+        if: ${{ steps.order_logistics.outcome == 'failure' }}
+        run: echo 'Failure in order_logistics'
 
-      - name: Diagnostic FAILURE marker - Remaining
-        if: ${{ steps.diagnose_remaining.outcome == 'failure' }}
-        run: echo 'Remaining group failed'
+      - name: Diagnostic FAILED - Order payments tests
+        if: ${{ steps.order_payments.outcome == 'failure' }}
+        run: echo 'Failure in order_payments'
 
-      - name: Assert src/lib diagnostics
-        if: ${{ steps.diagnose_orders.outcome == 'failure' || steps.diagnose_whatsapp.outcome == 'failure' || steps.diagnose_contacts.outcome == 'failure' || steps.diagnose_remaining.outcome == 'failure' }}
+      - name: Diagnostic FAILED - Order Shalom tests
+        if: ${{ steps.order_shalom.outcome == 'failure' }}
+        run: echo 'Failure in order_shalom'
+
+      - name: Diagnostic FAILED - Order sheets tests
+        if: ${{ steps.order_sheets.outcome == 'failure' }}
+        run: echo 'Failure in order_sheets'
+
+      - name: Assert order test groups
+        if: ${{ steps.order_root.outcome == 'failure' || steps.order_logistics.outcome == 'failure' || steps.order_payments.outcome == 'failure' || steps.order_shalom.outcome == 'failure' || steps.order_sheets.outcome == 'failure' }}
         run: exit 1
 
       - name: Test src/app
