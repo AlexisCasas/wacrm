@@ -90,5 +90,10 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm test -- --shard=4/4
 
+      # Mandatory regression gate: partitioned tests may hide shared-state interference.
+      # Keep the original unsharded suite to prevent a misleading green CI.
+      - name: Test complete suite (unsharded regression gate)
+        run: npm test
+
       - name: Build
         run: npm run build
