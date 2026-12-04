@@ -80,7 +80,7 @@ describe('release migration block', () => {
     expect(carrier.scope).toBe('other-carriers-manual')
     expect(carrier.migrations).toHaveLength(17)
     for (const [i, m] of carrier.migrations.entries()) {
-      expect(m.version).toBe((20261222000000n + BigInt(i)).toString())
+      expect(m.version).toBe((BigInt('20261222000000') + BigInt(i)).toString())
       expect(version(m.file)).toBe(m.version)
       expect(files).toContain(m.file)
       const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
