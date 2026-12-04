@@ -72,7 +72,16 @@ echo "S0_VERSIONS=$(wc -l <"$work/S0.versions" | tr -d ' ')"
 run_f3_tests() { # label
   local u; u="$(db_url)"
   for t in logistics-detection-hardening-test logistics-detection-base-test shalom-no-pickup-test shalom-pickup-advisor-test late-cancellation-test recovery-candidates-test manual-delivery-cancelled-test; do
-    psql "$u" -X -q -v ON_ERROR_STOP=1 -f "supabase/ci/$t.sql" >"$work/out/$t.log" 2>&1 || { tail -15 "$work/out/$t.log" >&2; fail "$1: $t failed"; }
+    local f="supabase/ci/$t.sql"
+    if [[ "$1" == B ]]; then
+      # Three suites `\i` a migration file by its ORIGINAL name. After renumbering they must point at the new name: that is a real cost of option B
+      # (the test files change, not only the migrations). The rewritten copies live in the runner's temporary directory only.
+      f="$work/b-$t.sql"
+      cp "supabase/ci/$t.sql" "$f"
+      while read -r o n; do sed -i "s#supabase/migrations/${o}_#supabase/migrations/${n}_#g" "$f"; done <"$work/renumber.map"
+      if ! cmp -s "$f" "supabase/ci/$t.sql"; then echo "B_TEST_PATHS_REWRITTEN=$t"; fi
+    fi
+    psql "$u" -X -q -v ON_ERROR_STOP=1 -f "$f" >"$work/out/$t.log" 2>&1 || { tail -15 "$work/out/$t.log" >&2; fail "$1: $t failed"; }
   done
   psql "$u" -X -q -v ON_ERROR_STOP=1 -f supabase/ops/f3-readonly-measurements.sql >"$work/out/ro.log" 2>&1 || { tail -15 "$work/out/ro.log" >&2; fail "$1: read-only measurements failed"; }
   echo "$1_F3_SQL_TESTS=PASS (7 SQL suites + read-only measurements)"
