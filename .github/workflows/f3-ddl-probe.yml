@@ -1,0 +1,42 @@
+name: F3 DDL probe (disposable, probe branch only)
+on:
+  push:
+    branches: [qa/f3-ddl-probe-20261204]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    services:
+      pg:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: probe }
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: A/B - CONCURRENTLY and NOT VALID under psql, single transaction vs autocommit
+        shell: bash
+        env: { PGPASSWORD: probe }
+        run: |
+          set +e
+          P="psql -X -q -h 127.0.0.1 -p 55432 -U postgres -v ON_ERROR_STOP=1"
+          $P -c "create table t(id int primary key, k text); create table n(id int primary key, type text); insert into n values (1,'conversation_assigned');"
+          printf "create index concurrently i1 on t(k);" > a.sql
+          $P -1 -f a.sql; echo "RESULT psql -1 CONCURRENTLY exit=$?"
+          $P -f a.sql;    echo "RESULT psql autocommit single-stmt file CONCURRENTLY exit=$?"
+          printf "create index concurrently i2 on t(k);\ncreate index concurrently i3 on t(id,k);" > b.sql
+          $P -f b.sql;    echo "RESULT psql autocommit two-stmt file exit=$?"
+          printf "create index concurrently i4 on t(k); select 1;" > c.sql
+          $P -c "$(cat c.sql)"; echo "RESULT psql -c multi-stmt string (implicit tx) exit=$?"
+          $P -c "alter table n add constraint c1 check (type in ('conversation_assigned','x')) not valid;"; echo "RESULT NOT VALID exit=$?"
+          $P -c "alter table n validate constraint c1;"; echo "RESULT VALIDATE exit=$?"
+          $P -1 -c "alter table n drop constraint c1; alter table n add constraint c2 check (type in ('conversation_assigned','x')) not valid; alter table n validate constraint c2;"; echo "RESULT drop+add NOT VALID+VALIDATE in one tx exit=$?"
+          $P -At -c "select conname, convalidated from pg_constraint where conrelid='n'::regclass"
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - name: C - Supabase CLI executor (db reset) with a CONCURRENTLY migration
+        run: |
+          supabase db start
+          set +e
+          supabase db reset --local --no-seed > reset.log 2>&1; echo "RESULT supabase db reset exit=$?"
+          tail -25 reset.log
