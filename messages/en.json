@@ -160,7 +160,8 @@
     "menuSettings": "Settings",
     "menuSignOut": "Sign out",
     "logisticsAudit": "Logistics audit",
-    "lateCancellations": "Late cancellations"
+    "lateCancellations": "Late cancellations",
+    "recoveryCandidates": "Recovery candidates"
   },
   "ModeToggle": {
     "switchMode": "Switch to {mode} mode"
@@ -3913,6 +3914,176 @@
       "cross_origin_refused": "The request was refused for security. Reload the page.",
       "network": "No answer. You can press again: it will not be registered twice.",
       "generic": "The request could not be registered."
+    }
+  },
+  "RecoveryCandidates": {
+    "title": "Recovery candidates",
+    "subtitle": "Orders flagged for an internal review (not picked up, or late cancellation)",
+    "back": "Back to incidents",
+    "notice": "A candidate is not a resellable product and does not authorise recovering, reselling, reserving, refunding or cancelling. There is no inventory or physical check of the goods. It only flags an order for internal review; the business decisions are still pending.",
+    "searchLabel": "Order or customer",
+    "searchPlaceholder": "Order reference or customer name",
+    "search": "Search",
+    "clear": "Clear",
+    "invalidSearch": "Type at least 2 characters.",
+    "statusFilter": "Review status",
+    "reasonFilter": "Reason",
+    "allStatuses": "All statuses",
+    "allReasons": "All reasons",
+    "colOrder": "Order",
+    "colReason": "Reason",
+    "colLocation": "Location",
+    "colStatus": "Review",
+    "colBlockers": "Blockers",
+    "colIdentified": "Identified",
+    "open": "View",
+    "openCandidate": "View candidate {ref}",
+    "orderNotVisible": "Order not available",
+    "loading": "Loading",
+    "retry": "Retry",
+    "loadMore": "Load more",
+    "empty": "There are no candidates.",
+    "emptyFiltered": "No candidate matches the filters.",
+    "error": "The candidates could not be loaded.",
+    "disabled": "Recovery candidates are not enabled for this account.",
+    "forbidden": "You do not have permission to see recovery candidates.",
+    "detailTitle": "Candidate detail",
+    "closeDetail": "Close the detail",
+    "detailError": "The detail could not be loaded.",
+    "orderRef": "Reference {ref}",
+    "orderSection": "Order and logistics context",
+    "product": "Product",
+    "destination": "Destination",
+    "logisticsState": "Logistics status",
+    "voucher": "Voucher",
+    "voucherYes": "Has a voucher",
+    "voucherNo": "No voucher",
+    "shipmentState": "Shipment",
+    "noShipment": "No guide registered",
+    "trackingState": "Tracking",
+    "pickupState": "Pickup",
+    "guide": "Guide",
+    "episode": "Destination episode",
+    "none": "—",
+    "evidenceTitle": "Recorded evidence",
+    "evidenceNote": "Categories and dates only; no amounts or personal data.",
+    "arrivalDate": "Arrival at destination",
+    "dateBasis": "Date basis",
+    "enteredSource": "Data source",
+    "dueDate": "Review date (D+16)",
+    "daysSinceArrival": "Days since arrival",
+    "requestSituation": "Request situation",
+    "requestCreatedAt": "Request registered",
+    "blockersTitle": "Blockers",
+    "blockersStored": "When identified",
+    "blockersCurrent": "Now",
+    "blockersCurrentUnavailable": "The current blockers could not be read.",
+    "blockersNotApplicable": "Only read while the candidate is pending review.",
+    "blockersNote": "The blockers recorded when identified are a snapshot; they authorise nothing.",
+    "requestTitle": "Late-cancellation request",
+    "requestReason": "Reason",
+    "requestBy": "Requested by {name}",
+    "incidentRef": "AUD-12 incident · {ref}",
+    "historyTitle": "History",
+    "history": {
+      "identified": "Identified by {name}",
+      "dismissed": "Set aside by {name}",
+      "dismissedAnonymous": "Set aside",
+      "superseded": "Stopped applying"
+    },
+    "closedReason": "Reason: {reason}",
+    "dismissTitle": "Set the candidate aside",
+    "dismissButton": "Set aside",
+    "dismissReasonLabel": "Reason for setting it aside",
+    "dismissSubmit": "Set aside",
+    "dismissSubmitting": "Registering",
+    "dismissBlocked": {
+      "not_authorized": "Setting candidates aside is not available: it is off in this environment or not allowed for your role. The screen is read-only.",
+      "not_identified": "This candidate is no longer pending review."
+    },
+    "status": {
+      "identified": "Pending review",
+      "dismissed": "Set aside",
+      "superseded": "No longer applies"
+    },
+    "reason": {
+      "no_pickup": "Not picked up at the agency",
+      "cancellation_review": "Cancellation review"
+    },
+    "location": {
+      "at_destination": "At the agency",
+      "in_transit": "In transit"
+    },
+    "blocker": {
+      "business_rules_pending": "Business rules pending",
+      "unreconciled_payment": "Unreconciled payment",
+      "cancellation_unapproved": "Cancellation not approved",
+      "refund_possible": "Possible refund"
+    },
+    "superseded": {
+      "cancelled": "The order was cancelled",
+      "closed": "The order was finalised",
+      "picked_up": "The order was picked up",
+      "tracking_stopped": "Tracking was stopped",
+      "guide_changed": "The guide changed",
+      "left_destination": "It left the destination",
+      "new_episode": "New episode at the destination",
+      "location_changed": "The location changed",
+      "request_closed": "The request was closed",
+      "basis_changed": "The basis changed"
+    },
+    "situation": {
+      "voucher": "With voucher or packing",
+      "packed": "Packing notified",
+      "in_transit": "In transit",
+      "at_destination": "At the agency"
+    },
+    "role": {
+      "logistics": "Logistics",
+      "supervisor": "Supervisor",
+      "commercial": "Commercial",
+      "none": "No area"
+    },
+    "logistics": {
+      "pending_voucher": "Waiting for voucher",
+      "voucher_validated": "Voucher validated",
+      "packing": "Packing",
+      "ready_for_dispatch": "Ready for dispatch"
+    },
+    "shipment": {
+      "registered": "Guide registered",
+      "at_origin": "At origin",
+      "in_transit": "In transit",
+      "at_destination": "At the agency",
+      "delivered": "Delivered"
+    },
+    "tracking": {
+      "active": "Active",
+      "requires_attention": "Needs attention",
+      "stopped": "Stopped",
+      "delivered": "Delivered"
+    },
+    "pickup": {
+      "none": "No pickup pending",
+      "waiting_pickup": "Waiting for pickup",
+      "alerted_15d": "15-day notice",
+      "abandoned": "Abandoned",
+      "completed": "Picked up"
+    },
+    "errors": {
+      "dismiss_not_authorized": "Setting candidates aside is not authorised yet. Nothing was changed.",
+      "not_found": "The candidate was not found.",
+      "not_identified": "The candidate is no longer pending review. Nothing was changed.",
+      "reason_required": "Write the reason.",
+      "reason_too_long": "The reason is over 300 characters.",
+      "feature_disabled": "Recovery candidates are disabled.",
+      "forbidden": "You do not have permission for this action.",
+      "operational_role_required": "Your area does not allow this action.",
+      "invalid_request": "The data is not valid.",
+      "rate_limited": "Too many attempts. Wait a moment.",
+      "cross_origin_refused": "The request was refused for security. Reload the page.",
+      "network": "No answer. You can press again: it will not be applied twice.",
+      "generic": "The action could not be completed."
     }
   }
 }
