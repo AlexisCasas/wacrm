@@ -1,6 +1,6 @@
 # Fase 3 · Alternativas de orden de migraciones frente a producción (2026-12-04)
 
-**Estado: evidencia de CI desechable. No se ha renumerado nada en el repositorio ni aplicado nada en producción.** Fuente: `supabase/ci/f3-migration-order-probe.sh` (workflow `f3-migration-order-probe.yml`), ejecución 47394788643 sobre la rama `qa/f3-on-olva-merge-20261204` (9dfd7afc, base de producción Olva `759305fb`). Todo corre en una base de datos desechable del runner.
+**Estado: evidencia de CI desechable. No se ha renumerado nada en el repositorio ni aplicado nada en producción.** Fuente: `supabase/ci/f3-migration-order-probe.sh` (workflow `f3-migration-order-probe.yml`), ejecución 47395975240 (SUCCESS) sobre la rama `qa/f3-on-olva-merge-20261204`, SHA `9af05322` (el contenido de la sonda es el mismo que en la ejecución 47394788643 sobre `9dfd7afc`; base de producción Olva `759305fb`). Todo corre en una base de datos desechable del runner.
 
 ## 1. El problema
 
@@ -31,9 +31,19 @@ Producción tiene aplicadas 166 versiones, la última `20261222000017`. Las 13 m
 
 Ambas alternativas dan **el mismo esquema final**; la diferencia es de historial y de procedimiento, no de resultado. Límite: se probó sobre una base sintética construida con las migraciones; no prueba tamaños, bloqueos ni el contenido real de producción.
 
-## 4. Recomendación (decisión humana pendiente)
+## 4. Recomendación provisional: conservar las versiones originales con `--include-all` (A)
 
-Se mantiene la recomendación de `F3-INTEGRATION-BLOCKERS.md`: **B (renumerar)** en una rama aparte, porque deja el historial lineal y no depende de una bandera; **A** es válida si el despliegue siempre usa `--include-all`. En cualquier caso hace falta kit de despliegue y reversión propios y autorización explícita. **No se renumera nada hasta esa decisión.** El archivo con `CREATE INDEX CONCURRENTLY` (`20261210000001`) no puede ir dentro de una transacción en ninguno de los dos escenarios y sigue el procedimiento de `F3-CONCURRENT-INDEXES-PROCEDURE.md`.
+Como A y B producen **el mismo esquema** (comparación de volcados: `SCHEMA_S0_vs_A`, `SCHEMA_A_vs_B` y `SCHEMA_S0_vs_B` = IDENTICAL), la recomendación provisional es **A**: no tocar nombres, versiones, manifest ni tests, de modo que lo ya revisado y probado en #255–#260 es exactamente lo que se aplica. B queda como alternativa si el procedimiento de despliegue no puede garantizar la bandera.
+
+**Condiciones para que A sea aceptable (todas):**
+1. El procedimiento de despliegue usa `--include-all` en todos los pasos y lo verifica antes de aplicar (A0 demostró que sin la bandera el push se **rechaza**, no se omite en silencio).
+2. Antes de aplicar se compara, con una consulta de solo lectura, que las versiones de Fase 3 no existen ya en el historial de producción, y que no hay otras migraciones pendientes más antiguas que no pertenezcan a Fase 3 (`--include-all` las aplicaría también).
+3. El archivo `CREATE INDEX CONCURRENTLY` (`20261210000001`) se aplica aparte, fuera de transacción, con el procedimiento documentado; verificar `indisvalid` después.
+4. Kit de reversión y backup fresco verificado antes de aplicar, y autorización explícita de despliegue.
+
+**Riesgos de A:** (a) depende de la bandera: olvidarla deja Fase 3 sin aplicar; (b) el historial de producción queda con versiones «anteriores» a la última, lo que confunde herramientas que asumen orden monótono y a quien audite el historial; (c) cualquier migración antigua pendiente que no sea de Fase 3 también se aplicaría; (d) probado solo sobre una base sintética, sin tamaños, bloqueos ni contenido real. **Riesgos de B:** renombrar 13 archivos, regenerar el manifest y cambiar rutas en los tests SQL, es decir, más superficie modificada y revisada de nuevo.
+
+**No se renumera nada y no se aplica ninguna migración en producción.** La decisión definitiva y su kit de despliegue/reversión siguen pendientes de autorización.
 
 ## 5. Alcance
 
