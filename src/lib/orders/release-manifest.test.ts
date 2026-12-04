@@ -65,7 +65,27 @@ describe('release migration block', () => {
     for (const v of news) expect(v > maxExternal).toBe(true)
     // nothing in between; the only files after the block are the declared post-release patches
     const patches = ((manifest as { patch_migrations?: { new_file: string }[] }).patch_migrations ?? []).map((p) => p.new_file)
-    expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file))).toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches])
+    const carrier = JSON.parse(readFileSync(resolve(root, 'supabase/release/other-carriers-migration-manifest.json'), 'utf8')) as {
+      migrations: Array<{ version: string; file: string; sha256: string }>
+    }
+    expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file)))
+      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file)])
+  })
+
+  it('registers the 17 isolated Olva migrations separately with immutable checksums', () => {
+    const carrier = JSON.parse(readFileSync(resolve(root, 'supabase/release/other-carriers-migration-manifest.json'), 'utf8')) as {
+      schema: number; scope: string; migrations: Array<{ version: string; file: string; sha256: string }>
+    }
+    expect(carrier.schema).toBe(1)
+    expect(carrier.scope).toBe('other-carriers-manual')
+    expect(carrier.migrations).toHaveLength(17)
+    for (const [i, m] of carrier.migrations.entries()) {
+      expect(m.version).toBe((20261222000000n + BigInt(i)).toString())
+      expect(version(m.file)).toBe(m.version)
+      expect(files).toContain(m.file)
+      const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
+      expect(createHash('sha256').update(sql).digest('hex')).toBe(m.sha256)
+    }
   })
 
   it('the production migrations (applied by hand, recorded in .applied) are in the tree and unchanged', () => {

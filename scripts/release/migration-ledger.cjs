@@ -76,7 +76,37 @@ function verify() {
     else if (sha(p) !== r.sha256) problems.push(`checksum differs: ${r.new_file}`)
     if (r.new_version <= m.release_migrations.at(-1).new_version) problems.push(`patch ${r.new_file} is not after the release block`)
   }
-  const known = new Set([...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
+  // The Olva / other-carrier feature has its own frozen, reviewed inventory.
+  // It is NOT part of the legacy 22 orders migrations or production apply plan.
+  const carrierManifestPath = path.join(repo, 'supabase', 'release', 'other-carriers-migration-manifest.json')
+  const carriers = JSON.parse(fs.readFileSync(carrierManifestPath, 'utf8'))
+  const carrierMigrations = carriers.migrations || []
+  if (carriers.schema !== 1 || carriers.scope !== 'other-carriers-manual') {
+    problems.push('invalid other-carriers manifest header')
+  }
+  if (carrierMigrations.length !== 17) problems.push('expected exactly 17 other-carriers migrations')
+  const carrierVersions = new Set()
+  for (let i = 0; i < carrierMigrations.length; i++) {
+    const r = carrierMigrations[i]
+    const expectedVersion = (BigInt('20261222000000') + BigInt(i)).toString()
+    if (r.version !== expectedVersion || versionOf(r.file || '') !== r.version ||
+        !/^202612220000[0-9]{2}_[a-z0-9_]+\.sql$/.test(r.file || '')) {
+      problems.push('invalid carrier migration version/order/name at index ' + i)
+    }
+    if (carrierVersions.has(r.version)) problems.push('duplicate carrier version ' + r.version)
+    carrierVersions.add(r.version)
+    const p = path.join(MIG, r.file || '')
+    if (!fs.existsSync(p)) problems.push('missing carrier migration ' + r.file)
+    else if (!/^[a-f0-9]{64}$/.test(r.sha256 || '') || sha(p) !== r.sha256) {
+      problems.push('checksum differs: ' + r.file)
+    }
+  }
+  // Any extra file in this namespace remains unregistered even if an
+  // unrelated release invents or reuses a different migration version.
+  for (const f of files.filter((f) => f.startsWith('20261222'))) {
+    if (!carrierMigrations.some((r) => r.file === f)) problems.push('unregistered carrier migration: ' + f)
+  }
+  const known = new Set([...carrierVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
   const unknownAfterBaseline = files.filter((f) => versionOf(f) > m.historical_main_max && !known.has(versionOf(f)))
   if (unknownAfterBaseline.length) problems.push(`migrations not described by the manifest: ${unknownAfterBaseline.join(', ')}`)
   if (problems.length) fail(`VERIFY FAILED\n - ${problems.join('\n - ')}`, 2)
