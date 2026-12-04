@@ -8,6 +8,7 @@ on:
       - 'src/lib/orders/incidents/**'
       - 'src/app/api/orders/incidents/**'
       - 'src/components/orders/incidents/**'
+      - 'scripts/qa/f3-minimal-browser-smoke.mjs'
       - '.github/workflows/f3-minimal-audit-integration.yml'
       - 'src/app/(dashboard)/logistics-audit/**'
       - 'supabase/migrations/**'
@@ -123,6 +124,34 @@ jobs:
           set -euo pipefail
           npx vitest run src/lib/orders/incidents/inbox.qa.test.ts --no-file-parallelism --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa.log"
           if grep -qE "[0-9]+ (skipped|todo)" "$RUNNER_TEMP/qa.log"; then echo "integration tests were skipped"; exit 1; fi
+
+      # Browser smoke is limited to the two screens shipped in the minimal PR.
+      # Browser tooling, screenshots, and fixture accounts stay on this disposable runner.
+      - name: Install isolated Chromium tooling
+        timeout-minutes: 8
+        run: |
+          npm install --prefix "$RUNNER_TEMP/f3-browser-tools" --no-save --package-lock=false --no-audit --no-fund playwright@1.55.1 tsx@4.20.5
+          test ! -e node_modules/playwright
+          test ! -e node_modules/tsx
+          ln -s "$RUNNER_TEMP/f3-browser-tools/node_modules/playwright" node_modules/playwright
+          ln -s "$RUNNER_TEMP/f3-browser-tools/node_modules/tsx" node_modules/tsx
+          "$RUNNER_TEMP/f3-browser-tools/node_modules/.bin/playwright" install --with-deps chromium
+
+      - name: Browser smoke audit and no-pickup (synthetic actors)
+        timeout-minutes: 12
+        env:
+          APP_URL: http://127.0.0.1:3000
+          F3_BROWSER_REQUIRED: '1'
+        run: node --import tsx scripts/qa/f3-minimal-browser-smoke.mjs
+
+      - name: Upload synthetic screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f3-minimal-audit-browser-screenshots
+          path: ${{ runner.temp }}/f3-browser-evidence/*
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Show application log on failure (sanitized)
         if: failure()
