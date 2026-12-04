@@ -2,7 +2,7 @@
 
 ## Identidad y alcance
 
-El candidato usa el código validado en `759305fb50b8364ac64452460580245403ec3c2f` y contiene como ancestro la base productiva auditada `0ceb530366311ea54ade75bdbe5c5055309959a3`. El paquete incluye la imagen linux/amd64, las 18 migraciones del bloque Olva, sus manifiestos, este procedimiento y sumas SHA-256. El índice productivo 1B es independiente y debe conservarse.
+El candidato usa el código validado en `759305fb50b8364ac64452460580245403ec3c2f` y contiene como ancestro la base productiva auditada `0ceb530366311ea54ade75bdbe5c5055309959a3`. El paquete incluye la imagen linux/amd64, las 18 migraciones del bloque Olva, sus manifiestos, el inventario SHA-256 de todas las migraciones, este procedimiento y sumas SHA-256. El índice productivo 1B es independiente y debe conservarse.
 
 La imagen se construye con los controles públicos de Olva habilitados. Los valores `NEXT_PUBLIC_*` se incorporan al compilar y están enumerados en el manifiesto. Las operaciones efectivas dependen además de los flags del servidor y los permisos de cada cuenta. El envío de WhatsApp fue probado con transporte simulado en INT-04.
 
