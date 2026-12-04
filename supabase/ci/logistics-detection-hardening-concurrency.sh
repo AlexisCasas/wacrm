@@ -9,16 +9,16 @@ status_env="$(supabase status -o env)"
 db_url="$(printf '%s\n' "$status_env" | awk -F= '$1 == "DB_URL" { gsub(/^"/, "", $2); gsub(/"$/, "", $2); print $2 }')"
 [[ -n "$db_url" && "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || fail "local DB only"
 
-sup="f3b00000-0000-4000-8000-000000000001"
-d1="f3b00000-0000-4000-8000-0000000000d1"
-d2="f3b00000-0000-4000-8000-0000000000d2"
-d3="f3b00000-0000-4000-8000-0000000000d3"
+sup="f3b10000-0000-4000-8000-000000000001"
+d1="f3b10000-0000-4000-8000-0000000000d1"
+d2="f3b10000-0000-4000-8000-0000000000d2"
+d3="f3b10000-0000-4000-8000-0000000000d3"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 q() { psql "$db_url" -X -v ON_ERROR_STOP=1 -qAt -c "$1"; }
 
-q "INSERT INTO auth.users (id, email) VALUES ('$sup','det-race@example.invalid')"
+q "INSERT INTO auth.users (id, email) VALUES ('$sup','det-race-hardening@example.invalid')"
 account="$(q "SELECT account_id FROM public.profiles WHERE user_id='$sup'")"
 [[ -n "$account" ]] || fail "no fixture"
 q "UPDATE public.profiles SET operational_role='supervisor' WHERE user_id='$sup';
