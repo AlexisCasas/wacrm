@@ -157,6 +157,14 @@ export function ConversationList({
   ], [t]);
 
   const [search, setSearch] = useState("");
+  // DNI lookup is deliberately separate from global conversation/message search.
+  const [searchMode, setSearchMode] = useState<"conversations" | "dni">("conversations");
+  const [dniInput, setDniInput] = useState("");
+  const [submittedDni, setSubmittedDni] = useState("");
+  const [dniOrdersFound, setDniOrdersFound] = useState(0);
+  const [dniTruncated, setDniTruncated] = useState(false);
+  // Confirmed-order DNI access currently belongs to logistics / supervisor only.
+  const canSearchConfirmedDni = operationalRole === "logistics" || operationalRole === "supervisor";
   // The term the database search and the in-memory filter actually use.
   const appliedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
   const [filter, setFilter] = useState<InboxFilter>("all");
@@ -279,7 +287,48 @@ export function ConversationList({
         }
       };
 
-      if (!term && serverFilters) {
+      if (searchMode === "dni") {
+        // Never scan all messages for an 8-digit identifier, or query on every keystroke.
+        if (!canSearchConfirmedDni || !/^\\d{8}$/.test(submittedDni)) {
+          data = [] as InboxRows;
+          setDniOrdersFound(0);
+          setDniTruncated(false);
+        } else {
+          try {
+            requests++;
+            const response = await fetch("/api/inbox/confirmed-dni-search", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ dni: submittedDni }),
+              signal: controller.signal,
+              cache: "no-store",
+            });
+            ensureActive();
+            if (!response.ok) throw new Error("DNI lookup unavailable");
+            const matched = await response.json() as {
+              contact_ids: string[]; conversation_ids: string[];
+              orders_found: number; truncated: boolean;
+            };
+            ensureActive();
+            const unique = new Map<string, InboxRows[number]>();
+            const contactIds = matched.contact_ids.slice(0, 50);
+            const conversationIds = matched.conversation_ids.slice(0, 50);
+            if (contactIds.length > 0) {
+              for (const row of await fetchAll(baseQuery().in("contact_id", contactIds))) unique.set(row.id, row);
+            }
+            if (conversationIds.length > 0) {
+              for (const row of await fetchAll(baseQuery().in("id", conversationIds))) unique.set(row.id, row);
+            }
+            data = Array.from(unique.values());
+            orderOnly = new Set(data.map((row) => row.id));
+            setDniOrdersFound(matched.orders_found);
+            setDniTruncated(matched.truncated);
+          } catch (lookupError) {
+            error = { message: lookupError instanceof Error ? lookupError.message : "DNI lookup failed" };
+          }
+        }
+      } else if (!term && serverFilters) {
         // Estado / Cobranza without a search: the matching set (at most one chat per confirmed order) is read completely, not just the first page.
         try {
           data = await fetchAll(baseQuery());
@@ -465,7 +514,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter]);
+  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni]);
 
   // Does this user work the logistics stage? Decided by the database (order_logistics_access); anyone else never sees the filters or the chips.
   useEffect(() => {
@@ -600,7 +649,9 @@ export function ConversationList({
       result = result.filter((c) => isPaymentPendingActive(paymentPendingByConversation.get(c.id), paymentClock));
     }
 
-    if (appliedSearch.trim()) {
+    if (searchMode === "dni") {
+      result = result.filter((c) => orderOnlyIds.has(c.id));
+    } else if (appliedSearch.trim()) {
       // Same normalization as the database query, so a phone typed as
       // "+51 987-654-321" is not filtered out again here.
       const plan = planInboxSearch(appliedSearch);
@@ -615,7 +666,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, appliedSearch, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter, onlyPaymentPending, canViewPaymentPending, paymentPendingByConversation, paymentClock]);
+  }, [conversations, filter, appliedSearch, searchMode, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter, onlyPaymentPending, canViewPaymentPending, paymentPendingByConversation, paymentClock]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -656,15 +707,58 @@ export function ConversationList({
     <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-80">
       {/* Search + Filter */}
       <div className="space-y-2 border-b border-border p-3">
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={handleSearchChange}
-            placeholder={t("searchPlaceholder")}
-            className="border-border bg-muted pl-9 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={handleSearchChange}
+              disabled={searchMode === "dni"}
+              placeholder={t("searchPlaceholder")}
+              aria-label="Buscar conversaciones"
+              className="border-border bg-muted pl-9 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
+            />
+          </div>
+          {canSearchConfirmedDni && (
+            <DropdownMenu>
+              <DropdownMenuTrigger aria-label="Buscar por" className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-2 py-2 text-xs">
+                Buscar por <ChevronDown className="h-3 w-3" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => { setSearchMode("conversations"); setDniInput(""); setSubmittedDni(""); }}>
+                  Conversaciones
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { setSearchMode("dni"); setSearch(""); setSubmittedDni(""); }}>
+                  DNI de pedido
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
+        {searchMode === "dni" && canSearchConfirmedDni && (
+          <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setSubmittedDni(dniInput); }}>
+            <Input
+              inputMode="numeric"
+              maxLength={8}
+              autoComplete="off"
+              value={dniInput}
+              onChange={(event) => { setDniInput(event.target.value.replace(/\\D/g, "").slice(0, 8)); setSubmittedDni(""); }}
+              placeholder="DNI de pedido (8 dígitos)"
+              aria-label="DNI de pedido"
+              className="min-w-0 flex-1 border-border bg-muted text-sm"
+            />
+            <Button type="submit" aria-label="Buscar DNI" disabled={!/^\\d{8}$/.test(dniInput)} size="sm">
+              <Search className="h-4 w-4" />
+            </Button>
+          </form>
+        )}
+        {searchMode === "dni" && submittedDni && !loading && !loadError && (
+          <p className="text-xs text-muted-foreground" role="status">
+            {dniOrdersFound === 0 ? "No se encontraron pedidos confirmados." :
+              filtered.length === 0 ? "Pedido encontrado sin conversación accesible." :
+              `${filtered.length} conversación(es) vinculada(s)${dniTruncated ? " (más pedidos disponibles)" : ""}.`}
+          </p>
+        )}
 
         <div className="flex flex-wrap items-center gap-1">
           <DropdownMenu>

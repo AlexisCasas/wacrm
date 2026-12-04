@@ -15,7 +15,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
-       github.head_ref == 'integ/olva-fix01-payment-pending-20261204')
+       github.head_ref == 'feat/inbox-confirmed-order-dni-search-20261204')
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     env:
@@ -44,7 +44,7 @@ jobs:
           changed="$(git diff --name-only --diff-filter=DMRT "$base"...HEAD -- supabase/migrations/)"
           [ -z "$changed" ] || fail "existing migrations touched: $changed"
           # Combined scope: EXACTLY these two incremental migrations, nothing else.
-          expected=$'supabase/migrations/20261223000000_manual_packaging_evidence.sql\nsupabase/migrations/20261223000001_commercial_payment_pending.sql'
+          expected=$'supabase/migrations/20261223000000_manual_packaging_evidence.sql\nsupabase/migrations/20261223000001_commercial_payment_pending.sql\nsupabase/migrations/20261223000002_inbox_confirmed_dni_exact_index.sql'
           actual="$(git diff --name-only --diff-filter=A "$base"...HEAD -- supabase/migrations/ | sort)"
           [ "$actual" = "$expected" ] || fail "unexpected added migrations: $actual"
           # Protected areas stay untouched (Shalom, payments, send-message, Olva packaging core).

@@ -17,7 +17,7 @@ jobs:
       github.repository == 'AlexisCasas/wacrm' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.pull_request.head.repo.full_name == github.repository &&
-        github.head_ref == 'integ/olva-fix01-payment-pending-20261204'))
+        github.head_ref == 'feat/inbox-confirmed-order-dni-search-20261204'))
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     env:
@@ -41,7 +41,7 @@ jobs:
           # no existing migration modified/deleted/renamed; exactly the two incremental ones added
           changed="$(git diff --name-only --diff-filter=DMRT "$REL_SHA" "$sha" -- supabase/migrations/)"
           [ -z "$changed" ] || fail "existing migrations touched: $changed"
-          expected=$'supabase/migrations/20261223000000_manual_packaging_evidence.sql\nsupabase/migrations/20261223000001_commercial_payment_pending.sql'
+          expected=$'supabase/migrations/20261223000000_manual_packaging_evidence.sql\nsupabase/migrations/20261223000001_commercial_payment_pending.sql\nsupabase/migrations/20261223000002_inbox_confirmed_dni_exact_index.sql'
           actual="$(git diff --name-only --diff-filter=A "$REL_SHA" "$sha" -- supabase/migrations/ | sort)"
           [ "$actual" = "$expected" ] || fail "unexpected added migrations: $actual"
           # protected areas untouched; flows limited to the marker (engine.ts, types.ts)
@@ -80,7 +80,7 @@ jobs:
           if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo 'Secret-like name in history'; exit 1; fi
           mkdir -p release
           docker save "$tag" | gzip -1 > release/image.tar.gz
-          cp supabase/migrations/20261223000000_manual_packaging_evidence.sql supabase/migrations/20261223000001_commercial_payment_pending.sql release/
+          cp supabase/migrations/20261223000000_manual_packaging_evidence.sql supabase/migrations/20261223000001_commercial_payment_pending.sql supabase/migrations/20261223000002_inbox_confirmed_dni_exact_index.sql release/
           git diff --name-status "$REL_SHA" "$SRC_SHA" > release/changed-files.txt
           find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 | sort -z | xargs -0 sha256sum > release/all-migrations.sha256
           {
@@ -92,7 +92,7 @@ jobs:
             echo "IMAGE_TAR_SHA256=$(sha256sum release/image.tar.gz | cut -d' ' -f1)"
             echo "PLATFORM=linux/amd64"
             echo "PUBLIC_BUILD_CONFIG_SHA256=$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
-            echo 'NEW_MIGRATIONS=20261223000000_manual_packaging_evidence.sql,20261223000001_commercial_payment_pending.sql (additive, apply in this order; 20261222000000..17 NOT to be re-applied)'
+            echo 'NEW_MIGRATIONS=20261223000000_manual_packaging_evidence.sql,20261223000001_commercial_payment_pending.sql,20261223000002_inbox_confirmed_dni_exact_index.sql (additive, apply in this order; 20261222000000..17 NOT to be re-applied)'
             echo 'PAYMENT_PENDING_NODES=disabled in every Flow until explicit GO (docs/releases/RELEASE-02-payment-pending-activation.md)'
             echo 'SERVER_FLAGS=runtime; PACKAGING and SEND must stay unset/false until explicit GO'
             echo 'DEPLOYED=false'

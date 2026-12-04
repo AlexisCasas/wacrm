@@ -626,6 +626,16 @@
       ],
       "status": "pending",
       "note": "Commercial/Supervisor-only opt-in 24-hour badge after a successful Flow payment-method text send; additive read-only RLS, no existing data or order state changes. QA isolation and production approval required. Renumbered to 20261223000001 in combined Olva and Pago pendiente candidate to avoid collision with OLVA-FIX-01 evidence."
+    },
+    {
+      "new_version": "20261223000002",
+      "new_file": "20261223000002_inbox_confirmed_dni_exact_index.sql",
+      "sha256": "def664c33941293a5ff22bad0a876a22cbab79788c7e74973805eb5d47f00515",
+      "depends_on": [
+        "20261101000000"
+      ],
+      "status": "pending",
+      "note": "DNI lookup in Inbox: additive tenant+exact-DNI index for confirmed orders. No customer data exposure, schema rewrites or changes to existing queries. Deploy only after isolated regression and separate GO."
     }
   ]
 }
