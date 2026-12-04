@@ -52,47 +52,5 @@ const pp = {
   amt50: await chat(seed.account, seed.sup, 'PP Cincuenta', null),
   thanks: await chat(seed.account, seed.sup, 'PP Gracias', null),
 }
-writeFileSync } from 'node:fs'
-
-const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-if (!url || !key || !/^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(url)) throw new Error('Expected a disposable loopback Supabase')
-const admin = createClient(url, key, { auth: { persistSession: false } })
-const must = async (request) => { const { data, error } = await request; if (error) throw new Error(JSON.stringify(error)); return data }
-const seed = JSON.parse(readFileSync('scripts/qa/olva-fix01/seed.json', 'utf8'))
-
-let phone = 51900000500
-async function chat(acct, owner, name, routing) {
-  phone += 1
-  const contact = await must(admin.from('contacts').insert({ account_id: acct, user_id: owner, phone: String(phone), name }).select('id').single())
-  const conv = await must(admin.from('conversations').insert({ account_id: acct, user_id: owner, contact_id: contact.id }).select('id').single())
-  // The customer wrote just now: inside the 24h WhatsApp service window the manual Flow start requires.
-  await must(admin.from('messages').insert({ conversation_id: conv.id, sender_type: 'customer', content_type: 'text', content_text: 'Hola, quiero pagar', status: 'delivered' }))
-  if (routing) await must(admin.from('conversation_routing').insert({ conversation_id: conv.id, account_id: acct, stage: routing }))
-  return conv.id
-}
-async function flow(name, marked) {
-  const f = await must(admin.from('flows').insert({
-    user_id: seed.sup, account_id: seed.account, name, status: 'active', trigger_type: 'manual', entry_node_id: 'start',
-  }).select('id').single())
-  await must(admin.from('flow_nodes').insert([
-    { flow_id: f.id, node_key: 'start', node_type: 'start', config: { next_node_key: 'pay' } },
-    { flow_id: f.id, node_key: 'pay', node_type: 'send_message',
-      config: { text: 'Métodos de pago (texto sintético de QA)', next_node_key: 'fin', ...(marked ? { mark_payment_pending_24h: true } : {}) } },
-    { flow_id: f.id, node_key: 'fin', node_type: 'end', config: {} },
-  ]))
-  return f.id
-}
-const pp = {
-  flowMarked: await flow('PP flow marcado', true),
-  flowPlain: await flow('PP flow sin marca', false),
-  // 'shared' lets Logística open the chat, so "does not see the badge" is not just "does not see the chat".
-  ok: await chat(seed.account, seed.sup, 'PP Uno', 'shared'),
-  fail: await chat(seed.account, seed.sup, 'PP Dos', null),
-  plain: await chat(seed.account, seed.sup, 'PP Tres', null),
-  edge: await chat(seed.account, seed.sup, 'PP Borde', null),
-  edgePlus: await chat(seed.account, seed.sup, 'PP BordeMas', null),
-  other: await chat(seed.outAccount, seed.out, 'PP Ajena', null),
-}
 writeFileSync('scripts/qa/olva-fix01/seed.json', JSON.stringify({ ...seed, pp }))
 console.log('seed-pp ok')
