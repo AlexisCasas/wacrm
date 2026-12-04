@@ -296,3 +296,13 @@ jobs:
 
       - name: Verify contact deletion controls (FIX 04)
         run: supabase db query --local --file supabase/ci/verify-contact-delete-controls.sql
+
+      - name: Run the read-only production measurements on the disposable database (syntax, columns, no writes) (F3 ops)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ops/f3-readonly-measurements.sql
+
+      - name: Measure what the Shalom arrival-capture trigger adds to a write, synthetic rows, report only (F3-02A)
+        run: bash supabase/ci/shalom-capture-trigger-impact.sh
