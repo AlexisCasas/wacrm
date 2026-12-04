@@ -96,7 +96,7 @@ jobs:
           set -euo pipefail
           command -v psql >/dev/null
           status_env="$(supabase status -o env)"
-          db_url="$(printf '%s\\n' "$status_env" | awk -F= '$1 == "DB_URL" {gsub(/^"/, "", $2); gsub(/"$/, "", $2); print $2}')"
+          db_url="$(printf '%s\n' "$status_env" | awk -F= '$1 == "DB_URL" {gsub(/^"/, "", $2); gsub(/"$/, "", $2); print $2}')"
           [[ -n "$db_url" && "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "F3-01B: non-loopback DB prohibited"; exit 1; }
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-dark-test.sql
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-base-test.sql
