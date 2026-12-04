@@ -135,21 +135,26 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
     expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
-  it("offers only the next manual transition for processed, transit and destination", async () => {
-    for (const [state, action] of [
-      ["processed", "Marcar En tránsito"],
-      ["in_transit", "Marcar En destino"],
-      ["at_destination", "Finalizar pedido manual"],
-    ] as const) {
-      mockedApi.mockReset();
-      mockStatus(state, false);
-      const view = render(<ManualStatusQa orderId={orderId} />);
-      expect(await screen.findByRole("button", { name: action })).toBeInTheDocument();
-      const forbidden = ["Marcar En tránsito", "Marcar En destino", "Finalizar pedido manual"].filter(x => x !== action);
-      forbidden.forEach(label => expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument());
-      view.unmount();
-    }
+  it("offers finalization directly from Procesado, without intermediate stages", async () => {
+    mockStatus("processed", false);
+    render(<ManualStatusQa orderId={orderId} />);
+    expect(await screen.findByRole("button", { name: "Finalizar pedido manual" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Marcar En tránsito" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Marcar En destino" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reabrir a Procesado" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([statusUrl]);
   });
+  it.each(["in_transit", "at_destination"])(
+    "rejects obsolete manual state %s without offering transitions", async (status) => {
+      mockStatus(status, false);
+      render(<ManualStatusQa orderId={orderId} />);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Acciones bloqueadas");
+      expect(screen.queryByRole("button", { name: "Finalizar pedido manual" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Marcar En tránsito" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Marcar En destino" })).not.toBeInTheDocument();
+      expectReadOnlyCalls([statusUrl]);
+    },
+  );
   it("hides supervisor-only reopening from logistics operators", async () => {
     mockStatus("finalized", false);
     render(<ManualStatusQa orderId={orderId} />);
