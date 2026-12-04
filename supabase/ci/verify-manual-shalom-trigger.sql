@@ -6,7 +6,9 @@ BEGIN
   SELECT count(*) INTO guard_count
   FROM pg_trigger t
   WHERE t.tgrelid = 'public.order_shipments'::regclass
-    AND t.tgname = 'trg_reject_shalom_shipment_for_manual_order'
+    AND t.tgname = 'order_aa_reject_shalom_shipment_for_manual_order'
+    AND t.tgname < 'order_cancelled_guard'
+    AND t.tgname < 'order_shipments_zz_unique_guide'
     AND NOT t.tgisinternal
     AND t.tgenabled IN ('O','A')
     AND (t.tgtype & 1) = 1

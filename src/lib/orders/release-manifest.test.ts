@@ -72,13 +72,13 @@ describe('release migration block', () => {
       .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file)])
   })
 
-  it('registers the 17 isolated Olva migrations separately with immutable checksums', () => {
+  it('registers the 18 Olva migrations separately with immutable checksums', () => {
     const carrier = JSON.parse(readFileSync(resolve(root, 'supabase/release/other-carriers-migration-manifest.json'), 'utf8')) as {
       schema: number; scope: string; migrations: Array<{ version: string; file: string; sha256: string }>
     }
     expect(carrier.schema).toBe(1)
     expect(carrier.scope).toBe('other-carriers-manual')
-    expect(carrier.migrations).toHaveLength(17)
+    expect(carrier.migrations).toHaveLength(18)
     for (const [i, m] of carrier.migrations.entries()) {
       expect(m.version).toBe((BigInt('20261222000000') + BigInt(i)).toString())
       expect(version(m.file)).toBe(m.version)

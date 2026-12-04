@@ -87,6 +87,11 @@
       "version": "20261222000016",
       "file": "20261222000016_manual_carrier_transit_stages.sql",
       "sha256": "c25c7e6d8bec1125fd68cf7262f65116abb27b8861c0274e2b9574e43b5ba8b0"
+    },
+    {
+      "version": "20261222000017",
+      "file": "20261222000017_olva_shalom_compatibility.sql",
+      "sha256": "72eb82215647ab121f731857595e2ab73bc62618773277bbacc4901dc7133223"
     }
   ]
 }
