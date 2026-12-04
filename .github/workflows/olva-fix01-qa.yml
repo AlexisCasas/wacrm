@@ -37,11 +37,18 @@ jobs:
       - name: Diff is minimal and existing migrations are untouched
         run: |
           set -euo pipefail
-          base=origin/integ/olva-int05-20261204
+          base=origin/integ/olva-int04-20261204
           git diff --name-status "$base"...HEAD | tee diff.txt
+          # No existing migration may be modified, deleted, renamed or retyped.
           ! git diff --name-only --diff-filter=DMRT "$base"...HEAD -- supabase/migrations/ | grep .
-          test "$(git diff --name-only --diff-filter=A "$base"...HEAD -- supabase/migrations/ | wc -l)" = 1
-          ! git diff --name-only "$base"...HEAD | grep -E 'src/lib/orders/(shalom|payments)/|logistics/packaging\.ts|src/lib/flows/|whatsapp/send-message\.ts'
+          # Combined scope: EXACTLY these two incremental migrations, in this order, nothing else.
+          expected=$'supabase/migrations/20261223000000_manual_packaging_evidence.sql\nsupabase/migrations/20261223000001_commercial_payment_pending.sql'
+          actual="$(git diff --name-only --diff-filter=A "$base"...HEAD -- supabase/migrations/ | sort)"
+          test "$actual" = "$expected"
+          # Protected areas stay untouched (Shalom, payments, send-message, Olva packaging core).
+          ! git diff --name-only "$base"...HEAD | grep -E 'src/lib/orders/(shalom|payments)/|logistics/packaging\.ts|whatsapp/send-message\.ts'
+          # Flows: only the two files the payment-pending marker needs may change.
+          ! git diff --name-only "$base"...HEAD | grep -E '^src/lib/flows/' | grep -vE '^src/lib/flows/(engine|types)\.ts$'
           node scripts/release/migration-ledger.cjs verify
       - name: Typecheck and lint
         run: |
