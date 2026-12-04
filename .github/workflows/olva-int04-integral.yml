@@ -1,0 +1,129 @@
+name: OLVA-INT-04 integral QA
+
+on:
+  pull_request:
+    branches: [integ/olva-int03-20261204]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integral:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'integ/olva-int04-20261204')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: 'true'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
+      WACRM_MANUAL_CARRIER_WRITE_ENABLED: 'true'
+      WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+      WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
+      WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
+      WACRM_MANUAL_CARRIER_SEND_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'false'
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify migration inventory and ancestry
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor 0ceb530366311ea54ade75bdbe5c5055309959a3 HEAD
+          git merge-base --is-ancestor 1f813223cb4bc02270a3416cefe9962f38da089d HEAD
+          git diff --exit-code --diff-filter=DMRT 82639c8ac1433bb8a758090a49a4744aecfca241 HEAD -- supabase/migrations/
+          node scripts/release/migration-ledger.cjs verify
+      - name: Start disposable Supabase with all migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Export local credentials
+        run: |
+          set -euo pipefail
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "SHALOM_H2_QA=true"
+          } >> "$GITHUB_ENV"
+      - name: Verify SQL security and carrier workflow
+        run: |
+          set -euo pipefail
+          if ! command -v psql >/dev/null || ! command -v uuidgen >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client uuid-runtime
+          fi
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test; do
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - name: Shalom SQL, concurrency and circuit security
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-h1/run-sql.sh
+          ROUNDS=3 bash scripts/qa/shalom-h1/verify-concurrency.sh
+          bash scripts/qa/shalom-h2/verify-migration.sh
+          psql "$(bash scripts/qa/voucher-drafts/db-url.sh)" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-h2/verify.sql
+          bash scripts/qa/shalom-h2/verify-concurrency.sh
+          bash scripts/qa/shalom-h3/verify-inventory.sh
+      - name: Shalom, payments and packaging integration
+        run: |
+          npx vitest run src/lib/orders/shalom --no-file-parallelism
+          npx vitest run src/lib/orders/logistics --no-file-parallelism
+          npx vitest run src/lib/orders/payments --no-file-parallelism
+          npx vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts
+      - name: Seed synthetic accounts and orders
+        run: node scripts/qa/olva-int04/e2e/seed.mjs
+      - name: Build and start the application
+        run: |
+          set -euo pipefail
+          npm run build
+          nohup npx next start -p 3100 > app.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://127.0.0.1:3100/login; then exit 0; fi
+            sleep 2
+          done
+          cat app.log
+          exit 1
+      - name: Install Chromium
+        run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - name: Browser, security and manual carrier flow
+        run: npx playwright test -c scripts/qa/olva-int04/e2e/playwright.config.mjs
+      - name: Upload synthetic QA results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: olva-int04-synthetic-qa
+          path: |
+            playwright-report
+            test-results
+            app.log
+          if-no-files-found: warn
+          retention-days: 7
