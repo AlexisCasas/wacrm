@@ -145,6 +145,7 @@ jobs:
             psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261212000001_shalom_pickup_advisor_validate.sql
           done
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-advisor-constraints-check.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-advisor-constraints-nonempty-test.sql
 
       - name: Race advisor notice runs against each other and against a delivery (F3-02B)
         run: bash supabase/ci/shalom-pickup-advisor-concurrency.sh
