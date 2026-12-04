@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "scope": "other-carriers-manual",
+  "release_policy": "isolated feature; not part of historical 22 orders release or Calling RC2; no production deploy without approval",
+  "migrations": [
+    {
+      "version": "20261222000000",
+      "file": "20261222000000_other_carriers_manual_foundation.sql",
+      "sha256": "240371ab5563e977201c468d48e0f002791d38e8fb1179fcd0921187d6a30445"
+    },
+    {
+      "version": "20261222000001",
+      "file": "20261222000001_manual_carrier_shalom_insert_guard.sql",
+      "sha256": "2967a50df295607ebbb899106a632dc04b03651b4789fc99466750a5999e0bf5"
+    },
+    {
+      "version": "20261222000002",
+      "file": "20261222000002_manual_carrier_documents.sql",
+      "sha256": "aeec205efc4582c1184345d63dc6ba1f9c88a07d4dcb35690b495da8b6610014"
+    },
+    {
+      "version": "20261222000003",
+      "file": "20261222000003_manual_carrier_packaging_foundation.sql",
+      "sha256": "306d40d73d4d04de40d1ad1909daa0b264ae1b342fb22148d10de9c96e2cbf55"
+    },
+    {
+      "version": "20261222000004",
+      "file": "20261222000004_manual_packaging_dispatch_ledger.sql",
+      "sha256": "31b5bbc5ea7dcd84acdb9625e4a2bb85d7844fa190ae2100df640ea04544c4f7"
+    },
+    {
+      "version": "20261222000005",
+      "file": "20261222000005_manual_dispatch_completion.sql",
+      "sha256": "1fee89a90f538d925df5c2502ee4316ec2caf79e6050b8683de51a4a9824c902"
+    },
+    {
+      "version": "20261222000006",
+      "file": "20261222000006_manual_dispatch_replay_fix.sql",
+      "sha256": "5598a4e4f9256e7aea50bda43f89746b129e990c151df9b9b4a6200f8f6919e2"
+    },
+    {
+      "version": "20261222000007",
+      "file": "20261222000007_manual_carrier_finalize_reopen.sql",
+      "sha256": "db04f09d0e12ac067f39819c34bc41c8d7ca83d65bef2f58106086335b25912a"
+    },
+    {
+      "version": "20261222000008",
+      "file": "20261222000008_manual_carrier_pending_list.sql",
+      "sha256": "22847fe17e7aebe3bf0ab487eddb62e066f847ac267e65b76cdc93bc106368cf"
+    },
+    {
+      "version": "20261222000009",
+      "file": "20261222000009_manual_carrier_receipt_dispatch.sql",
+      "sha256": "743882fece315421fc3c01791a7f1813d7152cec27535b4bb983c55cf59cbfea"
+    },
+    {
+      "version": "20261222000010",
+      "file": "20261222000010_manual_receipt_uncertain_resolution.sql",
+      "sha256": "3ac2a74c3eee6c614c0e9ee09f1cd2187dfe05a27fd45f98562bd2a5a4af87fc"
+    },
+    {
+      "version": "20261222000011",
+      "file": "20261222000011_manual_receipt_stale_sending_review.sql",
+      "sha256": "7568e74dde51171dda2cf942a1acf2dd9278454ff82a71785cf513ef37107e4e"
+    },
+    {
+      "version": "20261222000012",
+      "file": "20261222000012_manual_receipt_abandoned_claim.sql",
+      "sha256": "4add506b2c0c018d0aa2f2e13afceb9a3d64c8a42f2a7e29791e1ca7a1eca77c"
+    },
+    {
+      "version": "20261222000013",
+      "file": "20261222000013_manual_document_order_integrity.sql",
+      "sha256": "20964972c379e8fd1b5e538c78823d204c18dfd1ef0a929c392bbcf2f8cb4d66"
+    },
+    {
+      "version": "20261222000014",
+      "file": "20261222000014_manual_receipt_audit_integrity.sql",
+      "sha256": "4afc725855e54127b0d2141f67f7f72ff7222123fb9c4de712497b68fe27c047"
+    },
+    {
+      "version": "20261222000015",
+      "file": "20261222000015_manual_packaging_resolution_evidence.sql",
+      "sha256": "cbec2bc80473513d7ad770cafd56c9a0df05f1deb81d9890ff8499cf1b125d48"
+    },
+    {
+      "version": "20261222000016",
+      "file": "20261222000016_manual_carrier_transit_stages.sql",
+      "sha256": "c25c7e6d8bec1125fd68cf7262f65116abb27b8861c0274e2b9574e43b5ba8b0"
+    }
+  ]
+}

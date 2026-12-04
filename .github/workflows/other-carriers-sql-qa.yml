@@ -1,0 +1,404 @@
+name: Other Carriers SQL QA
+
+# Only on isolated GitHub runners. Never use production credentials or data.
+# Trigger full SQL replay on SQL/schema changes only; app/UI changes are
+# covered by Other Carriers Static QA. Run workflow_dispatch for final release QA.
+on:
+  push:
+    branches:
+      - feat/other-carriers-manual-foundation-20261202
+    paths:
+      - '.github/workflows/other-carriers-sql-qa.yml'
+      - 'supabase/migrations/**'
+      - 'supabase/ci/**'
+      - 'supabase/config.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: other-carriers-sql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apply:
+    name: Replay migrations in isolated Supabase
+    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      sql_error: ${{ steps.capture_sql_error.outputs.summary }}
+      shalom_error: ${{ steps.shalom_regression.outputs.summary }}
+      manual_error: ${{ steps.manual_flow.outputs.summary }}
+    env:
+      CI: 'true'
+      WACRM_MANUAL_CARRIER_WRITE_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_SEND_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED: 'false'
+      WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check migration version uniqueness
+        shell: bash
+        run: |
+          set -euo pipefail
+          versions="$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\\n' | cut -d '_' -f1 | sort)"
+          duplicates="$(printf '%s\\n' "$versions" | uniq -d)"
+          if [ -n "$duplicates" ]; then
+            printf 'Duplicate migration versions:\\n%s\\n' "$duplicates" >&2
+            exit 1
+          fi
+          echo 'MIGRATION_VERSIONS=PASS'
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Diagnose runner prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase --version
+          docker version
+          docker info --format '{{.ServerVersion}}'
+          df -h .
+      - name: Smoke test PostgreSQL 17 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm postgres:17-alpine postgres --version
+          echo 'POSTGRES_IMAGE_SMOKE=PASS'
+      - name: Verify project configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f supabase/config.toml
+          grep -Eq '^major_version = 17$' supabase/config.toml
+          echo 'SUPABASE_CONFIG=PASS'
+      - name: Start isolated Supabase without application migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          # db start applies repo migrations on a cold volume. Separate
+          # Supabase/DB bootstrap from application SQL to locate the failure.
+          temp_dir="$(mktemp -d)"
+          restore_migrations() {
+            if [ -d "$temp_dir/migrations" ]; then
+              rm -rf supabase/migrations
+              mv "$temp_dir/migrations" supabase/migrations
+            fi
+          }
+          trap restore_migrations EXIT
+          mv supabase/migrations "$temp_dir/migrations"
+          mkdir supabase/migrations
+          set +e
+          supabase db start --debug > /tmp/other-carriers-db-start.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::BOOTSTRAP_FAIL: Supabase cannot start without application migrations (exit $result)"
+            tail -n 120 /tmp/other-carriers-db-start.log
+            docker ps -a --format '{{.Names}} {{.Status}}' || true
+            exit "$result"
+          fi
+          echo 'SUPABASE_BOOTSTRAP_WITHOUT_APP_SQL=PASS'
+      - name: Replay baseline migrations without Otras agencias
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/other-carriers-migrations
+          # Move only this feature's migrations; preserve all earlier WACRM SQL.
+          mv supabase/migrations/20261222*.sql /tmp/other-carriers-migrations/
+          restore_manual_sql() {
+            mv /tmp/other-carriers-migrations/*.sql supabase/migrations/ 2>/dev/null || true
+          }
+          trap restore_manual_sql EXIT
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-baseline.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::BASELINE_MIGRATIONS_FAIL: WACRM baseline fails independently of Otras agencias"
+            tail -n 130 /tmp/other-carriers-baseline.log
+            exit "$result"
+          fi
+          echo 'BASELINE_MIGRATIONS=PASS'
+      - name: Isolate migration 00000 schema and policy statements
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="supabase/migrations/20261222000000_other_carriers_manual_foundation.sql"
+          save_dir="$(mktemp -d)"
+          cp "$file" "$save_dir/original.sql"
+          shopt -s nullglob
+          later=(supabase/migrations/2026122200000[1-9]_*.sql supabase/migrations/2026122200001[0-6]_*.sql)
+          if [ "${#later[@]}" -ne 16 ]; then
+            echo "::error::Expected 16 later manual migrations; got ${#later[@]}"
+            exit 1
+          fi
+          for other in "${later[@]}"; do mv "$other" "$save_dir/"; done
+          restore() {
+            cp "$save_dir/original.sql" "$file"
+            for other in "$save_dir"/*.sql; do
+              [ "$other" = "$save_dir/original.sql" ] && continue
+              mv "$other" supabase/migrations/
+            done
+          }
+          trap restore EXIT
+          python3 - "$file" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          content = p.read_text()
+          separator = '-- Called only by a server-side service-role route.'
+          if content.count(separator) != 1:
+              raise SystemExit('Unexpected migration 00000 structure')
+          # Keep all schema, constraints, policies and grants unchanged;
+          # omit only the configure_order_tracking_mode RPC temporarily.
+          p.write_text(content.split(separator, 1)[0] + '\nCOMMIT;\n')
+          PY
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-00000-schema.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::MANUAL_00000_SCHEMA_FAIL: table, FK, policy or permissions in foundation"
+            grep -E 'Applying migration|ERROR|Error|error:' /tmp/other-carriers-00000-schema.log | tail -n 100 || true
+            exit "$result"
+          fi
+          echo 'MANUAL_00000_SCHEMA_ONLY=PASS'
+      - name: Replay baseline plus first manual migration 00000
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          shopt -s nullglob
+          later=(supabase/migrations/2026122200000[1-9]_*.sql supabase/migrations/2026122200001[0-6]_*.sql)
+          if [ "${#later[@]}" -ne 16 ]; then
+            echo "::error::Expected 16 migrations in 00001..00016; found ${#later[@]}"
+            exit 1
+          fi
+          for file in "${later[@]}"; do mv "$file" "$temp_dir/"; done
+          restore_sql() {
+            for file in "$temp_dir"/*.sql; do
+              [ -f "$file" ] || continue
+              mv "$file" supabase/migrations/
+            done
+          }
+          trap restore_sql EXIT
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-foundation.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::MANUAL_00000_FAIL: foundation migration rejected"
+            grep -E 'Applying migration|ERROR|Error|error:' /tmp/other-carriers-foundation.log | tail -n 90 || true
+            exit "$result"
+          fi
+          echo 'MANUAL_MIGRATION_00000=PASS'
+      - name: Export sanitized foundation SQL error for CI diagnosis
+        id: capture_sql_error
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=/tmp/other-carriers-foundation.log
+          line='NO_POSTGRES_ERROR_LINE_AVAILABLE'
+          if [ -s "$file" ]; then
+            match="$(grep -im 1 -E 'ERROR:|error:|SQLSTATE|failed to parse' "$file" || true)"
+            if [ -n "$match" ]; then line="$match"; fi
+          fi
+          # The runner uses only generated/synthetic data. Avoid arbitrary
+          # GitHub command injection and keep the job name compact.
+          summary="$(printf '%s' "$line" | tr -cd '[:alnum:] _.:,()=+-' | cut -c 1-105)"
+          printf 'summary=%s\n' "$summary" >> "$GITHUB_OUTPUT"
+          echo "Diagnostic summary recorded without repository writes"
+      - name: Replay baseline plus manual migrations 00000 to 00003
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          shopt -s nullglob
+          later=(supabase/migrations/2026122200000[4-9]_*.sql supabase/migrations/2026122200001[0-6]_*.sql)
+          if [ "${#later[@]}" -ne 13 ]; then
+            echo "::error::Expected 13 migrations in 00004..00016; found ${#later[@]}"
+            exit 1
+          fi
+          for file in "${later[@]}"; do mv "$file" "$temp_dir/"; done
+          restore_later_sql() {
+            for file in "$temp_dir"/*.sql; do
+              [ -f "$file" ] || continue
+              mv "$file" supabase/migrations/
+            done
+          }
+          trap restore_later_sql EXIT
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-first-quarter.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::FIRST_QUARTER_FAIL: failure within manual migrations 00000..00003"
+            grep -E 'Applying migration|ERROR|Error|error:' /tmp/other-carriers-first-quarter.log | tail -n 100 || true
+            exit "$result"
+          fi
+          echo 'MANUAL_MIGRATIONS_00000_TO_00003=PASS'
+      - name: Replay baseline plus manual migrations 00000 to 00007
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          shopt -s nullglob
+          later=(supabase/migrations/2026122200000[89]_*.sql supabase/migrations/2026122200001[0-6]_*.sql)
+          if [ "${#later[@]}" -ne 9 ]; then
+            echo "::error::Expected nine migrations in 00008..00016; found ${#later[@]}"
+            exit 1
+          fi
+          for file in "${later[@]}"; do mv "$file" "$temp_dir/"; done
+          restore_later_sql() {
+            for file in "$temp_dir"/*.sql; do
+              [ -f "$file" ] || continue
+              mv "$file" supabase/migrations/
+            done
+          }
+          trap restore_later_sql EXIT
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-first-half.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::FIRST_HALF_FAIL: failure within manual migrations 00004..00007 (00000..00003 already passed)"
+            grep -E 'Applying migration|ERROR|Error|error:' /tmp/other-carriers-first-half.log | tail -n 100 || true
+            exit "$result"
+          fi
+          echo 'MANUAL_MIGRATIONS_00000_TO_00007=PASS'
+      - name: Replay all migrations from scratch
+        shell: bash
+        run: |
+          set +e
+          supabase db reset --local --no-seed --debug > /tmp/other-carriers-db-reset.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::MIGRATION_REPLAY_FAIL: baseline or Otras agencias SQL failed (exit $result)"
+            tail -n 150 /tmp/other-carriers-db-reset.log
+            exit "$result"
+          fi
+          echo 'FULL_MIGRATION_REPLAY=PASS'
+      - name: Verify other-carrier schema
+        run: supabase db query --local --file supabase/ci/verify-other-carriers-schema.sql
+      - name: Verify guard - Shalom registration
+        if: success() || failure()
+        run: supabase db query --local --file supabase/ci/verify-manual-shalom-trigger.sql
+      - name: Verify guard - No carrier change after packing
+        if: success() || failure()
+        run: supabase db query --local --file supabase/ci/verify-manual-mode-lock.sql
+      - name: Verify guard - Restricted mutation grants
+        if: success() || failure()
+        run: supabase db query --local --file supabase/ci/verify-manual-privileges.sql
+      - name: Regression - existing Shalom logistics behavior (synthetic rollback)
+        id: shalom_regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=supabase/ci/order-logistics-test.sql
+          test -f "$file"
+          grep -Eq '^BEGIN;$' "$file"
+          grep -Eq '^ROLLBACK;$' "$file"
+          set +e
+          # This existing regression test is a multi-statement psql script:
+          # BEGIN, temp helpers, DO blocks and ROLLBACK. The Supabase query CLI
+          # sends it as a prepared statement and rejects multiple commands.
+          # Execute in the isolated Supabase PostgreSQL container instead.
+          mapfile -t qa_dbs < <(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
+          if [ "${#qa_dbs[@]}" -ne 1 ]; then
+            echo "::error::Expected one isolated Supabase DB container; found ${#qa_dbs[@]}"
+            exit 1
+          fi
+          docker exec -i "${qa_dbs[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$file" > /tmp/other-carriers-shalom-regression.log 2>&1
+          result=$?
+          set -e
+          if [ "$result" -ne 0 ]; then
+            echo "::error::SHALOM_REGRESSION_FAIL: existing behavior test returned code $result"
+            grep -im 1 -E 'FAIL |ERROR:|Error:|SQLSTATE|error:|failed' /tmp/other-carriers-shalom-regression.log || true
+            tail -n 45 /tmp/other-carriers-shalom-regression.log
+            detail="$(grep -im 1 -E 'FAIL |ERROR:|Error:|SQLSTATE|error:|failed' /tmp/other-carriers-shalom-regression.log || true)"
+            if [ -z "$detail" ]; then detail="NO_SQL_ERROR_LINE_AVAILABLE"; fi
+            summary="$(printf '%s' "$detail" | tr -cd '[:alnum:] _.:,()=+-' | cut -c 1-105)"
+            printf 'summary=%s\n' "$summary" >> "$GITHUB_OUTPUT"
+            exit "$result"
+          fi
+          echo 'SHALOM_EXISTING_LOGISTICS_REGRESSION=PASS'
+      - name: Behavioral smoke - manual Olva order (synthetic rollback)
+        id: manual_flow
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=supabase/ci/other-carriers-manual-flow-test.sql
+          test -f "$file"
+          grep -Eq '^BEGIN;$' "$file"
+          grep -Eq '^ROLLBACK;$' "$file"
+          mapfile -t qa_dbs < <(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
+          if [ "${#qa_dbs[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one isolated Supabase DB; found ${#qa_dbs[@]}"
+            exit 1
+          fi
+          if ! docker exec -i "${qa_dbs[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "$file" > /tmp/other-carriers-manual-flow.log 2>&1; then
+            echo "::error::MANUAL_FLOW_SQL_FAIL: synthetic behavior test failed"
+            grep -E 'MANUAL_FLOW_FAIL|ERROR:|DETAIL:' /tmp/other-carriers-manual-flow.log | tail -n 25 || true
+            # Only synthetic SQL is executed in this workflow. Print a short
+            # sanitized failure category in a separate job's visible name.
+            detail="$(grep -m 1 -E 'MANUAL_FLOW_FAIL|ERROR:' /tmp/other-carriers-manual-flow.log || true)"
+            if [ -z "$detail" ]; then detail="NO_SQL_ERROR_LINE_AVAILABLE"; fi
+            summary="$(printf '%s' "$detail" | tr -cd '[:alnum:] _.:,()=+-' | cut -c 1-110)"
+            printf 'summary=%s\n' "$summary" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          grep -q 'MANUAL_FLOW_SQL_PASS' /tmp/other-carriers-manual-flow.log
+          echo 'MANUAL_FLOW_SQL=PASS'
+      - name: Attach isolated migration diagnostic logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: other-carriers-sql-failure-logs
+          path: |
+            /tmp/other-carriers-00000-schema.log
+            /tmp/other-carriers-foundation.log
+            /tmp/other-carriers-first-quarter.log
+            /tmp/other-carriers-first-half.log
+            /tmp/other-carriers-baseline.log
+            /tmp/other-carriers-db-reset.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  diagnostic:
+    name: "SQL diagnostic - ${{ needs.apply.outputs.sql_error }}"
+    if: always() && needs.apply.outputs.sql_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show sanitized migration failure category
+        run: echo "Review the SQL diagnostic in this job name; no database actions performed."
+
+  shalom_diagnostic:
+    name: "Shalom regression error - ${{ needs.apply.outputs.shalom_error }}"
+    if: always() && needs.apply.outputs.shalom_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Display sanitized regression failure category
+        run: echo "Read the sanitized error in this job name; only synthetic rollback tests were used."
+
+  manual_diagnostic:
+    name: "Olva synthetic SQL error - ${{ needs.apply.outputs.manual_error }}"
+    if: always() && needs.apply.outputs.manual_error != ''
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Show sanitized synthetic SQL failure
+        run: echo "Review the error category in this job name; no database actions performed."
