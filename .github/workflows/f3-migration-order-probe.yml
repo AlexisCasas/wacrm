@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - 'supabase/ci/f3-migration-order-probe.sh'
+      - 'scripts/qa/f3-verify-olva-preserved.py'
+      - 'scripts/qa/f3-verify-effective-workflows.py'
       - '.github/workflows/f3-migration-order-probe.yml'
   workflow_dispatch:
 
@@ -37,6 +39,12 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq postgresql-client
           fi
+
+      - name: Verify the merged tree keeps what the Olva line changed (files, message keys, manifest entries)
+        run: python3 scripts/qa/f3-verify-olva-preserved.py 1719cfd0 759305fb
+
+      - name: Verify the EFFECTIVE workflows of both parents survive the merge (jobs, steps, triggers; only documented R1 drops)
+        run: python3 scripts/qa/f3-verify-effective-workflows.py 759305fb 98745c9a
 
       - name: Compare S0 (clean replay), A (include-all, original versions) and B (renumbered)
         run: bash supabase/ci/f3-migration-order-probe.sh
