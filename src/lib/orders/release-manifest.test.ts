@@ -68,8 +68,14 @@ describe('release migration block', () => {
     const carrier = JSON.parse(readFileSync(resolve(root, 'supabase/release/other-carriers-migration-manifest.json'), 'utf8')) as {
       migrations: Array<{ version: string; file: string; sha256: string }>
     }
-    expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file)))
-      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file)])
+    // Compare the complete immutable inventory in filename (migration execution) order.
+    // Post-carrier patches must sort after Olva's reserved 20261222 block, not before it.
+    const inventory = [
+      ...manifest.release_migrations.map((m) => m.new_file),
+      ...patches,
+      ...carrier.migrations.map((m) => m.file),
+    ].sort()
+    expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file))).toEqual(inventory)
   })
 
   it('registers the 18 Olva migrations separately with immutable checksums', () => {

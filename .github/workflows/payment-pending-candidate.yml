@@ -1,0 +1,114 @@
+name: Pago pendiente candidate artifact (artifact only, never deploys)
+
+on:
+  pull_request:
+    branches: [integ/olva-int04-20261204]
+
+permissions:
+  contents: read
+  checks: read
+  actions: read
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'AlexisCasas/wacrm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'feat/inbox-payment-pending-on-olva-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      SOURCE_SHA: 59f31cab3a4bc585f67f87ec5ceaed71f1d35e62
+      PROD_BASE_SHA: 759305fb50b8364ac64452460580245403ec3c2f
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout kit and validated source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source, scope over production and passing checks on the exact SHA
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          git merge-base --is-ancestor "$PROD_BASE_SHA" "$SOURCE_SHA"   # contains Olva/Shalom exactly as deployed
+          # The kit may add only this workflow on top of the validated source.
+          extra="$(git diff --name-only "$SOURCE_SHA" HEAD | grep -Ev '^\.github/workflows/payment-pending-candidate\.yml$' || true)"
+          [ -z "$extra" ] || { echo "Unexpected changes in the artifact kit:"; echo "$extra"; exit 1; }
+          # Scope: the source differs from production in exactly the Pago pendiente files, nothing else.
+          git diff --name-only "$PROD_BASE_SHA" "$SOURCE_SHA" | sort > /tmp/scope.txt
+          cat /tmp/scope.txt
+          unexpected="$(grep -Ev '^(docs/ops/INBOX-COMMERCIAL-PAYMENT-PENDING-24H\.md|src/app/\(dashboard\)/inbox/page\.tsx|src/components/flows/forms/node-config-form\.tsx|src/components/inbox/conversation-list(\.test)?\.tsx|src/lib/flows/(engine|types)\.ts|src/lib/inbox/payment-pending(\.test)?\.ts|src/lib/orders/release-manifest\.test\.ts|supabase/ci/commercial-payment-pending-test\.sql|supabase/migrations/20261223000000_commercial_payment_pending\.sql|supabase/release/migration-manifest\.json|\.github/workflows/migrations\.yml)$' /tmp/scope.txt || true)"
+          [ -z "$unexpected" ] || { echo "Out-of-scope change versus production:"; echo "$unexpected"; exit 1; }
+          # Every required check must have succeeded on the exact source SHA.
+          gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/check-runs?per_page=100" --jq '.check_runs[] | [.name,.conclusion]|@tsv' > /tmp/checks.tsv
+          cat /tmp/checks.tsv
+          for n in "Lint, typecheck, test, build" "Apply to a clean database" "List exclusion on a disposable Supabase" "baseline" "Real-stack suites (H1 + tracking, packaging, payments regressions)" "circuit" "audit"; do
+            grep -Fxq "$(printf '%s\tsuccess' "$n")" /tmp/checks.tsv || { echo "Check not green on source: $n"; exit 1; }
+          done
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Expected HTTPS public Supabase URL"; exit 1;; esac
+      - name: Checkout exact source
+        run: |
+          git checkout --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          node scripts/release/migration-ledger.cjs verify
+      - name: Build and inspect image (same public build configuration as OLVA-INT-05)
+        run: |
+          set -euo pipefail
+          tag="wacrm-app:paypending-${SOURCE_SHA:0:8}"
+          tree="$(git rev-parse HEAD^{tree})"
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SOURCE_SHA"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then
+            echo 'Server secret-like name in image configuration'; exit 1
+          fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then
+            echo 'Server secret-like name in image history'; exit 1
+          fi
+          mkdir -p release/migrations release/manifests
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          cp supabase/migrations/20261223000000_commercial_payment_pending.sql release/migrations/
+          cp supabase/release/migration-manifest.json release/manifests/
+          cp /tmp/scope.txt release/manifests/scope-vs-production.txt
+          find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 | sort -z | xargs -0 sha256sum > release/manifests/all-migrations.sha256
+          {
+            echo "SOURCE_SHA=$SOURCE_SHA"
+            echo "SOURCE_TREE=$tree"
+            echo "KIT_COMMIT=${{ github.event.pull_request.head.sha }}"
+            echo "PROD_BASE_SHA=$PROD_BASE_SHA"
+            echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
+            echo 'PUBLIC_MANUAL_CARRIER_FLAGS=ENABLED,SELECTOR,PACKAGING,SEND,STATUS,RECEIPT_UPLOAD,RECEIPT_SEND:true (as OLVA-INT-05)'
+            echo 'MIGRATION=20261223000000_commercial_payment_pending.sql'
+            echo 'REGISTRY_PUSH=false'
+            echo 'DEPLOYED=false'
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Upload candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: paypending-candidate-${{ env.SOURCE_SHA }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
