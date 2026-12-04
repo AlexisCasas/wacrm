@@ -39,16 +39,20 @@ jobs:
           set -euo pipefail
           base=origin/integ/olva-int04-20261204
           git diff --name-status "$base"...HEAD | tee diff.txt
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
           # No existing migration may be modified, deleted, renamed or retyped.
-          ! git diff --name-only --diff-filter=DMRT "$base"...HEAD -- supabase/migrations/ | grep .
-          # Combined scope: EXACTLY these two incremental migrations, in this order, nothing else.
+          changed="$(git diff --name-only --diff-filter=DMRT "$base"...HEAD -- supabase/migrations/)"
+          [ -z "$changed" ] || fail "existing migrations touched: $changed"
+          # Combined scope: EXACTLY these two incremental migrations, nothing else.
           expected=$'supabase/migrations/20261223000000_manual_packaging_evidence.sql\nsupabase/migrations/20261223000001_commercial_payment_pending.sql'
           actual="$(git diff --name-only --diff-filter=A "$base"...HEAD -- supabase/migrations/ | sort)"
-          test "$actual" = "$expected"
+          [ "$actual" = "$expected" ] || fail "unexpected added migrations: $actual"
           # Protected areas stay untouched (Shalom, payments, send-message, Olva packaging core).
-          ! git diff --name-only "$base"...HEAD | grep -E 'src/lib/orders/(shalom|payments)/|logistics/packaging\.ts|whatsapp/send-message\.ts'
+          prot="$(git diff --name-only "$base"...HEAD | grep -E 'src/lib/orders/(shalom|payments)/|logistics/packaging\.ts|whatsapp/send-message\.ts' || true)"
+          [ -z "$prot" ] || fail "protected files touched: $prot"
           # Flows: only the two files the payment-pending marker needs may change.
-          ! git diff --name-only "$base"...HEAD | grep -E '^src/lib/flows/' | grep -vE '^src/lib/flows/(engine|types)\.ts$'
+          flows="$(git diff --name-only "$base"...HEAD | grep -E '^src/lib/flows/' | grep -vE '^src/lib/flows/(engine|types)\.ts$' || true)"
+          [ -z "$flows" ] || fail "unexpected flow files: $flows"
           node scripts/release/migration-ledger.cjs verify
       - name: Typecheck and lint
         run: |
