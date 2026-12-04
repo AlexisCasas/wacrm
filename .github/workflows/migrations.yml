@@ -104,6 +104,58 @@ jobs:
       - name: Race F3-01B detectors and human creation on disposable PostgreSQL
         run: bash supabase/ci/logistics-detection-base-concurrency.sh
 
+      - name: Verify the manual delivery of a cancelled order is refused - SQL, roles, accounts, no side effects (F3-05B.1)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261215000000_manual_delivery_cancelled_guard.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261215000000_manual_delivery_cancelled_guard.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/manual-delivery-cancelled-test.sql
+
+      - name: Race the cancellation against the manual delivery, with real overlap (F3-05B.1)
+        run: bash supabase/ci/manual-delivery-cancelled-concurrency.sh
+
+      - name: Verify a cancelled order does not advance through the dispatch or the voucher review - SQL, roles, no side effects (F3-05B.3)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261216000000_cancelled_order_dispatch_voucher_guards.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261216000000_cancelled_order_dispatch_voucher_guards.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/cancelled-dispatch-voucher-test.sql
+
+      - name: Race the cancellation against the dispatch and the voucher review, with real overlap (F3-05B.3)
+        run: bash supabase/ci/cancelled-dispatch-voucher-concurrency.sh
+
+      - name: Verify a send that already left is recorded after a cancellation - SQL, roles, no side effects, no new send (F3-05B.4)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261217000000_record_sent_after_cancellation.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261217000000_record_sent_after_cancellation.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/record-sent-after-cancel-test.sql
+
+      - name: Race the recording of a send against the cancellation, with real overlap (F3-05B.4)
+        run: bash supabase/ci/record-sent-after-cancel-concurrency.sh
+
+      - name: Verify a voucher is neither attached to nor moved out of a cancelled order - SQL, roles, no side effects (F3-05B.6)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261218000000_associate_voucher_cancelled_guard.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261218000000_associate_voucher_cancelled_guard.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/associate-voucher-cancelled-test.sql
+
+      - name: Race the association against the cancellation of the target and of the source, crossed associations included (F3-05B.6)
+        run: bash supabase/ci/associate-voucher-cancelled-concurrency.sh
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
