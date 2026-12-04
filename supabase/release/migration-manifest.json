@@ -619,7 +619,7 @@
     {
       "new_version": "20261223000000",
       "new_file": "20261223000000_commercial_payment_pending.sql",
-      "sha256": "d536c8a7dd2cbe537dedd7549f5773d3b8c890e731214c37854dee88e8bae723",
+      "sha256": "f83072c8fc76877b199a175b63fb5209b5f8a9cfd452705af8922f0b77d77f56",
       "depends_on": [
         "001",
         "20261121000000"
