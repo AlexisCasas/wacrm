@@ -289,7 +289,7 @@ export function ConversationList({
 
       if (searchMode === "dni") {
         // Never scan all messages for an 8-digit identifier, or query on every keystroke.
-        if (!canSearchConfirmedDni || !/^\\d{8}$/.test(submittedDni)) {
+        if (!canSearchConfirmedDni || !/^\d{8}$/.test(submittedDni)) {
           data = [] as InboxRows;
           setDniOrdersFound(0);
           setDniTruncated(false);
