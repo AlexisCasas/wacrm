@@ -5,7 +5,14 @@
 -- functions. The candidates are built through the REAL functions where they exist (request, dismissal) and by direct insert only for the shapes the
 -- identification would produce (it is never called here). One transaction that ends in ROLLBACK, synthetic data only.
 \set ON_ERROR_STOP on
+-- what `authenticated` holds on profiles before the test, to prove at the end that the grant of the transaction does not survive it
+SELECT has_table_privilege('authenticated', 'public.profiles', 'SELECT') AS grant_before \gset
 BEGIN;
+
+-- The screen reads the reviewer's name from profiles with the user's session (as the incidents inbox does) and relies on the project's default privileges for
+-- SELECT, which this CI stack does not grant. Given here ONLY inside this transaction (it ends in ROLLBACK); row-level security (profiles_select) stays on
+-- and decides which rows each user sees.
+GRANT SELECT ON public.profiles TO authenticated;
 
 CREATE TEMP TABLE ids (k text PRIMARY KEY, v uuid NOT NULL);
 CREATE TEMP TABLE counted (n integer NOT NULL);
@@ -248,3 +255,11 @@ END $$;
 
 SELECT 'RECOVERY_CANDIDATES_UI=PASS (' || n || ' checks)' AS result FROM counted;
 ROLLBACK;
+
+SELECT has_table_privilege('authenticated', 'public.profiles', 'SELECT') = :'grant_before'::boolean AS grant_reverted \gset
+\if :grant_reverted
+  \echo RECOVERY_CANDIDATES_UI_GRANT_REVERTED=PASS
+\else
+  \echo RECOVERY_CANDIDATES_UI_GRANT_REVERTED=FAIL
+  \quit 3
+\endif
