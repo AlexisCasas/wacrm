@@ -45,7 +45,7 @@ const pp = {
   fail: await chat(seed.account, seed.sup, 'PP Dos', null),
   plain: await chat(seed.account, seed.sup, 'PP Tres', null),
   edge: await chat(seed.account, seed.sup, 'PP Borde', null),
-  edgePlus: await chat(seed.account, seed.sup, 'PP BordeMas', null),
+  edgePlus: await chat(seed.account, seed.sup, 'PP Limite', null),
   other: await chat(seed.outAccount, seed.out, 'PP Ajena', null),
   amt30: await chat(seed.account, seed.sup, 'PP Treinta', null),
   amt40: await chat(seed.account, seed.sup, 'PP Cuarenta', null),

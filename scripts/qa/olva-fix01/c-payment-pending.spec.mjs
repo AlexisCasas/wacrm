@@ -153,7 +153,7 @@ test('10: the badge disappears exactly when the 24h expire (controlled browser t
   await page.clock.setFixedTime(E - 1)
   await page.goto('/inbox')
   const edge = rowOf(page, 'PP Borde')
-  const edgePlus = rowOf(page, 'PP BordeMas')
+  const edgePlus = rowOf(page, 'PP Limite')
   // 1 ms before expiry: both still pending.
   await expect(edge).toContainText('Pago pendiente', { timeout: 30_000 })
   await expect(edgePlus).toContainText('Pago pendiente')
@@ -167,7 +167,7 @@ test('10: the badge disappears exactly when the 24h expire (controlled browser t
   // Past expiry the filter shows no stale chat either.
   await page.getByRole('button', { name: 'Pago pendiente', exact: true }).click()
   await expect(rowOf(page, 'PP Borde')).toHaveCount(0)
-  await expect(rowOf(page, 'PP BordeMas')).toHaveCount(0)
+  await expect(rowOf(page, 'PP Limite')).toHaveCount(0)
 })
 
 test('12: browser users can never create, update or delete the marker directly', async () => {
