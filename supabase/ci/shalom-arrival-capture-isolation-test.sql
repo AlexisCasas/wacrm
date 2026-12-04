@@ -125,7 +125,7 @@ $$;
 CREATE FUNCTION pg_temp.arr(p_key text) RETURNS integer LANGUAGE sql AS $$ SELECT count(*)::int FROM order_shipment_arrivals WHERE order_id = pg_temp.uid(p_key) $$;
 CREATE FUNCTION pg_temp.fails(p_key text) RETURNS text LANGUAGE sql AS $$
   SELECT COALESCE(string_agg(sqlstate, ','), '-') FROM order_shipment_arrival_capture_failures WHERE order_id = pg_temp.uid(p_key) $$;
-CREATE FUNCTION pg_temp.ship(p_key text) RETURNS text LANGUAGE sql AS $$ SELECT logistic_status FROM order_shipments WHERE order_id = pg_temp.uid(p_key) $$;
+CREATE FUNCTION pg_temp.ship(p_key text) RETURNS text LANGUAGE sql AS $$ SELECT COALESCE(logistic_status, 'none') FROM order_shipments WHERE order_id = pg_temp.uid(p_key) $$;
 -- a poll that is expected to ABORT: returns the SQLSTATE, and the sub-transaction rolls everything of that poll back
 CREATE FUNCTION pg_temp.poll_aborts(p_key text, p_dest timestamptz, p_raw jsonb) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
@@ -166,7 +166,7 @@ CREATE FUNCTION pg_temp.boom55() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RA
 CREATE TRIGGER zz_boom BEFORE INSERT ON order_shipment_arrivals FOR EACH ROW EXECUTE FUNCTION pg_temp.boom55();
 SELECT pg_temp.mk_order('o6');
 SELECT pg_temp.expect('T6 55P03 propagates', pg_temp.poll_aborts('o6', '2026-07-02T15:00:00Z', '{}'::jsonb), '55P03');
-SELECT pg_temp.expect('T6 nothing of the aborted write remains', pg_temp.ship('o6') || ':' || pg_temp.arr('o6') || ':' || pg_temp.fails('o6'), 'registered:0:-');
+SELECT pg_temp.expect('T6 nothing of the aborted write remains', pg_temp.ship('o6') || ':' || pg_temp.arr('o6') || ':' || pg_temp.fails('o6'), 'none:0:-');
 DROP TRIGGER zz_boom ON order_shipment_arrivals;
 -- same for 40001 (serialization)
 CREATE FUNCTION pg_temp.boom40() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END $$;
@@ -179,7 +179,7 @@ ALTER TABLE order_shipment_arrivals ADD CONSTRAINT zz_force CHECK (date_raw IS D
 ALTER TABLE order_shipment_arrival_capture_failures ADD CONSTRAINT zz_never CHECK (false) NOT VALID;
 SELECT pg_temp.mk_order('o5');
 SELECT pg_temp.expect('T5 recording failure aborts the write', pg_temp.poll_aborts('o5', '2026-07-02T15:00:00Z', '{"destino_fecha":"FORCE23"}'::jsonb), '23514');
-SELECT pg_temp.expect('T5 nothing remains', pg_temp.ship('o5') || ':' || pg_temp.arr('o5') || ':' || pg_temp.fails('o5'), 'registered:0:-');
+SELECT pg_temp.expect('T5 nothing remains', pg_temp.ship('o5') || ':' || pg_temp.arr('o5') || ':' || pg_temp.fails('o5'), 'none:0:-');
 ALTER TABLE order_shipment_arrival_capture_failures DROP CONSTRAINT zz_never;
 ALTER TABLE order_shipment_arrivals DROP CONSTRAINT zz_force;
 

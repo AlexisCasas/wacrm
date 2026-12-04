@@ -123,6 +123,9 @@ jobs:
       - name: Race Shalom no-pickup detectors against each other and against people (F3-02A)
         run: bash supabase/ci/shalom-no-pickup-concurrency.sh
 
+      - name: Race the arrival repair against itself and against the capture trigger, with real overlap (F3-02A isolation, T9)
+        run: bash supabase/ci/shalom-arrival-capture-concurrency.sh
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
