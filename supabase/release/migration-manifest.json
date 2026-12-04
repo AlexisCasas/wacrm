@@ -596,6 +596,21 @@
       ],
       "status": "pending (NOT applied in production)",
       "note": "Fase 3 F3-01B: additive OFF-by-default incident detection, five explicitly controlled rules, no cron, triggers or activation. Requires isolated QA and explicit separate production approval. This is an inventory record only; never deploy or apply automatically."
+    },
+    {
+      "new_version": "20261211000000",
+      "new_file": "20261211000000_shalom_no_pickup_detection.sql",
+      "sha256": "e4eba5c6a5d11e00d2a24de434871d71f80f1c465a3727ecb81a461024fd169d",
+      "depends_on": [
+        "20261204000011",
+        "20261204000013",
+        "20261204000015",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02A: first Shalom arrival history (captured by a new AFTER trigger on order_shipments as soon as it is applied, with backfill; ONLY class 22/23 errors of the arrival insert are isolated and recorded in order_shipment_arrival_capture_failures, everything else aborts as before; repair_arrival_captures retries) and AUD-10 no-pickup detection (off by default, day criterion unset, explicit service-role call only; no notification, message, cron or route). Requires green disposable-PostgreSQL CI, verification of the real Shalom date format and separate production approval."
     }
   ]
 }

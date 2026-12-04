@@ -104,6 +104,25 @@ jobs:
       - name: Race F3-01B detectors and human creation on disposable PostgreSQL
         run: bash supabase/ci/logistics-detection-base-concurrency.sh
 
+      - name: Verify Shalom no-pickup detection - day boundaries, exclusions, idempotency, isolation, no communications (F3-02A)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261211000000_shalom_no_pickup_detection.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-no-pickup-test.sql
+
+      - name: Verify the Shalom arrival capture is isolated, recorded and repairable - SQL, roles, rollbacks (F3-02A isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-arrival-capture-isolation-test.sql
+
+      - name: Race Shalom no-pickup detectors against each other and against people (F3-02A)
+        run: bash supabase/ci/shalom-no-pickup-concurrency.sh
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
