@@ -1,0 +1,93 @@
+name: OLVA-FIX-01 candidate image
+
+# Builds an UNDEPLOYED candidate on a GitHub runner (never on the production VPS).
+# Public build config is the same as release 759305fb; server flags stay runtime-only.
+on:
+  pull_request:
+    branches: [integ/olva-int05-20261204]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'AlexisCasas/wacrm' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'fix/olva-manual-packaging-media'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      REL_SHA: 759305fb50b8364ac64452460580245403ec3c2f
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Verify ancestry, minimal diff and passing isolated QA for this exact SHA
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          [ "${{ github.event_name }}" = pull_request ] && sha="${{ github.event.pull_request.head.sha }}"
+          git merge-base --is-ancestor "$REL_SHA" "$sha"
+          echo "SRC_SHA=$sha" >> "$GITHUB_ENV"
+          git diff --name-only --diff-filter=DMRT "$REL_SHA" "$sha" -- supabase/migrations/ | { ! grep .; }
+          git diff --name-only "$REL_SHA" "$sha" | grep -E '^(src/lib/orders/(shalom|payments)/|src/lib/flows/|src/lib/whatsapp/send-message\.ts)' && exit 1 || true
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/olva-fix01-qa.yml/runs?head_sha=$sha" \
+            --jq '[.workflow_runs[]|select(.conclusion=="success")]|length' | awk '$1>0{ok=1} END{exit !ok}'
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo 'Expected HTTPS public Supabase URL'; exit 1;; esac
+      - name: Build and inspect image
+        run: |
+          set -euo pipefail
+          git checkout --detach "$SRC_SHA"
+          tag="wacrm-app:olva-fix01-${SRC_SHA:0:8}"
+          tree="$(git rev-parse HEAD^{tree})"
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --label "org.opencontainers.image.revision=$SRC_SHA" \
+            --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SRC_SHA"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'Secret-like env name in image'; exit 1; fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo 'Secret-like name in history'; exit 1; fi
+          mkdir -p release
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          cp supabase/migrations/20261223000000_manual_packaging_evidence.sql release/
+          find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 | sort -z | xargs -0 sha256sum > release/all-migrations.sha256
+          {
+            echo "SOURCE_SHA=$SRC_SHA"
+            echo "SOURCE_TREE=$tree"
+            echo "BASE_RELEASE_SHA=$REL_SHA"
+            echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "IMAGE_TAR_SHA256=$(sha256sum release/image.tar.gz | cut -d' ' -f1)"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
+            echo 'NEW_MIGRATION=20261223000000_manual_packaging_evidence.sql (additive; 20261222000000..17 NOT to be re-applied)'
+            echo 'SERVER_FLAGS=runtime; PACKAGING and SEND must stay unset/false until explicit GO'
+            echo 'DEPLOYED=false'
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: olva-fix01-candidate-${{ env.SRC_SHA }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
