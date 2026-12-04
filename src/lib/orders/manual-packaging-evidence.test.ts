@@ -58,24 +58,26 @@ describe('manual packaging evidence upload (synthetic, no network)', () => {
 })
 
 describe('dbManualHeaderSource', () => {
-  it('filters by account and order and returns the latest photo only', async () => {
+  const evId = '66666666-6666-4666-8666-666666666666'
+  it('filters by account, order AND the selected photo id', async () => {
     const calls: Array<[string, unknown]> = []
     const chain: Record<string, unknown> = {}
     chain.select = vi.fn(() => chain)
     chain.eq = vi.fn((c: string, v: unknown) => { calls.push([c, v]); return chain })
-    chain.order = vi.fn(() => chain)
-    chain.limit = vi.fn(() => chain)
     chain.maybeSingle = vi.fn().mockResolvedValue({ data: { account_id: accountId, order_id: orderId, storage_bucket: 'order-docs', storage_path: 'p', mime_type: 'image/jpeg' }, error: null })
     const admin = { from: vi.fn(() => chain) } as unknown as SupabaseClient
-    const doc = await dbManualHeaderSource(admin, accountId, orderId)
+    const doc = await dbManualHeaderSource(admin, accountId, orderId, evId)
     expect(doc?.mime_type).toBe('image/jpeg')
-    expect(calls).toEqual([['account_id', accountId], ['order_id', orderId]])
+    expect(calls).toEqual([['account_id', accountId], ['order_id', orderId], ['id', evId]])
     expect(admin.from).toHaveBeenCalledWith('order_manual_packaging_evidence')
   })
-  it('returns null on error or no row', async () => {
+  it('returns null without an id, on error, or when there is no row', async () => {
+    const admin = { from: vi.fn() } as unknown as SupabaseClient
+    expect(await dbManualHeaderSource(admin, accountId, orderId)).toBeNull()
+    expect(admin.from).not.toHaveBeenCalled()
     const chain: Record<string, unknown> = {}
-    for (const k of ['select', 'eq', 'order', 'limit']) chain[k] = vi.fn(() => chain)
+    for (const k of ['select', 'eq']) chain[k] = vi.fn(() => chain)
     chain.maybeSingle = vi.fn().mockResolvedValue({ data: null, error: { code: 'x' } })
-    expect(await dbManualHeaderSource({ from: () => chain } as unknown as SupabaseClient, accountId, orderId)).toBeNull()
+    expect(await dbManualHeaderSource({ from: () => chain } as unknown as SupabaseClient, accountId, orderId, evId)).toBeNull()
   })
 })

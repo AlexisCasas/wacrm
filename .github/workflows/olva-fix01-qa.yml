@@ -17,7 +17,7 @@ jobs:
       (github.event.pull_request.head.repo.full_name == github.repository &&
        github.head_ref == 'fix/olva-manual-packaging-media')
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 80
     env:
       NODE_OPTIONS: --experimental-websocket
       NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: 'true'
@@ -42,7 +42,7 @@ jobs:
           ! git diff --name-only --diff-filter=DMRT "$base"...HEAD -- supabase/migrations/ | grep .
           test "$(git diff --name-only --diff-filter=A "$base"...HEAD -- supabase/migrations/ | wc -l)" = 1
           ! git diff --name-only "$base"...HEAD | grep -E 'src/lib/orders/(shalom|payments)/|logistics/packaging\.ts|src/lib/flows/|whatsapp/send-message\.ts'
-          node scripts/release/migration-ledger.cjs verify || true
+          node scripts/release/migration-ledger.cjs verify
       - name: Typecheck and lint
         run: |
           npx tsc --noEmit
@@ -75,8 +75,84 @@ jobs:
           npx vitest run src/lib/orders/payments --no-file-parallelism
           npx vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts src/lib/orders/manual-packaging-evidence.test.ts src/lib/orders/manual-carrier-template-safety.test.ts src/lib/orders/manual-carrier-route-gates.test.ts
           npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics src/components/inbox/inbox-carrier-shipping.test.tsx
-      - name: Production build
+      - name: Production build (public flags identical to the release image)
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: ''
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: ''
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: ''
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'true'
         run: npm run build
+      - name: Install Chromium
+        run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - name: Seed synthetic accounts, orders, WhatsApp config and template
+        run: node scripts/qa/olva-fix01/seed.mjs
+      - name: E2E phase A (production-like server flags, packaging and send OFF)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-a.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-a.json
+          FIX01_PHASE: A
+        run: |
+          set -euo pipefail
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+          nohup npx next start -p 3100 > app-a.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase A server
+        if: always()
+        run: kill "$(cat app.pid)" 2>/dev/null || true
+      - name: E2E phase B (packaging and send ON, simulated WhatsApp transport)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-b.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-b.json
+          FIX01_PHASE: B
+        run: |
+          set -euo pipefail
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-b.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase B server
+        if: always()
+        run: kill "$(cat app.pid)" 2>/dev/null || true
+      - name: Regression E2E (existing OLVA-INT-04 manual flow, Shalom separation, cross-account)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-r.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-r.json
+        run: |
+          set -euo pipefail
+          node scripts/qa/olva-int04/e2e/seed.mjs
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=false WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-r.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-int04/e2e/playwright.config.mjs
+          kill "$(cat app.pid)" 2>/dev/null || true
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: olva-fix01-qa, path: diff.txt, retention-days: 7 }
+        with:
+          name: olva-fix01-qa
+          path: |
+            diff.txt
+            app-*.log
+            playwright-report*
+            test-results*
+          if-no-files-found: warn
+          retention-days: 7

@@ -33,6 +33,7 @@ export async function sendManualPackagingTemplate(
   requestKey: string,
   sendMessage: SendFn = sendMessageToConversation,
   headerSource: ManualHeaderDocumentSource = dbManualHeaderSource,
+  evidenceId?: string,
 ): Promise<ServiceResult<ManualPackagingSendResult>> {
   if (!isUuid(orderId)) return fail(400, 'invalid_order_id')
   if (!REQUEST_KEY_PATTERN.test(requestKey)) return fail(400, 'invalid_request_key')
@@ -62,7 +63,7 @@ export async function sendManualPackagingTemplate(
   // Media header (image/document): validated and signed BEFORE the claim, so a
   // missing/incompatible file leaves no ledger row and never reaches Meta.
   const header = await resolveManualPackagingHeader(
-    admin, ctx.accountId, orderId, prepared.body.headerType, headerSource)
+    admin, ctx.accountId, orderId, prepared.body.headerType, headerSource, evidenceId)
   if (!header.ok) return header
 
   const { data: claimed, error: claimError } = await admin.rpc('claim_manual_packaging_dispatch', {

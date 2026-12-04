@@ -80,10 +80,13 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
   it("restores packing on remount without starting packaging again", async () => {
     mockPacking("packing");
     mockedApi.mockResolvedValueOnce(success({ evidence: [{ id: "p1", original_filename: "foto.jpg" }] }) as never);
+    mockedApi.mockResolvedValueOnce(success({ url: "https://signed.example/p1" }) as never);
     render(<ManualPackagingQa orderId={orderId} />);
     expect(await screen.findByRole("button", { name: "Enviar plantilla de embalaje" })).toBeEnabled();
+    expect(await screen.findByAltText(/Foto del paquete embalado/)).toHaveAttribute("src", "https://signed.example/p1");
+    expect(screen.getByTestId("selected-photo")).toHaveTextContent("Se enviará esta foto (la más reciente): foto.jpg");
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
-    expectReadOnlyCalls([documentsUrl, statusUrl, `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`]);
+    expectReadOnlyCalls([documentsUrl, statusUrl, `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`, `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence/p1/url`]);
   });
   it("blocks the packaging template until a packed-parcel photo exists", async () => {
     mockPacking("packing");

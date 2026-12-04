@@ -3,7 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import type { LogisticsCaller } from '@/lib/orders/logistics/access'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
-import { MAX_DOCUMENT_BYTES, ORDER_DOCS_BUCKET, REQUEST_KEY_PATTERN } from '@/lib/orders/logistics/constants'
+import { MAX_DOCUMENT_BYTES, ORDER_DOCS_BUCKET, REQUEST_KEY_PATTERN, SIGNED_URL_TTL_SECONDS } from '@/lib/orders/logistics/constants'
 import { isUuid, safeFileName, sha256Hex, sniffMime } from '@/lib/orders/logistics/files'
 import type { ManualHeaderDocumentSource } from '@/lib/orders/manual-packaging-header'
 
@@ -99,12 +99,28 @@ export async function listManualPackagingEvidence(
   return { ok: true, status: 200, body: { evidence: (data ?? []) as ManualPackagingEvidenceView[] } }
 }
 
-/** Header source for the manual send: the LATEST photo of this account+order. Service-role read, filtered by both ids. */
-export const dbManualHeaderSource: ManualHeaderDocumentSource = async (admin, accountId, orderId) => {
+/** Header source: EXACTLY the photo the operator selected (account + order + id). Service-role read, filtered by all three. */
+export const dbManualHeaderSource: ManualHeaderDocumentSource = async (admin, accountId, orderId, evidenceId) => {
+  if (!evidenceId) return null
   const { data, error } = await admin.from('order_manual_packaging_evidence')
     .select('account_id, order_id, storage_bucket, storage_path, mime_type')
-    .eq('account_id', accountId).eq('order_id', orderId)
-    .order('created_at', { ascending: false }).limit(1).maybeSingle()
+    .eq('account_id', accountId).eq('order_id', orderId).eq('id', evidenceId).maybeSingle()
   if (error || !data) return null
   return data as { account_id: string; order_id: string; storage_bucket: string; storage_path: string; mime_type: string }
+}
+
+/** Short-lived preview URL for the operator (RLS-scoped read of the row, then service-role signing). */
+export async function manualPackagingEvidenceSignedUrl(
+  ctx: LogisticsCaller, admin: SupabaseClient, orderId: string, evidenceId: string,
+): Promise<ServiceResult<{ url: string; expires_in: number; mime_type: string }>> {
+  if (!isUuid(orderId) || !isUuid(evidenceId)) return fail(400, 'invalid_id')
+  const { data, error } = await ctx.supabase.from('order_manual_packaging_evidence')
+    .select('storage_path, mime_type')
+    .eq('account_id', ctx.accountId).eq('order_id', orderId).eq('id', evidenceId).maybeSingle()
+  if (error) return fail(503, 'document_store_unavailable')
+  if (!data) return fail(404, 'not_found')
+  const { data: signed, error: signedError } = await admin.storage.from(ORDER_DOCS_BUCKET)
+    .createSignedUrl(data.storage_path, SIGNED_URL_TTL_SECONDS)
+  if (signedError || !signed?.signedUrl) return fail(502, 'storage_failed')
+  return { ok: true, status: 200, body: { url: signed.signedUrl, expires_in: SIGNED_URL_TTL_SECONDS, mime_type: data.mime_type } }
 }

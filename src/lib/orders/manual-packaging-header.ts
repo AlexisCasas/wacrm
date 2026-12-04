@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { ORDER_DOCS_BUCKET } from '@/lib/orders/logistics/constants'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
+import { isUuid } from '@/lib/orders/logistics/files'
 
 /** A stored file that may become the media header of a manual-agency packaging template. */
 export interface ManualHeaderDocument {
@@ -21,7 +22,7 @@ export interface ManualHeaderDocument {
  * reads Shalom's order_logistics evidence. The empty source below is fail-closed.
  */
 export type ManualHeaderDocumentSource = (
-  admin: SupabaseClient, accountId: string, orderId: string,
+  admin: SupabaseClient, accountId: string, orderId: string, evidenceId?: string,
 ) => Promise<ManualHeaderDocument | null>
 
 export const noManualHeaderDocumentSource: ManualHeaderDocumentSource = async () => null
@@ -41,13 +42,17 @@ export interface ManualHeaderMedia {
 export async function resolveManualPackagingHeader(
   admin: SupabaseClient, accountId: string, orderId: string, headerType: string | null,
   source: ManualHeaderDocumentSource = noManualHeaderDocumentSource,
+  evidenceId?: string,
 ): Promise<ServiceResult<ManualHeaderMedia>> {
   if (headerType === null || headerType === 'text' || headerType === '') {
     return { ok: true, status: 200, body: {} }
   }
   if (headerType !== 'image' && headerType !== 'document') return fail(409, 'template_header_unsupported')
 
-  const doc = await source(admin, accountId, orderId)
+  // The operator must name the exact photo they saw: never "whatever is latest".
+  if (!evidenceId) return fail(409, 'manual_header_evidence_selection_required')
+  if (!isUuid(evidenceId)) return fail(400, 'invalid_evidence_id')
+  const doc = await source(admin, accountId, orderId, evidenceId)
   if (!doc) return fail(409, 'manual_header_evidence_required')
   // Defence in depth on top of whatever the source query filtered.
   if (doc.account_id !== accountId || doc.order_id !== orderId) return fail(409, 'manual_header_evidence_required')

@@ -106,7 +106,22 @@ function verify() {
   for (const f of files.filter((f) => f.startsWith('20261222'))) {
     if (!carrierMigrations.some((r) => r.file === f)) problems.push('unregistered carrier migration: ' + f)
   }
-  const known = new Set([...carrierVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
+  // Incremental, post-release carrier migrations (e.g. OLVA-FIX-01): registered
+  // separately so the frozen 18 and their hashes stay untouched.
+  const postRelease = carriers.post_release_migrations || []
+  const postVersions = new Set()
+  for (let i = 0; i < postRelease.length; i++) {
+    const r = postRelease[i]
+    const p = path.join(MIG, r.file || '')
+    if (!/^\d{14}$/.test(r.version || '') || versionOf(r.file || '') !== r.version) problems.push('invalid post-release carrier version/name at index ' + i)
+    if (r.version <= '20261222000017') problems.push('post-release carrier migration must sort after the frozen 18: ' + r.file)
+    if (i > 0 && r.version <= postRelease[i - 1].version) problems.push('post-release carrier migrations not strictly sorted')
+    if (postVersions.has(r.version)) problems.push('duplicate post-release version ' + r.version)
+    postVersions.add(r.version)
+    if (!fs.existsSync(p)) problems.push('missing post-release carrier migration ' + r.file)
+    else if (!/^[a-f0-9]{64}$/.test(r.sha256 || '') || sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
+  }
+  const known = new Set([...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
   const unknownAfterBaseline = files.filter((f) => versionOf(f) > m.historical_main_max && !known.has(versionOf(f)))
   if (unknownAfterBaseline.length) problems.push(`migrations not described by the manifest: ${unknownAfterBaseline.join(', ')}`)
   if (problems.length) fail(`VERIFY FAILED\n - ${problems.join('\n - ')}`, 2)

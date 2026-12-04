@@ -82,6 +82,7 @@ describe('Olva packaging template: mocked transport, no real WhatsApp', () => {
     },
   )
 
+  const evId = '66666666-6666-4666-8666-666666666666'
   const docPath = `account-${accountId}/orders/${orderId}/evidence/pack.jpg`
   const doc = (over: Record<string, unknown> = {}) => ({
     account_id: accountId, order_id: orderId, storage_bucket: 'order-docs',
@@ -116,7 +117,7 @@ describe('Olva packaging template: mocked transport, no real WhatsApp', () => {
     const a = setup()
     const sign = withStorage(a)
     vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared(header) as never)
-    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, source as never)
+    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, source as never, evId)
     expect(result).toMatchObject({ ok: false, status: 409, error: code })
     expect(JSON.stringify(result)).not.toContain('account-')
     expect(a.rpc).not.toHaveBeenCalled()
@@ -124,11 +125,32 @@ describe('Olva packaging template: mocked transport, no real WhatsApp', () => {
     expect(sign).not.toHaveBeenCalled()
   })
 
+  it('refuses a media header when no exact photo id is supplied (never "latest")', async () => {
+    const a = setup()
+    withStorage(a)
+    vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared('image') as never)
+    const source = vi.fn(async () => doc())
+    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, source as never)
+    expect(result).toMatchObject({ ok: false, status: 409, error: 'manual_header_evidence_selection_required' })
+    expect(source).not.toHaveBeenCalled()
+    expect(a.rpc).not.toHaveBeenCalled()
+    expect(a.send).not.toHaveBeenCalled()
+  })
+
+  it('passes the selected photo id to the source', async () => {
+    const a = setup()
+    withStorage(a)
+    vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared('image') as never)
+    const source = vi.fn(async () => null)
+    await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, source as never, evId)
+    expect(source).toHaveBeenCalledWith(a.admin, accountId, orderId, evId)
+  })
+
   it('signed URL failure is controlled, with no claim and no send', async () => {
     const a = setup()
     withStorage(a, null, { message: 'boom' })
     vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared('image') as never)
-    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, async () => doc())
+    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, async () => doc(), evId)
     expect(result).toMatchObject({ ok: false, status: 502, error: 'manual_header_storage_failed' })
     expect(a.rpc).not.toHaveBeenCalled()
     expect(a.send).not.toHaveBeenCalled()
@@ -144,7 +166,7 @@ describe('Olva packaging template: mocked transport, no real WhatsApp', () => {
         .mockResolvedValueOnce(ok({ ok: true }))
         .mockResolvedValueOnce(ok({ ok: true }))
       a.send.mockResolvedValue({ whatsappMessageId: 'wamid.qa.fake', messageId: 'msg-qa' })
-      const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, async () => doc({ mime_type: mime }))
+      const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, async () => doc({ mime_type: mime }), evId)
       expect(result).toMatchObject({ ok: true, body: { status: 'sent', order_status: 'processed' } })
       expect(sign).toHaveBeenCalledWith(docPath, 600)
       expect(a.send).toHaveBeenCalledTimes(1)
