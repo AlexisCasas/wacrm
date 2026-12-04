@@ -69,6 +69,11 @@ describe('reviewDocument', () => {
     expect(r).toMatchObject({ ok: false, status, error: reason })
   })
 
+  it.each(['validate', 'correct', 'reject'])('a cancelled order refuses %s with 409 order_cancelled and the document view is never read', async (action) => {
+    const a = adminWith({ data: { ok: false, reason: 'order_cancelled' } })
+    expect(await reviewDocument(ctx, a.admin, DOC, { action, reviewedData: { amount: '10' } })).toMatchObject({ ok: false, status: 409, error: 'order_cancelled' })
+  })
+
   it('forbidden by the database (other account / not logistics) -> 404; flag off -> 403', async () => {
     expect(await reviewDocument(ctx, adminWith({ error: { code: '42501', message: 'forbidden' } }).admin, DOC, { action: 'reject' })).toMatchObject({ ok: false, status: 404 })
     expect(await reviewDocument(ctx, adminWith({ error: { code: '42501', message: 'feature_disabled' } }).admin, DOC, { action: 'reject' })).toMatchObject({ ok: false, status: 403 })

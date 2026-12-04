@@ -69,6 +69,8 @@ export interface PackagingSendBody {
   dispatch_id: string
   status: 'sent' | 'failed' | 'uncertain'
   order_status: 'ready_for_dispatch' | 'packing'
+  /** The order was cancelled while the message was on its way: the send is recorded as `sent` and the order did not advance. */
+  order_cancelled?: boolean
   attempt?: number
   replay?: boolean
   error_code?: string
@@ -82,6 +84,7 @@ const BEGIN_REASON_STATUS: Record<string, number> = {
   evidence_required: 409,
   already_ready: 409,
   order_without_conversation: 409,
+  order_cancelled: 409,
 }
 
 export async function sendPackagingTemplate(
@@ -212,7 +215,12 @@ export async function sendPackagingTemplate(
 
   const { data: marked, error: markError } = await admin.rpc('mark_template_dispatch_sending', { p_account: ctx.accountId, p_actor: ctx.userId, p_dispatch: dispatchId })
   if (markError) return mapRpcError(markError)
-  if ((marked as { ok?: boolean } | null)?.ok !== true) return fail(409, 'in_progress', { dispatch_id: dispatchId })
+  const markedResult = marked as { ok?: boolean; reason?: string } | null
+  if (markedResult?.ok !== true) {
+    // The order was cancelled after the claim: nothing was sent and nothing will be. The dispatch is closed as `failed` (a fact, not a retry) so it does not stay claimed.
+    if (markedResult?.reason === 'order_cancelled') return failedBeforeMeta(409, 'order_cancelled')
+    return fail(409, 'in_progress', { dispatch_id: dispatchId })
+  }
 
   // ---- 5. the send: the EXISTING WhatsApp infrastructure, same conversation, same persistence ----
   let sent: SendMessageResult
@@ -243,6 +251,9 @@ export async function sendPackagingTemplate(
     console.error('[logistics] sent but could not record it:', doneError?.code)
     return fail(500, 'dispatch_record_failed', { dispatch_id: dispatchId, status: 'sending' })
   }
+  // R6e: the message left. If the order was cancelled meanwhile the database recorded the send and did NOT advance the order; say exactly that (never a retry, never a failure).
+  const recorded = done as { order_status?: string; order_cancelled?: boolean }
+  if (recorded.order_cancelled === true) return { ok: true, status: 200, body: { dispatch_id: dispatchId, status: 'sent', order_status: 'packing', order_cancelled: true, attempt } }
   return { ok: true, status: 200, body: { dispatch_id: dispatchId, status: 'sent', order_status: 'ready_for_dispatch', attempt } }
 }
 
@@ -255,7 +266,7 @@ export async function resolveDispatch(
   admin: SupabaseClient,
   orderId: string,
   input: { dispatchId: unknown; resolution: unknown },
-): Promise<ServiceResult<{ status: string; order_status: string; changed: boolean }>> {
+): Promise<ServiceResult<{ status: string; order_status: string; changed: boolean; order_cancelled?: boolean }>> {
   if (!isUuid(orderId)) return fail(400, 'invalid_order_id')
   if (!isUuid(input.dispatchId)) return fail(400, 'invalid_dispatch_id')
   if (input.resolution !== 'confirmed_sent' && input.resolution !== 'confirmed_not_sent') return fail(400, 'invalid_resolution')
@@ -266,7 +277,11 @@ export async function resolveDispatch(
 
   const { data, error } = await admin.rpc('resolve_template_dispatch', { p_account: ctx.accountId, p_actor: ctx.userId, p_dispatch: input.dispatchId, p_resolution: input.resolution, p_wamid: null })
   if (error) return mapRpcError(error)
-  const out = (data ?? {}) as { ok?: boolean; changed?: boolean; status?: string; order_status?: string; reason?: string }
+  const out = (data ?? {}) as { ok?: boolean; changed?: boolean; status?: string; order_status?: string; reason?: string; order_cancelled?: boolean }
   if (out.ok !== true) return fail(409, out.reason ?? 'rejected')
-  return { ok: true, status: 200, body: { status: out.status ?? 'failed', order_status: out.order_status ?? 'packing', changed: out.changed !== false } }
+  return {
+    ok: true,
+    status: 200,
+    body: { status: out.status ?? 'failed', order_status: out.order_status ?? 'packing', changed: out.changed !== false, ...(out.order_cancelled === true ? { order_cancelled: true } : {}) },
+  }
 }
