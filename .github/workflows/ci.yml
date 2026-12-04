@@ -59,7 +59,17 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
+      # Temporary diagnostic split: remove after identifying the failing suite.
+      - name: Test payment helper
+        run: npm test -- src/lib/inbox/payment-pending.test.ts
+
+      - name: Test existing Inbox component suites
+        run: npm test -- src/components/inbox/conversation-list
+
+      - name: Test Flow engine suite
+        run: npm test -- src/lib/flows
+
+      - name: Test all (full regression)
         run: npm test
 
       - name: Build
