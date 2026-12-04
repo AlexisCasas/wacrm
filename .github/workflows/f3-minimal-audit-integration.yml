@@ -45,6 +45,8 @@ jobs:
         run: |
           bash -n scripts/qa/f3-vps-preflight-readonly.sh scripts/qa/test-f3-vps-preflight.sh
           bash scripts/qa/test-f3-vps-preflight.sh
+          bash -n scripts/qa/f3-qa-isolation-compare-readonly.sh scripts/qa/test-f3-qa-isolation-compare-readonly.sh
+          bash scripts/qa/test-f3-qa-isolation-compare-readonly.sh
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
