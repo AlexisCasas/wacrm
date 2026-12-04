@@ -7,7 +7,6 @@ import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
 import { ManualCarrierDocumentsPreview } from "@/components/orders/logistics/manual-carrier-documents-preview";
 import { ManualPackagingQa } from "@/components/orders/logistics/manual-packaging-qa";
 import { ManualStatusQa } from "@/components/orders/logistics/manual-status-qa";
-import { ManualTrackingSelector } from "@/components/orders/logistics/manual-tracking-selector";
 import { api, LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
 import { ShalomSection } from "@/components/orders/shalom/shalom-section";
 import { PaymentsSection } from "@/components/orders/payments/payments-section";
@@ -16,7 +15,6 @@ import { resolveCarrierUiGate, type CarrierUiGate } from "@/lib/orders/manual-ca
 // Preview isolation only. Flag OFF renders the same three existing sections
 // in the same order, without a new API request and without altering Shalom.
 const PREVIEW = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true";
-const QA_SELECTOR = PREVIEW && process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SELECTOR === "true";
 
 export function CarrierOrderSections({ orderId }: { orderId: string }) {
   const [mode, setMode] = useState<CarrierUiGate>({ kind: "blocked", agencyName: null });
@@ -94,7 +92,6 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
   if (mode.kind === "manual") return (
     <>
       <section className="space-y-4" aria-label="Logística de otras agencias">
-        <ManualTrackingSelector orderId={orderId} allowWrite={QA_SELECTOR} />
         <ManualCarrierDocumentsPreview orderId={orderId} />
         <ManualPackagingQa orderId={orderId} />
         <ManualStatusQa orderId={orderId} />
@@ -103,13 +100,10 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
     </>
   );
 
-  // A verified Shalom order retains its existing modules intact. In the
-  // explicitly authorized QA selector preview, offer the entry point to
-  // switch to another carrier *before* packaging begins. Preview OFF
-  // still renders the exact legacy sections with no new control.
+  // A verified Shalom order retains its existing modules intact.
+  // Selector is rendered only within Envío in the Confirmados drawer.
   return (
     <>
-      {QA_SELECTOR && <ManualTrackingSelector orderId={orderId} allowWrite />}
       <LogisticsPanel key={orderId} orderId={orderId} />
       <ShalomSection key={`shalom-${orderId}`} orderId={orderId} />
       <PaymentsSection key={`payments-${orderId}`} orderId={orderId} />

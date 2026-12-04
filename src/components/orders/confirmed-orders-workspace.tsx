@@ -28,7 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { DELIVERY_STATUSES, INTEGRATION_PENDING_STATUSES, type ConfirmedOrder } from "@/lib/orders/confirmed-orders-types";
 import { formatPrice, statusInfo, type StatusTone } from "@/lib/orders/history";
 import { CarrierOrderSections } from "@/components/orders/logistics/carrier-order-sections";
-import { ManualPendingPreview } from "@/components/orders/logistics/manual-pending-preview";
+import { ManualTrackingSelector } from "@/components/orders/logistics/manual-tracking-selector";
 import { BulkVouchersButton } from "@/components/orders/logistics/voucher-indicator";
 import { DerivedLogisticsIndicator } from "@/components/orders/shalom/shalom-indicator";
 import { SHIPMENT_CHANGED_EVENT } from "@/components/orders/shalom/api";
@@ -526,10 +526,6 @@ export function ConfirmedOrdersWorkspace() {
         </div>
       )}
 
-      {process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" && state !== "disabled" && state !== "forbidden" ? (
-        <ManualPendingPreview />
-      ) : null}
-
       {state === "loading" && (
         <div className="flex items-center justify-center py-12" role="status" aria-label={t("loading")}>
           <Loader2 className="size-6 animate-spin text-primary" />
@@ -846,6 +842,10 @@ function OrderDrawer({
             <dt className="text-muted-foreground">{t("colDepartment")}</dt>
             <dd className="font-medium text-foreground">{order.department || t("none")}</dd>
           </dl>
+          {process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+            process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SELECTOR === "true" ? (
+            <ManualTrackingSelector key={order.id} orderId={order.id} allowWrite />
+          ) : null}
         </section>
 
         <CarrierOrderSections key={order.id} orderId={order.id} />

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 vi.mock('@/components/orders/logistics/api', () => ({
   api: vi.fn().mockResolvedValue({
@@ -41,12 +43,23 @@ beforeAll(async () => {
 afterEach(cleanup)
 
 describe('Olva manual selector entrypoint (synthetic, no network)', () => {
-  it('shows a QA-only way to select manual carrier from a default Shalom order', async () => {
+  it('keeps legacy Shalom sections without duplicating the selector', async () => {
     render(<CarrierOrderSections orderId="11111111-1111-4111-8111-111111111111" />)
-    expect(await screen.findByTestId('manual-selector')).toHaveTextContent('QA selector true')
-    expect(screen.getByText('Legacy logistics')).toBeInTheDocument()
+    expect(await screen.findByText('Legacy logistics')).toBeInTheDocument()
+    expect(screen.queryByTestId('manual-selector')).not.toBeInTheDocument()
     expect(screen.getByText('Shalom tracking')).toBeInTheDocument()
     expect(screen.getByText('Payments preserved')).toBeInTheDocument()
     expect(screen.queryByText('Manual packaging')).not.toBeInTheDocument()
   })
+  it('mounts the QA-only selector exclusively inside Envío in Confirmados drawer', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src/components/orders/confirmed-orders-workspace.tsx'), 'utf8')
+    const shipping = source.slice(source.indexOf('<SectionTitle icon={Truck}>{t("shipping")}</SectionTitle>'))
+    const selector = shipping.indexOf('<ManualTrackingSelector key={order.id} orderId={order.id} allowWrite />')
+    const endOfShipping = shipping.indexOf('</section>')
+    expect(selector).toBeGreaterThan(0)
+    expect(selector).toBeLessThan(endOfShipping)
+    expect(source).not.toContain('<ManualPendingPreview')
+    expect(source).toContain('process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SELECTOR === "true"')
+  })
+
 })
