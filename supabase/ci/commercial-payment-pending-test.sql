@@ -1,4 +1,4 @@
--- Behaviour test for 20261223000000_commercial_payment_pending.sql (badge "Pago pendiente", 24h). Run against a database that already has ALL migrations applied:
+-- Behaviour test for 20261223000001_commercial_payment_pending.sql (badge "Pago pendiente", 24h). Run against a database that already has ALL migrations applied:
 --   psql -v ON_ERROR_STOP=1 -f supabase/ci/commercial-payment-pending-test.sql
 -- One transaction that ends in ROLLBACK, synthetic users/accounts only (example.invalid): nothing persists and no existing row is touched.
 BEGIN;

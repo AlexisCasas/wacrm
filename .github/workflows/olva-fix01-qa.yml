@@ -71,7 +71,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
           url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
-          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence; do
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test; do
             psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
           done
       - name: Unit, mocked-WhatsApp, UI and Shalom/payments regression
@@ -135,6 +135,26 @@ jobs:
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
           npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
       - name: Stop phase B server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: E2E phase C (Pago pendiente 24h: real Flow engine, simulated WhatsApp, roles, accounts, time)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-c.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-c.json
+          FIX01_PHASE: C
+        run: |
+          set -euo pipefail
+          node scripts/qa/olva-fix01/seed-pp.mjs
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-c.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase C server
         if: always()
         run: bash scripts/qa/olva-fix01/stop-server.sh
       - name: Regression E2E (existing OLVA-INT-04 manual flow, Shalom separation, cross-account)
