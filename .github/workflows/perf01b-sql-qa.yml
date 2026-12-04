@@ -1,0 +1,50 @@
+name: PERF-01B SQL comparison (disposable)
+on:
+  pull_request:
+    paths:
+      - 'scripts/qa/inbox-cpu/**'
+      - 'scripts/qa/inbox-cpu-1b/**'
+      - '.github/workflows/perf01b-sql-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [search-policy, concurrent-index]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Replay deployed release migrations in disposable database
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase db start
+          supabase db reset --local --no-seed
+          command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+          psql "$DB_URL" -X -v ON_ERROR_STOP=1 -c 'select current_database(), version()'
+      - name: Compare search and policy
+        if: matrix.suite == 'search-policy'
+        run: |
+          set -o pipefail
+          OUT="$RUNNER_TEMP/out" bash scripts/qa/inbox-cpu/compare-search.sh 2>&1 | tee "$RUNNER_TEMP/run.log"
+      - name: Concurrent index rehearsal
+        if: matrix.suite == 'concurrent-index'
+        run: |
+          set -o pipefail
+          OUT="$RUNNER_TEMP/out" bash scripts/qa/inbox-cpu-1b/run.sh docs/ops/diag-57014/qa-sources/20261208000001_inbox_cpu_1b_conversations_order_index.sql 2>&1 | tee "$RUNNER_TEMP/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf01b-${{ matrix.suite }}
+          path: |
+            ${{ runner.temp }}/out
+            ${{ runner.temp }}/run.log

@@ -77,7 +77,9 @@ sleep 3; BUILD_START=$(q "select clock_timestamp()")
 PGOPTIONS='-c lock_timeout=5s -c statement_timeout=120s' bash "$D/apply.sh" "$M" | tee "$OUT/apply-concurrent.txt"; RC=${PIPESTATUS[0]}
 BUILD_END=$(q "select clock_timestamp()")
 wait
-[ "$RC" = 0 ] && pass "apply.sh created the index with traffic running (exit 0)" || fail "apply.sh exit $RC with traffic"
+[ "$RC" = 0 ] || { echo "RESULT FAIL index was not created; no after metrics valid"; exit 1; }
+[ "$(q "select count(*) from pg_index where indexrelid='public.$IDX'::regclass and indisvalid and indisready")" = 1 ] || exit 1
+pass "apply.sh created the index with traffic running (exit 0)"
 st=$(q "select case when i.indisvalid and i.indisready then 'valid' else 'INVALID' end from pg_index i join pg_class c on c.oid=i.indexrelid where c.relname='$IDX'")
 [ "$st" = valid ] && pass "index is valid and ready" || fail "index state $st"
 echo "RESULT writers overall: $(lat writers w '')"; echo "RESULT readers overall: $(lat readers r '')"
@@ -106,8 +108,8 @@ hot() { # label -> n_tup_upd/n_tup_hot_upd delta and time for 5000 updates of la
   b=$(q "select n_tup_upd||' '||n_tup_hot_upd from pg_stat_user_tables where relname='conversations'")
   echo "RESULT write-cost $1: 5000-row update median ${t} ms; (n_tup_upd,n_tup_hot_upd) $a -> $b"
 }
-bash "$D/retire.sh" > "$OUT/retire-1.txt" 2>&1; q "vacuum (analyze) public.conversations"; hot "without index"
-bash "$D/apply.sh" "$M" > /dev/null; q "vacuum (analyze) public.conversations"; hot "with index"
+bash "$D/retire.sh" > "$OUT/retire-1.txt" 2>&1 || exit 1; q "vacuum (analyze) public.conversations"; hot "without index"
+bash "$D/apply.sh" "$M" > /dev/null || exit 1; q "vacuum (analyze) public.conversations"; hot "with index"
 
 # ---------- 5. failure paths
 echo "== failure paths"

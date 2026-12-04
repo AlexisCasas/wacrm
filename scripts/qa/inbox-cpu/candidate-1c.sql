@@ -3,6 +3,8 @@
 -- (a conversation without a routing row is 'commercial'), logistics = routing stage in (logistics, shared), no operational area => nothing.
 -- The helpers live in a schema that is not exposed through the API and are only executable by the authenticated role.
 begin;
+set local lock_timeout = '2s';
+set local statement_timeout = '30s';
 create schema if not exists internal_rls;
 revoke all on schema internal_rls from public;
 grant usage on schema internal_rls to authenticated;

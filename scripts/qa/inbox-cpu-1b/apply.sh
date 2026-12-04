@@ -8,7 +8,9 @@ M=${1:?migration file}; : "${PSQL:?}"
 IDX=idx_conversations_account_last_message_id
 q() { $PSQL -qAt -v ON_ERROR_STOP=1 -c "$1"; }
 grep -qiE '^\s*(begin|commit)\b' "$M" && { echo "ABORT: the migration file contains BEGIN/COMMIT"; exit 2; }
-[ "$(grep -ciE 'create index concurrently' "$M")" = 1 ] || { echo "ABORT: the migration must hold exactly one CREATE INDEX CONCURRENTLY"; exit 2; }
+# Accept only the audited single statement, ignoring full-line comments.
+statement=$(sed '/^[[:space:]]*--/d' "$M" | tr '\n' ' ' | tr -s '[:space:]' ' ' | sed 's/^ *//;s/ *$//' | tr '[:upper:]' '[:lower:]')
+[ "$statement" = 'create index concurrently idx_conversations_account_last_message_id on public.conversations (account_id, last_message_at desc, id);' ] || { echo "ABORT: expected exactly the audited CREATE INDEX CONCURRENTLY statement"; exit 2; }
 state=$(q "select coalesce((select case when i.indisvalid and i.indisready then 'valid' else 'INVALID' end from pg_index i join pg_class c on c.oid=i.indexrelid where c.relname='$IDX' and c.relnamespace='public'::regnamespace), 'absent')") || exit 2
 case "$state" in
   absent) ;;
