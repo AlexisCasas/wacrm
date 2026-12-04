@@ -69,8 +69,18 @@ jobs:
       - name: Test Flow engine suite
         run: npm test -- src/lib/flows
 
-      - name: Test all (full regression)
-        run: npm test
+      # Temporary root-cause isolation. Restore original "Test" step after diagnosis.
+      - name: Test src/lib except already-isolated Flows
+        run: npm test -- src/lib
+
+      - name: Test src/app
+        run: npm test -- src/app
+
+      - name: Test src/components
+        run: npm test -- src/components
+
+      - name: Test other directories
+        run: npm test -- src/hooks src/i18n scripts/qa src/middleware.test.ts
 
       - name: Build
         run: npm run build
