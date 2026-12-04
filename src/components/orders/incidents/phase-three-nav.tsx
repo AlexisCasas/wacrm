@@ -2,14 +2,16 @@
 
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { PackageSearch, ShieldAlert } from "lucide-react";
+import { Ban, ClipboardList, PackageSearch, ShieldAlert } from "lucide-react";
 
-type Section = "incidents" | "no-pickup";
+type Section = "incidents" | "no-pickup" | "late-cancellations" | "candidates";
 
 // UX only: navigation does not change feature flags, account access or business actions.
 const sections = [
   { id: "incidents", href: "/logistics-audit", label: "allIncidentsLink", Icon: ShieldAlert },
   { id: "no-pickup", href: "/logistics-audit/no-pickup", label: "noPickupLink", Icon: PackageSearch },
+  { id: "late-cancellations", href: "/logistics-audit/late-cancellations", label: "lateCancellationsLink", Icon: Ban },
+  { id: "candidates", href: "/logistics-audit/candidates", label: "recoveryCandidatesLink", Icon: ClipboardList },
 ] as const;
 
 export function PhaseThreeNav({ active }: { active: Section }) {

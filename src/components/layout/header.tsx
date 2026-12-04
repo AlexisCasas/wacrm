@@ -30,6 +30,8 @@ const pageTitles: Record<string, string> = {
   "/ads-results": "adsResults",
   "/confirmed-orders": "confirmedOrders",
   "/logistics-audit": "logisticsAudit",
+  "/logistics-audit/late-cancellations": "lateCancellations",
+  "/logistics-audit/candidates": "recoveryCandidates",
   "/settings": "settings",
 };
 
