@@ -8,10 +8,8 @@ on:
       - 'src/lib/orders/incidents/**'
       - 'src/app/api/orders/incidents/**'
       - 'src/components/orders/incidents/**'
-      - '.github/workflows/f3-inbox-integration.yml'
-      -       - 'src/app/(dashboard)/logistics-audit/**'
-      - 'src/components/orders/late-cancellation/**'
-      - 'src/components/orders/recovery-candidates/**'
+      - '.github/workflows/f3-minimal-audit-integration.yml'
+      - 'src/app/(dashboard)/logistics-audit/**'
       - 'supabase/migrations/**'
 
 permissions:
