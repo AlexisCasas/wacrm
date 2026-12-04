@@ -55,7 +55,6 @@ import {
 import { LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
 import { SHIPMENT_CHANGED_EVENT } from "@/components/orders/shalom/api";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
-import { useAuth } from "@/hooks/use-auth";
 import { isPaymentPendingActive } from "@/lib/inbox/payment-pending";
 
 interface ConversationListProps {
@@ -81,6 +80,8 @@ interface ConversationListProps {
    * callers keep working (defaults to a stable 0 — fetch once).
    */
   tagCatalogVersion?: number;
+  /** Operational role from the parent Inbox auth context; absent in isolated tests. */
+  operationalRole?: "commercial" | "logistics" | "supervisor" | null;
 }
 
 
@@ -99,10 +100,10 @@ export function ConversationList({
   onConversationsLoaded,
   resyncToken = 0,
   tagCatalogVersion = 0,
+  operationalRole = null,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
-  const { profile } = useAuth();
-  const canViewPaymentPending = profile?.operational_role === "commercial" || profile?.operational_role === "supervisor";
+  const canViewPaymentPending = operationalRole === "commercial" || operationalRole === "supervisor";
   const [paymentPendingByConversation, setPaymentPendingByConversation] = useState<ReadonlyMap<string, string>>(new Map());
   const [onlyPaymentPending, setOnlyPaymentPending] = useState(false);
   const [paymentClock, setPaymentClock] = useState(() => Date.now());
