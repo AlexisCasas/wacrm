@@ -103,9 +103,13 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
     </>
   );
 
-  // A verified Shalom order retains the existing modules, intact.
+  // A verified Shalom order retains its existing modules intact. In the
+  // explicitly authorized QA selector preview, offer the entry point to
+  // switch to another carrier *before* packaging begins. Preview OFF
+  // still renders the exact legacy sections with no new control.
   return (
     <>
+      {QA_SELECTOR && <ManualTrackingSelector orderId={orderId} allowWrite />}
       <LogisticsPanel key={orderId} orderId={orderId} />
       <ShalomSection key={`shalom-${orderId}`} orderId={orderId} />
       <PaymentsSection key={`payments-${orderId}`} orderId={orderId} />
