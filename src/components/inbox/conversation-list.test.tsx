@@ -33,6 +33,8 @@ vi.mock("next-intl", () => ({
 const h = vi.hoisted(() => ({
   tagsCatalog: [] as { id: string; name: string; color: string }[],
   tagsFetchCount: 0,
+  paymentRows: [] as { conversation_id: string; expires_at: string }[],
+  paymentReads: 0,
   eqCalls: [] as [string, string, unknown][],
   contactSearchRows: [] as Conversation[],
   messageSearchRows: [] as Conversation[],
@@ -56,6 +58,7 @@ vi.mock("@/lib/supabase/client", () => ({
         select: () => builder,
         in: () => builder,
         not: () => builder,
+        gt: () => builder,
         eq: (column: string, value: unknown) => {
           h.eqCalls.push([table, column, value]);
           return builder;
@@ -78,6 +81,10 @@ vi.mock("@/lib/supabase/client", () => ({
           return builder;
         },
         range: (from: number, to: number) => {
+          if (table === "commercial_payment_pending") {
+            h.paymentReads++;
+            return Promise.resolve({ data: h.paymentRows.slice(from, to + 1), error: null });
+          }
           // FIX 02: order-phone lookups (table order_confirmations) find nothing here.
           if (table === "order_confirmations") return Promise.resolve({ data: [], error: null });
           const rows = source === "contact" ? h.contactSearchRows : h.messageSearchRows;
@@ -100,6 +107,8 @@ vi.mock("@/lib/supabase/client", () => ({
 beforeEach(() => {
   h.tagsCatalog = [];
   h.tagsFetchCount = 0;
+  h.paymentRows = [];
+  h.paymentReads = 0;
   h.eqCalls = [];
   h.contactSearchRows = [];
   h.messageSearchRows = [];
@@ -175,10 +184,11 @@ const NORMAL_CONV = conv({
   status: "closed",
 });
 
-function renderList(conversations: Conversation[]) {
+function renderList(conversations: Conversation[], operationalRole: "commercial" | "supervisor" | "logistics" | null = null) {
   return render(
     <ConversationList
       accountId="acct-1"
+      operationalRole={operationalRole}
       activeConversationId={null}
       onSelect={() => {}}
       conversations={conversations}
@@ -608,5 +618,49 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
     // The selection (and therefore the filtered result) survives the
     // catalog refresh triggered by the version bump.
     expect(await screen.findByText("Has Favoritos")).toBeInTheDocument();
+  });
+});
+
+
+describe("ConversationList — commercial payment pending", () => {
+  const eligible = conv({
+    id: "payment-chat",
+    contact_id: "ct-payment-chat",
+    contact: contact("Pago Cliente"),
+    last_message_text: "Yape enviado",
+  });
+  const ordinary = conv({
+    id: "ordinary-chat",
+    contact_id: "ct-ordinary-chat",
+    contact: contact("Otro Cliente"),
+    last_message_text: "Consulta",
+  });
+
+  it.each(["commercial", "supervisor"] as const)(
+    "%s sees badge and filter only for active payment markers",
+    async (role) => {
+      h.paymentRows = [
+        { conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() },
+        { conversation_id: "ordinary-chat", expires_at: new Date(Date.now() - 60_000).toISOString() },
+      ];
+      renderList([eligible, ordinary], role);
+      expect(await screen.findByText("Pago Cliente")).toBeTruthy();
+      await waitFor(() => expect(screen.getByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeTruthy());
+      expect(h.paymentReads).toBe(1);
+      expect(h.eqCalls).toContainEqual(["commercial_payment_pending", "account_id", "acct-1"]);
+      const filter = screen.getByRole("button", { name: "Pago pendiente" });
+      fireEvent.click(filter);
+      expect(screen.getByText("Pago Cliente")).toBeTruthy();
+      expect(screen.queryByText("Otro Cliente")).toBeNull();
+    },
+  );
+
+  it("logistics and users without a role never query or show commercial markers", async () => {
+    h.paymentRows = [{ conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() }];
+    renderList([eligible], "logistics");
+    expect(await screen.findByText("Pago Cliente")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pago pendiente" })).toBeNull();
+    expect(screen.queryByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeNull();
+    expect(h.paymentReads).toBe(0);
   });
 });
