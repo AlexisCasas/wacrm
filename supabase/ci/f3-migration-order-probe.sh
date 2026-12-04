@@ -71,11 +71,11 @@ echo "S0_VERSIONS=$(wc -l <"$work/S0.versions" | tr -d ' ')"
 
 run_f3_tests() { # label
   local u; u="$(db_url)"
-  for t in logistics-detection-test shalom-no-pickup-test shalom-pickup-advisor-test late-cancellation-test recovery-candidates-test manual-delivery-cancelled-test; do
+  for t in logistics-detection-hardening-test logistics-detection-base-test shalom-no-pickup-test shalom-pickup-advisor-test late-cancellation-test recovery-candidates-test manual-delivery-cancelled-test; do
     psql "$u" -X -q -v ON_ERROR_STOP=1 -f "supabase/ci/$t.sql" >"$work/out/$t.log" 2>&1 || { tail -15 "$work/out/$t.log" >&2; fail "$1: $t failed"; }
   done
   psql "$u" -X -q -v ON_ERROR_STOP=1 -f supabase/ops/f3-readonly-measurements.sql >"$work/out/ro.log" 2>&1 || { tail -15 "$work/out/ro.log" >&2; fail "$1: read-only measurements failed"; }
-  echo "$1_F3_SQL_TESTS=PASS (6 SQL suites + read-only measurements)"
+  echo "$1_F3_SQL_TESTS=PASS (7 SQL suites + read-only measurements)"
 }
 reapply_f3() { # label, regex of the Phase 3 versions present in the migrations directory
   local u f; u="$(db_url)"
