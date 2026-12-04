@@ -22,9 +22,27 @@ async function user(label) {
 async function main() {
   for(const name of ['owner','sup','comm','logi','none','viewer','foreign']) await user(name)
   const a=users.owner.account, b=users.foreign.account
-  const patch = async (name, fields) => {
-    const r=await data(admin.from('profiles').update(fields).eq('user_id',users[name].id).select('user_id,account_id,account_role,operational_role').single())
+  const profileFields='user_id,account_id,account_role,operational_role'
+  const patchOne = async (name, fields) => {
+    const r=await data(admin.from('profiles').update(fields).eq('user_id',users[name].id).select(profileFields).single())
     for(const [key,value] of Object.entries(fields)) assert.equal(r[key],value,'fixture '+name+' '+key)
+    return r
+  }
+  const patch = async (name, fields) => {
+    const {account_id,operational_role,...other}=fields
+    const before=await data(admin.from('profiles').select(profileFields).eq('user_id',users[name].id).single())
+    if(account_id!==undefined&&account_id!==before.account_id){
+      // The production BEFORE UPDATE trigger clears the area on a tenant move.
+      // Exercise that invariant; then perform a separate privileged assignment.
+      const moved=await patchOne(name,{...other,account_id})
+      assert.equal(moved.operational_role,null,'tenant move clears area '+name)
+      console.log('PASS tenant move clears area '+name)
+      if(operational_role!==undefined) await patchOne(name,{operational_role})
+    }else{
+      await patchOne(name,fields)
+    }
+    const persisted=await data(admin.from('profiles').select(profileFields).eq('user_id',users[name].id).single())
+    for(const [key,value] of Object.entries(fields)) assert.equal(persisted[key],value,'persisted fixture '+name+' '+key)
   }
   for(const [name,role,area] of [['sup','agent','supervisor'],['comm','agent','commercial'],['logi','agent','logistics'],['none','agent',null],['viewer','viewer','supervisor']]) await patch(name,{account_id:a,account_role:role,operational_role:area})
   await patch('owner',{operational_role:null})
