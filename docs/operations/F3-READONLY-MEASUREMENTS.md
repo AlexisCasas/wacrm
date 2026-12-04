@@ -36,6 +36,8 @@ No ejecutar la suite de tests ni bases temporales en el servidor de producción 
 | 6 | Transacciones de más de 1 minuto, transacciones preparadas, bloqueos sobre las tablas | Una transacción larga retrasa el final de `CREATE INDEX CONCURRENTLY` y de `VALIDATE`; resolver o esperar antes |
 | 7 | Parámetros que cambian la duración, si es réplica, tamaño de la base | `maintenance_work_mem` bajo alarga la construcción de índices |
 
+Nota: `estimated_rows = -1` significa que PostgreSQL aún no ha analizado esa tabla (sin estadísticas); no es un error. Se interpreta con `n_live_tup` y con el tamaño en disco.
+
 ## 4. Riesgos que NO se pueden medir aquí
 
 - Tiempo real de bloqueo: la parte breve de `DROP/ADD CONSTRAINT ... NOT VALID` de `notifications` toma `ACCESS EXCLUSIVE` un instante; si hay una transacción larga sobre `notifications`, esa sentencia espera y las demás sesiones esperan detrás. Mitigación: ejecutar con `SET lock_timeout = '3s'` y reintentar (la migración es idempotente); la sección 6 muestra si hay candidatos a bloquearla.
