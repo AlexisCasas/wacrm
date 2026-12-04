@@ -117,14 +117,24 @@ export function ConversationList({
     let cancelled = false;
     const load = async () => {
       const now = new Date().toISOString();
-      const { data, error } = await createClient().from("commercial_payment_pending")
-        .select("conversation_id, expires_at").eq("account_id", accountId).gt("expires_at", now).limit(1000);
-      if (cancelled) return;
-      if (error) {
-        setPaymentPendingByConversation(new Map());
-        return;
+      // Paginate: PostgREST commonly caps one response at 1,000 rows.
+      // A commercial filter must not silently exclude pending chats beyond that cap.
+      const markers = new Map<string, string>();
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await createClient().from("commercial_payment_pending")
+          .select("conversation_id, expires_at").eq("account_id", accountId)
+          .gt("expires_at", now).order("conversation_id")
+          .range(offset, offset + pageSize - 1);
+        if (cancelled) return;
+        if (error) {
+          setPaymentPendingByConversation(new Map());
+          return;
+        }
+        for (const entry of data ?? []) markers.set(entry.conversation_id, entry.expires_at);
+        if ((data?.length ?? 0) < pageSize) break;
       }
-      setPaymentPendingByConversation(new Map((data ?? []).map((entry) => [entry.conversation_id, entry.expires_at])));
+      setPaymentPendingByConversation(markers);
     };
     void load();
     const polling = setInterval(() => { void load(); }, 30000);
@@ -132,7 +142,7 @@ export function ConversationList({
   }, [accountId, canViewPaymentPending, resyncToken]);
   useEffect(() => {
     if (!canViewPaymentPending) return;
-    const ticker = setInterval(() => setPaymentClock(Date.now()), 1000);
+    const ticker = setInterval(() => setPaymentClock(Date.now()), 5000);
     return () => clearInterval(ticker);
   }, [canViewPaymentPending]);
   
