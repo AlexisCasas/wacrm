@@ -36,7 +36,7 @@ fi
 
 echo 'OPEN_LISTEN_PORTS (numbers only, no process names):'
 if command -v ss >/dev/null 2>&1; then
-  ss -ltnH 2>/dev/null | awk '{print $4}' | sed -nE 's/^.*:([0-9]+)$/port=\\1/p' | sort -u
+  ss -ltnH 2>/dev/null | awk '{n=split($4,parts,":"); if (parts[n] ~ /^[0-9]+$/) print "port=" parts[n]}' | sort -u
 else
   echo 'PORTS=UNAVAILABLE'
 fi
