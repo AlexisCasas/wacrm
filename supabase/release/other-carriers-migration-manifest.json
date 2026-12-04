@@ -93,5 +93,13 @@
       "file": "20261222000017_olva_shalom_compatibility.sql",
       "sha256": "72eb82215647ab121f731857595e2ab73bc62618773277bbacc4901dc7133223"
     }
+  ],
+  "post_release_migrations": [
+    {
+      "version": "20261223000003",
+      "file": "20261223000003_manual_packaging_evidence.sql",
+      "sha256": "796c9b6402d1f58e424a941eb1e254c39571f2a713226fe6b03f75591c78fa52",
+      "note": "OLVA-FIX-01 incremental, additive, applied once AFTER the 18 above; never part of the frozen 18"
+    }
   ]
 }

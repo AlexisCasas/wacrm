@@ -1,0 +1,120 @@
+name: RELEASE-03 candidate image (Olva + Pago pendiente + Inbox DNI)
+
+# Builds an UNDEPLOYED candidate on a GitHub runner (never on the production VPS).
+# Public build config is the same as release 759305fb; server flags stay runtime-only.
+on:
+  pull_request:
+    branches: [integ/olva-int04-20261204]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'AlexisCasas/wacrm' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'integ/release03-shalom-20261204'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      REL_SHA: 7ade26f42d2acd247247087da552f0ed705532e4
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Verify ancestry, minimal diff and passing isolated QA for this exact SHA
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          [ "${{ github.event_name }}" = pull_request ] && sha="${{ github.event.pull_request.head.sha }}"
+          git merge-base --is-ancestor "$REL_SHA" "$sha"
+          echo "SRC_SHA=$sha" >> "$GITHUB_ENV"
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
+          # no existing migration modified/deleted/renamed; exactly the three incremental ones added
+          changed="$(git diff --name-only --diff-filter=DMRT "$REL_SHA" "$sha" -- supabase/migrations/)"
+          [ -z "$changed" ] || fail "existing migrations touched: $changed"
+          expected=$'supabase/migrations/20261223000001_commercial_payment_pending.sql\nsupabase/migrations/20261223000002_inbox_confirmed_dni_exact_index.sql\nsupabase/migrations/20261223000003_manual_packaging_evidence.sql'
+          actual="$(git diff --name-only --diff-filter=A "$REL_SHA" "$sha" -- supabase/migrations/ | sort)"
+          [ "$actual" = "$expected" ] || fail "unexpected added migrations: $actual"
+          # protected areas untouched; flows limited to the marker (engine.ts, types.ts)
+          prot="$(git diff --name-only "$REL_SHA" "$sha" | grep -E '^(src/lib/orders/(shalom|payments)/|src/lib/whatsapp/send-message\.ts|src/lib/orders/logistics/packaging\.ts)' || true)"
+          [ -z "$prot" ] || fail "protected files touched: $prot"
+          flows="$(git diff --name-only "$REL_SHA" "$sha" | grep -E '^src/lib/flows/' | grep -vE '^src/lib/flows/(engine|types)\.ts$' || true)"
+          [ -z "$flows" ] || fail "unexpected flow files: $flows"
+          other="$(git diff --name-only "$REL_SHA" "$sha" | grep -Ei 'f3-|fase-?3|incident' || true)"
+          [ -z "$other" ] || fail "other feature stream files: $other"
+          # The PR triggers this job and the isolated QA simultaneously.
+          # Wait for a SUCCESS on this exact source SHA; never bypass the gate.
+          qa_url="repos/$GITHUB_REPOSITORY/actions/workflows/olva-fix01-qa.yml/runs?head_sha=$sha&per_page=100"
+          qa_state=pending
+          for attempt in $(seq 1 180); do
+            qa_state="$(gh api "$qa_url" --jq '[.workflow_runs[].conclusion] | if index("success") then "success" elif index("failure") or index("cancelled") or index("timed_out") then "failed" else "pending" end')"
+            case "$qa_state" in
+              success) echo "QA PASS for exact source SHA $sha"; break ;;
+              failed) fail "isolated QA failed for exact source SHA $sha" ;;
+              pending) echo "Isolated QA not complete for $sha ($attempt/180)" ;;
+              *) fail "unexpected isolated QA state: $qa_state" ;;
+            esac
+            sleep 30
+          done
+          [ "$qa_state" = success ] || fail "isolated QA timeout on exact source SHA $sha"
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo 'Expected HTTPS public Supabase URL'; exit 1;; esac
+      - name: Build and inspect image
+        run: |
+          set -euo pipefail
+          git checkout --detach "$SRC_SHA"
+          tag="wacrm-app:olva-paypending-dni-${SRC_SHA:0:8}"
+          tree="$(git rev-parse HEAD^{tree})"
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --label "org.opencontainers.image.revision=$SRC_SHA" \
+            --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SRC_SHA"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'Secret-like env name in image'; exit 1; fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo 'Secret-like name in history'; exit 1; fi
+          mkdir -p release
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          cp supabase/migrations/20261223000003_manual_packaging_evidence.sql supabase/migrations/20261223000001_commercial_payment_pending.sql supabase/migrations/20261223000002_inbox_confirmed_dni_exact_index.sql release/
+          git diff --name-status "$REL_SHA" "$SRC_SHA" > release/changed-files.txt
+          find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 | sort -z | xargs -0 sha256sum > release/all-migrations.sha256
+          {
+            echo "SOURCE_SHA=$SRC_SHA"
+            echo "SOURCE_TREE=$tree"
+            echo "BASE_RELEASE_SHA=$REL_SHA"
+            echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "IMAGE_TAR_SHA256=$(sha256sum release/image.tar.gz | cut -d' ' -f1)"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
+            echo 'NEW_MIGRATIONS=20261223000001_commercial_payment_pending.sql,20261223000002_inbox_confirmed_dni_exact_index.sql,20261223000003_manual_packaging_evidence.sql (additive, apply in this order; 20261222000000..17 NOT to be re-applied)'
+            echo 'PAYMENT_PENDING_NODES=disabled in every Flow until explicit GO (docs/releases/RELEASE-02-payment-pending-activation.md)'
+            echo 'SERVER_FLAGS=runtime; PACKAGING and SEND must stay unset/false until explicit GO'
+            echo 'DEPLOYED=false'
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: olva-paypending-dni-candidate-${{ env.SRC_SHA }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
