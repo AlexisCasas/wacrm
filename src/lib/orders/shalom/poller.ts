@@ -95,7 +95,9 @@ export async function pollClaimed(admin: SupabaseClient, row: ClaimedShipment, d
       pauseSeconds = rateLimitPauseSeconds(classified.retryAfterSeconds, deps.cfg)
       nextPoll = new Date(finishedAt.getTime() + pauseSeconds * 1000)
     }
-    attention = kind === 'order' && attentionWindowElapsed(row.first_failure_at ? new Date(row.first_failure_at) : null, finishedAt, deps.cfg)
+    // "Order not available" (degraded_order) is answered for guides that work again later, and the window starts at the first failure of ANY kind
+    // (a rate limit included): it backs off but never stops the tracking by itself. Not found / invalid guide keep the window.
+    attention = kind === 'order' && classified.outcome !== 'degraded_order' && attentionWindowElapsed(row.first_failure_at ? new Date(row.first_failure_at) : null, finishedAt, deps.cfg)
   }
 
   // The global circuit has already persisted Retry-After without the legacy 900s cap.
@@ -150,6 +152,13 @@ export interface TickSummary {
   durationMs: number
 }
 
+/** Every failed answer is logged; a good one only when it asks to wait or reports a quarter of its quota or less. */
+function shouldLogAnswer(c: Classified): boolean {
+  if (c.outcome !== 'ok' || c.retryAfterSeconds !== null) return true
+  const { limit, remaining } = c.rateLimit ?? {}
+  return typeof limit === 'number' && typeof remaining === 'number' && remaining <= limit / 4
+}
+
 // H2: production cron and manual refresh share the same durable, fenced gate.
 // Nonproduction legacy regression suites retain their original fixtures; H2 QA opts in explicitly.
 const shouldApplyCircuit = (deps: PollDeps) => deps.circuitEnabled === true || process.env.NODE_ENV === 'production'
@@ -191,7 +200,7 @@ async function protectedPolls(admin: SupabaseClient, deps: PollDeps, summary: Ti
         state = observeCircuit(state, outcomeForCircuit(classified), at.getTime(), classified.retryAfterSeconds, deps.cfg.credentialsPauseMinutes * 60)
         if (!await saveCircuit(admin, lease, state, false, classified)) throw new Error('circuit_record_failed')
         // Only allowlisted diagnostics; never the body, guide, account, token or URL.
-        if (classified.outcome !== 'ok') console.info('[shalom] provider outcome', JSON.stringify({ outcome: classified.outcome, httpStatus: classified.httpStatus, providerCode: classified.providerCode, requestId: classified.requestId }))
+        if (shouldLogAnswer(classified)) console.info('[shalom] provider outcome', JSON.stringify({ outcome: classified.outcome, httpStatus: classified.httpStatus, providerCode: classified.providerCode, requestId: classified.requestId, retryAfterSeconds: classified.retryAfterSeconds, rateLimit: classified.rateLimit ?? null }))
         return state
       })
       last = result

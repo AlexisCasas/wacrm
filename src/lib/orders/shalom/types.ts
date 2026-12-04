@@ -32,6 +32,13 @@ export interface TrackingQuery {
   signal?: AbortSignal
 }
 
+/** Numeric rate limit headers of one answer, as sent (their meaning is not documented by the provider). */
+export interface RateLimitInfo {
+  limit: number | null
+  remaining: number | null
+  reset: number | null
+}
+
 /** The provider's RAW answer (an HTTP-like envelope). Interpreting it is the job of classify.ts, never of the provider. */
 export interface ProviderResponse {
   httpStatus: number
@@ -39,6 +46,8 @@ export interface ProviderResponse {
   body: unknown
   invalidJson?: boolean
   retryAfterSeconds?: number | null
+  /** Present only when the answer carried at least one numeric x-ratelimit-* header. */
+  rateLimit?: RateLimitInfo
 }
 
 export interface ShalomTrackingProvider {

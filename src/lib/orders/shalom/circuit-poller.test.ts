@@ -22,6 +22,37 @@ const makeProvider=()=>{
 }
 const deps=(provider: ShalomTrackingProvider)=>({provider,cfg,now:()=>NOW,circuitEnabled:true})
 afterEach(()=>vi.unstubAllEnvs())
+describe('SHALOM-FIX-A order errors and provider headers',()=>{
+  const old='2026-11-30T15:00:00Z'
+  const run=async(answer: Awaited<ReturnType<ShalomTrackingProvider['fetchTracking']>>)=>{
+    vi.stubEnv('SHALOM_CUSTOMER_MESSAGES_ENABLED','false')
+    const info=vi.spyOn(console,'info').mockImplementation(()=>{})
+    const rpc=vi.fn(async(name:string,args:Record<string,unknown>)=>name==='claim_shipment_polls'?{data:[{...claims[0],first_failure_at:old,consecutive_failures:3}],error:null}:response(name,args))
+    await runShalomTick({rpc} as never,deps({name:'fake',fetchTracking:async()=>answer}))
+    const applied=rpc.mock.calls.find(c=>c[0]==='apply_shipment_poll')?.[1]
+    const logged=info.mock.calls.filter(c=>c[0]==='[shalom] provider outcome').map(c=>JSON.parse(String(c[1])))
+    info.mockRestore()
+    return {applied,logged}
+  }
+  const ok={status:{transito:{completo:true}},order:{}}
+  it('an old failure plus "order not available" never asks for attention',async()=>{
+    const {applied}=await run({httpStatus:200,body:{degraded_reason:'orden_no_disponible'}})
+    expect(applied).toMatchObject({p_outcome:'degraded_order',p_attention:false})
+    expect(applied?.p_next_poll_at).toBeTruthy()
+  })
+  it('a guide not found still asks for attention after the window',async()=>{
+    expect((await run({httpStatus:404,body:null})).applied).toMatchObject({p_outcome:'not_found',p_attention:true})
+  })
+  it('logs Retry-After and the numeric quota of a limited answer',async()=>{
+    const {logged}=await run({httpStatus:429,body:null,retryAfterSeconds:120,rateLimit:{limit:60,remaining:0,reset:1796415372}})
+    expect(logged).toEqual([expect.objectContaining({outcome:'rate_limited',retryAfterSeconds:120,rateLimit:{limit:60,remaining:0,reset:1796415372}})])
+  })
+  it('a good answer is logged only when it is low on quota',async()=>{
+    expect((await run({httpStatus:200,body:ok,rateLimit:{limit:60,remaining:16,reset:null}})).logged).toEqual([])
+    expect((await run({httpStatus:200,body:ok})).logged).toEqual([])
+    expect((await run({httpStatus:200,body:ok,rateLimit:{limit:60,remaining:15,reset:null}})).logged).toHaveLength(1)
+  })
+})
 describe('H2 protected poller fail-closed boundaries',()=>{
   it('persists provider cooldown before shipment write, then releases unused claims',async()=>{
     vi.stubEnv('SHALOM_CUSTOMER_MESSAGES_ENABLED','false')
