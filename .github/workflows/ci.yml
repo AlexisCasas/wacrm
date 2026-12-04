@@ -59,10 +59,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # The full unsharded suite is the mandatory quality gate; diagnostic subsets
-      # MUST NOT prevent it running or turn a genuine full-suite failure green.
-      - name: Test complete suite (mandatory unsharded regression gate)
-        run: npm test
+      # Preserve the complete unsharded regression suite with real parallelism,
+      # but bound worker pressure on the shared GitHub runner. Default worker
+      # count has intermittently failed; serialized execution previously passed.
+      - name: Test complete suite (bounded two-worker regression gate)
+        run: npm test -- --maxWorkers=2
 
       # Diagnose possible shared-state/worker interference ONLY after a full-suite failure.
       # The original failure remains blocking; this must not make a red suite green.
