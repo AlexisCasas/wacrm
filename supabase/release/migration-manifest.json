@@ -598,6 +598,29 @@
       "note": "Fase 3 F3-01B: additive OFF-by-default incident detection, five explicitly controlled rules, no cron, triggers or activation. Requires isolated QA and explicit separate production approval. This is an inventory record only; never deploy or apply automatically."
     },
     {
+      "new_version": "20261210000000",
+      "new_file": "20261210000000_logistics_detection_hardening.sql",
+      "sha256": "5c33f965fb373e3dcaff639a1ec89b3663b11833eb7db27b188fa9ae069c084c",
+      "depends_on": [
+        "20261209000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01B.1: detection hardening (one evaluation per run, in-progress is not solved, history on new instances). The partial indexes moved to 20261210000001. No rule switch changes. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261210000001",
+      "new_file": "20261210000001_logistics_detection_indexes.sql",
+      "sha256": "5a2bb566df68e4d5a9fbd9472cf42eadc0e5362afab5fc03c682c3193e6c99ad",
+      "depends_on": [
+        "20261204000007",
+        "20261204000004",
+        "20261210000000"
+      ],
+      "status": "pending",
+      "execution_policy": "NO transaction: apply with autocommit (not psql -1); then run supabase/ci/logistics-detection-indexes-check.sql",
+      "note": "Fase 3 F3-01B.1: five partial indexes built CONCURRENTLY (no write lock). Table sizes in production are NOT measured. Requires separate production approval and an apply procedure that does not wrap the file in a transaction."
+    },
+    {
       "new_version": "20261211000000",
       "new_file": "20261211000000_shalom_no_pickup_detection.sql",
       "sha256": "e4eba5c6a5d11e00d2a24de434871d71f80f1c465a3727ecb81a461024fd169d",
