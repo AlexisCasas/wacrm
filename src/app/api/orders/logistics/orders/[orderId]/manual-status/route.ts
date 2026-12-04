@@ -7,7 +7,7 @@ import { denyUnlessLogisticsInDatabase } from '@/lib/orders/logistics/access'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
-// Read-only state for the manual-only QA UI. Never exposes a status for Shalom.
+// Read-only state for manual orders. Shalom orders are rejected.
 export async function GET(_request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
     const auth = await authorize()
@@ -50,8 +50,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
   }
 }
 
-// STAGED: explicitly OFF by default. Do not enable until end-to-end local QA
-// and Shalom regression have passed. No current UI calls this endpoint.
+// Both write flags must be enabled for manual status transitions.
 export async function POST(request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
     if (process.env.WACRM_MANUAL_CARRIER_WRITE_ENABLED !== 'true' ||

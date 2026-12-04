@@ -5,6 +5,9 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("manual carrier QA view flags are OFF unless both variables are explicitly enabled", () => {
   it("is OFF with missing flags", () => {
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED", undefined);
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED", undefined);
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED", undefined);
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW", undefined);
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING", undefined);
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS", undefined);
@@ -26,5 +29,18 @@ describe("manual carrier QA view flags are OFF unless both variables are explici
     expect(isManualStatusQaVisible()).toBe(false);
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS", "true");
     expect(isManualStatusQaVisible()).toBe(true);
+  });
+  it("enables operational controls independently under the main flag", () => {
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW", "false");
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED", "true");
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED", "true");
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED", "false");
+    expect(isManualPackagingQaVisible()).toBe(true);
+    expect(isManualStatusQaVisible()).toBe(false);
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED", "true");
+    expect(isManualStatusQaVisible()).toBe(true);
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED", "false");
+    expect(isManualPackagingQaVisible()).toBe(false);
+    expect(isManualStatusQaVisible()).toBe(false);
   });
 });

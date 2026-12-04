@@ -14,6 +14,10 @@ type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
 
 export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const qaPackaging = isManualPackagingQaVisible();
+  const sendEnabled = (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "true" &&
+    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED === "true") ||
+    (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+     process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING === "true");
   const [documents, setDocuments] = useState<Receipt[]>([]);
   const [receiptId, setReceiptId] = useState("");
   const [phase, setPhase] = useState<Phase>("loading");
@@ -82,7 +86,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   };
 
   const send = async () => {
-    if (phase !== "packing" || busy) return;
+    if (!sendEnabled || phase !== "packing" || busy) return;
     if (!window.confirm("¿Enviar la plantilla de embalaje al cliente? Solo un envío confirmado pasará el pedido a Procesado.")) return;
     setBusy(true);
     setError("");
@@ -106,7 +110,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   if (!qaPackaging) return null;
   return (
     <section className="space-y-3 rounded-lg border border-border p-3"
-      aria-label="Embalaje de otras agencias — QA">
+      aria-label="Embalaje de otras agencias">
       <h5 className="flex items-center gap-2 text-xs font-semibold">
         <PackageCheck className="size-4" />Embalaje manual
       </h5>
@@ -127,7 +131,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         <Button type="button" variant="outline" size="sm" disabled={!receiptId || busy}
           onClick={() => void start()}>Iniciar embalaje manual</Button>
       </>}
-      {phase === "packing" && <Button type="button" variant="outline" size="sm"
+      {phase === "packing" && sendEnabled && <Button type="button" variant="outline" size="sm"
         disabled={busy} onClick={() => void send()}>
         {busy ? "Enviando…" : "Enviar plantilla de embalaje"}
       </Button>}
@@ -135,9 +139,6 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         Envío confirmado: pedido Procesado. El seguimiento posterior es manual.
       </p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-      <p className="text-[11px] text-amber-400">
-        Control de QA aislado. No hay reenvíos automáticos ni modificaciones al flujo Shalom.
-      </p>
     </section>
   );
 }

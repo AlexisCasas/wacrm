@@ -124,7 +124,7 @@ export function ManualTrackingSelector({
             La boleta de transporte se registra aparte del voucher de pago. El seguimiento de esta agencia es manual.
           </p>}
           {!allowWrite && <p className="flex items-center gap-1.5 text-[11px] text-amber-400">
-            <AlertTriangle className="size-3.5" aria-hidden /> Cambio deshabilitado hasta completar QA local.
+            <AlertTriangle className="size-3.5" aria-hidden /> Cambio de modalidad deshabilitado.
           </p>}
           {notice && <p role="alert" className="text-xs text-destructive">{notice}</p>}
           {allowWrite && <Button type="button" size="sm" className="h-8" disabled={!changed || busy || !agencyValid}

@@ -10,10 +10,14 @@ import { api, newRequestKey, notifyLogisticsChanged } from "@/components/orders/
 // are triggered automatically. NOT mounted until local QA validates the flow.
 type Mode = { tracking_mode: "shalom" | "manual"; manual_agency_name: string | null };
 type Document = { id: string; original_filename: string; mime_type: string; created_at: string };
-const QA_UPLOAD = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_UPLOAD === "true";
-const QA_SEND = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SEND === "true";
+const QA_UPLOAD = (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "true" &&
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED === "true") ||
+  (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+   process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_UPLOAD === "true");
+const QA_SEND = (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "true" &&
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED === "true") ||
+  (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+   process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SEND === "true");
 const MAX_SIZE = 8 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
 type View =
@@ -200,7 +204,6 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
       </div>
       {sendError && <p role="alert" className="text-xs text-destructive">{sendError}</p>}
       {openError && <p role="alert" className="text-xs text-destructive">{openError}</p>}
-      <p className="text-[11px] text-amber-400">Vista previa: embalar y finalizar siguen deshabilitados hasta completar QA local. Cargar y enviar boletas requiere habilitación explícita solo en QA.</p>
     </section>
   );
 }
