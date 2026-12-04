@@ -126,6 +126,29 @@ jobs:
       - name: Race the arrival repair against itself and against the capture trigger, with real overlap (F3-02A isolation, T9)
         run: bash supabase/ci/shalom-arrival-capture-concurrency.sh
 
+      - name: Verify the advisor no-pickup notice - D+16, recipient, deduplication, permissions, no communications (F3-02B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261212000000_shalom_pickup_advisor_notice.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-advisor-test.sql
+
+      - name: Verify the notifications constraints are validated after the NOT VALID / VALIDATE split (F3-02B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # each file in its own transaction, twice: both must be re-runnable
+          for i in 1 2; do
+            psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261212000000_shalom_pickup_advisor_notice.sql
+            psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261212000001_shalom_pickup_advisor_validate.sql
+          done
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-advisor-constraints-check.sql
+
+      - name: Race advisor notice runs against each other and against a delivery (F3-02B)
+        run: bash supabase/ci/shalom-pickup-advisor-concurrency.sh
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
