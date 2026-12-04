@@ -615,6 +615,17 @@
       ],
       "status": "pending",
       "note": "H2 provider-wide persistent circuit and fenced lease. Requires separate production approval."
+    },
+    {
+      "new_version": "20261223000000",
+      "new_file": "20261223000000_shalom_prioritize_due_tracking.sql",
+      "sha256": "79dc281fc0969cfa7020e531e186813db20cda058f3d45ac6b084244d4b26cdc",
+      "depends_on": [
+        "20261204000011",
+        "20261222000017"
+      ],
+      "status": "pending",
+      "note": "SHALOM-FIX-C: prioritize due transit and destination polls with a bounded age bonus. Production approval required."
     }
   ]
 }
