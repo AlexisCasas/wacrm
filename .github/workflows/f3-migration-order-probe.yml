@@ -44,7 +44,7 @@ jobs:
         run: python3 scripts/qa/f3-verify-olva-preserved.py 1719cfd0 759305fb
 
       - name: Verify the EFFECTIVE workflows of both parents survive the merge (jobs, steps, triggers; only documented R1 drops)
-        run: python3 scripts/qa/f3-verify-effective-workflows.py 759305fb 98745c9a
+        run: python3 scripts/qa/f3-verify-effective-workflows.py 759305fb 0872b245
 
       - name: Compare S0 (clean replay), A (include-all, original versions) and B (renumbered)
         run: bash supabase/ci/f3-migration-order-probe.sh
