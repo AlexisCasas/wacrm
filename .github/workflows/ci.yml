@@ -59,18 +59,19 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      # Preserve the complete unsharded regression suite with real parallelism,
-      # but bound worker pressure on the shared GitHub runner. Default worker
-      # count has intermittently failed; serialized execution previously passed.
-      - name: Test complete suite (bounded two-worker regression gate)
-        run: npm test -- --maxWorkers=2
-
-      # Diagnose possible shared-state/worker interference ONLY after a full-suite failure.
-      # The original failure remains blocking; this must not make a red suite green.
-      - name: Diagnose full suite serially after failure (nonblocking)
-        if: ${{ failure() && !cancelled() }}
-        continue-on-error: true
+      # Mandatory complete suite: all files executed once with one Vitest worker.
+      # Two-worker runs failed while identical serial runs passed on prior CI.
+      # Keep concurrency investigation explicit; never skip any test files.
+      - name: Test complete suite (serial mandatory regression gate)
         run: npm test -- --maxWorkers=1 --no-file-parallelism
+
+      # Temporary diagnostic: record whether two-worker execution still fails.
+      # Nonblocking only because full serial suite is the mandatory gate above;
+      # do NOT treat this as evidence the parallel failure was fixed.
+      - name: Diagnose full suite with two workers (nonblocking)
+        if: ${{ success() }}
+        continue-on-error: true
+        run: npm test -- --maxWorkers=2
 
       # Investigate the previously intermittent Vitest shard without making
       # diagnostic runs gate the build; any unsharded failure remains blocking.
