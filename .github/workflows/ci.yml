@@ -70,8 +70,29 @@ jobs:
         run: npm test -- src/lib/flows
 
       # Temporary root-cause isolation. Restore original "Test" step after diagnosis.
-      - name: Test src/lib except already-isolated Flows
-        run: npm test -- src/lib
+      - name: Diagnose src/lib/orders
+        id: diagnose_orders
+        continue-on-error: true
+        run: npm test -- src/lib/orders
+
+      - name: Diagnose src/lib/whatsapp
+        id: diagnose_whatsapp
+        continue-on-error: true
+        run: npm test -- src/lib/whatsapp
+
+      - name: Diagnose src/lib/contacts
+        id: diagnose_contacts
+        continue-on-error: true
+        run: npm test -- src/lib/contacts
+
+      - name: Diagnose remaining src/lib modules
+        id: diagnose_remaining
+        continue-on-error: true
+        run: npm test -- src/lib/flows src/lib/audio-guide src/lib/ai src/lib/automations src/lib/meta-ads src/lib/media src/lib/auth src/lib/inbox src/lib/webhooks src/lib/conversations src/lib/api src/lib/api-keys src/lib/manychat src/lib/dashboard src/lib/integration src/lib/meta-capi src/lib/storage src/lib/supabase src/lib/variables src/lib/*.test.ts
+
+      - name: Assert src/lib diagnostics
+        if: ${{ steps.diagnose_orders.outcome == 'failure' || steps.diagnose_whatsapp.outcome == 'failure' || steps.diagnose_contacts.outcome == 'failure' || steps.diagnose_remaining.outcome == 'failure' }}
+        run: exit 1
 
       - name: Test src/app
         run: npm test -- src/app
