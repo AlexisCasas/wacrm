@@ -35,3 +35,7 @@ El resolvedor verifica además: versiones de migración únicas, `sha256` de cad
 
 - El **orden de versiones** de las migraciones (`20261208…218` anteriores a `20261219…222017`): ver `F3-MIGRATION-ORDER-ALTERNATIVES.md`. Esta rama no renumera nada.
 - La evidencia de CI sobre el commit de la rama (ver el PR).
+
+## Edición de integración en un archivo de Olva (única)
+
+`supabase/ci/shalom-auto-register-test.sql`, caso QA06 («un comprobante pendiente de un pedido cancelado no se puede validar»): en la línea integrada la guarda F3-05B.3 (`20261216`) rechaza **antes** con `{ok:false, reason:order_cancelled}` (`no:order_cancelled`), mientras que en la línea Olva sola el rechazo llegaba después como excepción del trigger (`ERR:…order_cancelled`). El resultado de negocio es el mismo (no se valida nada y no se registra seguimiento), así que la aserción pasa a exigir exactamente la forma estructurada; no se elimina ni se relaja el test. `f3-verify-olva-preserved.py` admite esta única edición solo si el diff contra producción es exactamente 1 línea sustituida y 2 de comentario; cualquier otro cambio en ese archivo hace fallar la verificación (control negativo comprobado).

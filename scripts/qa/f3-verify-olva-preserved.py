@@ -11,6 +11,11 @@ base, prod = sys.argv[1], sys.argv[2]
 MERGED_FILES = {'.github/workflows/ci.yml', '.github/workflows/migrations.yml', 'messages/en.json', 'messages/es.json',
                 'src/lib/orders/logistics/review.ts', 'src/lib/orders/logistics/review.test.ts', 'supabase/release/migration-manifest.json'}
 
+problems = []
+# Documented integration edits to a production file: path -> (the ONLY line that may be removed, prefix every added line must start with).
+# QA06 of the Shalom H1 suite: the F3-05B.3 guard refuses first with the structured reason (see F3-OLVA-MERGE-RESOLUTION.md).
+ALLOWED_EDITS = {'supabase/ci/shalom-auto-register-test.sql': ("LIKE 'ERR:%order_cancelled%')::text", ("(pg_temp.validate('h_canc2-v'", '-- Integrated line', '-- trigger exception', "PERFORM pg_temp.expect('QA06 a pending voucher"))}
+
 def sh(*a):
     return subprocess.check_output(a, text=True)
 
@@ -20,10 +25,20 @@ def flat(d, p=''):
         out.update(flat(v, p + k + '.') if isinstance(v, dict) else {p + k: v})
     return out
 
-problems = []
 prod_files = set(sh('git', 'diff', '--name-only', base, prod).split())
 differ = set(sh('git', 'diff', '--name-only', prod, 'HEAD').split())
 unexpected = sorted((prod_files & differ) - MERGED_FILES)
+for path, (removed_marker, added_prefixes) in ALLOWED_EDITS.items():
+    if path not in unexpected:
+        continue
+    d = sh('git', 'diff', '-U0', prod, 'HEAD', '--', path).splitlines()
+    rem = [l[1:] for l in d if l.startswith('-') and not l.startswith('---')]
+    add = [l[1:].strip() for l in d if l.startswith('+') and not l.startswith('+++')]
+    if len(rem) == 1 and removed_marker in rem[0] and add and all(a.startswith(added_prefixes) for a in add):
+        unexpected.remove(path)
+        print(f'ALLOWED_EDIT {path}: 1 line replaced, {len(add)} added (documented)')
+    else:
+        problems.append(f'{path}: edit is larger than the documented one ({len(rem)} removed, {len(add)} added)')
 if unexpected: problems.append('production files altered by the merge: ' + ', '.join(unexpected))
 deleted = sh('git', 'diff', '--name-only', '--diff-filter=D', prod, 'HEAD').split()
 if deleted: problems.append('files deleted relative to production: ' + ', '.join(deleted))
