@@ -182,7 +182,7 @@ test('B: failed send keeps packing; uncertain send is never retried automaticall
 
   setMode('reject')
   const failed = await page.request.post(`${base(B)}/manual-packaging/send`, { data: { request_key: 'fix01-b-fail', evidence_id: ev.id } })
-  expect(failed.status()).toBe(502)
+  expect(failed.status(), await failed.text()).toBe(502)
   expect((await failed.json()).error).toBe('send_failed')
   expect(await packingStatus(B)).toBe('packing')
   expect(metaCalls().length).toBe(before + 1)
