@@ -20,6 +20,7 @@ vi.mock('@/lib/whatsapp/send-message', () => ({
 import { prepareManualPackagingTemplate } from '@/lib/orders/manual-packaging-template'
 import { assertConversationOperationalAccess } from '@/lib/conversations/operational-access'
 import { sendMessageToConversation } from '@/lib/whatsapp/send-message'
+import { noManualHeaderDocumentSource } from './manual-packaging-header'
 import { sendManualPackagingTemplate } from './manual-packaging-send'
 
 const accountId = '11111111-1111-4111-8111-111111111111'
@@ -81,18 +82,110 @@ describe('Olva packaging template: mocked transport, no real WhatsApp', () => {
     },
   )
 
-  it.each(['image', 'document', 'video'])(
-    'refuses %s headers before claiming or sending', async (header) => {
+  const evId = '66666666-6666-4666-8666-666666666666'
+  const docPath = `account-${accountId}/orders/${orderId}/evidence/pack.jpg`
+  const doc = (over: Record<string, unknown> = {}) => ({
+    account_id: accountId, order_id: orderId, storage_bucket: 'order-docs',
+    storage_path: docPath, mime_type: 'image/jpeg', ...over,
+  })
+  function withStorage(a: ReturnType<typeof setup>, signed: unknown = { signedUrl: 'https://signed.example/qa' }, error: unknown = null) {
+    const createSignedUrl = vi.fn().mockResolvedValue({ data: signed, error })
+    ;(a.admin as unknown as { storage: unknown }).storage = { from: vi.fn(() => ({ createSignedUrl })) }
+    return createSignedUrl
+  }
+
+  it('refuses video headers before claiming or sending', async () => {
+    const a = setup()
+    vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared('video') as never)
+    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send)
+    expect(result).toMatchObject({ ok: false, status: 409, error: 'template_header_unsupported' })
+    expect(a.rpc).not.toHaveBeenCalled()
+    expect(a.send).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['empty evidence source (fail closed)', noManualHeaderDocumentSource, 'image', 'manual_header_evidence_required'],
+    ['evidence missing', async () => null, 'image', 'manual_header_evidence_required'],
+    ['document of another account', async () => doc({ account_id: '99999999-9999-4999-8999-999999999999' }), 'image', 'manual_header_evidence_required'],
+    ['document of another order', async () => doc({ order_id: '99999999-9999-4999-8999-999999999999' }), 'image', 'manual_header_evidence_required'],
+    ['path outside the order folder', async () => doc({ storage_path: 'account-x/orders/y/a.jpg' }), 'image', 'manual_header_evidence_required'],
+    ['wrong bucket', async () => doc({ storage_bucket: 'other' }), 'image', 'manual_header_evidence_required'],
+    ['pdf for an image header', async () => doc({ mime_type: 'application/pdf' }), 'image', 'manual_header_type_mismatch'],
+    ['webp for an image header', async () => doc({ mime_type: 'image/webp' }), 'image', 'manual_header_type_mismatch'],
+    ['image for a document header', async () => doc(), 'document', 'manual_header_type_mismatch'],
+  ])('%s: controlled error, no claim, no send', async (_n, source, header, code) => {
+    const a = setup()
+    const sign = withStorage(a)
+    vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared(header) as never)
+    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, source as never, evId)
+    expect(result).toMatchObject({ ok: false, status: 409, error: code })
+    expect(JSON.stringify(result)).not.toContain('account-')
+    expect(a.rpc).not.toHaveBeenCalled()
+    expect(a.send).not.toHaveBeenCalled()
+    expect(sign).not.toHaveBeenCalled()
+  })
+
+  it('refuses a media header when no exact photo id is supplied (never "latest")', async () => {
+    const a = setup()
+    withStorage(a)
+    vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared('image') as never)
+    const source = vi.fn(async () => doc())
+    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, source as never)
+    expect(result).toMatchObject({ ok: false, status: 409, error: 'manual_header_evidence_selection_required' })
+    expect(source).not.toHaveBeenCalled()
+    expect(a.rpc).not.toHaveBeenCalled()
+    expect(a.send).not.toHaveBeenCalled()
+  })
+
+  it('passes the selected photo id to the source', async () => {
+    const a = setup()
+    withStorage(a)
+    vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared('image') as never)
+    const source = vi.fn(async () => null)
+    await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, source as never, evId)
+    expect(source).toHaveBeenCalledWith(a.admin, accountId, orderId, evId)
+  })
+
+  it('signed URL failure is controlled, with no claim and no send', async () => {
+    const a = setup()
+    withStorage(a, null, { message: 'boom' })
+    vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared('image') as never)
+    const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, async () => doc(), evId)
+    expect(result).toMatchObject({ ok: false, status: 502, error: 'manual_header_storage_failed' })
+    expect(a.rpc).not.toHaveBeenCalled()
+    expect(a.send).not.toHaveBeenCalled()
+  })
+
+  it.each([['image', 'image/jpeg'], ['image', 'image/png'], ['document', 'application/pdf']])(
+    'sends one mocked %s-header template with a temporary signed URL (%s)', async (header, mime) => {
       const a = setup()
+      const sign = withStorage(a)
       vi.mocked(prepareManualPackagingTemplate).mockResolvedValue(prepared(header) as never)
-      const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send)
-      expect(result).toMatchObject({
-        ok: false, status: 409, error: 'manual_media_header_not_supported',
+      a.rpc
+        .mockResolvedValueOnce(ok({ ok: true, dispatch_id: dispatchId, replay: false }))
+        .mockResolvedValueOnce(ok({ ok: true }))
+        .mockResolvedValueOnce(ok({ ok: true }))
+      a.send.mockResolvedValue({ whatsappMessageId: 'wamid.qa.fake', messageId: 'msg-qa' })
+      const result = await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send, async () => doc({ mime_type: mime }), evId)
+      expect(result).toMatchObject({ ok: true, body: { status: 'sent', order_status: 'processed' } })
+      expect(sign).toHaveBeenCalledWith(docPath, 600)
+      expect(a.send).toHaveBeenCalledTimes(1)
+      expect(a.send.mock.calls[0]?.[2]).toMatchObject({
+        templateMessageParams: { body: ['Cliente QA'], headerMediaUrl: 'https://signed.example/qa' },
       })
-      expect(a.rpc).not.toHaveBeenCalled()
-      expect(a.send).not.toHaveBeenCalled()
     },
   )
+
+  it('text/no header sends without headerMediaUrl (existing behaviour)', async () => {
+    const a = setup()
+    a.rpc
+      .mockResolvedValueOnce(ok({ ok: true, dispatch_id: dispatchId, replay: false }))
+      .mockResolvedValueOnce(ok({ ok: true }))
+      .mockResolvedValueOnce(ok({ ok: true }))
+    a.send.mockResolvedValue({ whatsappMessageId: 'wamid.qa.fake', messageId: 'msg-qa' })
+    await sendManualPackagingTemplate(a.ctx, a.admin, orderId, key, a.send)
+    expect(a.send.mock.calls[0]?.[2].templateMessageParams).toEqual({ body: ['Cliente QA'] })
+  })
 
   it('confirms one mocked message, then records sent and processed', async () => {
     const a = setup()

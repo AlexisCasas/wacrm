@@ -13,6 +13,7 @@ const featureFlags = new Map<string, string>([
   ['orders/[orderId]/manual-carrier-documents/[documentId]/flag-interrupted/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED'],
   ['orders/[orderId]/manual-carrier-documents/[documentId]/cancel-abandoned/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED'],
   ['orders/[orderId]/manual-packaging/start/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_ENABLED'],
+  ['orders/[orderId]/manual-packaging/evidence/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_ENABLED'],
   ['orders/[orderId]/manual-packaging/send/route.ts', 'WACRM_MANUAL_CARRIER_SEND_ENABLED'],
   ['orders/[orderId]/manual-status/route.ts', 'WACRM_MANUAL_CARRIER_STATUS_ENABLED'],
 ])
