@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
@@ -92,8 +92,12 @@ describe('logistics incidents: no PL/pgSQL condition with a bare CASE', () => {
 
   it('has none in the migrations', () => {
     expect(conditionsWithBareCase(code)).toEqual([])
+    // F3-01C's minimal QA candidate ships F3-01A only. Full F3 candidates
+    // also ship detection migrations; enforce the same rule wherever present.
     for (const file of ['20261209000000_logistics_incident_detection.sql', '20261210000000_logistics_detection_hardening.sql']) {
-      const detection = readFileSync(resolve(process.cwd(), 'supabase/migrations', file), 'utf8')
+      const path = resolve(process.cwd(), 'supabase/migrations', file)
+      if (!existsSync(path)) continue
+      const detection = readFileSync(path, 'utf8')
       expect(conditionsWithBareCase(detection.replace(/--.*$/gm, '')), file).toEqual([])
     }
   })
