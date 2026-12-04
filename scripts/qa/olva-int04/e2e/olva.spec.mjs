@@ -53,7 +53,7 @@ test('manual agency: selection, receipt, packing, finalize, reopen and Shalom se
   expect((await pending.json()).orders.map((order) => order.id)).toContain(seed.manual)
   await drawer.locator('input[type=file]').setInputFiles(file)
   await drawer.getByRole('button', { name: 'Registrar boleta' }).click()
-  await expect(drawer.getByText('olva-qa.png')).toBeVisible()
+  await expect(drawer.getByLabel('Seguimiento manual de otra agencia').getByText('olva-qa.png')).toBeVisible()
   const { data: documents, error: docError } = await admin.from('order_manual_carrier_documents')
     .select('id').eq('order_id', seed.manual)
   expect(docError).toBeNull()
