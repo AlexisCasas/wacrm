@@ -13,7 +13,7 @@ import { LogisticsOrderEditor } from "@/components/inbox/logistics-order-editor"
 import { DeriveToCommercial } from "@/components/inbox/derive-to-commercial";
 import { useAuth } from "@/hooks/use-auth";
 import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
-import { ShalomSection } from "@/components/orders/shalom/shalom-section";
+import { InboxCarrierShipping } from "@/components/inbox/inbox-carrier-shipping";
 
 interface ConversationOrder {
   order_id: string;
@@ -225,16 +225,7 @@ export function LogisticsSidebar({
                   <LogisticsPanel orderId={selectedOrder.order_id} />
                 </section>
 
-                <section className="space-y-3">
-                  <div>
-                    <p className="text-sm font-semibold">Envío · Shalom</p>
-                    <p className="mt-0.5 text-xs text-muted-foreground">
-                      Orden, código y seguimiento del despacho.
-                    </p>
-                  </div>
-
-                  <ShalomSection orderId={selectedOrder.order_id} />
-                </section>
+                <InboxCarrierShipping key={selectedOrder.order_id} orderId={selectedOrder.order_id} />
               </>
             ) : null}
           </div>
