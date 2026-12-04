@@ -59,8 +59,22 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
+      # Diagnostic partition: the same suite once across four disjoint test-file shards.
+      # Keep later shards running after an assertion failure to identify all failing shards.
+      - name: Test shard 1/4
+        run: npm test -- --shard=1/4
+
+      - name: Test shard 2/4
+        if: ${{ !cancelled() }}
+        run: npm test -- --shard=2/4
+
+      - name: Test shard 3/4
+        if: ${{ !cancelled() }}
+        run: npm test -- --shard=3/4
+
+      - name: Test shard 4/4
+        if: ${{ !cancelled() }}
+        run: npm test -- --shard=4/4
 
       - name: Build
         run: npm run build
