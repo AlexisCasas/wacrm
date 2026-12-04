@@ -151,23 +151,17 @@ BEGIN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: packing replay not idempotent: %',v_result;
   END IF;
 
-  v_stage := 'reject_transit_before_processed';
+  v_stage := 'reject_obsolete_transit_action';
   v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'mark_in_transit',NULL);
   IF v_result->>'ok' IS DISTINCT FROM 'false'
-    OR v_result->>'reason' IS DISTINCT FROM 'not_processed' THEN
-    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: premature transit: %',v_result;
-  END IF;
-  v_stage := 'reject_destination_before_transit';
-  v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'mark_at_destination',NULL);
-  IF v_result->>'ok' IS DISTINCT FROM 'false'
-    OR v_result->>'reason' IS DISTINCT FROM 'not_in_transit' THEN
-    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: premature destination: %',v_result;
+    OR v_result->>'reason' IS DISTINCT FROM 'invalid_action' THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: obsolete transition must be rejected: %',v_result;
   END IF;
   -- Before a confirmed template send, a packing order must not finalize.
   v_stage := 'reject_finalize_while_packing';
   v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'finalize',NULL);
   IF v_result->>'ok' IS DISTINCT FROM 'false'
-     OR v_result->>'reason' IS DISTINCT FROM 'not_at_destination' THEN
+     OR v_result->>'reason' IS DISTINCT FROM 'not_processed' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: premature finalization: %',v_result;
   END IF;
   IF EXISTS (
@@ -211,30 +205,14 @@ BEGIN
      OR v_result->>'order_status' IS DISTINCT FROM 'processed' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: synthetic confirmed dispatch: %',v_result;
   END IF;
-  -- Explicit transition checks make each failing step unambiguous.
-  v_stage := 'mark_in_transit';
-  v_result := public.transition_manual_carrier_status(
-    v_account,v_logi,v_order,'mark_in_transit',NULL);
-  IF v_result->>'ok' IS DISTINCT FROM 'true'
-     OR v_result->>'changed' IS DISTINCT FROM 'true'
-     OR v_result->>'status' IS DISTINCT FROM 'in_transit' THEN
-    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: mark_in_transit: %',v_result;
-  END IF;
-  v_stage := 'mark_at_destination';
-  v_result := public.transition_manual_carrier_status(
-    v_account,v_logi,v_order,'mark_at_destination',NULL);
-  IF v_result->>'ok' IS DISTINCT FROM 'true'
-     OR v_result->>'changed' IS DISTINCT FROM 'true'
-     OR v_result->>'status' IS DISTINCT FROM 'at_destination' THEN
-    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: mark_at_destination: %',v_result;
-  END IF;
-  v_stage := 'finalize_after_destination';
+  -- Confirmed template sends move packing to processed; direct finalization follows.
+  v_stage := 'finalize_direct_from_processed';
   v_result := public.transition_manual_carrier_status(
     v_account,v_logi,v_order,'finalize',NULL);
   IF v_result->>'ok' IS DISTINCT FROM 'true'
      OR v_result->>'changed' IS DISTINCT FROM 'true'
      OR v_result->>'status' IS DISTINCT FROM 'finalized' THEN
-    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: finalize_after_destination: %',v_result;
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: direct finalization: %',v_result;
   END IF;
   v_stage := 'finalize_replay';
   v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'finalize',NULL);
@@ -244,15 +222,15 @@ BEGIN
   END IF;
   SELECT count(*) INTO v_events FROM public.order_manual_carrier_status_events
     WHERE account_id=v_account AND order_id=v_order;
-  IF v_events<>3 THEN
-    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: expected 3 transition events, got %',v_events;
+  IF v_events<>1 THEN
+    RAISE EXCEPTION 'MANUAL_FLOW_FAIL: expected 1 transition event, got %',v_events;
   END IF;
   IF (SELECT status FROM public.order_manual_carrier_packaging
       WHERE account_id=v_account AND order_id=v_order) IS DISTINCT FROM 'finalized' THEN
     RAISE EXCEPTION 'MANUAL_FLOW_FAIL: final status was not persisted';
   END IF;
 
-  RAISE NOTICE 'MANUAL_FLOW_SQL_PASS: Shalom fallback, selection, receipt, packing, confirmed synthetic template, transit, destination, finalize, replay, audit';
+  RAISE NOTICE 'MANUAL_FLOW_SQL_PASS: Shalom fallback, selection, receipt, packing, confirmed synthetic template, direct finalize, replay, audit';
 EXCEPTION WHEN OTHERS THEN
   RAISE EXCEPTION 'MANUAL_FLOW_STAGE_FAIL stage=% sqlstate=% error=%', v_stage, SQLSTATE, SQLERRM;
 END;

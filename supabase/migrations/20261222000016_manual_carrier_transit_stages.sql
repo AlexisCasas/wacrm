@@ -1,19 +1,17 @@
--- Otras agencias / status progression only. Isolated development migration.
+-- Otras agencias / direct processed -> finalized only. Isolated development migration.
 -- No Shalom triggers, no external provider calls, no account flags enabled.
 BEGIN;
 ALTER TABLE public.order_manual_carrier_packaging
   DROP CONSTRAINT manual_carrier_packaging_status_check;
 ALTER TABLE public.order_manual_carrier_packaging
   ADD CONSTRAINT manual_carrier_packaging_status_check
-  CHECK (status IN ('packing','processed','in_transit','at_destination','finalized'));
+  CHECK (status IN ('packing','processed','finalized'));
 
 ALTER TABLE public.order_manual_carrier_status_events
   DROP CONSTRAINT manual_carrier_status_events_transition_check;
 ALTER TABLE public.order_manual_carrier_status_events
   ADD CONSTRAINT manual_carrier_status_events_transition_check CHECK (
-    (from_status='processed' AND to_status='in_transit') OR
-    (from_status='in_transit' AND to_status='at_destination') OR
-    (from_status='at_destination' AND to_status='finalized') OR
+    (from_status='processed' AND to_status='finalized') OR
     (from_status='finalized' AND to_status='processed')
   );
 
@@ -29,7 +27,7 @@ DECLARE
 BEGIN
   PERFORM public.order_logistics_actor(p_account,p_actor);
   PERFORM public.order_logistics_require_order(p_account,p_order);
-  IF p_action IS NULL OR p_action NOT IN ('mark_in_transit','mark_at_destination','finalize','reopen') THEN
+  IF p_action IS NULL OR p_action NOT IN ('finalize','reopen') THEN
     RETURN jsonb_build_object('ok',false,'reason','invalid_action');
   END IF;
   PERFORM public.order_logistics_lock(p_order);
@@ -58,21 +56,9 @@ BEGIN
     END IF;
     v_to := 'processed';
   ELSE
-    IF p_action='mark_in_transit' THEN
-      v_to := 'in_transit';
-      IF v_status<>'processed' AND v_status<>v_to THEN
-        RETURN jsonb_build_object('ok',false,'reason','not_processed');
-      END IF;
-    ELSIF p_action='mark_at_destination' THEN
-      v_to := 'at_destination';
-      IF v_status<>'in_transit' AND v_status<>v_to THEN
-        RETURN jsonb_build_object('ok',false,'reason','not_in_transit');
-      END IF;
-    ELSE
-      v_to := 'finalized';
-      IF v_status<>'at_destination' AND v_status<>v_to THEN
-        RETURN jsonb_build_object('ok',false,'reason','not_at_destination');
-      END IF;
+    v_to := 'finalized';
+    IF v_status<>'processed' AND v_status<>v_to THEN
+      RETURN jsonb_build_object('ok',false,'reason','not_processed');
     END IF;
     IF v_status=v_to THEN
       RETURN jsonb_build_object('ok',true,'changed',false,'status',v_status);

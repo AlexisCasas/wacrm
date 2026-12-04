@@ -5,7 +5,7 @@ export interface ManualPendingRow {
   product_summary: string
   confirmed_at: string
   manual_agency_name: string
-  manual_tracking_status: 'pending' | 'packing' | 'processed' | 'in_transit' | 'at_destination'
+  manual_tracking_status: 'pending' | 'packing' | 'processed'
 }
 
 export interface ManualPendingPage {
@@ -13,7 +13,7 @@ export interface ManualPendingPage {
   next_cursor: string | null
 }
 
-const statuses = new Set(['pending', 'packing', 'processed', 'in_transit', 'at_destination'])
+const statuses = new Set(['pending', 'packing', 'processed'])
 
 export function parseManualPendingPage(value: unknown): ManualPendingPage | null {
   if (typeof value !== 'object' || value === null) return null
