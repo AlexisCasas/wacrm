@@ -104,6 +104,27 @@ jobs:
       - name: Race F3-01B detectors and human creation on disposable PostgreSQL
         run: bash supabase/ci/logistics-detection-base-concurrency.sh
 
+      - name: Verify the hardened detection (F3-01B.1) and that the five concurrent indexes are valid
+        shell: bash
+        run: |
+          set -euo pipefail
+          status_env="$(supabase status -o env)"
+          db_url="$(printf '%s\n' "$status_env" | awk -F= '$1 == "DB_URL" {gsub(/^"/, "", $2); gsub(/"$/, "", $2); print $2}')"
+          [[ -n "$db_url" && "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "F3-01B.1: non-loopback DB prohibited"; exit 1; }
+          # functions: re-applying both detection migrations in order is a no-op (single transaction is fine for them)
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261209000000_logistics_incident_detection.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261210000000_logistics_detection_hardening.sql
+          # indexes: CONCURRENTLY, so NOT in a single transaction; twice proves IF NOT EXISTS is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/migrations/20261210000001_logistics_detection_indexes.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/migrations/20261210000001_logistics_detection_indexes.sql
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-indexes-check.sql
+          # the same file inside a transaction MUST fail (documents why it is not applied with -1)
+          if psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261210000001_logistics_detection_indexes.sql >/dev/null 2>&1; then echo "expected the single-transaction apply to fail"; exit 1; fi
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-hardening-test.sql
+
+      - name: Race the hardened detectors against each other and against people (F3-01B.1)
+        run: bash supabase/ci/logistics-detection-hardening-concurrency.sh
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
