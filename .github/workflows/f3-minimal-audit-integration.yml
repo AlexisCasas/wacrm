@@ -9,6 +9,7 @@ on:
       - 'src/app/api/orders/incidents/**'
       - 'src/components/orders/incidents/**'
       - 'scripts/qa/f3-minimal-browser-smoke.mjs'
+      - 'scripts/qa/f3-vps-preflight-readonly.sh'
       - '.github/workflows/f3-minimal-audit-integration.yml'
       - 'src/app/(dashboard)/logistics-audit/**'
       - 'supabase/migrations/**'
@@ -38,6 +39,9 @@ jobs:
       - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
         with:
           version: 2.113.0
+
+      - name: Check read-only VPS preflight script syntax
+        run: bash -n scripts/qa/f3-vps-preflight-readonly.sh
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
