@@ -137,7 +137,7 @@ jobs:
       - name: Stop phase B server
         if: always()
         run: bash scripts/qa/olva-fix01/stop-server.sh
-      - name: E2E phase C (Pago pendiente 24h: real Flow engine, simulated WhatsApp, roles, accounts, time)
+      - name: E2E phase C (Pago pendiente 24h, real Flow engine, simulated WhatsApp, roles, accounts, time)
         env:
           META_MOCK_LOG: ${{ runner.temp }}/meta-c.jsonl
           META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-c.json
