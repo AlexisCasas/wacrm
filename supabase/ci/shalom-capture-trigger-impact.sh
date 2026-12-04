@@ -23,7 +23,7 @@ DO $bench$
 DECLARE
   n INTEGER := current_setting('f3bench.n')::int;
   rounds INTEGER := current_setting('f3bench.rounds')::int;
-  v_user UUID := 'f3b00000-0000-4000-8000-000000000001';
+  v_user UUID := 'f3d00000-0000-4000-8000-000000000001';
   v_account UUID;
   t0 TIMESTAMPTZ;
   r INTEGER;
@@ -39,7 +39,7 @@ BEGIN
   INSERT INTO public.order_shipment_settings (account_id, shalom_tracking_enabled) VALUES (v_account, TRUE);
 
   INSERT INTO public.order_confirmations (id, account_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
-  SELECT ('f3b10000-0000-4000-8000-' || lpad(to_hex(i), 12, '0'))::uuid, v_account, 'bench', '900000000', 'Prod', 1, 10, 'Lima', 'Seller', 'Seller', 'BENCH-' || i, 'held'
+  SELECT ('f3d10000-0000-4000-8000-' || lpad(to_hex(i), 12, '0'))::uuid, v_account, 'bench', '900000000', 'Prod', 1, 10, 'Lima', 'Seller', 'Seller', 'BENCH-' || i, 'held'
     FROM generate_series(1, 2 * n) i;
 
   -- INSERT phase: shipments that arrive at the destination (the trigger writes one arrival per row), trigger disabled first, then enabled
@@ -49,7 +49,7 @@ BEGIN
     t0 := clock_timestamp();
     INSERT INTO public.order_shipments (order_id, account_id, tracking_number, tracking_code, logistic_status, tracking_state, destination_episode,
                                         destination_entered_at, destination_entered_source, last_raw, last_success_at, created_by)
-    SELECT ('f3b10000-0000-4000-8000-' || lpad(to_hex(i), 12, '0'))::uuid, v_account, lpad(i::text, 8, '0'), 'AB12', 'at_destination', 'active', 1,
+    SELECT ('f3d10000-0000-4000-8000-' || lpad(to_hex(i), 12, '0'))::uuid, v_account, lpad(i::text, 8, '0'), 'AB12', 'at_destination', 'active', 1,
            date_trunc('second', now() - interval '3 days'), 'shalom', jsonb_build_object('destino_fecha', to_char(now() - interval '3 days', 'YYYY-MM-DD')), now(), v_user
       FROM generate_series(CASE WHEN st = 'disabled' THEN 1 ELSE n + 1 END, CASE WHEN st = 'disabled' THEN n ELSE 2 * n END) i;
     INSERT INTO bench_result VALUES ('insert_at_destination', st, 1, extract(epoch FROM clock_timestamp() - t0) * 1000);
