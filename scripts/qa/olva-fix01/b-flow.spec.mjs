@@ -169,6 +169,15 @@ test('A: Procesado -> Finalizado directly; reopen only by Supervisor, with a rea
   expect(await packingStatus(A)).toBe('processed')
 })
 
+test('B0: logistics cannot send into a conversation that was not handed off to its stage', async ({ page }) => {
+  await login(page, seed.emails.logi)
+  const { data: ev } = await admin.from('order_manual_packaging_evidence').select('id').eq('order_id', A).limit(1).single()
+  const before = metaCalls().length
+  const r = await page.request.post(`${base(A)}/manual-packaging/send`, { data: { request_key: 'fix01-a-logi', evidence_id: ev.id } })
+  expect([403, 409]).toContain(r.status())
+  expect(metaCalls().length).toBe(before)
+})
+
 test('B: failed send keeps packing; uncertain send is never retried automatically', async ({ page }) => {
   await login(page, seed.emails.logi)
   await configureManual(page, B).catch(() => {})

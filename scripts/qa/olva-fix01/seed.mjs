@@ -61,6 +61,8 @@ async function order(acct, owner, name, requestKey) {
 }
 const A = await order(account, sup, 'Olva Foto', 'fix01-a')
 const B = await order(account, sup, 'Olva Falla', 'fix01-b')
+// Logistics may only work conversations already handed off to its stage (routing rule); order B models that.
+await must(admin.from('conversation_routing').insert({ conversation_id: B.conversation, account_id: account, stage: 'logistics' }))
 const S = await order(account, sup, 'Shalom Control', 'fix01-shalom')
 const X = await order(outAccount, out, 'Otra Cuenta', 'fix01-x')
 writeFileSync('scripts/qa/olva-fix01/seed.json', JSON.stringify({
