@@ -28,7 +28,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ ord
     if (!input || typeof input.request_key !== 'string') {
       return NextResponse.json({ error: 'invalid_request_key' }, { status: 400 })
     }
-    return respond(await sendManualPackagingTemplate(auth.ctx, supabaseAdmin(), orderId, input.request_key))
+    return respond(await sendManualPackagingTemplate(
+      auth.ctx, supabaseAdmin(), orderId, input.request_key, undefined, undefined,
+      typeof input.evidence_id === 'string' ? input.evidence_id : undefined))
   } catch (error) {
     return toErrorResponse(error)
   }

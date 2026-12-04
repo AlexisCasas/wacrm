@@ -55,6 +55,7 @@ import {
 import { LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
 import { SHIPMENT_CHANGED_EVENT } from "@/components/orders/shalom/api";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
+import { isPaymentPendingActive } from "@/lib/inbox/payment-pending";
 
 interface ConversationListProps {
   accountId: string | null;
@@ -79,6 +80,8 @@ interface ConversationListProps {
    * callers keep working (defaults to a stable 0 — fetch once).
    */
   tagCatalogVersion?: number;
+  /** Operational role from the parent Inbox auth context; absent in isolated tests. */
+  operationalRole?: "commercial" | "logistics" | "supervisor" | null;
 }
 
 
@@ -97,8 +100,52 @@ export function ConversationList({
   onConversationsLoaded,
   resyncToken = 0,
   tagCatalogVersion = 0,
+  operationalRole = null,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
+  const canViewPaymentPending = operationalRole === "commercial" || operationalRole === "supervisor";
+  const [paymentPendingByConversation, setPaymentPendingByConversation] = useState<ReadonlyMap<string, string>>(new Map());
+  const [onlyPaymentPending, setOnlyPaymentPending] = useState(false);
+  const [paymentClock, setPaymentClock] = useState(() => Date.now());
+
+  // One tenant-scoped read, not one query per chat. RLS also restricts operational roles.
+  useEffect(() => {
+    if (!accountId || !canViewPaymentPending) {
+      setPaymentPendingByConversation(new Map());
+      setOnlyPaymentPending(false);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      const now = new Date().toISOString();
+      // Paginate: PostgREST commonly caps one response at 1,000 rows.
+      // A commercial filter must not silently exclude pending chats beyond that cap.
+      const markers = new Map<string, string>();
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await createClient().from("commercial_payment_pending")
+          .select("conversation_id, expires_at").eq("account_id", accountId)
+          .gt("expires_at", now).order("conversation_id")
+          .range(offset, offset + pageSize - 1);
+        if (cancelled) return;
+        if (error) {
+          setPaymentPendingByConversation(new Map());
+          return;
+        }
+        for (const entry of data ?? []) markers.set(entry.conversation_id, entry.expires_at);
+        if ((data?.length ?? 0) < pageSize) break;
+      }
+      setPaymentPendingByConversation(markers);
+    };
+    void load();
+    const polling = setInterval(() => { void load(); }, 30000);
+    return () => { cancelled = true; clearInterval(polling); };
+  }, [accountId, canViewPaymentPending, resyncToken]);
+  useEffect(() => {
+    if (!canViewPaymentPending) return;
+    const ticker = setInterval(() => setPaymentClock(Date.now()), 5000);
+    return () => clearInterval(ticker);
+  }, [canViewPaymentPending]);
   
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterAll"), value: "all" },
@@ -549,6 +596,10 @@ export function ConversationList({
       );
     }
 
+    if (onlyPaymentPending && canViewPaymentPending) {
+      result = result.filter((c) => isPaymentPendingActive(paymentPendingByConversation.get(c.id), paymentClock));
+    }
+
     if (appliedSearch.trim()) {
       // Same normalization as the database query, so a phone typed as
       // "+51 987-654-321" is not filtered out again here.
@@ -564,7 +615,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, appliedSearch, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter]);
+  }, [conversations, filter, appliedSearch, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter, onlyPaymentPending, canViewPaymentPending, paymentPendingByConversation, paymentClock]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -642,6 +693,13 @@ export function ConversationList({
             </DropdownMenuContent>
           </DropdownMenu>
 
+          {canViewPaymentPending && (
+            <button type="button" aria-pressed={onlyPaymentPending}
+              onClick={() => setOnlyPaymentPending((value) => !value)}
+              className={cn("rounded-md px-2 py-1 text-xs hover:bg-muted", onlyPaymentPending ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
+              Pago pendiente
+            </button>
+          )}
           {tags.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -904,6 +962,7 @@ export function ConversationList({
                 conversation={conv}
                 matchedByOrder={orderOnlyIds.has(conv.id)}
                 orderChip={chips.get(conv.id)}
+                paymentPending={canViewPaymentPending && isPaymentPendingActive(paymentPendingByConversation.get(conv.id), paymentClock)}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
                 t={t}
@@ -922,6 +981,7 @@ interface ConversationItemProps {
   matchedByOrder?: boolean;
   /** State + Cobranza chips of the chat's confirmed order (absent for chats without one). */
   orderChip?: OrderChip;
+  paymentPending?: boolean;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
   t: ReturnType<typeof useTranslations>;
@@ -931,6 +991,7 @@ function ConversationItem({
   conversation,
   matchedByOrder = false,
   orderChip,
+  paymentPending = false,
   isActive,
   onSelect,
   t,
@@ -1017,8 +1078,12 @@ function ConversationItem({
             {t("matchedByOrder")}
           </span>
         )}
-        {(orderChip || visibleTags.length > 0) && (
+        {(paymentPending || orderChip || visibleTags.length > 0) && (
           <div className="mt-1 flex flex-wrap items-center gap-1">
+            {paymentPending && (
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-600 dark:text-amber-400"
+                title="Caduca 24 horas después de enviar los métodos de pago">◷ Pago pendiente</span>
+            )}
             {orderChip && (
               <>
                 <span
