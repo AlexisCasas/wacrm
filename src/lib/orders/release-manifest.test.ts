@@ -69,7 +69,7 @@ describe('release migration block', () => {
       migrations: Array<{ version: string; file: string; sha256: string }>
     }
     expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file)))
-      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file)])
+      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file)].sort())
   })
 
   it('registers the 18 Olva migrations separately with immutable checksums', () => {
