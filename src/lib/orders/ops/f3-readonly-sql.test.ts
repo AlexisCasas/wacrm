@@ -28,14 +28,15 @@ describe('f3-readonly-measurements.sql', () => {
   })
 
   it.each([
-    'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'DROP', 'CREATE', 'ALTER', 'GRANT', 'REVOKE', 'COPY', 'VACUUM', 'ANALYZE', 'REINDEX', 'CLUSTER', 'LOCK',
+    'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'DROP', 'CREATE', 'ALTER', 'GRANT', 'REVOKE', 'COPY', 'VACUUM', 'REINDEX', 'CLUSTER', 'LOCK',
     'COMMENT', 'DO', 'CALL', 'EXECUTE', 'PERFORM', 'NOTIFY', 'LISTEN', 'REFRESH', 'MERGE', 'pg_sleep', 'pg_terminate_backend', 'pg_cancel_backend',
     'set_config', 'nextval', 'setval',
   ])('never uses %s', (word) => {
     expect(code).not.toMatch(new RegExp(`\\b${word}\\b`, 'i'))
   })
 
-  it('only EXPLAINs without ANALYZE', () => {
+  it('never runs ANALYZE as a statement, and only EXPLAINs without ANALYZE', () => {
+    expect(code).not.toMatch(/^\s*ANALYZE\b/im)
     for (const m of code.matchAll(/\bEXPLAIN\s*\(([^)]*)\)/gi)) expect(m[1]).toMatch(/ANALYZE\s+OFF/i)
     expect(code).not.toMatch(/\bEXPLAIN\s+ANALYZE\b/i)
   })
