@@ -1,0 +1,7 @@
+# PERF-01B — Comparative QA only
+
+PR #230 evidence preserved; original release 0e0977d1, no live migration. PR #229 completed 110 focused tests and general CI. Two disposable runners independently compare 1B and 1C and rehearse concurrent 1B. The original failed run was invalid because its guard counted comments. Guard now accepts exactly the audited statement; rehearsal stops if the index is not valid/ready. Candidate and rollback policy use a 2s lock timeout. No production SQL or credentials are used.
+
+Comparison: seeded accounts/roles and deterministic search selectivity, blocked contacts; baseline, 1B, 1C, combined and rollback; ordered payload hashes, role/tenant equivalence, counts, unread, point reads, short/common/rare/no-match search, second page and phone fragment. Three samples per query, median/max (not p95). Synthetic SQL approximates PostgREST lateral embed, not full HTTP serialization, network or real Realtime. No production timings inferred.
+
+Not a deployment approval: 1C changes authorization and needs additional adversarial tests (role/flag transitions, direct helper grants, writes, message access, Realtime, order-state RPC and exact phone RPCs) and production config verification. No index migration registered here. No application changes. Results pending CI. Keep raw production evidence out of new artifacts. Public repo visibility unchanged; restrict access separately if desired.

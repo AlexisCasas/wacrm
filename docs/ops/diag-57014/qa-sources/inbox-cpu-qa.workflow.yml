@@ -1,0 +1,37 @@
+name: Inbox CPU candidates (disposable)
+# QA-only branch on the production base. Disposable local Postgres on the runner, synthetic data, no secrets, nothing touches a real system.
+on:
+  push:
+    branches: [qa/inbox-cpu-20261202]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Production schema
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase db start
+          supabase db reset --local --no-seed
+          eval "$(supabase status -o env)"
+          echo "DB_URL=$DB_URL" >> "$GITHUB_ENV"
+      - name: Ensure psql
+        run: command -v psql >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+      - name: Benchmark and equivalence
+        run: |
+          set -o pipefail
+          OUT="$RUNNER_TEMP/out" bash scripts/qa/inbox-cpu/run.sh 2>&1 | tee "$RUNNER_TEMP/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inbox-cpu-plans
+          path: |
+            ${{ runner.temp }}/out
+            ${{ runner.temp }}/run.log
