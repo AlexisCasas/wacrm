@@ -3,9 +3,13 @@ name: Other Carriers Static QA
 # Feature-branch-only preflight. It cannot deploy, connect to production,
 # access repository secrets, run SQL, or send real WhatsApp messages.
 on:
+  pull_request:
+    branches:
+      - integ/perf03a-inbox-1b-20261203
   push:
     branches:
       - feat/other-carriers-manual-foundation-20261202
+      - integ/olva-int01-20261204
     paths:
       - '.github/workflows/other-carriers-static-qa.yml'
       - 'src/**'
@@ -28,7 +32,7 @@ concurrency:
 jobs:
   static-checks:
     name: TypeScript, lint and pure manual-carrier tests
-    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202'
+    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202' || github.ref == 'refs/heads/integ/olva-int01-20261204' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integ/olva-int01-20261204')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

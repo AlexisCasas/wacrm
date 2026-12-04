@@ -4,9 +4,13 @@ name: Other Carriers SQL QA
 # Trigger full SQL replay on SQL/schema changes only; app/UI changes are
 # covered by Other Carriers Static QA. Run workflow_dispatch for final release QA.
 on:
+  pull_request:
+    branches:
+      - integ/perf03a-inbox-1b-20261203
   push:
     branches:
       - feat/other-carriers-manual-foundation-20261202
+      - integ/olva-int01-20261204
     paths:
       - '.github/workflows/other-carriers-sql-qa.yml'
       - 'supabase/migrations/**'
@@ -24,7 +28,7 @@ concurrency:
 jobs:
   apply:
     name: Replay migrations in isolated Supabase
-    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202'
+    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202' || github.ref == 'refs/heads/integ/olva-int01-20261204' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integ/olva-int01-20261204')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
