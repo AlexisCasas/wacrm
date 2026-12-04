@@ -229,9 +229,9 @@ test('account and role isolation: other account, commercial and anon', async ({ 
     expect([403, 404]).toContain(list.status())
     const prev = await p.request.get(`${base(A)}/manual-packaging/evidence/${ev.id}/url`)
     expect([403, 404]).toContain(prev.status())
-    const up = await uploadPhoto(p, A, `iso-${email}`, jpeg)
+    const up = await uploadPhoto(p, A, `iso-up-${email.split('@')[0]}`, jpeg)
     expect([403, 404, 409]).toContain(up.status())
-    const send = await p.request.post(`${base(A)}/manual-packaging/send`, { data: { request_key: `iso-send-${email}`, evidence_id: ev.id } })
+    const send = await p.request.post(`${base(A)}/manual-packaging/send`, { data: { request_key: `iso-send-${email.split('@')[0]}`, evidence_id: ev.id } })
     expect([403, 404, 409]).toContain(send.status())
     await ctx.close()
   }
