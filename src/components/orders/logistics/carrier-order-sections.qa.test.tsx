@@ -53,7 +53,8 @@ describe('Olva manual selector entrypoint (synthetic, no network)', () => {
   })
   it('mounts the QA-only selector exclusively inside Envío in Confirmados drawer', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/components/orders/confirmed-orders-workspace.tsx'), 'utf8')
-    const shipping = source.slice(source.indexOf('<SectionTitle icon={Truck}>{t("shipping")}</SectionTitle>'))
+    const shippingTitle = '<SectionTitle icon={Truck}>{' + 't(' + '"shipping"' + ')}</SectionTitle>'
+    const shipping = source.slice(source.indexOf(shippingTitle))
     const selector = shipping.indexOf('<ManualTrackingSelector key={order.id} orderId={order.id} allowWrite />')
     const endOfShipping = shipping.indexOf('</section>')
     expect(selector).toBeGreaterThan(0)
