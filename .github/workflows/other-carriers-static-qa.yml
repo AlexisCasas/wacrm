@@ -6,6 +6,7 @@ on:
   pull_request:
     branches:
       - integ/perf03a-inbox-1b-20261203
+      - integ/olva-int02-20261204
   push:
     branches:
       - feat/other-carriers-manual-foundation-20261202
@@ -32,7 +33,7 @@ concurrency:
 jobs:
   static-checks:
     name: TypeScript, lint and pure manual-carrier tests
-    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202' || github.ref == 'refs/heads/integ/olva-int01-20261204' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integ/olva-int01-20261204')
+    if: github.ref == 'refs/heads/feat/other-carriers-manual-foundation-20261202' || github.ref == 'refs/heads/integ/olva-int01-20261204' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'integ/olva-int01-20261204' || github.head_ref == 'integ/olva-int03-20261204'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -182,3 +183,7 @@ jobs:
       - name: Test - Manual pending pagination
         if: success() || failure()
         run: npx --no-install vitest run src/lib/orders/manual-pending-page.test.ts
+
+      - name: UI synthetic - carrier integration and Inbox
+        if: success() || failure()
+        run: npx --no-install vitest run --config vitest.manual-carrier-qa.config.ts src/components/orders/logistics/carrier-order-sections.qa.test.tsx src/components/orders/logistics/manual-pending-preview.test.tsx src/components/inbox/inbox-carrier-shipping.test.tsx

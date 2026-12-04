@@ -76,7 +76,7 @@ export function ManualStatusQa({ orderId }: { orderId: string }) {
   if (!qaStatus) return null;
   return (
     <section className="space-y-3 rounded-lg border border-border p-3"
-      aria-label="Estado de seguimiento manual — QA">
+      aria-label="Estado de seguimiento manual">
       <h5 className="text-xs font-semibold">Estado manual de la agencia</h5>
       {status && <p className="text-xs">Estado actual: <strong>{status.status === "finalized" ? "Finalizado" :
        
@@ -100,9 +100,6 @@ export function ManualStatusQa({ orderId }: { orderId: string }) {
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {blocked && <Button type="button" size="sm" variant="outline" disabled={busy}
         onClick={() => void load()}>Reconsultar estado</Button>}
-      <p className="text-[11px] text-amber-400">
-        Solo QA aislado. Finalizado no activa Shalom; la reapertura exige supervisor y motivo.
-      </p>
     </section>
   );
 }

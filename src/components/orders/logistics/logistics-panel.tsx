@@ -7,8 +7,6 @@ import { History, Loader2, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, type OrderEventView, type PanelData } from "@/components/orders/logistics/api";
 import { PackagingSection } from "@/components/orders/logistics/packaging-section";
-import { ManualTrackingSelector } from "@/components/orders/logistics/manual-tracking-selector";
-import { ManualCarrierDocumentsPreview } from "@/components/orders/logistics/manual-carrier-documents-preview";
 import { StatusStepper, limaDateTime } from "@/components/orders/logistics/shared";
 import { VoucherSection } from "@/components/orders/logistics/voucher-section";
 import { CustomerTemplateActions } from "@/components/orders/logistics/customer-template-actions";
@@ -75,13 +73,6 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
 
         {state === "ready" && data ? (
           <div className="space-y-5">
-            {process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" ? (
-              <>
-                <ManualTrackingSelector orderId={orderId}
-                  allowWrite={process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SELECTOR === "true"} />
-                <ManualCarrierDocumentsPreview orderId={orderId} />
-              </>
-            ) : null}
             <StatusStepper status={data.logistics.status} />
             <VoucherSection orderId={orderId} status={data.logistics.status} vouchers={data.vouchers} onChanged={() => void load()} />
             <CustomerTemplateActions

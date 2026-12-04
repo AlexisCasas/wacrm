@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { ShalomSection } from "@/components/orders/shalom/shalom-section";
 import { ManualCarrierDocumentsPreview } from "@/components/orders/logistics/manual-carrier-documents-preview";
@@ -11,38 +11,36 @@ import { resolveCarrierUiGate, type CarrierUiGate } from "@/lib/orders/manual-ca
 
 // Only the Logistics/Supervisor logistics Inbox mounts this component.
 // No network request or UI change when the feature preview is OFF.
-const PREVIEW = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true";
+const PREVIEW = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "true" ||
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true";
 
 export function InboxCarrierShipping({ orderId }: { orderId: string }) {
   const [gate, setGate] = useState<CarrierUiGate>({ kind: "blocked", agencyName: null });
   const [loading, setLoading] = useState(PREVIEW);
-  const load = useCallback(async (active: () => boolean) => {
-    const response = await api<{ tracking_mode: unknown; manual_agency_name: unknown }>(
-      `/api/orders/logistics/orders/${orderId}/tracking-mode`,
-    );
-    if (active()) {
-      setGate(resolveCarrierUiGate(response.ok, response.body));
-      setLoading(false);
-    }
-  }, [orderId]);
-
   useEffect(() => {
     if (!PREVIEW) return;
     let active = true;
-    const refresh = () => {
+    let sequence = 0;
+    const refresh = async () => {
+      const current = ++sequence;
       setLoading(true);
-      void load(() => active);
+      const response = await api<{ tracking_mode: unknown; manual_agency_name: unknown }>(
+        `/api/orders/logistics/orders/${orderId}/tracking-mode`,
+      );
+      if (!active || current !== sequence) return;
+      setGate(resolveCarrierUiGate(response.ok, response.body));
+      setLoading(false);
     };
     const changed = (event: Event) => {
-      if ((event as CustomEvent<{ orderId?: string }>).detail?.orderId === orderId) refresh();
+      if ((event as CustomEvent<{ orderId?: string }>).detail?.orderId === orderId) void refresh();
     };
-    refresh();
+    void refresh();
     window.addEventListener(LOGISTICS_CHANGED_EVENT, changed);
     return () => {
       active = false;
       window.removeEventListener(LOGISTICS_CHANGED_EVENT, changed);
     };
-  }, [orderId, load]);
+  }, [orderId]);
 
   // Preserve the existing Inbox exactly, including Shalom's original title.
   if (!PREVIEW || (!loading && gate.kind === "shalom")) return (

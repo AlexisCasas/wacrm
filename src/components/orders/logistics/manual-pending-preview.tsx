@@ -92,7 +92,7 @@ export function ManualPendingPreview() {
           <Truck className="size-4 text-primary" aria-hidden />
           <div>
             <p className="text-sm font-medium">Seguimientos manuales</p>
-            <p className="text-[11px] text-muted-foreground">Olva y otras agencias · Solo consulta (QA)</p>
+            <p className="text-[11px] text-muted-foreground">Olva y otras agencias</p>
           </div>
         </div>
         <Button type="button" size="sm" variant="outline" aria-expanded={expanded}

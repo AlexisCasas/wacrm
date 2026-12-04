@@ -68,7 +68,7 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
   it("renders an inert manual component without backend calls", () => {
     mockStatus("pending", false);
     const view = render(<ManualStatusQa orderId={orderId} />);
-    expect(view.container.querySelector('section[aria-label="Estado de seguimiento manual — QA"]')).not.toBeNull();
+    expect(view.container.querySelector('section[aria-label="Estado de seguimiento manual"]')).not.toBeNull();
   });
   it("loads explicit isolated QA configuration before component imports", () => {
     expect(process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW).toBe("true");

@@ -11,7 +11,7 @@ import {
 // GET /api/orders/logistics/manual-pending?limit=25&cursor=...
 // Separate read model for explicitly manual, non-finalized orders only.
 // Does NOT change /api/orders/confirmed, visibility cutoff, Shalom or payments.
-// It is not connected to the UI yet. Data is read with the caller's RLS client.
+// Data is read with the caller's RLS client.
 export async function GET(request: Request) {
   try {
     const auth = await authorize()
