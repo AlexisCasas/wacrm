@@ -69,6 +69,15 @@ BEGIN
 END $$;
 
 DO $$
+BEGIN
+  RAISE NOTICE 'DIAG authenticated profiles SELECT table-level=% ; user_id=% account_id=% operational_role=%',
+    has_table_privilege('authenticated','public.profiles','SELECT'),
+    has_column_privilege('authenticated','public.profiles','user_id','SELECT'),
+    has_column_privilege('authenticated','public.profiles','account_id','SELECT'),
+    has_column_privilege('authenticated','public.profiles','operational_role','SELECT');
+END $$;
+
+DO $$
 DECLARE
   acc uuid := pg_temp.uid('acc'); acc_f uuid := pg_temp.uid('acc_f');
   c1 uuid := pg_temp.uid('conv_c1'); c2 uuid := pg_temp.uid('conv_c2'); c3 uuid := pg_temp.uid('conv_c3'); cf uuid := pg_temp.uid('conv_cf');
