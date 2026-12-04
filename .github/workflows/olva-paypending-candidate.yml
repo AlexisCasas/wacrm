@@ -19,7 +19,7 @@ jobs:
        (github.event.pull_request.head.repo.full_name == github.repository &&
         github.head_ref == 'feat/inbox-confirmed-order-dni-search-20261204'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 150
     env:
       REL_SHA: 759305fb50b8364ac64452460580245403ec3c2f
       NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
@@ -51,8 +51,21 @@ jobs:
           [ -z "$flows" ] || fail "unexpected flow files: $flows"
           other="$(git diff --name-only "$REL_SHA" "$sha" | grep -Ei 'f3-|fase-?3|incident' || true)"
           [ -z "$other" ] || fail "other feature stream files: $other"
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/olva-fix01-qa.yml/runs?head_sha=$sha" \
-            --jq '[.workflow_runs[]|select(.conclusion=="success")]|length' | awk '$1>0{ok=1} END{exit !ok}'
+          # The PR triggers this job and the isolated QA simultaneously.
+          # Wait for a SUCCESS on this exact source SHA; never bypass the gate.
+          qa_url="repos/$GITHUB_REPOSITORY/actions/workflows/olva-fix01-qa.yml/runs?head_sha=$sha&per_page=100"
+          qa_state=pending
+          for attempt in $(seq 1 180); do
+            qa_state="$(gh api "$qa_url" --jq '[.workflow_runs[].conclusion] | if index("success") then "success" elif index("failure") or index("cancelled") or index("timed_out") then "failed" else "pending" end')"
+            case "$qa_state" in
+              success) echo "QA PASS for exact source SHA $sha"; break ;;
+              failed) fail "isolated QA failed for exact source SHA $sha" ;;
+              pending) echo "Isolated QA not complete for $sha ($attempt/180)" ;;
+              *) fail "unexpected isolated QA state: $qa_state" ;;
+            esac
+            sleep 30
+          done
+          [ "$qa_state" = success ] || fail "isolated QA timeout on exact source SHA $sha"
           [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]
           case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo 'Expected HTTPS public Supabase URL'; exit 1;; esac
       - name: Build and inspect image
