@@ -27,16 +27,15 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DELIVERY_STATUSES, INTEGRATION_PENDING_STATUSES, type ConfirmedOrder } from "@/lib/orders/confirmed-orders-types";
 import { formatPrice, statusInfo, type StatusTone } from "@/lib/orders/history";
-import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
+import { CarrierOrderSections } from "@/components/orders/logistics/carrier-order-sections";
+import { ManualTrackingSelector } from "@/components/orders/logistics/manual-tracking-selector";
 import { BulkVouchersButton } from "@/components/orders/logistics/voucher-indicator";
 import { DerivedLogisticsIndicator } from "@/components/orders/shalom/shalom-indicator";
 import { SHIPMENT_CHANGED_EVENT } from "@/components/orders/shalom/api";
 import { LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
 import { ORDER_STATES, type OrderUiStatus } from "@/lib/orders/order-state";
-import { ShalomSection } from "@/components/orders/shalom/shalom-section";
 import { PaymentChip } from "@/components/orders/payments/payment-indicator";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
-import { PaymentsSection } from "@/components/orders/payments/payments-section";
 
 // "Pedidos confirmados" workspace. Consultation of the orders already confirmed in WACRM: it never edits an order, never changes a delivery
 // status and never sends anything. The one write of the list itself is "remove from this list" (not a cancellation). What each user sees is decided by the server (GET /api/orders/confirmed); this screen only renders.
@@ -843,11 +842,13 @@ function OrderDrawer({
             <dt className="text-muted-foreground">{t("colDepartment")}</dt>
             <dd className="font-medium text-foreground">{order.department || t("none")}</dd>
           </dl>
+          {process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+            process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_SELECTOR === "true" ? (
+            <ManualTrackingSelector key={order.id} orderId={order.id} allowWrite />
+          ) : null}
         </section>
 
-        <LogisticsPanel key={order.id} orderId={order.id} />
-        <ShalomSection key={`shalom-${order.id}`} orderId={order.id} />
-        <PaymentsSection key={`payments-${order.id}`} orderId={order.id} />
+        <CarrierOrderSections key={order.id} orderId={order.id} />
       </div>
 
       <div className="border-t border-border p-5">

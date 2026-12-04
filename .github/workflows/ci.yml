@@ -17,6 +17,8 @@ concurrency:
 jobs:
   check:
     name: Lint, typecheck, test, build
+    outputs:
+      first_failed_test: ${{ steps.diagnose.outputs.first_failed_test }}
     runs-on: ubuntu-latest
     # Dummy env vars so `next build` doesn't fail when it reads the
     # public Supabase config at build time. These never leave CI and
@@ -60,7 +62,51 @@ jobs:
         run: npm run typecheck
 
       - name: Test
-        run: npm test
+        id: vitest
+        run: npm test -- --reporter=default --reporter=json --outputFile.json=/tmp/wacrm-vitest-results.json
+
+      - name: Summarize failed test titles (no test data or secrets)
+        id: diagnose
+        if: failure() && steps.vitest.outcome == 'failure'
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs')
+          const file = '/tmp/wacrm-vitest-results.json'
+          let entries = []
+          try {
+            const report = JSON.parse(fs.readFileSync(file, 'utf8'))
+            for (const suite of report.testResults ?? []) {
+              for (const test of suite.assertionResults ?? []) {
+                if (test.status !== 'failed') continue
+                const filename = (suite.name ?? '').replace(/^.*?(src\/)/, '$1')
+                entries.push(filename + ' :: ' + (test.fullName || test.title || 'unnamed'))
+              }
+            }
+          } catch {
+            entries = ['Vitest JSON report unavailable: inspect Test step output']
+          }
+          if (entries.length === 0) entries = ['Vitest failed without individual assertion details']
+          const safe = (value) => value.replace(/[^a-zA-Z0-9 _./:()\[\]-]/g, ' ').slice(0, 170)
+          const title = safe(entries[0])
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'first_failed_test=' + title + '\n')
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
+            '### Failing Vitest tests (names only)\n' + entries.slice(0, 20)
+              .map((entry) => '- ' + safe(entry)).join('\n') + '\n')
+          console.log('FAILED_TEST_COUNT=' + entries.length)
+          for (const entry of entries.slice(0, 20)) console.log('FAILED_TEST=' + safe(entry))
+          NODE
 
       - name: Build
         run: npm run build
+
+  diagnose:
+    name: "CI failed test - ${{ needs.check.outputs.first_failed_test }}"
+    if: always() && needs.check.result == 'failure' && needs.check.outputs.first_failed_test != ''
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Show summarized failed test
+        run: echo "The failed test name is displayed in this job title; no services are called."
