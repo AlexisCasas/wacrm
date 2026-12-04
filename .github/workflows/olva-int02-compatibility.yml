@@ -1,0 +1,75 @@
+name: OLVA-INT-02 compatibility and migration upgrade
+
+on:
+  pull_request:
+    branches: [integ/olva-int01-20261204, integ/perf03a-inbox-1b-20261203]
+    paths:
+      - '.github/workflows/olva-int02-compatibility.yml'
+      - 'scripts/qa/olva-int02/**'
+      - 'scripts/release/migration-ledger.cjs'
+      - 'supabase/**'
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'integ/olva-int02-20261204' ||
+       github.head_ref == 'integ/olva-int01-20261204')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the frozen migration inventories
+        run: |
+          set -euo pipefail
+          node scripts/release/migration-ledger.cjs verify
+          git diff --exit-code --diff-filter=DMRT 06cfcb55a0776707ca29a9bc161bbb94470388d5 HEAD -- supabase/migrations/
+      - name: Boot the production baseline in a disposable local database
+        run: |
+          set -euo pipefail
+          holding="$(mktemp -d)"
+          mv supabase/migrations/20261222*.sql "$holding/"
+          trap 'mv "$holding"/*.sql supabase/migrations/ && rmdir "$holding"' EXIT
+          supabase db start
+          supabase db reset --local --no-seed
+      - name: Record the baseline ledger and apply the Olva migrations
+        run: |
+          set -euo pipefail
+          mapfile -t dbs < <(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
+          test "${#dbs[@]}" -eq 1
+          ledger() {
+            docker exec "${dbs[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -qAt \
+              -c 'SELECT version FROM supabase_migrations.schema_migrations ORDER BY version'
+          }
+          diff -u <(git ls-tree -r --name-only 0ceb530366311ea54ade75bdbe5c5055309959a3 supabase/migrations/ |
+            sed -nE 's@.*/([0-9]+)_.*\.sql$@\1@p' | sort) <(ledger)
+          supabase migration up --local
+          diff -u <(find supabase/migrations -maxdepth 1 -name '*.sql' -printf '%f\n' | cut -d_ -f1 | sort) <(ledger)
+      - name: Verify guards, grants and the existing Olva flow
+        run: |
+          set -euo pipefail
+          mapfile -t dbs < <(docker ps --filter 'name=^supabase_db_' --format '{{.Names}}')
+          test "${#dbs[@]}" -eq 1
+          for test in order-logistics-test verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock \
+            verify-manual-privileges other-carriers-manual-flow-test; do
+            docker exec -i "${dbs[0]}" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < "supabase/ci/$test.sql"
+          done
+      - name: Exercise H1 compatibility and concurrent operations
+        run: |
+          python -m pip install 'psycopg[binary]==3.3.9'
+          python scripts/qa/olva-int02/verify.py

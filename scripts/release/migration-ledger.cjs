@@ -84,7 +84,7 @@ function verify() {
   if (carriers.schema !== 1 || carriers.scope !== 'other-carriers-manual') {
     problems.push('invalid other-carriers manifest header')
   }
-  if (carrierMigrations.length !== 17) problems.push('expected exactly 17 other-carriers migrations')
+  if (carrierMigrations.length !== 18) problems.push('expected exactly 18 other-carriers migrations')
   const carrierVersions = new Set()
   for (let i = 0; i < carrierMigrations.length; i++) {
     const r = carrierMigrations[i]

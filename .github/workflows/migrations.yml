@@ -163,6 +163,11 @@ jobs:
           url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
           psql "$url" -X -v ON_ERROR_STOP=1 -f scripts/ops/shalom-h1/ROLLBACK.sql
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20261220000000_shalom_auto_register_validated_voucher.sql
+          # Reapplying H1 restores its pre-Olva classifier and guide lookup.
+          olva=supabase/migrations/20261222000017_olva_shalom_compatibility.sql
+          if [ -f "$olva" ]; then
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "$olva"
+          fi
           bash scripts/qa/shalom-h1/run-sql.sh
 
       - name: Prove ROLLBACK.sql on a disposable database (audit trail intact, schema restored) - run LAST

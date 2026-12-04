@@ -30,7 +30,7 @@ jobs:
           def tree(ref):
               entries = subprocess.check_output(['git','ls-tree','-rz',ref]).split(b'\0')
               return {p.decode(): meta.decode() for e in entries if e for meta,p in [e.split(b'\t',1)]}
-          a,b,c,d=map(tree,['1719cfd049fd291b811bae5c92944b02276c3c94','0ceb530366311ea54ade75bdbe5c5055309959a3','1f813223cb4bc02270a3416cefe9962f38da089d','HEAD'])
+          a,b,c,d,head=map(tree,['1719cfd049fd291b811bae5c92944b02276c3c94','0ceb530366311ea54ade75bdbe5c5055309959a3','1f813223cb4bc02270a3416cefe9962f38da089d','06cfcb55a0776707ca29a9bc161bbb94470388d5','HEAD'])
           exempt={'.github/workflows/ci.yml','.github/workflows/other-carriers-sql-qa.yml','.github/workflows/other-carriers-static-qa.yml'}
           for p in set(a)|set(b)|set(c):
               if p in exempt: continue
@@ -44,6 +44,9 @@ jobs:
           versions=[p.split('/')[-1].split('_')[0] for p in new]
           assert len(versions)==len(set(versions))
           assert len(new)-len(old)==17
+          assert all(head.get(p)==d[p] for p in new), 'A migration from INT-01 was altered or removed'
+          current=[p.split('/')[-1].split('_')[0] for p in head if p.startswith('supabase/migrations/') and p.endswith('.sql')]
+          assert len(current)==len(set(current)), 'Duplicate migration version'
           print('OLVA_INT01_TREE_PRESERVATION=PASS')
           PY
       - uses: actions/setup-node@v7

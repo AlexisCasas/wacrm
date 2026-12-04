@@ -139,9 +139,9 @@ jobs:
           save_dir="$(mktemp -d)"
           cp "$file" "$save_dir/original.sql"
           shopt -s nullglob
-          later=(supabase/migrations/2026122200000[1-9]_*.sql supabase/migrations/2026122200001[0-6]_*.sql)
-          if [ "${#later[@]}" -ne 16 ]; then
-            echo "::error::Expected 16 later manual migrations; got ${#later[@]}"
+          later=(supabase/migrations/2026122200000[1-9]_*.sql supabase/migrations/2026122200001[0-7]_*.sql)
+          if [ "${#later[@]}" -ne 17 ]; then
+            echo "::error::Expected 17 later manual migrations; got ${#later[@]}"
             exit 1
           fi
           for other in "${later[@]}"; do mv "$other" "$save_dir/"; done
@@ -180,9 +180,9 @@ jobs:
           set -euo pipefail
           temp_dir="$(mktemp -d)"
           shopt -s nullglob
-          later=(supabase/migrations/2026122200000[1-9]_*.sql supabase/migrations/2026122200001[0-6]_*.sql)
-          if [ "${#later[@]}" -ne 16 ]; then
-            echo "::error::Expected 16 migrations in 00001..00016; found ${#later[@]}"
+          later=(supabase/migrations/2026122200000[1-9]_*.sql supabase/migrations/2026122200001[0-7]_*.sql)
+          if [ "${#later[@]}" -ne 17 ]; then
+            echo "::error::Expected 17 migrations in 00001..00017; found ${#later[@]}"
             exit 1
           fi
           for file in "${later[@]}"; do mv "$file" "$temp_dir/"; done
@@ -226,9 +226,9 @@ jobs:
           set -euo pipefail
           temp_dir="$(mktemp -d)"
           shopt -s nullglob
-          later=(supabase/migrations/2026122200000[4-9]_*.sql supabase/migrations/2026122200001[0-6]_*.sql)
-          if [ "${#later[@]}" -ne 13 ]; then
-            echo "::error::Expected 13 migrations in 00004..00016; found ${#later[@]}"
+          later=(supabase/migrations/2026122200000[4-9]_*.sql supabase/migrations/2026122200001[0-7]_*.sql)
+          if [ "${#later[@]}" -ne 14 ]; then
+            echo "::error::Expected 14 migrations in 00004..00017; found ${#later[@]}"
             exit 1
           fi
           for file in "${later[@]}"; do mv "$file" "$temp_dir/"; done
@@ -255,9 +255,9 @@ jobs:
           set -euo pipefail
           temp_dir="$(mktemp -d)"
           shopt -s nullglob
-          later=(supabase/migrations/2026122200000[89]_*.sql supabase/migrations/2026122200001[0-6]_*.sql)
-          if [ "${#later[@]}" -ne 9 ]; then
-            echo "::error::Expected nine migrations in 00008..00016; found ${#later[@]}"
+          later=(supabase/migrations/2026122200000[89]_*.sql supabase/migrations/2026122200001[0-7]_*.sql)
+          if [ "${#later[@]}" -ne 10 ]; then
+            echo "::error::Expected ten migrations in 00008..00017; found ${#later[@]}"
             exit 1
           fi
           for file in "${later[@]}"; do mv "$file" "$temp_dir/"; done
