@@ -95,6 +95,7 @@ BEGIN
     EXECUTE p_sql INTO r;
   EXCEPTION WHEN OTHERS THEN
     r := 'ERR:' || SQLSTATE;
+    RAISE NOTICE 'DIAG % failed with % (%): %', p_caller, SQLSTATE, SQLERRM, left(p_sql, 90);
   END;
   RESET ROLE;
   RETURN r;
