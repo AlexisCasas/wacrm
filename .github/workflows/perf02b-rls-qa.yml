@@ -1,0 +1,86 @@
+name: PERF-02B RLS and Realtime QA
+on:
+  pull_request:
+    paths:
+      - 'scripts/qa/perf02b/**'
+      - '.github/workflows/perf02b-rls-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  authorization:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Start disposable full stack
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start
+          supabase db reset --local --no-seed
+          command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+      - name: Baseline, candidate and rollback with actual authenticated WebSockets
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/perf02b"
+          eval "$(supabase status -o env)"
+          export LOCAL_URL="$API_URL" LOCAL_SERVICE="$SERVICE_ROLE_KEY" LOCAL_ANON="$ANON_KEY"
+          run_sql() { psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$1"; }
+          for phase in base candidate rollback; do
+            case "$phase" in
+              candidate)
+                supabase db reset --local --no-seed
+                run_sql scripts/qa/perf02b/candidate.sql
+                ;;
+              rollback)
+                supabase db reset --local --no-seed
+                run_sql scripts/qa/perf02b/candidate.sql
+                run_sql scripts/qa/perf02b/rollback.sql
+                ;;
+            esac
+            run_sql supabase/ci/conversation-handoff-test.sql
+            run_sql supabase/ci/conversation-routing-test.sql
+            node scripts/qa/perf02b/realtime.cjs | tee "$RUNNER_TEMP/perf02b/$phase.log"
+            grep '^RPC_SNAPSHOT ' "$RUNNER_TEMP/perf02b/$phase.log" > "$RUNNER_TEMP/perf02b/$phase.rpc"
+            if [ "$phase" != base ]; then diff -u "$RUNNER_TEMP/perf02b/base.rpc" "$RUNNER_TEMP/perf02b/$phase.rpc"; fi
+          done
+          echo PERF02B_RPC_EQUIVALENCE=PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf02b-realtime
+          path: ${{ runner.temp }}/perf02b
+  point-read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase db start
+          supabase db reset --local --no-seed
+          command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+          mkdir -p "$RUNNER_TEMP/perf02b"
+          OUT="$RUNNER_TEMP/perf02b" bash scripts/qa/perf02b/point-read.sh | tee "$RUNNER_TEMP/perf02b/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf02b-point-read
+          path: ${{ runner.temp }}/perf02b
