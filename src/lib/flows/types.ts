@@ -30,6 +30,8 @@ export interface StartNodeConfig {
 export interface SendMessageNodeConfig {
   /** Plain text sent to the customer; can interpolate {{vars.X}}. */
   text: string;
+  /** Explicit opt-in for a temporary Commercial badge after a successful payment-method send. */
+  mark_payment_pending_24h?: boolean;
   /** Auto-advance target after the message lands at Meta. */
   next_node_key: string;
 }
