@@ -71,6 +71,8 @@ echo "SHARED_MOUNT_SOURCES=$mount_count"
 echo "SHARED_PUBLISHED_HOST_PORTS=$port_count"
 if (( net_count > 0 || mount_count > 0 || port_count > 0 )); then
   echo 'RESULT=BLOCKED: shared Docker resources require operator investigation'
+  echo 'CONCLUSION=NO-GO'
+  exit 3
 else
   echo 'RESULT=REVIEW_REQUIRED: no common resources observed among listed containers'
 fi
