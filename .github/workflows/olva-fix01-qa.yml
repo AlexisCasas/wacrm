@@ -110,7 +110,7 @@ jobs:
           npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
       - name: Stop phase A server
         if: always()
-        run: kill "$(cat app.pid)" 2>/dev/null || true
+        run: bash scripts/qa/olva-fix01/stop-server.sh
       - name: E2E phase B (packaging and send ON, simulated WhatsApp transport)
         env:
           META_MOCK_LOG: ${{ runner.temp }}/meta-b.jsonl
@@ -122,13 +122,14 @@ jobs:
           WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
           WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
           WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          ! curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login
           nohup npx next start -p 3100 > app-b.log 2>&1 &
           echo $! > app.pid
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
           npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
       - name: Stop phase B server
         if: always()
-        run: kill "$(cat app.pid)" 2>/dev/null || true
+        run: bash scripts/qa/olva-fix01/stop-server.sh
       - name: Regression E2E (existing OLVA-INT-04 manual flow, Shalom separation, cross-account)
         env:
           META_MOCK_LOG: ${{ runner.temp }}/meta-r.jsonl
@@ -140,11 +141,12 @@ jobs:
           WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
           WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
           WACRM_MANUAL_CARRIER_SEND_ENABLED=false WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          ! curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login
           nohup npx next start -p 3100 > app-r.log 2>&1 &
           echo $! > app.pid
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
           npx playwright test -c scripts/qa/olva-int04/e2e/playwright.config.mjs
-          kill "$(cat app.pid)" 2>/dev/null || true
+          bash scripts/qa/olva-fix01/stop-server.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
