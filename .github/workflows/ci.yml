@@ -64,6 +64,13 @@ jobs:
       - name: Test complete suite (mandatory unsharded regression gate)
         run: npm test
 
+      # Diagnose possible shared-state/worker interference ONLY after a full-suite failure.
+      # The original failure remains blocking; this must not make a red suite green.
+      - name: Diagnose full suite serially after failure (nonblocking)
+        if: ${{ failure() && !cancelled() }}
+        continue-on-error: true
+        run: npm test -- --maxWorkers=1 --no-file-parallelism
+
       # Investigate the previously intermittent Vitest shard without making
       # diagnostic runs gate the build; any unsharded failure remains blocking.
       - name: Diagnose shard 3 subgroup 1/4 (nonblocking)
