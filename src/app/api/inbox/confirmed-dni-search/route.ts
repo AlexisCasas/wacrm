@@ -35,10 +35,9 @@ export async function POST(request: Request) {
       .select("contact_id, conversation_id")
       .eq("account_id", ctx.accountId)
       .eq("dni", dni)
-      .order("confirmed_at", { ascending: false })
-      .limit(51);
+      .order("confirmed_at", { ascending: false });
     if (access.visibleFrom) query = query.gte("confirmed_at", access.visibleFrom);
-    const { data, error } = await query;
+    const { data, error } = await query.limit(51);
     if (error) {
       console.error("[inbox] confirmed DNI lookup failed", { code: error.code });
       return NextResponse.json({ error: "lookup_failed" }, { status: 500 });
