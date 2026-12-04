@@ -26,6 +26,7 @@ async function main() {
   const a=users.owner.account, b=users.foreign.account
   const patch = (name, fields) => data(admin.from('profiles').update(fields).eq('user_id',users[name].id).select('user_id').single())
   for(const [name,role,area] of [['sup','agent','supervisor'],['comm','agent','commercial'],['logi','agent','logistics'],['none','agent',null],['viewer','viewer','supervisor']]) await patch(name,{account_id:a,account_role:role,operational_role:area})
+  await patch('owner',{operational_role:null})
   await patch('foreign',{operational_role:'supervisor'})
   const flag = enabled => data(admin.from('order_integration_settings').upsert({account_id:a,logistics_mvp_enabled:enabled,confirm_enabled:true}))
   await flag(true)
@@ -46,7 +47,8 @@ async function main() {
       const cs=await data(cl.from('conversations').select('id').eq('id',v.id))
       const ms=await data(cl.from('messages').select('id').eq('conversation_id',v.id))
       ok(label+' '+n+' conversation/history',cs.length===Number(yes)&&(ms.length>0)===yes)
-      if(n!=='foreign') ok(label+' '+n+' cross-tenant denied',(await data(cl.from('conversations').select('id').eq('id',fv.id))).length===0)
+      const foreignVisible=n==='foreign'||(label==='tenant-moved'&&n==='comm')
+      ok(label+' '+n+' second tenant visibility',(await data(cl.from('conversations').select('id').eq('id',fv.id))).length===Number(foreignVisible))
     }
   }
   // Filter callbacks by exact row id/marker, never count unrelated events.
