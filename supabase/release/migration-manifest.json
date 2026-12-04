@@ -570,6 +570,17 @@
       ],
       "status": "pending",
       "note": "Processed requires a validated voucher AND the customer voucher template sent for it; the carrier's at-origin alone no longer counts. Mapping and read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
+    },
+    {
+      "new_version": "20261207000003",
+      "new_file": "20261207000003_commercial_payment_pending.sql",
+      "sha256": "d536c8a7dd2cbe537dedd7549f5773d3b8c890e731214c37854dee88e8bae723",
+      "depends_on": [
+        "001",
+        "20261121000000"
+      ],
+      "status": "pending",
+      "note": "Commercial-only, opt-in 24h Payment Pending visual marker after a successful send_message Flow node. RLS scoped to account and commercial/supervisor operational roles. No order state, contact-tag mutation or data backfill. Requires isolated QA and explicit production approval."
     }
   ]
 }

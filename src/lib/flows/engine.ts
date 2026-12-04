@@ -54,6 +54,7 @@ import { isDurableWaitExecutionEnabledForAccount } from "@/lib/flows/durable-wai
 import { computeResumeAt, durableWaitSeconds, isDurableWaitConfig } from "@/lib/flows/durable-wait";
 import { NATIVE_CONTACT_CONDITION_FIELDS } from "@/lib/flows/condition-references";
 import { randomUUID } from "node:crypto";
+import { paymentPendingExpiry } from "@/lib/inbox/payment-pending";
 import {
   CUSTOMER_ACTIVITY_SUBJECT,
   INHERITED_REFERENCE_KEY,
@@ -1181,6 +1182,21 @@ async function advanceFromNodeKey(
           ...(recipient_kind ? { recipient_kind } : {}),
         });
         if (referenceKeys.has(node.node_key)) await recordSendReference(db, run, node.node_key, whatsapp_message_id);
+        if (cfg.mark_payment_pending_24h === true) {
+          // A failed badge write cannot turn a successful WhatsApp send into a retry.
+          const sentAt = new Date();
+          try {
+            const { error: badgeError } = await db.from("commercial_payment_pending").upsert({
+              account_id: run.account_id,
+              conversation_id: run.conversation_id!,
+              sent_at: sentAt.toISOString(),
+              expires_at: paymentPendingExpiry(sentAt).toISOString(),
+            }, { onConflict: "account_id,conversation_id" });
+            if (badgeError) console.error("[flows] commercial payment badge write failed:", badgeError.message);
+          } catch (badgeError) {
+            console.error("[flows] commercial payment badge write failed:", badgeError);
+          }
+        }
       } catch (err) {
         if (err instanceof ContactBlockedError) {
           await endRunForContactBlocked(db, run.id, node.node_key, sendGuardReason(err));

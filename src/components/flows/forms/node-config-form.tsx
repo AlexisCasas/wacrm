@@ -88,6 +88,15 @@ export function NodeConfigForm({
             rows={6}
             variables
           />
+          <label className="flex items-start gap-2 rounded-md border border-border p-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={(cfg as { mark_payment_pending_24h?: boolean }).mark_payment_pending_24h === true}
+              onChange={(event) => onUpdateConfig({ mark_payment_pending_24h: event.target.checked })}
+            />
+            <span>Marcar Pago pendiente durante 24 horas al enviar este mensaje (solo Comercial y Supervisores).</span>
+          </label>
           <NextNodeRow
             value={(cfg as { next_node_key?: string }).next_node_key ?? ""}
             allNodes={allNodes}
