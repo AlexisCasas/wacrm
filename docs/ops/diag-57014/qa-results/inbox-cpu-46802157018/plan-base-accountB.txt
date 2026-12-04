@@ -1,0 +1,57 @@
+{"sub" : "00000000-0000-4000-8000-000000000005", "role" : "authenticated"}
+Limit  (cost=122686.44..122688.94 rows=1000 width=214) (actual time=370.801..371.022 rows=1000 loops=1)
+  Buffers: shared hit=142333
+  ->  Sort  (cost=122686.44..122689.25 rows=1122 width=214) (actual time=370.800..370.961 rows=1000 loops=1)
+        Sort Key: c.last_message_at DESC, c.id
+        Sort Method: top-N heapsort  Memory: 1763kB
+        Buffers: shared hit=142333
+        ->  Nested Loop  (cost=96.41..122629.60 rows=1122 width=214) (actual time=1.572..366.926 rows=10112 loops=1)
+              Buffers: shared hit=142327
+              ->  Index Scan using idx_conversations_account on conversations c  (cost=0.29..5449.01 rows=1122 width=182) (actual time=1.354..189.508 rows=10112 loops=1)
+                    Index Cond: (account_id = 'd31c68a8-61cf-4542-94dc-bded354ec8fc'::uuid)
+                    Filter: (is_account_member(account_id, 'viewer'::account_role_enum) AND conversation_operational_access(account_id, id))
+                    Buffers: shared hit=71543
+              ->  Subquery Scan on x  (cost=96.12..104.42 rows=1 width=290) (actual time=0.011..0.011 rows=1 loops=10112)
+                    Buffers: shared hit=70784
+                    ->  Limit  (cost=96.12..104.41 rows=1 width=298) (actual time=0.011..0.011 rows=1 loops=10112)
+                          Buffers: shared hit=70784
+                          ->  Nested Loop Left Join  (cost=96.12..104.41 rows=1 width=298) (actual time=0.010..0.010 rows=1 loops=10112)
+                                Buffers: shared hit=70784
+                                ->  Index Scan using contacts_pkey on contacts ct  (cost=0.29..8.56 rows=1 width=266) (actual time=0.009..0.009 rows=1 loops=10112)
+                                      Index Cond: (id = c.contact_id)
+                                      Filter: ((NOT blocked) AND is_account_member(account_id, 'viewer'::account_role_enum))
+                                      Buffers: shared hit=50560
+                                ->  Aggregate  (cost=95.83..95.84 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=10112)
+                                      Buffers: shared hit=20224
+                                      ->  Subquery Scan on t  (cost=4.34..95.81 rows=4 width=24) (actual time=0.001..0.001 rows=0 loops=10112)
+                                            Buffers: shared hit=20224
+                                            ->  Limit  (cost=4.34..95.77 rows=4 width=32) (actual time=0.001..0.001 rows=0 loops=10112)
+                                                  Buffers: shared hit=20224
+                                                  ->  Nested Loop Left Join  (cost=4.34..95.77 rows=4 width=32) (actual time=0.001..0.001 rows=0 loops=10112)
+                                                        Buffers: shared hit=20224
+                                                        ->  Bitmap Heap Scan on contact_tags cta  (cost=4.19..61.99 rows=4 width=16) (actual time=0.000..0.000 rows=0 loops=10112)
+                                                              Recheck Cond: (contact_id = ct.id)
+                                                              Filter: (EXISTS(SubPlan 1) OR EXISTS(SubPlan 3))
+                                                              Buffers: shared hit=20224
+                                                              ->  Bitmap Index Scan on idx_contact_tags_contact  (cost=0.00..4.19 rows=5 width=0) (actual time=0.000..0.000 rows=0 loops=10112)
+                                                                    Index Cond: (contact_id = ct.id)
+                                                                    Buffers: shared hit=20224
+                                                              SubPlan 1
+                                                                ->  Index Only Scan using idx_contacts_id_account on contacts c_1  (cost=0.41..4.93 rows=1 width=0) (never executed)
+                                                                      Index Cond: (id = cta.contact_id)
+                                                                      Filter: (is_account_member(account_id, 'viewer'::account_role_enum) AND is_account_member(account_id, 'viewer'::account_role_enum))
+                                                                      Heap Fetches: 0
+                                                              SubPlan 3
+                                                                ->  Index Only Scan using idx_contacts_id_account on contacts c_2  (cost=0.41..4.93 rows=1 width=0) (never executed)
+                                                                      Index Cond: (id = cta.contact_id)
+                                                                      Filter: (is_account_member(account_id, 'viewer'::account_role_enum) AND is_account_member(account_id, 'agent'::account_role_enum))
+                                                                      Heap Fetches: 0
+                                                        ->  Subquery Scan on g  (cost=0.15..8.43 rows=1 width=146) (never executed)
+                                                              ->  Limit  (cost=0.15..8.42 rows=1 width=122) (never executed)
+                                                                    ->  Index Scan using tags_pkey on tags tg_  (cost=0.15..8.42 rows=1 width=122) (never executed)
+                                                                          Index Cond: (id = cta.tag_id)
+                                                                          Filter: is_account_member(account_id, 'viewer'::account_role_enum)
+Planning:
+  Buffers: shared hit=544
+Planning Time: 1.066 ms
+Execution Time: 371.655 ms

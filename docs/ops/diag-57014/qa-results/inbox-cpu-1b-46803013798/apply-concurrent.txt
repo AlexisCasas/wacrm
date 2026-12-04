@@ -1,0 +1,1 @@
+ABORT: the migration must hold exactly one CREATE INDEX CONCURRENTLY

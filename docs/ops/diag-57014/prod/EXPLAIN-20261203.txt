@@ -1,0 +1,91 @@
+PRODUCTION (real data), 2026-12-03 ~23:07Z, READ ONLY transaction, rolled back. Script: ../sql/prod-readonly-measurements.sql
+Taken during a search spike (host load average 8.73 / 7.62 / 6.43 on 4 CPU): millisecond values include contention.
+Only plans A and B are EXPLAIN ANALYZE. C, D and E are plain EXPLAIN (no execution, no timings).
+No EXPLAIN ANALYZE of the full PostgREST query exists for production; see ../sql/prod-query-texts.sql for its completed-call statistics.
+Identifiers are never printed (the account comes from a session setting).
+
+Cardinality at capture
+  conversations in the flagged (largest) account: 35443
+  conversation_routing: logistics 1870, shared 1
+
+== A. ordering only, RLS bypassed (owner)
+ Limit (actual time=70.568..87.149 rows=1000 loops=1)
+   Buffers: shared hit=1366
+   ->  Gather Merge (actual time=70.566..87.083 rows=1000 loops=1)
+         Workers Planned: 1
+         Workers Launched: 1
+         Buffers: shared hit=1366
+         ->  Sort (actual time=50.088..50.161 rows=876 loops=2)
+               Sort Key: last_message_at DESC, id
+               Sort Method: top-N heapsort  Memory: 168kB
+               Buffers: shared hit=1366
+               Worker 0:  Sort Method: top-N heapsort  Memory: 175kB
+               ->  Parallel Seq Scan on conversations (actual time=0.017..40.053 rows=17722 loops=2)
+                     Filter: (account_id = (current_setting('qa.acc'::text))::uuid)
+                     Rows Removed by Filter: 5428
+                     Buffers: shared hit=1321
+ Planning:
+   Buffers: shared hit=18
+ Planning Time: 0.182 ms
+ Execution Time: 87.273 ms
+
+== B. policy cost on a bounded sample of 2000 rows (authenticated supervisor)
+ Aggregate (actual time=222.412..222.413 rows=1 loops=1)
+   Buffers: shared hit=16293
+   ->  Limit (actual time=5.301..218.680 rows=2000 loops=1)
+         Buffers: shared hit=16293
+         ->  Bitmap Heap Scan on conversations (actual time=5.299..213.022 rows=2000 loops=1)
+               Recheck Cond: (account_id = (current_setting('qa.acc'::text))::uuid)
+               Filter: (is_account_member(account_id, 'viewer'::account_role_enum) AND conversation_operational_access(account_id, id))
+               Heap Blocks: exact=77
+               Buffers: shared hit=16293
+               ->  Bitmap Index Scan on idx_conversations_account (actual time=0.925..0.925 rows=36295 loops=1)
+                     Index Cond: (account_id = (current_setting('qa.acc'::text))::uuid)
+                     Buffers: shared hit=43
+ Planning:
+   Buffers: shared hit=6
+ Planning Time: 0.257 ms
+ Execution Time: 222.562 ms
+
+== C. plan list (no analyze)
+ Limit
+   ->  Sort
+         Sort Key: last_message_at DESC, id
+         ->  Bitmap Heap Scan on conversations
+               Recheck Cond: (account_id = (current_setting('qa.acc'::text))::uuid)
+               Filter: (is_account_member(account_id, 'viewer'::account_role_enum) AND conversation_operational_access(account_id, id))
+               ->  Bitmap Index Scan on idx_conversations_account
+                     Index Cond: (account_id = (current_setting('qa.acc'::text))::uuid)
+
+== D. plan search by last_message_text (no analyze)
+ Limit
+   ->  Sort
+         Sort Key: last_message_at DESC, id
+         ->  Bitmap Heap Scan on conversations
+               Recheck Cond: (account_id = (current_setting('qa.acc'::text))::uuid)
+               Filter: (is_account_member(account_id, 'viewer'::account_role_enum) AND conversation_operational_access(account_id, id) AND (last_message_text ~~* '%zzqx%'::text))
+               ->  Bitmap Index Scan on idx_conversations_account
+                     Index Cond: (account_id = (current_setting('qa.acc'::text))::uuid)
+
+== E. plan dashboard messages (no analyze)
+ Limit
+   ->  Sort
+         Sort Key: messages.created_at
+         ->  Seq Scan on messages
+               Filter: ((created_at >= (now() - '7 days'::interval)) AND ((ANY (conversation_id = (hashed SubPlan 2).col1)) OR (ANY (conversation_id = (hashed SubPlan 4).col1))))
+               SubPlan 2
+                 ->  Seq Scan on conversations c
+                       Filter: (is_account_member(account_id, 'viewer'::account_role_enum) AND conversation_operational_access(account_id, id) AND is_account_member(account_id, 'viewer'::account_role_enum) AND conversation_operational_access(account_id, id))
+               SubPlan 4
+                 ->  Seq Scan on conversations c_1
+                       Filter: (is_account_member(account_id, 'viewer'::account_role_enum) AND conversation_operational_access(account_id, id) AND is_account_member(account_id, 'agent'::account_role_enum) AND conversation_operational_access(account_id, id))
+
+Approximate table statistics (pg_stat_user_tables, same day)
+  table                 live_tup   dead_tup   heap      indexes
+  conversations            46297       2579   10 MB     12 MB     (n_tup_upd 183264, n_tup_hot_upd 176452)
+  contacts                 46309        170   12 MB     11 MB
+  messages                916185      32723   511 MB    524 MB
+  conversation_routing      1871          1   184 kB    88 kB
+  contact_tags              1864        382   360 kB    824 kB
+  order_confirmations       1903 (exact count)
+Settings: authenticated statement_timeout=8s; anon 3s; PGRST_DB_MAX_ROWS=1000; shared_buffers 128 MB; work_mem 4 MB; random_page_cost 4.

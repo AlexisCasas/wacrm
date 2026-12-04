@@ -1,0 +1,59 @@
+profiles: 1:true/owner/supervisor 2:true/agent/commercial 3:true/agent/logistics 4:true/agent/- 5:false/owner/- 6:false/owner/- 7:true/viewer/supervisor
+seeded: 33657 / 10112 / 4 conversations; routing=1751
+psql:scripts/qa/inbox-cpu/rollback-1b.sql:1: NOTICE:  index "conversations_account_last_message_idx" does not exist, skipping
+== variant base
+RESULT bench variant=base user=supervisor median_ms=1267.489 visible=33657 b3976ea51334fe110afb4aca4eff8efd
+RESULT bench variant=base user=commercial median_ms=1296.474 visible=32006 d2f2882591b2cea8a2e15143258cc405
+RESULT bench variant=base user=logistics median_ms=744.273 visible=1701 d442fadd2c91695f8b7d4abfea83a2cf
+RESULT bench variant=base user=norole median_ms=727.755 visible=0 -
+RESULT bench variant=base user=viewer_supervisor median_ms=1501.474 visible=33657 b3976ea51334fe110afb4aca4eff8efd
+RESULT bench variant=base user=accountB median_ms=372.713 visible=10112 ca132420c30151898bf35e326a9de7f2
+RESULT bench variant=base user=accountC median_ms=1.982 visible=4 82735294630bab3371c507a1266d59b8
+== variant 1b
+RESULT bench variant=1b user=supervisor median_ms=41.712 visible=33657 b3976ea51334fe110afb4aca4eff8efd
+RESULT bench variant=1b user=commercial median_ms=45.035 visible=32006 d2f2882591b2cea8a2e15143258cc405
+RESULT bench variant=1b user=logistics median_ms=447.479 visible=1701 d442fadd2c91695f8b7d4abfea83a2cf
+RESULT bench variant=1b user=norole median_ms=737.721 visible=0 -
+RESULT bench variant=1b user=viewer_supervisor median_ms=49.161 visible=33657 b3976ea51334fe110afb4aca4eff8efd
+RESULT bench variant=1b user=accountB median_ms=40.204 visible=10112 ca132420c30151898bf35e326a9de7f2
+RESULT bench variant=1b user=accountC median_ms=2.048 visible=4 82735294630bab3371c507a1266d59b8
+psql:scripts/qa/inbox-cpu/candidate-1c.sql:6: NOTICE:  schema "internal_rls" already exists, skipping
+== variant 1c
+RESULT bench variant=1c user=supervisor median_ms=608.741 visible=33657 b3976ea51334fe110afb4aca4eff8efd
+RESULT bench variant=1c user=commercial median_ms=616.228 visible=32006 d2f2882591b2cea8a2e15143258cc405
+RESULT bench variant=1c user=logistics median_ms=48.785 visible=1701 d442fadd2c91695f8b7d4abfea83a2cf
+RESULT bench variant=1c user=norole median_ms=5.318 visible=0 -
+RESULT bench variant=1c user=viewer_supervisor median_ms=716.264 visible=33657 b3976ea51334fe110afb4aca4eff8efd
+RESULT bench variant=1c user=accountB median_ms=184.310 visible=10112 ca132420c30151898bf35e326a9de7f2
+RESULT bench variant=1c user=accountC median_ms=1.455 visible=4 82735294630bab3371c507a1266d59b8
+psql:scripts/qa/inbox-cpu/candidate-1c.sql:6: NOTICE:  schema "internal_rls" already exists, skipping
+== variant both
+RESULT bench variant=both user=supervisor median_ms=22.030 visible=33657 b3976ea51334fe110afb4aca4eff8efd
+RESULT bench variant=both user=commercial median_ms=25.233 visible=32006 d2f2882591b2cea8a2e15143258cc405
+RESULT bench variant=both user=logistics median_ms=36.269 visible=1701 d442fadd2c91695f8b7d4abfea83a2cf
+RESULT bench variant=both user=norole median_ms=10.406 visible=0 -
+RESULT bench variant=both user=viewer_supervisor median_ms=25.011 visible=33657 b3976ea51334fe110afb4aca4eff8efd
+RESULT bench variant=both user=accountB median_ms=20.721 visible=10112 ca132420c30151898bf35e326a9de7f2
+RESULT bench variant=both user=accountC median_ms=1.507 visible=4 82735294630bab3371c507a1266d59b8
+RESULT PASS expected rows supervisor=33657
+RESULT PASS expected rows logistics=1701
+RESULT PASS expected rows norole=0
+RESULT PASS expected rows viewer_supervisor=33657
+RESULT PASS commercial sees the 32006 not routed only to logistics (33657 - 1651)
+RESULT PASS every user sees exactly the same conversations (count and id hash) under all variants
+psql:scripts/qa/inbox-cpu/rollback-1b.sql:1: NOTICE:  index "conversations_account_last_message_idx" does not exist, skipping
+psql:scripts/qa/inbox-cpu/rollback-1b.sql:1: NOTICE:  index "conversations_account_last_message_idx" does not exist, skipping
+psql:scripts/qa/inbox-cpu/candidate-1c.sql:6: NOTICE:  schema "internal_rls" already exists, skipping
+RESULT PASS account B user sees 0 rows of account A
+RESULT PASS account A commercial sees 0 rows of account B
+RESULT PASS user without operational area sees 0 (flag on)
+anon: ERROR:  permission denied for function conv_accounts
+RESULT PASS anon sees nothing
+RESULT PASS anon cannot execute the helpers
+commercial calling helper directly returns: 1701 (internal schema; not exposed by the API)
+RESULT PASS internal_rls is not an API-exposed schema
+supervisor sees routing rows: 1751 (policy of conversation_routing unchanged)
+psql:scripts/qa/inbox-cpu/rollback-1b.sql:1: NOTICE:  index "conversations_account_last_message_idx" does not exist, skipping
+RESULT write-cost update of 5000 last_message_at: without index 97.786 ms, with index 108.483 ms
+RESULT index build (non-concurrent, 47k rows): 53 ms, size 2536 kB
+RESULT fails=0

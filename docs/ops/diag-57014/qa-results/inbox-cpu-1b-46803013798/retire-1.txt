@@ -1,0 +1,3 @@
+NOTICE:  index "idx_conversations_account_last_message_id" does not exist, skipping
+DROP INDEX
+retire exit=0; remaining: 0

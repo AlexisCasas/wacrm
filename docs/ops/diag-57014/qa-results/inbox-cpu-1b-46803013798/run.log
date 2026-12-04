@@ -1,0 +1,50 @@
+seeded: 33657 / 10112 / 4 conversations
+RESULT PASS no existing index on conversations(last_message_at) before 1B
+RESULT PASS no invalid index before
+== BEFORE (production schema, no index)
+RESULT before user=supervisor median_ms=2290.893 visible=33657 41245574a516eead63dd320f060066d2
+RESULT before user=commercial median_ms=2365.129 visible=32006 c3dc8387cb8a64a73cbfb0fcfdec7321
+RESULT before user=logistics median_ms=1249.396 visible=1701 82f96bfbf19c034fae6d8fd8d1549f23
+RESULT before user=norole median_ms=1198.169 visible=0 -
+RESULT before user=accountB median_ms=684.270 visible=10112 0d7e8bda1ab7c2c7e3085255502e1067
+== concurrent traffic
+ABORT: the migration must hold exactly one CREATE INDEX CONCURRENTLY
+RESULT FAIL apply.sh exit 2 with traffic
+RESULT FAIL index state 
+RESULT writers overall: writers: n=3600 p50=2.20 p99=6.01 max=10.24 ms
+RESULT readers overall: readers: n=900 p50=8.62 p99=12.40 max=18.07 ms
+RESULT writers during build (+-1s): writers-build: n=646 p50=2.13 p99=6.55 max=10.24 ms
+RESULT writers outside build: writers-rest: n=2954 p50=2.21 p99=5.87 max=8.27 ms
+ERROR:  relation "public.idx_conversations_account_last_message_id" does not exist
+LINE 1: select pg_size_pretty(pg_relation_size('public.idx_conversat...
+                                               ^
+RESULT build window: 2026-12-02 03:33:17.650655+00 -> 2026-12-02 03:33:17.70775+00; index size 
+RESULT PASS all 3600 writer statements completed with 0 errors
+== AFTER (index present)
+RESULT after user=supervisor before_ms=2290.893 after_ms=2287.665 buffers_before=507868 buffers_after=507912 uses_new_index=0
+RESULT after user=commercial before_ms=2365.129 after_ms=2347.142 buffers_before=496324 buffers_after=496368 uses_new_index=0
+RESULT after user=logistics before_ms=1249.396 after_ms=1256.459 buffers_before=284191 buffers_after=284235 uses_new_index=0
+RESULT after user=norole before_ms=1198.169 after_ms=1200.701 buffers_before=272218 buffers_after=272262 uses_new_index=0
+RESULT after user=accountB before_ms=684.270 after_ms=681.715 buffers_before=142333 buffers_after=142333 uses_new_index=0
+RESULT FAIL supervisor plan does NOT use idx_conversations_account_last_message_id
+RESULT FAIL commercial plan does NOT use idx_conversations_account_last_message_id
+Limit  (cost=553924.40..553926.90 rows=1000 width=214) (actual time=2284.205..2284.416 rows=1000 loops=1)
+              ->  Index Scan using idx_conversations_account on conversations c  (cost=0.29..18192.35 rows=3740 width=182) (actual time=2.101..1182.713 rows=33657 loops=1)
+                    ->  Limit  (cost=134.87..143.16 rows=1 width=298) (actual time=0.019..0.019 rows=1 loops=33657)
+RESULT write-cost without index: 5000-row update median 112.557 ms; (n_tup_upd,n_tup_hot_upd) 3600 2887 -> 18600 4422
+RESULT write-cost with index: 5000-row update median 104.741 ms; (n_tup_upd,n_tup_hot_upd) 18600 4422 -> 33600 6455
+== failure paths
+  | ABORT: the migration must hold exactly one CREATE INDEX CONCURRENTLY
+RESULT FAIL 5a unexpected exit 2
+RESULT FAIL 5a no lock-timeout error
+5a state after the failure: absent
+NOTE 5a state=absent
+RESULT detection: none
+RESULT FAIL 5c apply.sh did not refuse (2)
+RESULT PASS 5d retire.sh removed the leftover
+RESULT FAIL 5d retry failed: ABORT: the migration must hold exactly one CREATE INDEX CONCURRENTLY
+RESULT PASS 5e psql --single-transaction is rejected by PostgreSQL
+RESULT PASS 5e nothing left behind
+RESULT PASS 5f a transactional migration file is refused
+RESULT PASS 5g rollback state: index absent, no invalid index
+RESULT fails=8
