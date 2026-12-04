@@ -396,10 +396,10 @@ describe("Inbox search (FIX-01)", () => {
 });
 
 
-// PERF-01 characterization of the deployed release, not acceptance criteria for a fix.
+// PERF-02 regression: verify no new requests are started after cancellation.
 // Deferred requests intentionally ignore abort, simulating a backend which has already
 // begun processing. This does not measure server-side cancellation or SQL performance.
-describe("PERF-01 search load baseline", () => {
+describe("PERF-02 search load regression", () => {
   const resolve = async (p: typeof h.pending[number], rows: unknown[] = []) => {
     await act(async () => { p.resolve({ data: rows, error: null }); });
   };
@@ -448,7 +448,7 @@ describe("PERF-01 search load baseline", () => {
     console.info("PERF01_OVERLAP=ABORT_SIGNAL_AND_STALE_RESULT_GUARD");
   });
 
-  it("characterizes paging after cancellation if the in-flight page still returns a full result", async () => {
+  it("never starts another page after cancellation even if the in-flight page returns a full result", async () => {
     render(<Harness />);
     await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
     h.deferRanges = true;
@@ -463,14 +463,32 @@ describe("PERF-01 search load baseline", () => {
     const page = old.find(p => p.source === "contact")!;
     expect(page.signal?.aborted).toBe(true);
     await resolve(page, Array.from({ length: 1000 }, (_, i) => mk("old" + i, "Ana", "51900000002")));
-    // Baseline observation: fetchAll has no explicit abort check between pages.
-    // A real fetch should reject an already-aborted signal; this mock records
-    // attempted page creation, not a network or database request.
-    await waitFor(() => expect(h.pending).toHaveLength(5));
-    expect(h.pending[4]).toMatchObject({ source: "contact", from: 1000, signal: page.signal });
-    await resolve(h.pending[4]);
+    // The old request completed despite abort; no additional page is created.
+    expect(h.pending).toHaveLength(4);
     await resolve(old.find(p => p.source === "message")!);
     expect(screen.getByText("Maria")).toBeTruthy();
-    console.info("PERF01_CANCELLED_PAGE=NEXT_PAGE_ATTEMPTED_WITH_ABORTED_SIGNAL");
+    console.info("PERF02_CANCELLED_PAGE=NO_NEXT_PAGE");
   });
+  it("aborts a pending sibling after a branch fails and keeps the error visible for retry", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("ana");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    const contact = h.pending.find(p => p.source === "contact")!;
+    const message = h.pending.find(p => p.source === "message")!;
+    await act(async () => { contact.resolve({ data: null, error: { message: "statement timeout" } }); });
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(message.signal?.aborted).toBe(true);
+    await resolve(message, Array.from({ length: 1000 }, (_, i) => mk("old" + i, "Ana", "51900000002")));
+    expect(h.pending).toHaveLength(2);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    h.deferRanges = false;
+    h.rows.contact = [mk("retry", "Ana Recuperada", "51900000003")];
+    fireEvent.click(screen.getByText("retry"));
+    await waitFor(() => expect(screen.getByText("Ana Recuperada")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+    console.info("PERF02_FAILED_BRANCH=ABORT_SIBLING_AND_RETRY");
+  });
+
 });

@@ -177,7 +177,13 @@ export function ConversationList({
       const finishTimer = startSearchTimer("inbox", term.length);
       let requests = 0;
       const serverFilters = filtersActive;
+      // A transport can finish after abort. Never start another page, RPC
+      // window or fallback from a superseded/failed run.
+      const ensureActive = () => {
+        if (controller.signal.aborted) throw new Error("Inbox search cancelled");
+      };
       const baseQuery = () => {
+        ensureActive();
         // With Estado / Cobranza active the rows come from the read-model function (same row type as `conversations`, SECURITY INVOKER), so the
         // embed, the blocked filter, the ordering, the paging and every search branch below apply unchanged on top of it.
         const source = serverFilters
@@ -213,11 +219,13 @@ export function ConversationList({
       const fetchAll = async (query: ReturnType<typeof baseQuery>) => {
         const rows: InboxRows = [];
         for (let from = 0; ; from += PAGE_SIZE) {
+          ensureActive();
           requests++;
           const { data: page, error: pageError } = await query.range(
             from,
             from + PAGE_SIZE - 1,
           );
+          ensureActive();
           if (pageError) throw pageError;
           rows.push(...(page ?? []));
           if ((page?.length ?? 0) < PAGE_SIZE) return rows;
@@ -265,6 +273,7 @@ export function ConversationList({
           };
 
           const fetchExactContactMatches = async (): Promise<InboxRows | null> => {
+            ensureActive();
             if (orderPhones.length === 0) return [] as InboxRows;
             requests++;
             const { data: ids, error: idsError } = await supabase
@@ -274,6 +283,7 @@ export function ConversationList({
                 p_limit: ORDER_PAGE,
               })
               .abortSignal(controller.signal);
+            ensureActive();
             if (idsError) {
               if (missingRpc(idsError)) return null;
               throw idsError;
@@ -289,6 +299,7 @@ export function ConversationList({
           const fetchOrderMatches = async (): Promise<{ rows: InboxRows; truncated: boolean } | null> => {
             if (orderPhones.length === 0) return { rows: [] as InboxRows, truncated: false };
             for (const window of orderPhoneSearchWindows()) {
+              ensureActive();
               requests++;
               const { data: orders, error: orderError } = await supabase
                 .rpc("search_order_contacts_by_phone_window", {
@@ -299,6 +310,7 @@ export function ConversationList({
                   p_limit: ORDER_PAGE,
                 })
                 .abortSignal(controller.signal);
+              ensureActive();
               if (orderError) {
                 if (missingRpc(orderError)) return null;
                 throw orderError;
@@ -336,6 +348,7 @@ export function ConversationList({
           // Free text/fragments, or a complete phone with no exact match,
           // retain the historical broad search as a final fallback.
           if (data === null) {
+            ensureActive();
             const [contactMatches, messageMatches] = await Promise.all([
               fetchAll(
                 baseQuery().or(plan.contactOrFilter, {
@@ -351,11 +364,15 @@ export function ConversationList({
             data = Array.from(unique.values());
           }
         } catch (searchError) {
+          // Promise.all rejects as soon as either branch fails. Abort the
+          // sibling as well; preserve the original error for retry/UI.
+          controller.abort();
+          const failure = searchError as Partial<InboxQueryError> | null;
           error = {
-            message:
-              searchError instanceof Error
-                ? searchError.message
-                : "Failed to search conversations",
+            message: failure?.message ?? "Failed to search conversations",
+            details: failure?.details,
+            hint: failure?.hint,
+            code: failure?.code,
           };
         }
       }
