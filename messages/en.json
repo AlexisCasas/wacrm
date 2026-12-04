@@ -159,7 +159,8 @@
     "menuProfile": "Profile",
     "menuSettings": "Settings",
     "menuSignOut": "Sign out",
-    "logisticsAudit": "Logistics audit"
+    "logisticsAudit": "Logistics audit",
+    "lateCancellations": "Late cancellations"
   },
   "ModeToggle": {
     "switchMode": "Switch to {mode} mode"

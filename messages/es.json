@@ -159,7 +159,8 @@
     "menuProfile": "Perfil",
     "menuSettings": "Configuración",
     "menuSignOut": "Cerrar sesión",
-    "logisticsAudit": "Auditoría logística"
+    "logisticsAudit": "Auditoría logística",
+    "lateCancellations": "Cancelaciones tardías"
   },
   "ModeToggle": {
     "switchMode": "Cambiar a modo {mode}"
