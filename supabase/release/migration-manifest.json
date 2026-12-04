@@ -617,15 +617,15 @@
       "note": "H2 provider-wide persistent circuit and fenced lease. Requires separate production approval."
     },
     {
-      "new_version": "20261222000018",
-      "new_file": "20261222000018_commercial_payment_pending.sql",
+      "new_version": "20261223000000",
+      "new_file": "20261223000000_commercial_payment_pending.sql",
       "sha256": "d536c8a7dd2cbe537dedd7549f5773d3b8c890e731214c37854dee88e8bae723",
       "depends_on": [
         "001",
         "20261121000000"
       ],
       "status": "pending",
-      "note": "Commercial/Supervisor-only opt-in 24-hour badge after a successful Flow payment-method text send; additive read-only RLS, no existing data or order state changes. QA isolation and production approval required."
+      "note": "Commercial/Supervisor-only opt-in 24-hour badge after a successful Flow payment-method text send; additive read-only RLS, no existing data or order state changes. QA isolation and production approval required. Version deliberately outside reserved 20261222 Olva/other-carrier namespace."
     }
   ]
 }
