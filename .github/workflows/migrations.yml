@@ -96,6 +96,9 @@ jobs:
       - name: Verify F3-01B five detection rules on disposable PostgreSQL
         run: supabase db query --local --file supabase/ci/logistics-detection-base-test.sql
 
+      - name: Race F3-01B detectors and human creation on disposable PostgreSQL
+        run: bash supabase/ci/logistics-detection-base-concurrency.sh
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
