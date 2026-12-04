@@ -93,6 +93,9 @@ jobs:
       - name: Verify F3-01B stays OFF and refuses unconfigured accounts
         run: supabase db query --local --file supabase/ci/logistics-detection-dark-test.sql
 
+      - name: Verify F3-01B five detection rules on disposable PostgreSQL
+        run: supabase db query --local --file supabase/ci/logistics-detection-base-test.sql
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
