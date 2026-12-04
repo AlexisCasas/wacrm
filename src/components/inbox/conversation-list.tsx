@@ -742,12 +742,12 @@ export function ConversationList({
               maxLength={8}
               autoComplete="off"
               value={dniInput}
-              onChange={(event) => { setDniInput(event.target.value.replace(/\\D/g, "").slice(0, 8)); setSubmittedDni(""); }}
+              onChange={(event) => { setDniInput(event.target.value.replace(/\D/g, "").slice(0, 8)); setSubmittedDni(""); }}
               placeholder="DNI de pedido (8 dígitos)"
               aria-label="DNI de pedido"
               className="min-w-0 flex-1 border-border bg-muted text-sm"
             />
-            <Button type="submit" aria-label="Buscar DNI" disabled={!/^\\d{8}$/.test(dniInput)} size="sm">
+            <Button type="submit" aria-label="Buscar DNI" disabled={!/^\d{8}$/.test(dniInput)} size="sm">
               <Search className="h-4 w-4" />
             </Button>
           </form>
