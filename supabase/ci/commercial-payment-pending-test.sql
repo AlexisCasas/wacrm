@@ -69,15 +69,6 @@ BEGIN
 END $$;
 
 DO $$
-BEGIN
-  RAISE NOTICE 'DIAG authenticated profiles SELECT table-level=% ; user_id=% account_id=% operational_role=%',
-    has_table_privilege('authenticated','public.profiles','SELECT'),
-    has_column_privilege('authenticated','public.profiles','user_id','SELECT'),
-    has_column_privilege('authenticated','public.profiles','account_id','SELECT'),
-    has_column_privilege('authenticated','public.profiles','operational_role','SELECT');
-END $$;
-
-DO $$
 DECLARE
   acc uuid := pg_temp.uid('acc'); acc_f uuid := pg_temp.uid('acc_f');
   c1 uuid := pg_temp.uid('conv_c1'); c2 uuid := pg_temp.uid('conv_c2'); c3 uuid := pg_temp.uid('conv_c3'); cf uuid := pg_temp.uid('conv_cf');
@@ -98,6 +89,7 @@ BEGIN
     AND NOT has_table_privilege('authenticated', 'public.commercial_payment_pending', 'UPDATE')
     AND NOT has_table_privilege('authenticated', 'public.commercial_payment_pending', 'DELETE')
     AND NOT has_table_privilege('authenticated', 'public.commercial_payment_pending', 'TRUNCATE'))::text, 'true');
+  PERFORM pg_temp.expect('helper is not executable by anon', has_function_privilege('anon','public.can_view_commercial_payment_pending(uuid)','EXECUTE')::text, 'false');
   PERFORM pg_temp.expect('no triggers on the table (nothing can clear it on a customer reply)',
     (SELECT count(*)::text FROM pg_trigger WHERE tgrelid = 'public.commercial_payment_pending'::regclass AND NOT tgisinternal), '0');
   BEGIN
