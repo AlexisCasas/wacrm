@@ -30,8 +30,6 @@ async function count(table, order) {
   return n
 }
 
-test.describe.configure({ mode: 'serial' })
-
 test('manual agency: selection, receipt, packing, finalize, reopen and Shalom separation', async ({ page }) => {
   await login(page, seed.supervisorEmail)
   const shalom = await page.request.get(`/api/orders/logistics/orders/${seed.shalom}/tracking-mode`)
@@ -39,8 +37,7 @@ test('manual agency: selection, receipt, packing, finalize, reopen and Shalom se
   expect((await shalom.json()).tracking_mode).toBe('shalom')
 
   await page.goto('/confirmed-orders')
-  const row = page.locator('tr').filter({ hasText: 'Olva Sintético' })
-  await row.getByText('Ver pedido', { exact: true }).click()
+  await page.getByRole('button', { name: 'Ver el pedido de Olva Sintético' }).click()
   const drawer = page.getByRole('dialog', { name: /detalle/i })
   await expect(drawer.getByText('Tipo de seguimiento')).toBeVisible()
   await expect(drawer.getByText('Tipo de seguimiento')).toHaveCount(1)
@@ -78,7 +75,7 @@ test('manual agency: selection, receipt, packing, finalize, reopen and Shalom se
     p_wamid: 'wamid.olva.synthetic', p_message_row_id: null, p_error_code: null,
   })
   await page.reload()
-  await page.locator('tr').filter({ hasText: 'Olva Sintético' }).getByText('Ver pedido', { exact: true }).click()
+  await page.getByRole('button', { name: 'Ver el pedido de Olva Sintético' }).click()
   const reopenedDrawer = page.getByRole('dialog', { name: /detalle/i })
   await expect(reopenedDrawer.getByText('Procesado', { exact: true }).last()).toBeVisible()
   page.once('dialog', (dialog) => dialog.accept())
