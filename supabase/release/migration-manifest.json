@@ -570,6 +570,22 @@
       ],
       "status": "pending",
       "note": "Processed requires a validated voucher AND the customer voucher template sent for it; the carrier's at-origin alone no longer counts. Mapping and read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
+    },
+    {
+      "new_version": "20261208000000",
+      "new_file": "20261208000000_logistics_incidents.sql",
+      "sha256": "72e070d8bd615b5a5339b4fd84bfc82557256d1772efd27fd4ea10d730e90688",
+      "depends_on": [
+        "20261101000000",
+        "20261105000000",
+        "20261121000000",
+        "20261204000003",
+        "20261204000004",
+        "20261204000010",
+        "20261204000018"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01A: logistics incidents (catalogue AUD-01..14, per-account switch OFF by default, incidents, append-only history and evidence, management RPCs). Additive only; no existing object or row changes. Requires green disposable-PostgreSQL CI and separate production approval."
     }
   ]
 }
