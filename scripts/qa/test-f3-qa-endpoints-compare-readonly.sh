@@ -21,12 +21,14 @@ case "$3" in
     if [[ "$name" == qa-* ]]; then side=qa; else side=prod; fi
     db="postgresql://postgres:pw-$side@db-$side:5432/postgres"
     jwt="jwt-secret-$side"
-    [[ "${F3_MOCK_SHARED_DB:-0}" == 1 ]] && db="postgresql://postgres:pw-qa@db-shared:5432/postgres?sslmode=require"
-    [[ "${F3_MOCK_SHARED_DB:-0}" == 1 && "$side" == prod ]] && db="postgresql://other:different-pw@db-shared:5432/postgres"
+    [[ "${F3_MOCK_SHARED_DB:-0}" == 1 ]] && db="postgresql://postgres:pw-qa@db.shared.example.invalid:5432/postgres?sslmode=require"
+    [[ "${F3_MOCK_SHARED_DB:-0}" == 1 && "$side" == prod ]] && db="postgresql://other:different-pw@db.shared.example.invalid:5432/postgres"
     [[ "${F3_MOCK_SHARED_JWT:-0}" == 1 ]] && jwt="jwt-secret-shared-TOPSECRET"
     echo "DATABASE_URL=$db"
     echo "SUPABASE_JWT_SECRET=$jwt"
     echo "NEXT_PUBLIC_SUPABASE_URL=https://$side.example.invalid"
+    echo "SUPABASE_INTERNAL_URL=http://kong:8000"
+    echo "POSTGRES_DB=postgres"
     echo "UNRELATED_FLAG=same"
     ;;
   *) exit 10 ;;
@@ -43,22 +45,26 @@ grep -Fq 'RESULT=BLOCKED: reading container environments needs F3_AUDIT_ALLOW_EN
 
 # 2. distinct stacks: review required, never a PASS, and no value in the output
 F3_AUDIT_ALLOW_ENV_FINGERPRINT=1 run >"$tmp/safe"
-grep -Fxq 'RESULT=REVIEW_REQUIRED: no common values among the compared variables' "$tmp/safe"
+grep -Fxq 'RESULT=REVIEW_REQUIRED: no common secret or public endpoint among the compared variables' "$tmp/safe"
 grep -Fxq 'CONCLUSION=NO-GO' "$tmp/safe"
-grep -Fxq 'SHARED_VALUES_SAME_NAME=0' "$tmp/safe"
+grep -Fxq 'SHARED_SECRET_OR_PUBLIC_ENDPOINT=0' "$tmp/safe"
+# internal names and low-entropy settings equal in both stacks are listed for review, never blocked, and never printed
+grep -Fxq 'SHARED_INTERNAL_OR_PLAIN_SETTINGS_FOR_REVIEW=2' "$tmp/safe"
+grep -Fxq '  SUPABASE_INTERNAL_URL' "$tmp/safe"
+grep -Fxq '  POSTGRES_DB' "$tmp/safe"
 # 3. a shared database (same host/port/path, different credentials and query) and a shared secret are BLOCKED, naming the variable only
 for v in DB JWT; do
   if env F3_AUDIT_ALLOW_ENV_FINGERPRINT=1 "F3_MOCK_SHARED_$v=1" PATH="$tmp/bin:$PATH" bash "$root/scripts/qa/f3-qa-endpoints-compare-readonly.sh" "qa-app,qa-auth" "prod-app,prod-auth" >"$tmp/shared-$v"; then
     echo "Shared $v incorrectly accepted" >&2; exit 1
   fi
   grep -Fxq 'CONCLUSION=NO-GO' "$tmp/shared-$v"
-  grep -Fq 'RESULT=BLOCKED: QA and production share a value' "$tmp/shared-$v"
+  grep -Fq 'RESULT=BLOCKED: QA and production share a secret or a public endpoint' "$tmp/shared-$v"
 done
 grep -Fxq '  DATABASE_URL' "$tmp/shared-DB"
 grep -Fxq '  SUPABASE_JWT_SECRET' "$tmp/shared-JWT"
 # 4. no value, no credential and no host ever reaches the output
 cat "$tmp"/safe "$tmp"/shared-* "$tmp"/noflag >"$tmp/all"
-for secret in 'pw-qa' 'pw-prod' 'different-pw' 'jwt-secret' 'TOPSECRET' 'db-shared' 'db-qa' 'db-prod' 'example.invalid'; do
+for secret in 'pw-qa' 'pw-prod' 'different-pw' 'jwt-secret' 'TOPSECRET' 'db.shared' 'kong:8000' 'db-qa' 'db-prod' 'example.invalid'; do
   if grep -Fq "$secret" "$tmp/all"; then echo "A value leaked into the output: $secret" >&2; exit 1; fi
 done
 # 5. only `docker inspect --format ... name` was called, never exec, run, start, logs, cp or a shell
