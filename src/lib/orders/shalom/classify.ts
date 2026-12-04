@@ -1,6 +1,6 @@
 import { providerDiagnostics } from '@/lib/orders/shalom/provider-diagnostics'
 import { extractDestinationDate, hashRaw, mapShalomStatus, summarizeRaw } from '@/lib/orders/shalom/normalize'
-import type { ErrorKind, PollOutcome, ProviderResponse, ShipmentStatus } from '@/lib/orders/shalom/types'
+import type { ErrorKind, PollOutcome, ProviderResponse, RateLimitInfo, ShipmentStatus } from '@/lib/orders/shalom/types'
 
 // ONE place that turns a provider answer into an outcome. Separates ERROR DE PEDIDO / ERROR DE INTEGRACIÓN / ERROR GLOBAL DE CREDENCIALES. A single 404 is a
 // plain order-level answer: it NEVER marks a guide as permanently inexistent (the attention window is decided by config.ts + the database).
@@ -16,6 +16,7 @@ export interface Classified {
   retryAfterSeconds: number | null
   providerCode: string | null
   requestId: string | null
+  rateLimit?: RateLimitInfo
 }
 
 const base = (over: Partial<Classified>): Classified => ({ outcome: 'server_error', httpStatus: null, normalized: null, destinationAt: null, rawSummary: null, rawHash: null, errorCode: null, retryAfterSeconds: null, providerCode: null, requestId: null, ...over })
@@ -56,7 +57,7 @@ export function classifyResponse(res: ProviderResponse): Classified {
   const httpStatus = res.httpStatus
   const retry = res.retryAfterSeconds ?? null
   const diagnostics = providerDiagnostics(res.body)
-  const classified = (over: Partial<Classified>) => base({ ...diagnostics, retryAfterSeconds: retry, ...over })
+  const classified = (over: Partial<Classified>) => base({ ...diagnostics, retryAfterSeconds: retry, ...(res.rateLimit ? { rateLimit: res.rateLimit } : {}), ...over })
   if (httpStatus === 429 || (httpStatus === 503 && diagnostics.providerCode === 'shalom_rate_limited')) return classified({ outcome: 'rate_limited', httpStatus, errorCode: 'rate_limited', retryAfterSeconds: retry })
   if (httpStatus === 401 || httpStatus === 403) return classified({ outcome: 'credentials', httpStatus, errorCode: 'credentials' })
   if (httpStatus === 404 || (httpStatus >= 200 && httpStatus < 300 && bodyErrorCode(res.body) === 'not_found')) return classified({ outcome: 'not_found', httpStatus, errorCode: 'not_found' })

@@ -31,14 +31,27 @@ export function mapShalomStatus(raw: unknown): ShipmentStatus | null {
   return null
 }
 
+// The provider sends dates WITHOUT a zone ("2026-12-04 09:00:09"): they are Peru local time. Peru has no daylight saving, so the offset is fixed.
+const LOCAL_DATE = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?$/
+const ZONED_DATE = /(?:Z|GMT|UTC|[+-]\d{2}:?\d{2})$/i
+const PERU_OFFSET = '-05:00'
+
+/** Never depends on the zone of the host: a date with no zone is Peru time; a shape that is neither that nor explicitly zoned is not guessed. */
+function parseProviderDate(value: string): number | null {
+  const local = LOCAL_DATE.exec(value)
+  if (!local && !ZONED_DATE.test(value)) return null
+  const t = Date.parse(local ? `${local[1]}T${local[2] ?? '00:00'}${PERU_OFFSET}` : value)
+  return Number.isFinite(t) ? t : null
+}
+
 /** The date Shalom reports for the arrival at destination (status.destino.fecha), as an ISO string, or null when absent / unparseable. */
 export function extractDestinationDate(raw: unknown): string | null {
   const parts = unwrap(raw)
   if (!parts || !isObj(parts.status.destino)) return null
   const fecha = parts.status.destino.fecha
   if (typeof fecha !== 'string' || fecha.trim() === '') return null
-  const t = Date.parse(fecha.trim())
-  return Number.isFinite(t) ? new Date(t).toISOString() : null
+  const t = parseProviderDate(fecha.trim())
+  return t === null ? null : new Date(t).toISOString()
 }
 
 const short = (v: unknown): unknown => (typeof v === 'string' ? v.slice(0, 40) : typeof v === 'number' || typeof v === 'boolean' || v === null ? v : v === undefined ? null : '[obj]')

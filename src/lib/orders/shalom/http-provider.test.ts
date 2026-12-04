@@ -194,6 +194,21 @@ describe('degraded answers (HTTP 200 with degraded_reason)', () => {
   })
 })
 
+describe('x-ratelimit headers: numbers only, and only when the provider sends them', () => {
+  it('keeps the numeric values on good and limited answers', async () => {
+    const headers = { 'x-ratelimit-limit': '60', 'x-ratelimit-remaining': '14', 'x-ratelimit-reset': '1796415372', 'retry-after': '30' }
+    const rateLimit = { limit: 60, remaining: 14, reset: 1796415372 }
+    expect(await run(fetchReturning(() => json(200, ORIGIN, headers)))).toMatchObject({ outcome: 'ok', retryAfterSeconds: 30, rateLimit })
+    expect(await run(fetchReturning(() => json(429, {}, headers)))).toMatchObject({ outcome: 'rate_limited', retryAfterSeconds: 30, rateLimit })
+  })
+  it('drops anything that is not a plain integer, and adds nothing when none is usable', async () => {
+    const partial = { 'x-ratelimit-limit': 'user@example.invalid', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '-5' }
+    expect((await run(fetchReturning(() => json(200, ORIGIN, partial)))).rateLimit).toEqual({ limit: null, remaining: 0, reset: null })
+    expect(await run(fetchReturning(() => json(200, ORIGIN)))).not.toHaveProperty('rateLimit')
+    expect(await run(fetchReturning(() => json(200, ORIGIN, { 'x-ratelimit-limit': '60, 100' })))).not.toHaveProperty('rateLimit')
+  })
+})
+
 describe('no answer at all: timeout / network / AbortSignal', () => {
   const abortError = () => Object.assign(new Error('The operation was aborted'), { name: 'AbortError' })
 

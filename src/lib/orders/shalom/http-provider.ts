@@ -1,5 +1,5 @@
 import { safeProviderCode, safeRequestId } from '@/lib/orders/shalom/provider-diagnostics'
-import { ShalomProviderError, type ProviderResponse, type ShalomTrackingProvider, type TrackingQuery } from '@/lib/orders/shalom/types'
+import { ShalomProviderError, type ProviderResponse, type RateLimitInfo, type ShalomTrackingProvider, type TrackingQuery } from '@/lib/orders/shalom/types'
 
 // REAL (HTTP) Shalom tracking provider. READ-ONLY: one GET per guide, nothing is ever written to the other side.
 //
@@ -32,6 +32,16 @@ export interface HttpProviderOptions {
 /** Hard cap on the body that is read: a normal answer is a few KB. Anything bigger is treated as an invalid answer, never parsed. */
 export const MAX_BODY_CHARS = 1_000_000
 const MAX_DATE_CHARS = 40
+
+/** `x-ratelimit-limit|remaining|reset`: plain non-negative integers only; anything else is dropped. `undefined` when none is usable. */
+export function parseRateLimit(headers: Headers): RateLimitInfo | undefined {
+  const read = (name: string): number | null => {
+    const value = headers.get(`x-ratelimit-${name}`)?.trim() ?? ''
+    return /^\d{1,15}$/.test(value) ? Number(value) : null
+  }
+  const info = { limit: read('limit'), remaining: read('remaining'), reset: read('reset') }
+  return Object.values(info).some((v) => v !== null) ? info : undefined
+}
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -169,6 +179,8 @@ export function createHttpShalomProvider(options: HttpProviderOptions): ShalomTr
 
       const httpStatus = res.status
       const retryAfterSeconds = parseRetryAfter(res.headers.get('retry-after'))
+      const rateLimit = parseRateLimit(res.headers)
+      const meta = { retryAfterSeconds, ...(rateLimit ? { rateLimit } : {}) }
 
       let parsed: unknown = null
       let invalidJson = false
@@ -183,9 +195,9 @@ export function createHttpShalomProvider(options: HttpProviderOptions): ShalomTr
 
       if (httpStatus >= 200 && httpStatus < 300) {
         const body = invalidJson ? null : minimizeSuccessBody(parsed)
-        return body === null ? { httpStatus, body: null, invalidJson: true, retryAfterSeconds } : { httpStatus, body, retryAfterSeconds }
+        return body === null ? { httpStatus, body: null, invalidJson: true, ...meta } : { httpStatus, body, ...meta }
       }
-      return { httpStatus, body: invalidJson ? null : minimizeErrorBody(parsed), retryAfterSeconds }
+      return { httpStatus, body: invalidJson ? null : minimizeErrorBody(parsed), ...meta }
     },
   }
 }

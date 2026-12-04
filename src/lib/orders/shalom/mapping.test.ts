@@ -45,6 +45,18 @@ describe('RAW Shalom → normalized status (mapping taken from the InkaClick evi
     expect(extractDestinationDate(null)).toBeNull()
   })
 
+  it('a provider date without a zone is Peru time, whatever the zone of the host', () => {
+    const date = (fecha: string) => extractDestinationDate(wrap({ destino: { completo: true, fecha } }))
+    expect(date('2026-12-04 09:00:09')).toBe('2026-12-04T14:00:09.000Z')
+    expect(date('2026-12-04T23:30')).toBe('2026-12-05T04:30:00.000Z')
+    expect(date(' 2026-12-04 00:10:00.500 ')).toBe('2026-12-04T05:10:00.500Z')
+    expect(date('2026-12-04')).toBe('2026-12-04T05:00:00.000Z')
+    expect(date('2026-12-04T09:00:09-05:00')).toBe('2026-12-04T14:00:09.000Z')
+    expect(date('2026-12-04T09:00:09+0000')).toBe('2026-12-04T09:00:09.000Z')
+    expect(date('04/12/2026 09:00')).toBeNull()
+    expect(date('2026-13-40 09:00')).toBeNull()
+  })
+
   it('the summary keeps no customer data; the hash is stable for the same technical state and differs when it changes', () => {
     const raw = { status: { origen: {} }, order: { remitente: 'Juan Perez', destinatario: 'Ana', monto: '150', entregado: false } }
     expect(JSON.stringify(summarizeRaw(raw))).not.toMatch(/Juan|Ana|150/)
