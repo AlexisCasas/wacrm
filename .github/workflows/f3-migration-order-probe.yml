@@ -1,0 +1,50 @@
+name: F3 migration order probe
+
+# Disposable CI only. Compares the ways of applying the 13 Phase 3 migrations (20261208..20261218, OLDER than what production already has applied,
+# up to 20261222000017) on a local Supabase: plain push (expected refusal), push --include-all (original numbering) and a renumbered copy.
+# Nothing is renumbered, applied or deployed anywhere real.
+on:
+  pull_request:
+    paths:
+      - 'supabase/ci/f3-migration-order-probe.sh'
+      - 'scripts/qa/f3-verify-olva-preserved.py'
+      - 'scripts/qa/f3-verify-effective-workflows.py'
+      - '.github/workflows/f3-migration-order-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f3-migration-order-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Migration order alternatives on a disposable database
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+
+      - name: Ensure PostgreSQL client is available
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client
+          fi
+
+      - name: Verify the merged tree keeps what the Olva line changed (files, message keys, manifest entries)
+        run: python3 scripts/qa/f3-verify-olva-preserved.py 1719cfd0 759305fb
+
+      - name: Verify the EFFECTIVE workflows of both parents survive the merge (jobs, steps, triggers; only documented R1 drops)
+        run: python3 scripts/qa/f3-verify-effective-workflows.py 759305fb 0872b245
+
+      - name: Compare S0 (clean replay), A (include-all, original versions) and B (renumbered)
+        run: bash supabase/ci/f3-migration-order-probe.sh

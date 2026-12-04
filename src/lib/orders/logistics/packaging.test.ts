@@ -168,6 +168,7 @@ describe('sendPackagingTemplate · the claim decides', () => {
     ['evidence_required'],
     ['already_ready'],
     ['order_without_conversation'],
+    ['order_cancelled'],
   ])('database says %s -> 409 and NOTHING is sent', async (reason) => {
     const { r, f, names } = await send({ begin: { ok: false, reason, dispatch_id: DISPATCH } })
     expect(r).toMatchObject({ ok: false, status: 409, error: reason })
@@ -257,12 +258,47 @@ describe('sendPackagingTemplate · the send', () => {
     }
   })
 
+  it('R6e: the order was cancelled while the message was on its way -> the send is recorded as sent, the order did not advance, Meta was called ONCE and nothing is retried', async () => {
+    const { r, f, names } = await send({ finish: () => ({ data: { ok: true, changed: true, status: 'sent', order_status: 'packing', order_cancelled: true } }) })
+    expect(r).toMatchObject({ ok: true, status: 200, body: { dispatch_id: DISPATCH, status: 'sent', order_status: 'packing', order_cancelled: true } })
+    expect(f.sendMessage).toHaveBeenCalledTimes(1)
+    expect(names).toEqual(['begin_template_dispatch', 'mark_template_dispatch_sending', 'finish_template_dispatch'])
+    expect(f.rpcs[2].args).toMatchObject({ p_outcome: 'sent', p_message_row_id: 'msg-row-1', p_wamid: 'wamid.1' })
+  })
+
+  it('R6e: a normal order still answers ready_for_dispatch and does not carry the cancelled flag', async () => {
+    const { r } = await send({ finish: () => ({ data: { ok: true, changed: true, status: 'sent', order_status: 'ready_for_dispatch' } }) })
+    expect(r).toMatchObject({ ok: true, body: { status: 'sent', order_status: 'ready_for_dispatch' } })
+    expect((r as unknown as { body: Record<string, unknown> }).body).not.toHaveProperty('order_cancelled')
+  })
+
+  it('R6e: Meta rejected or the result is unknown after a cancellation -> recorded as before (failed / uncertain), never as sent, never re-sent', async () => {
+    const failed = await send({}, 'k', async () => {
+      throw new SendMessageError('meta_error', 'Meta API error: (#132000) parameter mismatch', 502)
+    })
+    expect(failed.r).toMatchObject({ ok: false, status: 502, error: 'send_failed' })
+    expect(failed.f.sendMessage).toHaveBeenCalledTimes(1)
+    const unknown = await send({}, 'k', async () => {
+      throw new SendMessageError('meta_error', 'Meta API error: fetch failed', 502)
+    })
+    expect(unknown.r).toMatchObject({ ok: false, status: 409, error: 'send_uncertain' })
+    expect(unknown.f.rpcs.map((x) => x.args.p_outcome).filter(Boolean)).toEqual(['uncertain'])
+  })
+
   it('the message was sent but recording it failed (twice): honest 500, the dispatch is NOT marked failed and the send is not repeated', async () => {
     const { r, f, names } = await send({ finish: () => ({ error: { code: 'XX000', message: 'db down' } }) })
     expect(r).toMatchObject({ ok: false, status: 500, error: 'dispatch_record_failed', extra: { status: 'sending' } })
     expect(f.sendMessage).toHaveBeenCalledTimes(1)
     expect(names.filter((n) => n === 'finish_template_dispatch')).toHaveLength(2) // one retry of the bookkeeping
     expect(f.rpcs.filter((x) => x.args.p_outcome === 'failed')).toHaveLength(0)
+  })
+
+  it('the order was cancelled between the claim and the send -> 409 order_cancelled, Meta is NEVER called, the dispatch is closed as failed (no retry)', async () => {
+    const { r, f, names } = await send({ mark: { ok: false, reason: 'order_cancelled' } })
+    expect(r).toMatchObject({ ok: false, status: 409, error: 'order_cancelled' })
+    expect(f.sendMessage).not.toHaveBeenCalled()
+    expect(names).toEqual(['begin_template_dispatch', 'mark_template_dispatch_sending', 'finish_template_dispatch'])
+    expect(f.rpcs[2].args).toMatchObject({ p_outcome: 'failed', p_error_code: 'order_cancelled' })
   })
 
   it('the claim was lost between claim and send (state changed) -> 409, nothing sent', async () => {
@@ -297,6 +333,10 @@ describe('startPackaging / resolveDispatch', () => {
     expect(await resolveDispatch(ctx, admin({ ok: true, changed: true, status: 'sent', order_status: 'ready_for_dispatch' }), ORDER, { dispatchId: DISPATCH, resolution: 'confirmed_sent' })).toMatchObject({
       ok: true,
       body: { status: 'sent', order_status: 'ready_for_dispatch', changed: true },
+    })
+    expect(await resolveDispatch(ctx, admin({ ok: true, changed: true, status: 'sent', order_status: 'packing', order_cancelled: true }), ORDER, { dispatchId: DISPATCH, resolution: 'confirmed_sent' })).toMatchObject({
+      ok: true,
+      body: { status: 'sent', order_status: 'packing', changed: true, order_cancelled: true },
     })
     expect(await resolveDispatch(ctx, admin({ ok: false, reason: 'not_uncertain' }), ORDER, { dispatchId: DISPATCH, resolution: 'confirmed_sent' })).toMatchObject({ ok: false, status: 409, error: 'not_uncertain' })
   })
