@@ -51,7 +51,7 @@ function InboxPageInner() {
   const tCalling = useTranslations("Inbox.calling");
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { accountId, profileLoading } = useAuth();
+  const { accountId, profileLoading, profile } = useAuth();
   /**
    * `?c=<id>` deep-link support. Used when landing here from the
    * dashboard's recent-conversations list so the right thread opens
@@ -864,6 +864,7 @@ function InboxPageInner() {
             onConversationsLoaded={handleConversationsLoaded}
             resyncToken={resyncToken}
             tagCatalogVersion={tagCatalogVersion}
+            operationalRole={profile?.operational_role ?? null}
           />
         </div>
 
