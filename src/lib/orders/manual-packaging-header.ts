@@ -16,9 +16,9 @@ export interface ManualHeaderDocument {
  * Where the packaging-evidence file of a MANUAL order comes from. Injectable on
  * purpose: the manual model only stores the transport receipt (boleta), which is
  * a different document from the packed-parcel photo the approved template needs.
- * The default source is deliberately empty (fail closed) until the product owner
- * decides which document is the evidence; it never falls back to the receipt and
- * never reads Shalom's order_logistics evidence.
+ * The production source is the dedicated manual packaging photo table
+ * (manual-packaging-evidence.ts); it never falls back to the receipt and never
+ * reads Shalom's order_logistics evidence. The empty source below is fail-closed.
  */
 export type ManualHeaderDocumentSource = (
   admin: SupabaseClient, accountId: string, orderId: string,

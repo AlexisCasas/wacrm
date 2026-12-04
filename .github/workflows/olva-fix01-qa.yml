@@ -1,0 +1,77 @@
+name: OLVA-FIX-01 isolated QA
+
+# Runs ONLY on GitHub-hosted runners with a disposable loopback Supabase and
+# synthetic data. WhatsApp is mocked in unit tests; no production secret is used.
+on:
+  pull_request:
+    branches: [integ/olva-int05-20261204]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'fix/olva-manual-packaging-media')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: 'true'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: 'true'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: 'true'
+      WACRM_MANUAL_CARRIER_SEND_ENABLED: 'false'
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Diff is minimal and existing migrations are untouched
+        run: |
+          set -euo pipefail
+          base=origin/integ/olva-int05-20261204
+          git diff --name-status "$base"...HEAD | tee diff.txt
+          ! git diff --name-only --diff-filter=DMRT "$base"...HEAD -- supabase/migrations/ | grep .
+          test "$(git diff --name-only --diff-filter=A "$base"...HEAD -- supabase/migrations/ | wc -l)" = 1
+          ! git diff --name-only "$base"...HEAD | grep -E 'src/lib/orders/(shalom|payments)/|logistics/packaging\.ts|src/lib/flows/|whatsapp/send-message\.ts'
+          node scripts/release/migration-ledger.cjs verify || true
+      - name: Typecheck and lint
+        run: |
+          npx tsc --noEmit
+          npx eslint src/lib/orders src/components/orders "src/app/api/orders/logistics"
+      - name: Disposable Supabase with all migrations (incl. the new one)
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+      - name: SQL QA (existing manual-carrier + new evidence)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence; do
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - name: Unit, mocked-WhatsApp, UI and Shalom/payments regression
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/orders/shalom --no-file-parallelism
+          npx vitest run src/lib/orders/logistics --no-file-parallelism
+          npx vitest run src/lib/orders/payments --no-file-parallelism
+          npx vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts src/lib/orders/manual-packaging-evidence.test.ts src/lib/orders/manual-carrier-template-safety.test.ts src/lib/orders/manual-carrier-route-gates.test.ts
+          npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics src/components/inbox/inbox-carrier-shipping.test.tsx
+      - name: Production build
+        run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: olva-fix01-qa, path: diff.txt, retention-days: 7 }

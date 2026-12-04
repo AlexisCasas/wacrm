@@ -20,6 +20,7 @@ vi.mock('@/lib/whatsapp/send-message', () => ({
 import { prepareManualPackagingTemplate } from '@/lib/orders/manual-packaging-template'
 import { assertConversationOperationalAccess } from '@/lib/conversations/operational-access'
 import { sendMessageToConversation } from '@/lib/whatsapp/send-message'
+import { noManualHeaderDocumentSource } from './manual-packaging-header'
 import { sendManualPackagingTemplate } from './manual-packaging-send'
 
 const accountId = '11111111-1111-4111-8111-111111111111'
@@ -102,7 +103,7 @@ describe('Olva packaging template: mocked transport, no real WhatsApp', () => {
   })
 
   it.each([
-    ['no evidence source (default, fail closed)', undefined, 'image', 'manual_header_evidence_required'],
+    ['empty evidence source (fail closed)', noManualHeaderDocumentSource, 'image', 'manual_header_evidence_required'],
     ['evidence missing', async () => null, 'image', 'manual_header_evidence_required'],
     ['document of another account', async () => doc({ account_id: '99999999-9999-4999-8999-999999999999' }), 'image', 'manual_header_evidence_required'],
     ['document of another order', async () => doc({ order_id: '99999999-9999-4999-8999-999999999999' }), 'image', 'manual_header_evidence_required'],

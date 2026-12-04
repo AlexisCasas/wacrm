@@ -10,6 +10,7 @@ import { api, LOGISTICS_CHANGED_EVENT, newRequestKey, notifyLogisticsChanged } f
 // Both corresponding server endpoints must be independently enabled on isolated QA.
 
 type Receipt = { id: string; original_filename: string };
+type Evidence = { id: string; original_filename: string };
 type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
 
 export function ManualPackagingQa({ orderId }: { orderId: string }) {
@@ -23,7 +24,9 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [evidence, setEvidence] = useState<Evidence[]>([]);
   const sendKeyRef = useRef(newRequestKey());
+  const uploadKeyRef = useRef(newRequestKey());
 
   useEffect(() => {
     if (!qaPackaging) return;
@@ -47,6 +50,13 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         setError("No se pudieron verificar boletas y estado. Acciones bloqueadas.");
         setPhase("blocked");
         return;
+      }
+      if (state.body.status === "packing") {
+        const photos = await api<{ evidence: Evidence[] }>(
+          `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`,
+        );
+        if (cancelled) return;
+        setEvidence(photos.ok && Array.isArray(photos.body.evidence) ? photos.body.evidence : []);
       }
       setDocuments(receipts.body.documents);
       setReceiptId((previous) => receipts.body.documents.some((doc) => doc.id === previous) ? previous : "");
@@ -85,8 +95,30 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     notifyLogisticsChanged(orderId);
   };
 
+  const uploadPhoto = async (file: File | undefined) => {
+    if (!file || phase !== "packing" || busy) return;
+    setBusy(true);
+    setError("");
+    const form = new FormData();
+    form.append("file", file);
+    form.append("request_key", uploadKeyRef.current);
+    const response = await api<{ evidence: Evidence }>(
+      `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`,
+      { method: "POST", body: form },
+    );
+    setBusy(false);
+    if (!response.ok) {
+      setError("No se pudo guardar la foto (solo JPG o PNG). Inténtalo de nuevo.");
+      // A rejected key may be bound to different content: use a fresh one next time.
+      uploadKeyRef.current = newRequestKey();
+      return;
+    }
+    uploadKeyRef.current = newRequestKey();
+    notifyLogisticsChanged(orderId);
+  };
+
   const send = async () => {
-    if (!sendEnabled || phase !== "packing" || busy) return;
+    if (!sendEnabled || phase !== "packing" || busy || evidence.length === 0) return;
     if (!window.confirm("¿Enviar la plantilla de embalaje al cliente? Solo un envío confirmado pasará el pedido a Procesado.")) return;
     setBusy(true);
     setError("");
@@ -131,9 +163,20 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         <Button type="button" variant="outline" size="sm" disabled={!receiptId || busy}
           onClick={() => void start()}>Iniciar embalaje manual</Button>
       </>}
+      {phase === "packing" && <>
+        <label htmlFor={`manual-packing-photo-${orderId}`} className="block text-xs">
+          Foto del paquete embalado (JPG o PNG)
+        </label>
+        <input id={`manual-packing-photo-${orderId}`} type="file" accept="image/jpeg,image/png"
+          capture="environment" disabled={busy} className="block w-full text-xs"
+          onChange={(e) => { void uploadPhoto(e.target.files?.[0]); e.target.value = ""; }} />
+        <p className="text-[11px] text-muted-foreground">
+          {evidence.length > 0 ? `Foto registrada: ${evidence[0].original_filename}` : "Falta la foto del paquete."}
+        </p>
+      </>}
       {phase === "packing" && sendEnabled && <Button type="button" variant="outline" size="sm"
-        disabled={busy} onClick={() => void send()}>
-        {busy ? "Enviando…" : "Enviar plantilla de embalaje"}
+        disabled={busy || evidence.length === 0} onClick={() => void send()}>
+        {busy ? "Procesando…" : "Enviar plantilla de embalaje"}
       </Button>}
       {phase === "processed" && <p role="status" className="text-xs">
         Envío confirmado: pedido Procesado. El seguimiento posterior es manual.

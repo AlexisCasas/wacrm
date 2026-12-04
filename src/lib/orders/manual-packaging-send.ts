@@ -7,7 +7,8 @@ import { REQUEST_KEY_PATTERN } from '@/lib/orders/logistics/constants'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { classifySendError } from '@/lib/orders/logistics/packaging'
-import { noManualHeaderDocumentSource, resolveManualPackagingHeader, type ManualHeaderDocumentSource } from '@/lib/orders/manual-packaging-header'
+import { resolveManualPackagingHeader, type ManualHeaderDocumentSource } from '@/lib/orders/manual-packaging-header'
+import { dbManualHeaderSource } from '@/lib/orders/manual-packaging-evidence'
 import { prepareManualPackagingTemplate } from '@/lib/orders/manual-packaging-template'
 import { sendMessageToConversation, type SendMessageParams, type SendMessageResult } from '@/lib/whatsapp/send-message'
 
@@ -31,7 +32,7 @@ export async function sendManualPackagingTemplate(
   orderId: string,
   requestKey: string,
   sendMessage: SendFn = sendMessageToConversation,
-  headerSource: ManualHeaderDocumentSource = noManualHeaderDocumentSource,
+  headerSource: ManualHeaderDocumentSource = dbManualHeaderSource,
 ): Promise<ServiceResult<ManualPackagingSendResult>> {
   if (!isUuid(orderId)) return fail(400, 'invalid_order_id')
   if (!REQUEST_KEY_PATTERN.test(requestKey)) return fail(400, 'invalid_request_key')
