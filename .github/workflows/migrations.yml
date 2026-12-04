@@ -104,6 +104,24 @@ jobs:
       - name: Race F3-01B detectors and human creation on disposable PostgreSQL
         run: bash supabase/ci/logistics-detection-base-concurrency.sh
 
+      - name: Verify late-cancellation requests - situations, permissions, idempotency, no business effects (F3-03A)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261213000000_late_cancellation_requests.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-test.sql
+
+      - name: Race late-cancellation requests against each other, cancellation and delivery (F3-03A)
+        run: bash supabase/ci/late-cancellation-concurrency.sh
+
+      - name: Verify the late-cancellation screen - reads per role and account, the keys it sends, duplicates, no business effects (F3-UI-01)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-ui-test.sql
+
       - name: Verify the manual delivery of a cancelled order is refused - SQL, roles, accounts, no side effects (F3-05B.1)
         run: |
           set -euo pipefail
