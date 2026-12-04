@@ -87,7 +87,7 @@ vi.mock('@/lib/rate-limit', () => ({
 import { POST as dismissRoute } from './[id]/dismiss/route'
 import { GET as detailRoute } from './[id]/route'
 import { GET as listRoute } from './route'
-import { DISMISS_AUTHORIZED_AREAS } from '@/lib/orders/recovery-candidates/service'
+import { DISMISS_AUTHORIZED_AREAS, dismissAuthorized, permissionsFor } from '@/lib/orders/recovery-candidates/service'
 
 const calls = (table: string) => (h.calls as Call[]).filter((c) => c.table === table)
 const list = (query = '') => listRoute(new Request(`http://x/api/orders/recovery-candidates${query}`))
@@ -349,10 +349,23 @@ describe('detail', () => {
     expect((await (await detail()).json()).permissions).toEqual({ dismiss: true, dismiss_blocked: null })
   })
 
-  it('an area outside the authorised list never sees the dismissal as possible, even with the variable on', async () => {
+  it('an area outside the authorised list is never offered the dismissal, even with the variable on (the rule itself)', () => {
+    const on = { RECOVERY_CANDIDATES_DISMISS_ENABLED: 'true' }
+    for (const area of ['commercial', 'admin', 'none']) {
+      expect(dismissAuthorized(area as never, on)).toBe(false)
+      expect(permissionsFor('identified', area as never, on)).toEqual({ dismiss: false, dismiss_blocked: 'not_authorized' })
+    }
+    for (const area of ['logistics', 'supervisor']) expect(dismissAuthorized(area as never, on)).toBe(true)
+    expect(dismissAuthorized('logistics' as never, { RECOVERY_CANDIDATES_DISMISS_ENABLED: 'TRUE' })).toBe(false)
+  })
+
+  it('commercial is refused by the route itself, before the detail is read', async () => {
     vi.stubEnv('RECOVERY_CANDIDATES_DISMISS_ENABLED', 'true')
     h.area = 'commercial'
-    expect((await (await detail()).json()).permissions).toEqual({ dismiss: false, dismiss_blocked: 'not_authorized' })
+    const res = await detail()
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ error: 'operational_role_required' })
+    expect(calls('recovery_candidates')).toEqual([])
   })
 
   it('a database error is an opaque 500', async () => {
@@ -384,12 +397,12 @@ describe('dismiss: refused while the deployment variable is off or the area is n
     }
   })
 
-  it('the variable on does not authorise an area outside the list: 403 and nothing is read or called', async () => {
+  it('the variable on does not let commercial dismiss: refused by the route before anything is read or called', async () => {
     vi.stubEnv('RECOVERY_CANDIDATES_DISMISS_ENABLED', 'true')
     h.area = 'commercial'
     const res = await dismiss({ reason: 'no relevante' })
     expect(res.status).toBe(403)
-    expect(await res.json()).toEqual({ error: 'dismiss_not_authorized' })
+    expect(await res.json()).toEqual({ error: 'operational_role_required' })
     expect(calls('recovery_candidates')).toEqual([])
     expect(h.rpc).not.toHaveBeenCalled()
   })
