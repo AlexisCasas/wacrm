@@ -1,0 +1,107 @@
+name: SHALOM-FIX-ABC candidate artifact
+
+on:
+  pull_request:
+    branches: [integ/olva-int04-20261204]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'AlexisCasas/wacrm' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'release/shalom-fix-abc-artifact-20261204'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      SOURCE_SHA: 7ade26f42d2acd247247087da552f0ed705532e4
+      BASE_SHA: 759305fb50b8364ac64452460580245403ec3c2f
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout kit and validated source
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source, exact passing checks and kit scope
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          git merge-base --is-ancestor "$BASE_SHA" "$SOURCE_SHA"
+          git merge-base --is-ancestor 1f813223cb4bc02270a3416cefe9962f38da089d "$SOURCE_SHA"
+          extra="$(git diff --name-only "$SOURCE_SHA" HEAD | grep -Ev '^\.github/workflows/shalom-fix-abc-candidate\.yml$' || true)"
+          if [ -n "$extra" ]; then echo "Unexpected changes in artifact kit"; echo "$extra"; exit 1; fi
+          for run in 47423437637 47423437805 47423437806 47423437665 47423437770 47423437791; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.head_sha, .status, .conclusion] | @tsv' |
+              awk -F '\t' '($1 == "fd99741aa95ab141c186f37e25ab4a15f957afb2" && $2 == "completed" && $3 == "success") { ok=1 } END { exit !ok }'
+          done
+          test "$(git rev-parse "$SOURCE_SHA^{tree}")" = "$(git rev-parse fd99741aa95ab141c186f37e25ab4a15f957afb2^{tree})"
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Expected HTTPS public Supabase URL"; exit 1;; esac
+      - name: Preserve kit and checkout exact source
+        run: |
+          git checkout --detach "$SOURCE_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          node scripts/release/migration-ledger.cjs verify
+      - name: Build and inspect image
+        run: |
+          set -euo pipefail
+          tag="wacrm-app:shalom-${SOURCE_SHA:0:8}"
+          tree="$(git rev-parse HEAD^{tree})"
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SOURCE_SHA"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then
+            echo 'Server secret-like name in image configuration'; exit 1
+          fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then
+            echo 'Server secret-like name in image history'; exit 1
+          fi
+          mkdir -p release/migrations release/manifests
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          cp supabase/migrations/20261223000000_shalom_prioritize_due_tracking.sql release/migrations/
+          cp supabase/release/other-carriers-migration-manifest.json supabase/release/migration-manifest.json release/manifests/
+          find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 |
+            sort -z | xargs -0 sha256sum > release/manifests/all-migrations.sha256
+          {
+            echo "SOURCE_SHA=$SOURCE_SHA"
+            echo "SOURCE_TREE=$tree"
+            echo "KIT_COMMIT=${{ github.event.pull_request.head.sha }}"
+            echo "BASE_SHA=$BASE_SHA"
+            echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
+            echo 'PUBLIC_MANUAL_CARRIER_FLAGS=ENABLED,SELECTOR,PACKAGING,SEND,STATUS,RECEIPT_UPLOAD,RECEIPT_SEND:true'
+            echo 'SERVER_FLAGS=runtime'
+            echo 'MIGRATION_RANGE=20261223000000'
+            echo 'DEPLOYED=false'
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - name: Upload candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: shalom-fix-abc-candidate-${{ env.SOURCE_SHA }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
