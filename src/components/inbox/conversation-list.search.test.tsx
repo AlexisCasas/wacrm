@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   contactRpcCalls: [] as Array<{ p_account: string; p_phones: string[]; p_limit: number }>,
   fail: false,
   failBroad: false,
+  deferRanges: false,
+  pending: [] as Array<{ source: string; from: number; signal: AbortSignal | undefined; resolve: (r: { data: unknown[] | null; error: { message: string } | null }) => void }>,
   orFilters: [] as string[],
   ilikePatterns: [] as string[],
   ranges: [] as { source: string; from: number; to: number }[],
@@ -55,6 +57,7 @@ vi.mock("@/lib/supabase/client", () => ({
     },
     from: (table: string) => {
       let source: "normal" | "contact" | "message" | "order" = "normal";
+      let signal: AbortSignal | undefined;
       const b: Record<string, unknown> = {
         select: () => b,
         in: (col: string, vals: string[]) => {
@@ -65,7 +68,7 @@ vi.mock("@/lib/supabase/client", () => ({
         not: () => b,
         eq: (c: string, v: unknown) => (h.eqCalls.push([table, c, v]), b),
         order: () => b,
-        abortSignal: () => b,
+        abortSignal: (value: AbortSignal) => { signal = value; return b; },
         or: (f: string) => ((source = "contact"), h.orFilters.push(f), b),
         ilike: (_c: string, p: string) => ((source = "message"), h.ilikePatterns.push(p), b),
         range: (from: number, to: number) => {
@@ -74,6 +77,7 @@ vi.mock("@/lib/supabase/client", () => ({
             return Promise.resolve({ data: h.orders.slice(from, to + 1), error: null });
           }
           h.ranges.push({ source, from, to });
+          if (h.deferRanges) return new Promise<{ data: unknown[] | null; error: { message: string } | null }>((resolve) => h.pending.push({ source, from, signal, resolve }));
           if (h.fail || (h.failBroad && source !== "order")) return Promise.resolve({ data: null, error: { message: "boom" } });
           return Promise.resolve({ data: h.rows[source].slice(from, to + 1), error: null });
         },
@@ -115,6 +119,7 @@ beforeEach(() => {
   h.rows = { contact: [], message: [], normal: [], order: [] };
   h.orders = []; h.failOrders = false; h.orderPhones = []; h.orderContactIds = []; h.orderQueries = 0; h.rpcWindows = []; h.rpcRows = []; h.contactRpcRows = []; h.contactRpcCalls = [];
   h.fail = false; h.failBroad = false; h.orFilters = []; h.ilikePatterns = []; h.ranges = []; h.eqCalls = [];
+  h.deferRanges = false; h.pending = [];
 });
 afterEach(cleanup);
 
@@ -388,4 +393,102 @@ describe("Inbox search (FIX-01)", () => {
       await waitFor(() => expect(screen.queryByText("Solo Bsuid")).toBeNull());
     });
   });
+});
+
+
+// PERF-02 regression: verify no new requests are started after cancellation.
+// Deferred requests intentionally ignore abort, simulating a backend which has already
+// begun processing. This does not measure server-side cancellation or SQL performance.
+describe("PERF-02 search load regression", () => {
+  const resolve = async (p: typeof h.pending[number], rows: unknown[] = []) => {
+    await act(async () => { p.resolve({ data: rows, error: null }); });
+  };
+
+  it("characterizes short free-text input: one character starts two parallel paged requests", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("a");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    expect(h.pending.map(p => p.source).sort()).toEqual(["contact", "message"]);
+    expect(h.pending.every(p => p.from === 0 && p.signal && !p.signal.aborted)).toBe(true);
+    console.info("PERF01_SHORT_TERM=2_BRANCHES");
+    for (const p of h.pending) await resolve(p);
+  });
+
+  it("characterizes fast input: three keystrokes in one debounce window start only two requests", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    for (const value of ["a", "an", "ana"]) fireEvent.change(screen.getByPlaceholderText("searchPlaceholder"), { target: { value } });
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    expect(h.orFilters).toHaveLength(1);
+    expect(h.ilikePatterns).toEqual(["%ana%"]);
+    console.info("PERF01_DEBOUNCE=2_BRANCHES_FINAL_TERM_ONLY");
+    for (const p of h.pending) await resolve(p);
+  });
+
+  it("characterizes overlapping slow searches: old requests receive abort and stale results never replace newer results", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("ana");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    const old = h.pending.slice();
+    await type("maria");
+    await waitFor(() => expect(h.pending).toHaveLength(4));
+    expect(old.every(p => p.signal?.aborted)).toBe(true);
+    const current = h.pending.slice(2);
+    expect(current.every(p => p.signal && !p.signal.aborted)).toBe(true);
+    for (const p of current) await resolve(p, p.source === "contact" ? [mk("new", "Maria", "51900000001")] : []);
+    await waitFor(() => expect(screen.getByText("Maria")).toBeTruthy());
+    for (const p of old) await resolve(p, p.source === "contact" ? [mk("old", "Ana", "51900000002")] : []);
+    expect(screen.getByText("Maria")).toBeTruthy();
+    expect(screen.queryByText("Ana")).toBeNull();
+    console.info("PERF01_OVERLAP=ABORT_SIGNAL_AND_STALE_RESULT_GUARD");
+  });
+
+  it("never starts another page after cancellation even if the in-flight page returns a full result", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("ana");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    const old = h.pending.slice();
+    await type("maria");
+    await waitFor(() => expect(h.pending).toHaveLength(4));
+    const current = h.pending.slice(2);
+    for (const p of current) await resolve(p, p.source === "contact" ? [mk("new", "Maria", "51900000001")] : []);
+    await waitFor(() => expect(screen.getByText("Maria")).toBeTruthy());
+    const page = old.find(p => p.source === "contact")!;
+    expect(page.signal?.aborted).toBe(true);
+    await resolve(page, Array.from({ length: 1000 }, (_, i) => mk("old" + i, "Ana", "51900000002")));
+    // The old request completed despite abort; no additional page is created.
+    expect(h.pending).toHaveLength(4);
+    await resolve(old.find(p => p.source === "message")!);
+    expect(screen.getByText("Maria")).toBeTruthy();
+    console.info("PERF02_CANCELLED_PAGE=NO_NEXT_PAGE");
+  });
+  it("aborts a pending sibling after a branch fails and keeps the error visible for retry", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("ana");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    const contact = h.pending.find(p => p.source === "contact")!;
+    const message = h.pending.find(p => p.source === "message")!;
+    await act(async () => { contact.resolve({ data: null, error: { message: "statement timeout" } }); });
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(message.signal?.aborted).toBe(true);
+    await resolve(message, Array.from({ length: 1000 }, (_, i) => mk("old" + i, "Ana", "51900000002")));
+    expect(h.pending).toHaveLength(2);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    h.deferRanges = false;
+    h.rows.contact = [mk("retry", "Ana Recuperada", "51900000003")];
+    fireEvent.click(screen.getByText("retry"));
+    await waitFor(() => expect(screen.getByText("Ana Recuperada")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+    console.info("PERF02_FAILED_BRANCH=ABORT_SIBLING_AND_RETRY");
+  });
+
 });
