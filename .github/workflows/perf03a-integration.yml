@@ -1,0 +1,174 @@
+name: PERF-03A integration and candidate artifact
+on:
+  pull_request:
+    branches:
+      - feat/wacrm-shalom-h3-readiness
+    paths:
+      - '.github/workflows/perf03a-integration.yml'
+      - 'scripts/ops/perf03a/**'
+      - 'scripts/qa/inbox-cpu-1b/**'
+      - 'src/components/inbox/conversation-list*.tsx'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: perf03a-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  scope:
+    if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integ/perf03a-inbox-1b-20261203'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Verify exact reviewed sources and release scope
+        run: |
+          git fetch --no-tags origin fix/perf02-inbox-request-cancellation docs/diag-rest-57014-20261204
+          bash scripts/ops/perf03a/verify-scope.sh
+  database:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      DB_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Replay unchanged migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase db start
+          supabase db reset --local --no-seed
+          command -v psql >/dev/null && command -v jq >/dev/null && command -v uuidgen >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client jq uuid-runtime; }
+          bash scripts/qa/shalom-h2/verify-migration.sh
+      - name: Verify existing access, Shalom H1 H2 H3
+        run: |
+          set -euo pipefail
+          for f in supabase/ci/conversation-handoff-test.sql supabase/ci/conversation-routing-test.sql scripts/qa/shalom-h2/verify.sql; do
+            psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$f"
+          done
+          bash scripts/qa/shalom-h1/run-sql.sh
+          bash scripts/qa/shalom-h2/verify-concurrency.sh
+          bash scripts/qa/shalom-h3/verify-inventory.sh
+      - name: Rehearse index 1B under concurrent synthetic traffic
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/perf03a"
+          OUT="$RUNNER_TEMP/perf03a" bash scripts/qa/inbox-cpu-1b/run.sh scripts/ops/perf03a/index.sql | tee "$RUNNER_TEMP/perf03a/index.log"
+          grep -qx 'RESULT fails=0' "$RUNNER_TEMP/perf03a/index.log"
+      - name: Verify index plus unchanged permission rules and rollback
+        run: |
+          set -euo pipefail
+          psql "$DB_URL" -X -qAt -v ON_ERROR_STOP=1 -c "select row_to_json(p)::text from pg_policies p order by schemaname,tablename,policyname" > "$RUNNER_TEMP/before"
+          export PSQL="psql $DB_URL -X"
+          PGOPTIONS='-c lock_timeout=5s -c statement_timeout=120s' bash scripts/qa/inbox-cpu-1b/apply.sh scripts/ops/perf03a/index.sql
+          for f in supabase/ci/conversation-handoff-test.sql supabase/ci/conversation-routing-test.sql; do psql "$DB_URL" -X -v ON_ERROR_STOP=1 -f "$f"; done
+          psql "$DB_URL" -X -qAt -v ON_ERROR_STOP=1 -c "select row_to_json(p)::text from pg_policies p order by schemaname,tablename,policyname" > "$RUNNER_TEMP/after"
+          diff -u "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"
+          PGOPTIONS='-c lock_timeout=5s -c statement_timeout=120s' bash scripts/qa/inbox-cpu-1b/retire.sh
+          [ "$(psql "$DB_URL" -X -qAt -v ON_ERROR_STOP=1 -c "select count(*) from pg_class where relname='idx_conversations_account_last_message_id'")" = 0 ]
+          echo PERF03A_DB_INTEGRATION=PASS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf03a-db-evidence
+          path: ${{ runner.temp }}/perf03a
+  frontend:
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: https://ci.example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-anon-key
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: ci-dummy-meta-secret
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx vitest run src/components/inbox/conversation-list.search.test.tsx src/components/inbox/conversation-list.test.tsx src/components/inbox/conversation-list.order-state.test.tsx src/lib/inbox/search-query.test.ts src/lib/inbox/conversations.test.ts
+  package:
+    needs: [scope, database, frontend]
+    if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integ/perf03a-inbox-1b-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require successful general CI on exact source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ]
+          git merge-base --is-ancestor 0e0977d17f5fab02041622feeccd3b3cf7e65c03 HEAD
+          for i in $(seq 1 40); do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SOURCE_SHA&event=pull_request&per_page=20" --jq '.workflow_runs | sort_by(.created_at) | last | if . == null then "missing" elif .status == "completed" then .conclusion else .status end')
+            case "$status" in
+              success) echo PERF03A_GENERAL_CI=PASS; exit 0;;
+              failure|cancelled|timed_out|action_required|skipped|stale) echo "General CI: $status"; exit 1;;
+            esac
+            sleep 15
+          done
+          echo "General CI did not complete successfully"; exit 1
+      - name: Build exact candidate without server secrets
+        id: build
+        run: |
+          set -euo pipefail
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) exit 1;; esac
+          tag="wacrm-app:perf03a-${SOURCE_SHA:0:8}"
+          tree=$(git rev-parse HEAD^{tree})
+          docker build --platform linux/amd64 --pull --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE --label "org.opencontainers.image.revision=$SOURCE_SHA" --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          [ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SOURCE_SHA" ]
+          [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64 ]
+          names=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo "Secret-like environment name in image"; exit 1; fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo "Secret-like image history"; exit 1; fi
+          mkdir -p release
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          cp scripts/ops/perf03a/index.sql scripts/qa/inbox-cpu-1b/apply.sh scripts/qa/inbox-cpu-1b/retire.sh docs/ops/PERF-03A-RELEASE.md release/
+          {
+            echo "SOURCE_SHA=$SOURCE_SHA"
+            echo "BASE_SHA=0e0977d17f5fab02041622feeccd3b3cf7e65c03"
+            echo "SOURCE_TREE=$tree"
+            echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
+            echo "INDEX=1B_ONLY"
+            echo "RLS_1C=false"
+            echo "DEPLOYED=false"
+          } > release/manifest.txt
+          (cd release && sha256sum image.tar.gz index.sql apply.sh retire.sh PERF-03A-RELEASE.md manifest.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+          echo PERF03A_ARTIFACT=PASS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wacrm-perf03a-${{ github.event.pull_request.head.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
