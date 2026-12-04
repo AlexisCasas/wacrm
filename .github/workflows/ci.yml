@@ -68,9 +68,23 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm test -- --shard=2/4
 
-      - name: Test shard 3/4
+      # Diagnose only the failing shard; leave the previously green shards unchanged.
+      # Every subgroup selects disjoint file paths from the same Vitest shard 3/4.
+      - name: Diagnose shard 3 subgroup 1/4
         if: ${{ !cancelled() }}
-        run: npm test -- --shard=3/4
+        run: bash scripts/qa/f3-diagnose-test-shard.sh 1
+
+      - name: Diagnose shard 3 subgroup 2/4
+        if: ${{ !cancelled() }}
+        run: bash scripts/qa/f3-diagnose-test-shard.sh 2
+
+      - name: Diagnose shard 3 subgroup 3/4
+        if: ${{ !cancelled() }}
+        run: bash scripts/qa/f3-diagnose-test-shard.sh 3
+
+      - name: Diagnose shard 3 subgroup 4/4
+        if: ${{ !cancelled() }}
+        run: bash scripts/qa/f3-diagnose-test-shard.sh 4
 
       - name: Test shard 4/4
         if: ${{ !cancelled() }}
