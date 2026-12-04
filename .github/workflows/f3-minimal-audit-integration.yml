@@ -10,6 +10,7 @@ on:
       - 'src/components/orders/incidents/**'
       - 'scripts/qa/f3-minimal-browser-smoke.mjs'
       - 'scripts/qa/f3-vps-preflight-readonly.sh'
+      - 'scripts/qa/test-f3-vps-preflight.sh'
       - '.github/workflows/f3-minimal-audit-integration.yml'
       - 'src/app/(dashboard)/logistics-audit/**'
       - 'supabase/migrations/**'
@@ -40,8 +41,10 @@ jobs:
         with:
           version: 2.113.0
 
-      - name: Check read-only VPS preflight script syntax
-        run: bash -n scripts/qa/f3-vps-preflight-readonly.sh
+      - name: Verify F3-00 VPS preflight is read-only (mock Docker)
+        run: |
+          bash -n scripts/qa/f3-vps-preflight-readonly.sh scripts/qa/test-f3-vps-preflight.sh
+          bash scripts/qa/test-f3-vps-preflight.sh
 
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
