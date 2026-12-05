@@ -41,6 +41,13 @@ jobs:
           assert "DEPLOYED=false" in b
           assert "git rev-parse origin/qa/f3-artifact-prep-20261205" in b
           assert "Verify container image metadata" in b
+          assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" in b
+          assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" in b
+          assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" in b
+          assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" in b
+          assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" in b
+          assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" in b
+          assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED" in b
           print("F3_CANDIDATE_CONTRACT=PASS")
           PY
 
@@ -53,6 +60,13 @@ jobs:
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
       NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
       NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -71,6 +85,12 @@ jobs:
           [ "$(git rev-parse origin/qa/f3-artifact-prep-20261205)" = "$RELEASE_SHA_INPUT" ] || { echo "Head SHA changed"; exit 1; }
           [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "Missing public build configuration"; exit 1; }
           case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Public Supabase URL must use HTTPS"; exit 1 ;; esac
+          # All existing manual-carrier build-time flags must be explicit: Dockerfile defaults are NOT production evidence.
+          for name in "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED"; do
+            value="${!name:-}"
+            case "$value" in true|false) ;; *) echo "Missing or invalid required build flag: $name"; exit 1 ;; esac
+          done
+          echo "F3_MANUAL_CARRIER_BUILD_FLAGS=PASS"
           echo "sha=$RELEASE_SHA_INPUT" >> "$GITHUB_OUTPUT"
           echo "F3_CANDIDATE_SHA_GATE=PASS"
       - name: Checkout exact candidate SHA
@@ -88,7 +108,7 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$EXPECTED_SHA" ] || exit 1
           echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
           echo "tag=wacrm-app:f3-candidate-${EXPECTED_SHA:0:12}" >> "$GITHUB_OUTPUT"
-          { printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE"; } | sha256sum | cut -d ' ' -f1 > /tmp/f3-public-config.sha256
+          { printf '%s\\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED"; } | sha256sum | cut -d ' ' -f1 > /tmp/f3-public-config.sha256
       - name: Build image on GitHub runner
         shell: bash
         env:
@@ -102,6 +122,13 @@ jobs:
             --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
             --build-arg NEXT_PUBLIC_SITE_URL \
             --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED \
             --label "org.opencontainers.image.revision=$SOURCE_SHA" \
             --label "io.wacrm.source-tree=$SOURCE_TREE" \
             -t "$TAG" .

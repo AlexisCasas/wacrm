@@ -28,3 +28,11 @@ Estado: preparación en GitHub. Sin build aprobado, sin despliegue y sin operaci
 7. Mantener las funcionalidades nuevas apagadas por defecto; D03, D04, D05 y D13 siguen pendientes. Auditoría específica de Olva **fuera del alcance original de Fase 3**.
 
 NO-GO para despliegue hasta cierre documental, evidencias y aprobación explícita.
+
+## Bloqueo de paridad de Olva y otras agencias (control de compilación)
+
+El Dockerfile define **siete** banderas `NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*` con valor predeterminado `false`. Esos valores se incorporan al frontend en la compilación. Por tanto, construir la imagen sin transmitir las banderas podría desactivar funciones existentes del seguimiento manual, incluso aunque todos los tests de aplicación pasen.
+
+El workflow exige ahora las siete variables explícitas en GitHub Actions (`vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*`; los nombres completos se ven en el YAML). Solo acepta el valor literal `true` o `false` y aborta si alguna está ausente; transmite las siete al Dockerfile y las incorpora a la huella de configuración de compilación. La aceptación sintáctica **no prueba su paridad productiva**. Antes de autorizar el build destinado a producción, un operador debe comprobar de forma segura las siete configuraciones reales de la imagen productiva vigente y las cuatro `NEXT_PUBLIC` anteriores. Si no se conocen, estado BLOCKED; no asumir `false` ni modificar la configuración productiva.
+
+No ejecutar `workflow_dispatch` ni hacer merge para sortear la limitación de registro del workflow. El control puede seguir PASS en PR mientras la imagen sigue NO CONSTRUIDA.
