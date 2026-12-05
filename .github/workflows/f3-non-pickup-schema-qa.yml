@@ -10,6 +10,8 @@ on:
       - 'supabase/ci/non-pickup-actions-concurrency.sh'
       - 'supabase/staged/non_pickup_case_read_access_DRAFT.sql'
       - 'supabase/ci/non-pickup-read-access-staged-test.sql'
+      - 'supabase/staged/20261223000000_non_pickup_age_read.sql'
+      - 'supabase/ci/non-pickup-age-read-staged-test.sql'
       - '.github/workflows/f3-non-pickup-schema-qa.yml'
       - 'supabase/migrations/**'
   workflow_dispatch:
@@ -67,6 +69,12 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == \"DB_URL\" {gsub(/\"/, \"\", $2); print $2}')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-read-access-staged-test.sql
+      - name: Verify staged D+20/D+30 SQL permissions and rollback (no real accounts)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-age-read-staged-test.sql
       - name: Stop disposable database without backup
         if: always()
         run: supabase stop --no-backup >/dev/null 2>&1 || true
