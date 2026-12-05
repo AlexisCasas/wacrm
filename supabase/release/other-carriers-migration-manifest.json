@@ -136,6 +136,12 @@
       "file": "20261228000000_manual_receipt_supervisor_resolution.sql",
       "sha256": "4b4e0903f4dd4f317c6565a142a0261e8348ae5b03ccc1bae334f78f99c39927",
       "note": "OLVA-RESOLUTION-01 incremental: Supervisor-only evidence-based resolution of uncertain/orphan receipt sends (same RPC signatures + review read model + evidence column); applied once AFTER the POST-FIX-02 migrations"
+    },
+    {
+      "version": "20261229000000",
+      "file": "20261229000000_order_admin_closure.sql",
+      "sha256": "80ba26c35e8f87d9b9b4989239dae23fc18f63d67cb45e9ca760916db7f0237e",
+      "note": "LOGISTICS-CLOSE-01 incremental, additive: order_admin_closures + close_order_administratively + read models wrapped to show administratively closed orders as Finalizado; applied once AFTER the other post-release migrations"
     }
   ]
 }
