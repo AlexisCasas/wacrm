@@ -64,16 +64,19 @@ export function ManualReceiptResolutionPanel({ orderId, documentId }: { orderId:
   // One key per intent: a double click or retry is the same operation.
   const submitting = useRef(false);
 
-  const load = useCallback(async () => {
-    const res = await api<Review>(`${base}/resolution-review`);
+  const apply = useCallback((res: Awaited<ReturnType<typeof api<Review>>>) => {
     if (res.status === 403 && res.body.error === "not_authorized") { setState("supervisor_needed"); return; }
     if ([401, 403, 404].includes(res.status)) { setState("hidden"); return; }
     if (!res.ok || !Array.isArray(res.body.dispatches)) { setState("error"); return; }
     setReview(res.body);
     setState("ready");
-  }, [base]);
+  }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let cancelled = false;
+    void api<Review>(`${base}/resolution-review`).then((res) => { if (!cancelled) apply(res); });
+    return () => { cancelled = true; };
+  }, [base, apply]);
 
   const start = (id: string, action: Action) => {
     setActive({ id, action }); setReason(""); setWamid(""); setChecked(false); setMessage("");
@@ -107,7 +110,7 @@ export function ManualReceiptResolutionPanel({ orderId, documentId }: { orderId:
     }
     setActive(null);
     setMessage("Registrado. No se envió ningún mensaje al cliente.");
-    await load();
+    apply(await api<Review>(`${base}/resolution-review`));
     notifyLogisticsChanged(orderId);
   };
 
