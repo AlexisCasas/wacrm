@@ -44,9 +44,60 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: H1 · validated voucher → tracking
         run: npx vitest run src/lib/orders/shalom/voucher-auto-register.qa.test.ts
-      - name: QA20 · existing Shalom tracking regression
+      - name: QA20.01 · abandonment.qa.test.ts
         if: success() || failure()
-        run: npx vitest run src/lib/orders/shalom --no-file-parallelism --exclude '**/voucher-auto-register.qa.test.ts'
+        run: npx vitest run src/lib/orders/shalom/abandonment.qa.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.02 · arrival-message.qa.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/arrival-message.qa.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.03 · circuit-h2.qa.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/circuit-h2.qa.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.04 · circuit-policy.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/circuit-policy.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.05 · circuit-poller.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/circuit-poller.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.06 · circuit-store.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/circuit-store.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.07 · config.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/config.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.08 · customer-message.qa.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/customer-message.qa.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.09 · http-provider.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/http-provider.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.10 · mapping.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/mapping.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.11 · no-pickup-contract.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/no-pickup-contract.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.12 · pickup-advisor-contract.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/pickup-advisor-contract.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.13 · pickup-state.qa.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/pickup-state.qa.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.14 · poller-messaging-gate.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/poller-messaging-gate.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.15 · shalom-http.qa.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/shalom-http.qa.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.16 · shipments-db.qa.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/shipments-db.qa.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.17 · tracking.qa.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/tracking.qa.test.ts --no-file-parallelism --reporter=verbose
+      - name: QA20.18 · voucher-message.qa.test.ts
+        if: success() || failure()
+        run: npx vitest run src/lib/orders/shalom/voucher-message.qa.test.ts --no-file-parallelism --reporter=verbose
       - name: QA18 · packaging and voucher regression
         if: success() || failure()
         run: npx vitest run src/lib/orders/logistics --no-file-parallelism
