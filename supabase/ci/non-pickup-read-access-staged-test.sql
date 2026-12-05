@@ -44,7 +44,7 @@ BEGIN
         ELSE (SELECT v FROM nr_read_ids WHERE k='foreign') END,
     'logistics','synthetic'
     FROM public.non_pickup_cases c;
-END $;
+END; $;
 \echo NR03_CHECKPOINT synthetic_users_cases_events_ready
 CREATE FUNCTION pg_temp.nr_id(name TEXT) RETURNS UUID LANGUAGE sql AS $$
   SELECT v FROM nr_read_ids WHERE k=name
@@ -62,7 +62,7 @@ BEGIN
   IF n<>expected OR e<>expected THEN
     RAISE EXCEPTION 'access mismatch for %: cases=% events=% expected=%',name,n,e,expected;
   END IF;
-END $$;
+END; $;
 -- Three independently reportable CI stages with the SAME fixtures and ROLLBACK.
 -- This isolates setup vs allowed-reader vs denied-reader failures.
 SELECT (:'NR_STAGE' = 'allowed') AS test_allowed \gset
@@ -89,7 +89,7 @@ BEGIN
      has_function_privilege('anon','public.non_pickup_read_access(uuid)','EXECUTE') THEN
     RAISE EXCEPTION 'browser role has unexpected read/write privilege';
   END IF;
-END $$;
+END; $;
 UPDATE public.non_pickup_case_settings SET enabled=FALSE WHERE account_id=pg_temp.nr_id('acc');
 SELECT pg_temp.nr_as_actor('logi',0);
 SELECT pg_temp.nr_as_actor('sup',0);
@@ -103,6 +103,6 @@ BEGIN
     OR to_regprocedure('public.non_pickup_read_access(uuid)') IS NOT NULL THEN
     RAISE EXCEPTION 'NR03 read access DRAFT did not roll back';
   END IF;
-END $$;
+END; $;
 \echo NR03_CHECKPOINT rollback_verified
 SELECT 'F3_NR03_READ_ACCESS_RLS_PASS' AS result;
