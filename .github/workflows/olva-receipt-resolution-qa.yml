@@ -88,11 +88,17 @@ jobs:
           npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics src/components/inbox/inbox-carrier-shipping.test.tsx
       - name: Production build (public flags identical to the release image)
         env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: ''
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: ''
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: ''
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'true'
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED: 'true'
-          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED: 'true'
         run: npm run build
       - name: Install Chromium
