@@ -8,12 +8,12 @@ BEGIN;
 \echo NR03_CHECKPOINT draft_schema_ready
 CREATE TEMP TABLE nr_read_ids(k TEXT PRIMARY KEY, v UUID NOT NULL);
 DO $$
-DECLARE k TEXT; u UUID;
+DECLARE v_kind TEXT; u UUID;
 BEGIN
-  FOREACH k IN ARRAY ARRAY['logi','sup','viewer','foreign'] LOOP
+  FOREACH v_kind IN ARRAY ARRAY['logi','sup','viewer','foreign'] LOOP
     u := gen_random_uuid();
-    INSERT INTO auth.users(id,email) VALUES(u,'nr-read-'||k||'@example.invalid');
-    INSERT INTO nr_read_ids(k,v) VALUES (k,u);
+    INSERT INTO auth.users(id,email) VALUES(u,'nr-read-'||v_kind||'@example.invalid');
+    INSERT INTO nr_read_ids(k,v) VALUES (v_kind,u);
   END LOOP;
   INSERT INTO nr_read_ids SELECT 'acc',account_id FROM public.profiles
     WHERE user_id=(SELECT v FROM nr_read_ids WHERE k='sup');
