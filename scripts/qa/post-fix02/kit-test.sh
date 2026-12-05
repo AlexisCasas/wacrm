@@ -32,7 +32,7 @@ END $$;
 SQL
 acc="$(q -c "select account_id from quick_replies where title='Metodos de pago' order by created_at desc limit 1")"
 # replace the audited expectations (md5 / account prefix) in the COPY with the synthetic values
-sed -i "s/4d04a2e0%/${acc:0:8}%/g" "$kit"/*.sql
+sed -i -e "s/4d04a2e0%/${acc:0:8}%/g" -e "s/c35b393f%/${acc:0:8}%/g" "$kit"/*.sql
 for pair in "0ccac5ae-8f7b-4ebb-9f60-e77f296533c9 send_message_12 b8426cf2e22fcb79c6dcf99e4d23f83e" "0ccac5ae-8f7b-4ebb-9f60-e77f296533c9 send_message_8 27614592735bcd602a0e16190b3dd91d" \
             "0ccac5ae-8f7b-4ebb-9f60-e77f296533c9 send_message_5 0b9fa653cfd1b9c60221b40f875ee1b8" "0ccac5ae-8f7b-4ebb-9f60-e77f296533c9 send_message_2 115b950026898a826dbb4033227c16c0" \
             "e3e047fd-3210-439f-9a62-8fbbdcd3c798 send_message 8aea91a1d7b0464524ae7630354aa5fa"; do
