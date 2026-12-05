@@ -37,7 +37,7 @@ BEGIN
 END;
 $$;
 -- Synthetic positive path: no real accounts or data are used.
--- D+19 must not open; D+20 opens exactly once and preserves a single event.
+-- D+19 must not open; D+20 and D+30 open once; a picked-up D+30 cannot open.
 DO $nr02open$
 DECLARE
   v_user UUID := gen_random_uuid();
@@ -67,7 +67,7 @@ BEGIN
     ON CONFLICT(account_id) DO UPDATE SET shalom_tracking_enabled=TRUE;
   INSERT INTO public.non_pickup_case_settings(account_id,enabled) VALUES(v_account,TRUE);
   FOR v_kind,v_days IN
-    SELECT * FROM (VALUES ('not_due',19),('eligible',20)) AS items(kind,days)
+    SELECT * FROM (VALUES ('not_due',19),('eligible',20),('abandoned',30),('picked',30)) AS items(kind,days)
   LOOP
     v_order := gen_random_uuid();
     v_contact := gen_random_uuid();
@@ -75,7 +75,8 @@ BEGIN
     v_arrival := (now() AT TIME ZONE 'America/Lima')::date - v_days;
     INSERT INTO public.contacts(id,user_id,account_id,phone,name)
       VALUES(v_contact,v_user,v_account,
-        CASE WHEN v_days=19 THEN '51999888001' ELSE '51999888002' END,
+        CASE v_kind WHEN 'not_due' THEN '51999888001' WHEN 'eligible' THEN '51999888002'
+          WHEN 'abandoned' THEN '51999888003' ELSE '51999888004' END,
         'NR02 synthetic');
     INSERT INTO public.conversations(id,user_id,account_id,contact_id)
       VALUES(v_conv,v_user,v_account,v_contact);
@@ -95,15 +96,25 @@ BEGIN
     IF v_poll->>'applied' IS DISTINCT FROM 'true' THEN
       RAISE EXCEPTION 'synthetic arrival failed: %',v_poll;
     END IF;
+    IF v_kind = 'picked' THEN
+      -- A confirmed collection supersedes the destination status: no new case.
+      v_poll := public.apply_shipment_poll(
+        v_account,v_order,NULL,1,now(),now(),'cron','ok',200,10,
+        'delivered','{}'::jsonb,'h',NULL,NULL,FALSE,NULL,now()
+      );
+      IF v_poll->>'applied' IS DISTINCT FROM 'true' THEN
+        RAISE EXCEPTION 'synthetic pickup failed: %',v_poll;
+      END IF;
+    END IF;
     v_result := public.open_non_pickup_case(v_account,v_user,v_order,'Manual review in QA');
-    IF v_kind='not_due' THEN
+    IF v_kind IN ('not_due','picked') THEN
       IF v_result->>'reason' IS DISTINCT FROM 'not_eligible' THEN
-        RAISE EXCEPTION 'D+19 unexpectedly opened: %',v_result;
+        RAISE EXCEPTION 'Not-eligible case % unexpectedly opened: %',v_kind,v_result;
       END IF;
     ELSE
       IF v_result->>'created' IS DISTINCT FROM 'true' OR
          (v_result->>'row_version')::int <> 1 THEN
-        RAISE EXCEPTION 'D+20 case not opened: %',v_result;
+        RAISE EXCEPTION 'Eligible case % not opened: %',v_kind,v_result;
       END IF;
       v_case := (v_result->>'case_id')::uuid;
       v_repeat := public.open_non_pickup_case(v_account,v_user,v_order,'Repeated click');
@@ -113,8 +124,8 @@ BEGIN
       END IF;
     END IF;
   END LOOP;
-  IF (SELECT count(*) FROM public.non_pickup_cases WHERE account_id=v_account)<>1
-    OR (SELECT count(*) FROM public.non_pickup_case_events WHERE account_id=v_account)<>1 THEN
+  IF (SELECT count(*) FROM public.non_pickup_cases WHERE account_id=v_account)<>2
+    OR (SELECT count(*) FROM public.non_pickup_case_events WHERE account_id=v_account)<>2 THEN
     RAISE EXCEPTION 'synthetic case/event counts are incorrect';
   END IF;
   IF NOT EXISTS (
