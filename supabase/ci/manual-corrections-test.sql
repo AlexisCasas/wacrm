@@ -83,7 +83,7 @@ BEGIN
   v_stage := 'A4 withdrawn receipt can be neither sent nor used for packaging';
   PERFORM pg_temp.eq('claim send blocked by trigger', pg_temp.try(format('select public.claim_manual_carrier_receipt_send(%L,%L,%L,%L,%L)',v_account,v_logi,v_o1,v_d1,'send-w')), 'ERR:23514');
   PERFORM pg_temp.eq('no dispatch row was written', (SELECT count(*)::text FROM public.order_manual_carrier_receipt_dispatches WHERE document_id=v_d1),'0');
-  PERFORM pg_temp.eq('start packaging refuses it', public.start_manual_carrier_packaging(v_account,v_logi,v_o1,v_d1)->>'reason','receipt_withdrawn');
+  PERFORM pg_temp.eq('start packaging refuses it (guard trigger; the existing function is unchanged)', pg_temp.try(format('select public.start_manual_carrier_packaging(%L,%L,%L,%L)',v_account,v_logi,v_o1,v_d1)),'ERR:23514');
   PERFORM pg_temp.eq('another receipt is fine to send', public.claim_manual_carrier_receipt_send(v_account,v_logi,v_o1,v_d2,'send-ok')->>'ok','true');
 
   v_stage := 'A5 unreconciled dispatch blocks (claimed/sending/uncertain)';
