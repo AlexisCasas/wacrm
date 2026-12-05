@@ -46,6 +46,8 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
   }, [load]);
 
   if (state === "hidden") return null;
+  // SHALOM-PACK-SKIP-01: only new eligible Shalom orders; an order that is (or was moved by API to) packing keeps the previous UI.
+  const simplified = data?.packaging_simplified === true && data.logistics.status !== "packing";
 
   return (
     <>
@@ -73,7 +75,7 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
 
         {state === "ready" && data ? (
           <div className="space-y-5">
-            <StatusStepper status={data.logistics.status} />
+            <StatusStepper status={data.logistics.status} hidePackaging={simplified} />
             <VoucherSection orderId={orderId} status={data.logistics.status} vouchers={data.vouchers} onChanged={() => void load()} />
             <CustomerTemplateActions
               orderId={orderId}
@@ -82,7 +84,9 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
               dispatches={data.customer_dispatches}
               onChanged={() => void load()}
             />
-            <PackagingSection orderId={orderId} status={data.logistics.status} evidence={data.evidence} dispatches={data.dispatches} onChanged={() => void load()} />
+            {simplified ? null : (
+              <PackagingSection orderId={orderId} status={data.logistics.status} evidence={data.evidence} dispatches={data.dispatches} onChanged={() => void load()} />
+            )}
             <Trace events={data.events} />
           </div>
         ) : null}

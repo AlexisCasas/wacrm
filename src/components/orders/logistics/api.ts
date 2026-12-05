@@ -85,7 +85,9 @@ export interface CustomerTemplateDispatchView {
 }
 
 export interface PanelData {
-  logistics: { status: LogisticsStatus; version: number; voucher_document_id?: string | null; evidence_document_id: string | null }
+  logistics: { status: LogisticsStatus; version: number; voucher_document_id?: string | null; evidence_document_id: string | null; packaging_mode?: 'standard' | 'voucher_direct' }
+  /** SHALOM-PACK-SKIP-01: true = hide «Embalaje en proceso» and the packaging section (new eligible Shalom orders only). Absent/false = previous UI. */
+  packaging_simplified?: boolean
   vouchers: DocumentView[]
   evidence: DocumentView | null
   dispatches: DispatchView[]

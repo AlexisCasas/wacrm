@@ -2,6 +2,7 @@ import { denyUnlessLogisticsInDatabase, type LogisticsCaller } from '@/lib/order
 import { DOCUMENT_PUBLIC_COLUMNS, type LogisticsStatus } from '@/lib/orders/logistics/constants'
 import { fail, type DocumentView, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isUuid } from '@/lib/orders/logistics/files'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { CONFIRMED_ITEM_COLUMNS, CONFIRMED_ORDER_COLUMNS, toOrder } from '@/lib/orders/confirmed-orders'
 import type { ConfirmedOrder } from '@/lib/orders/confirmed-orders-types'
 
@@ -17,6 +18,8 @@ export interface LogisticsState {
   evidence_document_id: string | null
   packaging_started_at: string | null
   packaging_completed_at: string | null
+  /** SHALOM-PACK-SKIP-01: frozen when the row was created. 'standard' for every order that existed before the activation. */
+  packaging_mode: 'standard' | 'voucher_direct'
 }
 
 export interface OrderEventView {
@@ -65,6 +68,8 @@ export interface OrderPanel {
   dispatches: DispatchView[]
   /** Manual customer communications. These never move the logistics state. */
   customer_dispatches: CustomerTemplateDispatchView[]
+  /** SHALOM-PACK-SKIP-01: true only for a 'voucher_direct' order while the account switch is ON. The UI then hides the packaging step and section. */
+  packaging_simplified: boolean
   events: OrderEventView[]
 }
 
@@ -76,6 +81,7 @@ const EMPTY_STATE: LogisticsState = {
   evidence_document_id: null,
   packaging_started_at: null,
   packaging_completed_at: null,
+  packaging_mode: 'standard',
 }
 
 const EVENT_COLUMNS = 'id, event_type, outcome, attempt, error_code, provider, actor_name, document_id, detail, created_at'
@@ -100,7 +106,7 @@ export async function getOrderPanel(ctx: LogisticsCaller, orderId: string): Prom
     ctx.supabase.from('order_confirmation_items').select(CONFIRMED_ITEM_COLUMNS).eq('account_id', ctx.accountId).eq('order_id', orderId).order('line_number', { ascending: true }),
     ctx.supabase
       .from('order_logistics')
-      .select('status, version, voucher_document_id, validated_at, evidence_document_id, packaging_started_at, packaging_completed_at')
+      .select('status, version, voucher_document_id, validated_at, evidence_document_id, packaging_started_at, packaging_completed_at, packaging_mode')
       .eq('account_id', ctx.accountId)
       .eq('order_id', orderId)
       .maybeSingle(),
@@ -116,18 +122,33 @@ export async function getOrderPanel(ctx: LogisticsCaller, orderId: string): Prom
     return fail(500, 'internal_error')
   }
 
+  const state = (logistics.data as LogisticsState | null) ?? EMPTY_STATE
+  const packagingSimplified = state.packaging_mode === 'voucher_direct' ? await accountSwitchIsOn(ctx.accountId) : false
+
   return {
     ok: true,
     status: 200,
     body: {
       order: toOrder(orderRow as unknown as Parameters<typeof toOrder>[0], (items.data ?? []) as unknown as Parameters<typeof toOrder>[1]),
-      logistics: (logistics.data as LogisticsState | null) ?? EMPTY_STATE,
+      logistics: state,
+      packaging_simplified: packagingSimplified,
       vouchers: (vouchers.data ?? []) as unknown as DocumentView[],
       evidence: (evidence.data as unknown as DocumentView | null) ?? null,
       dispatches: (dispatches.data ?? []) as unknown as DispatchView[],
       customer_dispatches: (customerDispatches.data ?? []) as unknown as CustomerTemplateDispatchView[],
       events: (events.data ?? []) as unknown as OrderEventView[],
     },
+  }
+}
+
+/** SHALOM-PACK-SKIP-01: the account switch (order_logistics_settings.shalom_voucher_direct_from). Fail closed: any problem = previous flow shown. */
+async function accountSwitchIsOn(accountId: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabaseAdmin().from('order_logistics_settings').select('shalom_voucher_direct_from').eq('account_id', accountId).maybeSingle()
+    if (error) return false
+    return Boolean((data as { shalom_voucher_direct_from: string | null } | null)?.shalom_voucher_direct_from)
+  } catch {
+    return false
   }
 }
 
