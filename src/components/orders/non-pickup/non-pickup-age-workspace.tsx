@@ -7,6 +7,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { availableNonPickupActions, type SafeNonPickupAction } from "@/lib/orders/non-pickup/action-options";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PhaseThreeNav } from "@/components/orders/incidents/phase-three-nav";
@@ -52,6 +54,11 @@ export function NonPickupAgeWorkspace() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
   const [historyCase, setHistoryCase] = useState<string | null>(null);
+  const [actionCase, setActionCase] = useState<AgeCase | null>(null);
+  const [action, setAction] = useState<SafeNonPickupAction>("mark_offered");
+  const [reason, setReason] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState<Array<{ version: number; action: string; to_status: string; actor_area: string; reason: string; created_at: string }>>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -126,6 +133,54 @@ export function NonPickupAgeWorkspace() {
     }
   };
 
+  const openAction = (item: AgeCase) => {
+    const available = availableNonPickupActions(item.management_status);
+    if (!item.case_id || !item.row_version || available.length === 0) return;
+    setActionCase(item);
+    setAction(available[0]);
+    setReason("");
+    setActionError(null);
+  };
+
+  const submitAction = async () => {
+    if (!actionCase?.case_id || !actionCase.row_version || saving) return;
+    if (!availableNonPickupActions(actionCase.management_status).includes(action)) return;
+    const trimmed = reason.trim();
+    if (trimmed.length < 1 || trimmed.length > 500) {
+      setActionError("Indica un motivo de 1 a 500 caracteres.");
+      return;
+    }
+    setSaving(true);
+    setActionError(null);
+    try {
+      const response = await fetch(`/api/orders/non-pickup/${encodeURIComponent(actionCase.case_id)}/actions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action, expected_version: actionCase.row_version,
+          request_key: crypto.randomUUID().replace(/-/g, ""),
+          reason: trimmed,
+        }),
+      });
+      if (!response.ok) {
+        setActionError(response.status === 409
+          ? "El caso cambió o la acción no está permitida. Actualiza la bandeja antes de continuar."
+          : response.status === 403 ? "Esta operación no está habilitada o no tienes permiso."
+          : "No se guardó la gestión. Revisa el estado e inténtalo nuevamente.");
+        return;
+      }
+      setActionCase(null);
+      setReason("");
+      setRefresh(n => n + 1);
+      // Read history again after the database accepts the transition.
+      if (historyCase === actionCase.case_id) void loadHistory(actionCase.case_id);
+    } catch {
+      setActionError("No se pudo registrar la gestión. Comprueba la conexión.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const more = async () => {
     if (!cursor || loadingMore) return;
     const ticket = sequence.current;
@@ -179,7 +234,7 @@ export function NonPickupAgeWorkspace() {
             <p className="text-xs text-muted-foreground">Se muestran {items.length} registros cargados; no es un total global.</p>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[690px] text-left text-sm">
-                <thead><tr className="border-b text-muted-foreground"><th className="p-2">Pedido</th><th className="p-2">Llegada</th><th className="p-2">Días</th><th className="p-2">Evaluación</th><th className="p-2">Gestión</th><th className="p-2">Historial</th></tr></thead>
+                <thead><tr className="border-b text-muted-foreground"><th className="p-2">Pedido</th><th className="p-2">Llegada</th><th className="p-2">Días</th><th className="p-2">Evaluación</th><th className="p-2">Gestión</th><th className="p-2">Historial</th><th className="p-2">Acciones</th></tr></thead>
                 <tbody>
                   {items.map(item => (
                     <tr key={item.order_id} className="border-b last:border-0">
@@ -189,6 +244,9 @@ export function NonPickupAgeWorkspace() {
                       <td className="p-2">{item.age_bucket === "review_offer" ? "Evaluar oferta" : item.age_bucket === "abandonment_review" ? "En abandono" : "Revisar fecha"}</td>
                       <td className="p-2">{item.management_status ? MANAGEMENT[item.management_status] : "Sin gestión"}</td>
                       <td className="p-2">{item.case_id ? <Button size="sm" type="button" variant="outline" onClick={() => void loadHistory(item.case_id!)}>Ver historial</Button> : <span className="text-muted-foreground">Sin caso</span>}</td>
+                      <td className="p-2">{item.case_id && item.row_version && availableNonPickupActions(item.management_status).length
+                        ? <Button size="sm" type="button" variant="outline" onClick={() => openAction(item)}>Gestionar</Button>
+                        : <span className="text-muted-foreground">—</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -198,6 +256,32 @@ export function NonPickupAgeWorkspace() {
         </Card>
       )}
       {state === "ready" && cursor && <Button type="button" variant="outline" disabled={loadingMore} onClick={() => void more()}>{loadingMore ? "Cargando…" : "Ver más"}</Button>}
+      {actionCase && (
+        <section aria-label="Gestionar caso" className="space-y-3 rounded-xl border p-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold">Registrar gestión manual</h3>
+            <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => setActionCase(null)}>Cerrar</Button>
+          </div>
+          <p className="text-sm text-muted-foreground">Pedido: {actionCase.order_id.slice(0, 8)}. Esta operación registra el seguimiento; no envía WhatsApp ni modifica cobros, inventario o Shalom.</p>
+          <Select value={action} onValueChange={value => setAction(value as SafeNonPickupAction)} disabled={saving}>
+            <SelectTrigger aria-label="Acción de seguimiento" className="w-full sm:w-80"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {availableNonPickupActions(actionCase.management_status).map(option => (
+                <SelectItem key={option} value={option}>{{
+                  mark_offered: "Marcar ofertado", refer: "Derivar caso",
+                  start_return: "Iniciar retorno", resolve: "Marcar solucionado",
+                }[option]}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Input aria-label="Motivo de la gestión" placeholder="Motivo obligatorio (máximo 500 caracteres)"
+            value={reason} onChange={event => setReason(event.target.value)} maxLength={500} disabled={saving} />
+          {actionError && <p role="alert" className="text-sm text-destructive">{actionError}</p>}
+          <Button type="button" onClick={() => void submitAction()} disabled={saving || !reason.trim()}>
+            {saving ? "Registrando…" : "Registrar gestión"}
+          </Button>
+        </section>
+      )}
       {historyCase && (
         <section aria-label="Historial del caso" className="space-y-3 rounded-xl border p-4">
           <div className="flex items-center justify-between gap-2">
