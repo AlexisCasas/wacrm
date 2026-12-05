@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import { ambiguousMatchEvidence, type AmbiguousMatchEvidence } from '@/lib/orders/incidents/ambiguous-match-evidence'
+
 import { denyUnlessLogisticsInDatabase, type LogisticsCaller } from '@/lib/orders/logistics/access'
 import { CONFIRMED_ORDER_COLUMNS, sanitizeSearch } from '@/lib/orders/confirmed-orders'
 import { fail, mapRpcError, readDocumentView, type DocumentView, type ServiceResult } from '@/lib/orders/logistics/documents'
@@ -27,7 +29,7 @@ export interface CandidateSummary {
 export type ProcessOutcome =
   | { outcome: 'associated'; association: 'auto'; order_id: string; signals: StrongSignal[] }
   | { outcome: 'already_associated'; association: string; order_id: string }
-  | { outcome: 'pending'; reason: PendingReason | 'ocr_failed' | 'association_refused'; ocr_error_code: OcrErrorCode | null; candidates: CandidateSummary[] }
+  | { outcome: 'pending'; reason: PendingReason | 'ocr_failed' | 'association_refused'; ocr_error_code: OcrErrorCode | null; candidates: CandidateSummary[]; audit_evidence?: AmbiguousMatchEvidence }
 
 interface OrderRow {
   id: string
@@ -132,7 +134,8 @@ export async function processBulkDocument(
   const decision = decideMatch(fields, candidates)
 
   if (decision.kind === 'pending') {
-    return { ok: true, status: 200, body: { outcome: 'pending', reason: decision.reason, ocr_error_code: null, candidates: await summarize(admin, ctx.accountId, decision.candidates) } }
+    const evidence = ambiguousMatchEvidence(decision)
+    return { ok: true, status: 200, body: { outcome: 'pending', reason: decision.reason, ocr_error_code: null, candidates: await summarize(admin, ctx.accountId, decision.candidates), ...(evidence ? { audit_evidence: evidence } : {}) } }
   }
 
   const { data: assoc, error: assocError } = await admin.rpc('associate_order_document', {

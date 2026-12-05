@@ -1,0 +1,85 @@
+# Fase 3 WACRM — contrato de cumplimiento integral del planning v0.2
+
+**Fuente de negocio:** `WACRM_Fase_3_Propuesta_Funcional(2).pdf`, TechUp/WACRM, 30 noviembre 2026, versión 0.2, pp. 2–12. **Objetivo confirmado por el dueño del producto el 05/12/2026:** cumplir **todo** el planning, no presentar la entrega parcial como Fase 3 concluida.
+
+**Estado de partida:** PR #262 (integración sobre Olva, CI 9/9), #277 (artefacto, contrato+CI PASS), #278 (registro workflow aislado, CI PASS). Son PR abiertos y en draft, **no mergeados**. Ni la VPS QA real ni producción fueron certificadas, y no existe aún artefacto Docker candidato. La aprobación de CI no prueba el funcionamiento productivo.
+
+> **Actualización funcional confirmada (05/12/2026):** el dueño del producto aprobó D-NR-01..04 (20/30 días desde llegada a destino, filtro compartido por todos los operadores habilitados de Logística de la misma cuenta; Cobranza coordina/Logística confirma retorno/Supervisor excepciones, cancelación normal con devolución registrada vs no recogido con evaluación de costos, salida de activos solo al marcar Atendido/Solucionado). Véanse [planning funcional](F3-NON-PICKUP-FUNCTIONAL-PLAN-20261205.md) y [planning técnico](F3-NON-PICKUP-TECHNICAL-PLAN-20261205.md). **Esto no aprueba retenciones, cargos, reventa ni despliegue.** Excluir modificación de plantilla/fotografía de embalaje. Las propuestas D03–D17 conservan pendientes las decisiones no cubiertas por esas cuatro aprobaciones.
+
+## Definición de terminado (no negociable)
+
+**FASE 3 COMPLETA =** cada fila de esta matriz implementada o excluida mediante **decisión explícita de alcance**, con casos de aceptación probados en QA aislado con datos sintéticos, evidencias de seguridad/concurrencia/RLS y regresiones Shalom/Olva/Inbox/pagos; decisiones de negocio aprobadas; migraciones validadas contra el esquema real; backup y recuperación probados; despliegue único autorizado con Claude Code; humo, piloto por cuenta y observación productivos PASS. Hasta entonces: **NO-GO para declarar cierre de Fase 3 completa**.
+
+No se puede omitir F3-03B / F3-04B / F3-04C para adelantar el calendario y seguir llamándolo alcance integral.
+
+## Matriz de trazabilidad del planning
+
+| Ref. | Criterio del planning (página) | Código/evidencia Git actual | Estado para cierre 100% | Próxima acción |
+|---|---|---|---|---|
+| F3-00 | Auditoría técnica, baseline, QA aislado (12) | F3-VPS-QA-CERTIFICATION-AUDIT; scripts read-only; CI desechable | **PENDIENTE prueba real** | Certificar separación de DB/Auth/Storage/red/credenciales, datos sintéticos y capacidad VPS; sin ejecutar pruebas en producción |
+| F3-01A | Registro de incidencias, evidencia, responsables, historial, reapertura (3–4,12) | Migración y UI F3; #262 CI PASS | **IMPLEMENTADO / sin QA VPS** | Verificar acciones, RLS, auditoría, no pérdida, reapertura y filtros contra backend real |
+| F3-01B | Catálogo AUD-01…AUD-14; AUD-15 condicional (5) | `LOGISTICS-DETECTION-F3-01B.md`: AUD-01,03,07,08,14 implementados; 02,04,05,06,09,10,11,12,13 no en ese motor | **PARCIAL** | Cerrar criterios, fuentes, umbrales, reglas y pruebas individualizadas; AUD-10 debe trazarse a F3-02A en vez de duplicarse; AUD-12 a F3-03A |
+| F3-01C | Bandeja operativa con gestión, responsable, acciones y trazabilidad (4,12) | Bandeja F3 y roles, pruebas de stack #262 | **IMPLEMENTADO / sin QA VPS** | UAT real con roles y cuentas; confirmar asignación, cierre, reapertura y evidencia |
+| F3-02A | Primera llegada confirmada, 15 días completos, D+16 y no duplicación (6) | `LOGISTICS-NO-PICKUP-F3-02A.md`: D+16, guía estable, datos fiables, apertura explícita; flag apagada | **IMPLEMENTADO / sin activación ni QA VPS** | Certificar fecha real de Shalom y D+16 (Lima), cambios de guía, entregue, resync, idempotencia |
+| F3-02B | Avisar Logística, vendedor y cliente; plantilla aprobada; D+12 opcional (6,12) | `LOGISTICS-NO-PICKUP-NOTIFICATIONS-F3-02B.md`: aviso nuevo al asesor; existente D+15 Logística/cliente | **PARCIAL en cierre extremo a extremo** | Validar destinatarios, plantilla aprobada en Meta, estado real de entrega, no reenvío duplicado; resolver D08 (día 12/cadencia); no presumir que D+15 equivale al flujo D+16 |
+| F3-03A | Detección y solicitud de cancelación tardía con motivo y conservación de pagos/guía/evidencias (7,12) | F3-03A y UI, guardas F3-05B | **IMPLEMENTADO / sin QA VPS** | UAT por todos los estados, concurrencia de anulación/pago, solicitud vinculada a pedido |
+| F3-03B | Evaluación, autorización/rechazo, recuperación/efectos y cierre trazable (7,12) | No implementado | **NO IMPLEMENTADO: D03/D05** | Aprobar política y roles; construir máquina de estados auditable, efectos separados, sin borrado ni reembolso implícito |
+| F3-04A | Evaluación de candidatos y estado informativo (8,12) | F3-04A y UI, candidatos `identified/dismissed/superseded` | **IMPLEMENTADO SOLO EVALUACIÓN** | Validar bloqueos en datos reales sintéticos; no confundir candidato con mercancía disponible |
+| F3-04B | Verificación física, disponibilidad, reserva exclusiva y gestión de retorno/en destino (8,12) | No existe inventario ni reserva | **NO IMPLEMENTADO: D04/D05/D13 + modelo físico** | Diseñar fuente de stock/unidades, evidencia e integridad; transacciones, reserva, expiración/liberación, carrera con recojo original |
+| F3-04C | Nueva venta vinculada con order_id propio, precio acordado, conciliación y no sobrescritura (8–9,12) | No implementado | **NO IMPLEMENTADO: D03/D04/D05/D13** | Política financiera/operativa, vínculo origen→nuevo pedido, manejo de saldo, costos/retornos; pruebas anti doble venta y conciliación |
+| F3-05 | Cierre integral, PR/CI, QA aislado, backup, piloto por cuenta, rollback, despliegue Claude (12) | Integración CI #262 PASS; listas de release y #277/#278 | **PENDIENTE** | No pasar a producción antes del cierre funcional, migraciones/QA/VPS y GO explícito |
+
+### Catálogo AUD completo que debe trazarse antes de cerrar F3-01B
+
+| Código | Función acordada (p. 5) | Estado documental actual / dependencia |
+|---|---|---|
+| AUD-01 | Voucher sin pedido | Implementado en motor |
+| AUD-02 | Match ambiguo | No implementado en motor; falta persistir razón |
+| AUD-03 | Error OCR | Implementado en motor |
+| AUD-04 | Datos incompletos | Pendiente D10 campos por etapa |
+| AUD-05 | Confirmado sin avance | Pendiente D09 umbrales |
+| AUD-06 | Voucher sin embalaje | Pendiente D09 umbrales |
+| AUD-07 | Plantilla fallida | Implementado en motor |
+| AUD-08 | No encontrado Shalom | Implementado en motor |
+| AUD-09 | Tracking desactualizado | Pendiente D09 umbrales |
+| AUD-10 | No recogido | Implementado **en F3-02A**, no duplicar en motor general |
+| AUD-11 | Pago incierto | Pendiente definición financiera y fuente |
+| AUD-12 | Cancelación tardía | Implementado **en F3-03A**, verificar integración en bandeja y ciclo |
+| AUD-13 | Asociación duplicada/incongruente | Pendiente criterio y excepción de operador |
+| AUD-14 | Entregado con saldo pendiente | Implementado en motor |
+| AUD-15 | Guía Shalom ausente del sistema | **Condicional fuera del catálogo base**: requiere fuente autorizada y completa de Shalom (D16) |
+
+Regla: las declaraciones «implementado en motor» no equivalen a «automático en producción»; las funciones requieren llamadas y flags, y falta QA VPS. D09/D10 son propuestas a aprobar, no condiciones de bloqueo arbitrarias que se puedan inventar.
+
+## Decisiones de negocio bloqueantes — requerir firma, no asumir
+
+| ID | Decisión precisa a obtener | Qué desbloquea |
+|---|---|---|
+| D03 | Adelanto original: devolver/aplicar/retener si legal y contractualmente procede; aprobador y traza; sin movimientos automáticos por defecto | F3-03B, 04C y conciliación |
+| D04 | ¿Se permite recuperar/revender en agencia de destino o exige retorno e inspección de almacén? ¿Qué documento acredita existencia y estado físico? | F3-04B/04C |
+| D05 | Matriz Comercial solicita / Logística verifica / Supervisor autoriza (u otra); límites, rechazos, apelación y separación de funciones | F3-03B, 04B/C, permisos de `dismiss` |
+| D13 | Gastos de envío, devolución, almacenaje, quien los asume y trazabilidad | F3-04B/C y conciliación |
+| D08 | Recordatorio D+12, cadencia y escalamiento | F3-02B |
+| D09 | Plazos de incidencias por etapa y cuenta | AUD-05/06/09 |
+| D10 | Campos obligatorios por etapa; DNI faltante no bloquear confirmación | AUD-04 |
+| D11 | Política precio mínimo/negociación y aprobaciones | F3-04C |
+| D12 | Elegibilidad de pedidos pagados/parciales/sin pago | F3-04A/B/C |
+| D14 | Cliente original aparece luego de reservar/revender: resolución y garantía física | F3-04B/C |
+| D15 | Multiproducto, daños, pérdidas y reventa parcial | Modelo inventario F3-04B/C |
+| D16 | Fuente de guías faltantes y posibilidad real de cambiar destinatario | AUD-15, reventa en destino |
+| D17 | Históricos, permisos/áreas para asignar, cerrar y reabrir | F3-01C |
+
+**No se ha aprobado ninguna nueva decisión solo por crear este documento.** En el PDF original D01/D02/D06/D07 se muestran como aprobadas; D03/D04/D05 pendientes, D08–D17 propuestas (no aprobadas). La distinción se mantiene.
+
+## Orden de ejecución para llegar al 100%, sin producir regresiones
+
+1. **Congelar contrato de alcance:** revisar y aprobar esta matriz y cerrar decisiones bloqueantes en un ADR de negocio; registrar excepciones explícitas, no borrar requisitos del planning.
+2. **F3-00 + baseline:** inspección *autorizada* de VPS en solo lectura, QA aislado con datos sintéticos. No reutilizar `parity-qa` que contenía datos reales. Revisar capacidad antes de correr carga.
+3. **F3-01 auditoría completa:** completar las reglas viables, diseñar/validar D09/D10 y fuente de pagos, garantizar catálogo de incidentes y bandeja con RLS, responsabilidades, reapertura y trazabilidad. AUD-15 se atiende solo si Shalom provee una fuente completa autorizada, o se documenta exclusión aprobada.
+4. **F3-02 alertas completas:** validar formato real de fecha Shalom, D+16 y mensajes a las tres partes. D+12 solo si D08 aprobado. Pruebas de plantilla Meta, reintentos, estados dudosos y baja por recojo.
+5. **F3-03B cancelación:** después de aprobar D03/D05, construir autorización, tratamiento físico/financiero por estados, revisión de saldo y auditoría; nunca borrar eventos históricos.
+6. **F3-04B/C recuperación:** después de D03/D04/D05/D13 y D11/12/14/15 según casos, implementar inventario físico, reserva transaccional, disponibilidad/retorno, nueva venta con order_id propio, precio/gastos y conciliación, bloqueo a doble venta y a recojo posterior.
+7. **F3-05 integral:** CI de ambos flujos Shalom/Olva, PostgREST/RLS real en QA sintético, E2E Browser, simulación de concurrencia, historia de migraciones y medición SQL productivas en solo lectura autorizadas; revisar índices CONCURRENTLY fuera de transacción, backup/restauración y compatibilidad del rollback; imagen con paridad NEXT_PUBLIC; piloto por cuenta, monitoreo y GO explícito para Claude Code.
+8. **Cierre:** checklist firmada por negocio y técnico, evidencias de casos de aceptación, documentación operativa y despliegue único controlado, sin habilitar operaciones irreversibles hasta tener reglas aprobadas.
+
+**No combinar este planning de negocio con PR #278 (infraestructura de build).** Sin merge, cambios VPS, migraciones, habilitación de flags ni despliegue al registrar este documento.

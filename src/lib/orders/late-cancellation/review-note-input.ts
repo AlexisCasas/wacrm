@@ -1,0 +1,17 @@
+// F3-03B: strict, pure shape validation only. This is NOT a write endpoint.
+// Review notes cannot authorize cancellation, refund or inventory movement.
+export const REVIEW_NOTE_KINDS = ['observation','financial_followup','physical_followup','needs_clarification'] as const
+export type ReviewNoteKind = (typeof REVIEW_NOTE_KINDS)[number]
+export interface ReviewNoteInput { noteKind: ReviewNoteKind; note: string }
+export function parseLateReviewNote(input: unknown):
+  | { ok: true; value: ReviewNoteInput }
+  | { ok: false; reason: 'invalid_body' | 'invalid_kind' | 'invalid_note' } {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, reason: 'invalid_body' }
+  const body = input as Record<string, unknown>
+  if (Object.keys(body).some(k => k !== 'note_kind' && k !== 'note')) return { ok: false, reason: 'invalid_body' }
+  if (typeof body.note_kind !== 'string' ||
+      !(REVIEW_NOTE_KINDS as readonly string[]).includes(body.note_kind)) return { ok: false, reason: 'invalid_kind' }
+  if (typeof body.note !== 'string' || body.note.trim().length < 1 || body.note.trim().length > 500)
+    return { ok: false, reason: 'invalid_note' }
+  return { ok: true, value: { noteKind: body.note_kind as ReviewNoteKind, note: body.note.trim() } }
+}
