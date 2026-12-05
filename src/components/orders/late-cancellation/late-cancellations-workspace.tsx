@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { LateCancellationReviewPanel } from "@/components/orders/late-cancellation/late-cancellation-review-panel";
 import { limaDateTime, shortReference, STATUS_TONE } from "@/components/orders/incidents/format";
 import {
   LATE_REFUSALS,
@@ -61,6 +62,7 @@ export function LateCancellationsWorkspace() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>("loading");
   const [loadingMore, setLoadingMore] = useState(false);
+  const [reviewRequestId, setReviewRequestId] = useState<string | null>(null);
   const [listInput, setListInput] = useState("");
   const [listQuery, setListQuery] = useState("");
   const [badSearch, setBadSearch] = useState(false);
@@ -411,6 +413,10 @@ export function LateCancellationsWorkspace() {
       )}
       {state === "ready" && !badSearch && requests.length === 0 && <InfoCard text={listFiltering ? t("emptyFiltered") : t("empty")} />}
 
+      {state === "ready" && reviewRequestId && (
+        <LateCancellationReviewPanel requestId={reviewRequestId} onClose={() => setReviewRequestId(null)} locale={locale} />
+      )}
+
       {state === "ready" && requests.length > 0 && (
         <Card className="gap-0 overflow-hidden rounded-xl py-0">
           <CardContent className="overflow-x-auto p-0">
@@ -444,6 +450,9 @@ export function LateCancellationsWorkspace() {
                         <span className="text-muted-foreground">{t("incidentNotVisible")}</span>
                       )}
                       {r.incident_assignee ? <p className="text-muted-foreground">{r.incident_assignee}</p> : null}
+                      <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => setReviewRequestId(r.id)}>
+                        {locale.startsWith("es") ? "Ver revisión" : locale.startsWith("ko") ? "검토 보기" : "Review"}
+                      </Button>
                     </td>
                   </tr>
                 ))}
