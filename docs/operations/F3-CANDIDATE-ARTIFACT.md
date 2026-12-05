@@ -36,3 +36,7 @@ El Dockerfile define **siete** banderas `NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*` con
 El workflow exige ahora las siete variables explícitas en GitHub Actions (`vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*`; los nombres completos se ven en el YAML). Solo acepta el valor literal `true` o `false` y aborta si alguna está ausente; transmite las siete al Dockerfile y las incorpora a la huella de configuración de compilación. La aceptación sintáctica **no prueba su paridad productiva**. Antes de autorizar el build destinado a producción, un operador debe comprobar de forma segura las siete configuraciones reales de la imagen productiva vigente y las cuatro `NEXT_PUBLIC` anteriores. Si no se conocen, estado BLOCKED; no asumir `false` ni modificar la configuración productiva.
 
 No ejecutar `workflow_dispatch` ni hacer merge para sortear la limitación de registro del workflow. El control puede seguir PASS en PR mientras la imagen sigue NO CONSTRUIDA.
+
+### Control automático de deriva Dockerfile/workflow
+
+El job `contract` compara los `ARG NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*` definidos en el Dockerfile con los `--build-arg` del workflow, las variables GitHub Actions de compilación y su presencia en la huella de configuración. Falla si la lista cambia o pierde un valor, antes de construir la imagen. Este control es **estático**: no sustituye comparar los valores reales de producción.
