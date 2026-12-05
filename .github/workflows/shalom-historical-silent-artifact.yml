@@ -1,0 +1,62 @@
+name: Shalom historical reconciliation migration artifact
+
+on:
+  pull_request:
+    branches: [integ/olva-int04-20261204]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  artifact:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'release/shalom-historical-silent-20261204'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_SHA: ead7844a668f444ec0ee51224752dbde8354b116
+      TESTED_SHA: 452747fc6222e0fe5e9e22718647b8cf3f9b28dd
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify scope, tested tree and passing checks
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD
+          test "$(git diff --name-only "$SOURCE_SHA" HEAD)" = ".github/workflows/shalom-historical-silent-artifact.yml"
+          test "$(git rev-parse "$SOURCE_SHA^{tree}")" = "$(git rev-parse "$TESTED_SHA^{tree}")"
+          for run in 47478355681 47478355722 47478355710 47478355702 47478355679 47478355851; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.head_sha, .status, .conclusion] | @tsv' |
+              awk -F '\t' -v expected="$TESTED_SHA" '($1 == expected && $2 == "completed" && $3 == "success") { ok=1 } END { exit !ok }'
+          done
+          git checkout --detach "$SOURCE_SHA"
+          node scripts/release/migration-ledger.cjs verify
+          test "$(sha256sum supabase/migrations/20261224000000_shalom_historical_silent_initial.sql | cut -d' ' -f1)" = adffc0cc8b749b1c4560863899a539f953f7250c400f7f5e5cde6fd768c8a43f
+      - name: Package SQL and manifest
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp supabase/migrations/20261224000000_shalom_historical_silent_initial.sql release/
+          cp supabase/release/migration-manifest.json release/
+          cp supabase/release/other-carriers-migration-manifest.json release/
+          cp docs/operations/SHALOM-HISTORICAL-SILENT.md release/
+          find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 | sort -z | xargs -0 sha256sum > release/all-migrations.sha256
+          {
+            echo "SOURCE_SHA=$SOURCE_SHA"
+            echo "SOURCE_TREE=$(git rev-parse HEAD^{tree})"
+            echo "TESTED_SHA=$TESTED_SHA"
+            echo "BASE_REPORTED_PRODUCTION=37db656f09a1efbdc5c03aba505760cce93532c7"
+            echo "MIGRATION=20261224000000_shalom_historical_silent_initial.sql"
+            echo "APPLICATION_IMAGE_CHANGE=false"
+            echo "DEPLOYED=false"
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shalom-historical-silent-${{ env.SOURCE_SHA }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
