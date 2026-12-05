@@ -205,7 +205,7 @@ test('multi-order rule: closing one order keeps the chat in Logistica; closing t
   expect((await admin.from('conversation_routing_events').select('reason').eq('conversation_id', cv.conv).eq('reason', 'order_admin_closed')).data).toHaveLength(1)
 })
 
-test('mobile viewport: the right panel does not exist below lg, so there is no button (existing layout, unchanged)', async ({ browser }) => {
+test('mobile viewport: the right panel is hidden by the existing layout below lg (display:none), so the button is not visible (layout unchanged)', async ({ browser }) => {
   const cv = await conversation('AC Movil')
   await order(cv, 'movil', true)
   const ctx = await browser.newContext({ baseURL: BASE, viewport: { width: 390, height: 844 } })
@@ -214,7 +214,8 @@ test('mobile viewport: the right panel does not exist below lg, so there is no b
   await page.goto(`/inbox?c=${cv.conv}`)
   await page.waitForLoadState('networkidle')
   await page.waitForTimeout(1500)
-  await expect(finalizeSection(page)).toHaveCount(0)
+  // the panel is still mounted but display:none below lg (existing `hidden lg:block`): nothing of it, including the button, is visible or reachable
+  await expect(finalizeSection(page)).toBeHidden()
   await expect(page.getByText('Gestión del pedido de esta conversación')).toBeHidden()
   await page.screenshot({ path: `${SHOTS}/mobile-inbox-no-right-panel.png` })
   await ctx.close()
