@@ -51,10 +51,11 @@ BEGIN
     RAISE EXCEPTION 'physical_evidence_verification_not_ready' USING ERRCODE = '42501';
   END IF;
 
-  v_hash := encode(digest(
+  -- Native PostgreSQL sha256(bytea), independent from pgcrypto schema/search_path.
+  v_hash := encode(sha256(convert_to(
     jsonb_build_array(p_account,p_actor,p_case,p_expected_version,p_action,v_reason,p_physical_receipt)::text,
-    'sha256'
-  ),'hex');
+    'UTF8'
+  )), 'hex');
   PERFORM pg_advisory_xact_lock(hashtextextended('non_pickup_request:' || p_account::text || ':' || p_request_key,0));
   SELECT * INTO v_request FROM public.non_pickup_case_requests
    WHERE account_id = p_account AND request_key = p_request_key;
