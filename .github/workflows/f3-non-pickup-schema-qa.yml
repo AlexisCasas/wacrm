@@ -66,7 +66,15 @@ jobs:
           set -euo pipefail
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -v NR_STAGE=setup -f supabase/ci/non-pickup-read-access-staged-test.sql
+          log="$RUNNER_TEMP/f3-nr03-setup.log"
+          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -v NR_STAGE=setup -f supabase/ci/non-pickup-read-access-staged-test.sql >"$log" 2>&1; then
+            echo "F3_NR03_SETUP=FAIL"
+            # Never emit database URLs/keys. CI uses only synthetic data.
+            grep -E 'NR03_CHECKPOINT|ERROR:|CONTEXT:|psql:|FATAL:' "$log" | tail -n 28 | sed -E 's@(postgres(ql)?://[^[:space:]]+|eyJ[A-Za-z0-9_.-]+|sb_secret_[A-Za-z0-9_-]+)@[REDACTED]@g' || true
+            echo "NR03 setup failed before authorized/denied RLS assertions; consult the step's sanitized error." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "F3_NR03_SETUP=PASS"
       - name: NR03 read RLS · authorized Logistics, Supervisor and cross-account isolation (ROLLBACK)
         run: |
           set -euo pipefail

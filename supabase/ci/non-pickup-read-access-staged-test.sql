@@ -1,9 +1,11 @@
 -- Synthetic actor, same account / other account read isolation.
 -- All changes are inside one runner-only transaction and rolled back.
 \set ON_ERROR_STOP on
+\echo NR03_CHECKPOINT begin
 BEGIN;
 \i supabase/staged/non_pickup_case_management_DRAFT.sql
 \i supabase/staged/non_pickup_case_read_access_DRAFT.sql
+\echo NR03_CHECKPOINT draft_schema_ready
 CREATE TEMP TABLE nr_read_ids(k TEXT PRIMARY KEY, v UUID NOT NULL);
 DO $$
 DECLARE k TEXT; u UUID;
@@ -42,7 +44,8 @@ BEGIN
         ELSE (SELECT v FROM nr_read_ids WHERE k='foreign') END,
     'logistics','synthetic'
     FROM public.non_pickup_cases c;
-END $$;
+END $;
+\echo NR03_CHECKPOINT synthetic_users_cases_events_ready
 CREATE FUNCTION pg_temp.nr_id(name TEXT) RETURNS UUID LANGUAGE sql AS $$
   SELECT v FROM nr_read_ids WHERE k=name
 $$;
@@ -91,6 +94,7 @@ UPDATE public.non_pickup_case_settings SET enabled=FALSE WHERE account_id=pg_tem
 SELECT pg_temp.nr_as_actor('logi',0);
 SELECT pg_temp.nr_as_actor('sup',0);
 \endif
+\echo NR03_CHECKPOINT checks_complete_before_rollback
 ROLLBACK;
 DO $$
 BEGIN
@@ -100,4 +104,5 @@ BEGIN
     RAISE EXCEPTION 'NR03 read access DRAFT did not roll back';
   END IF;
 END $$;
+\echo NR03_CHECKPOINT rollback_verified
 SELECT 'F3_NR03_READ_ACCESS_RLS_PASS' AS result;
