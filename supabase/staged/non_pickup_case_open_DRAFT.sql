@@ -41,7 +41,11 @@ BEGIN
   FROM public.shalom_no_pickup_evaluate(p_account, 16, now()) e
   WHERE e.order_id = p_order
   LIMIT 1;
-  IF NOT FOUND OR v_eval.outcome NOT IN ('eligible', 'not_due')
+  -- A missing evaluation has no initialized record; reject before reading fields.
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', FALSE, 'reason', 'not_eligible');
+  END IF;
+  IF v_eval.outcome NOT IN ('eligible', 'not_due')
      OR v_eval.date_basis NOT IN ('calendar_date', 'zoned_timestamp')
      OR v_eval.arrival_date IS NULL OR v_eval.arrival_date > v_today
      OR (v_today - v_eval.arrival_date) < 20
