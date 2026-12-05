@@ -542,3 +542,45 @@ if (phase === 'N') {
     await page.context().close()
   })
 }
+
+if (phase === 'G') {
+  test('S1 tracking selector in Pedidos confirmados: Shalom default, logistics switches to Otras agencias, effective agency shown, commercial cannot, refused after packaging starts', async ({ browser }) => {
+    const o = await newOrder('S1 Selector')
+    expect((await admin.from('order_tracking_modes').select('tracking_mode').eq('order_id', o).maybeSingle()).data).toBeNull() // Shalom default = no row
+    const open = async (who, email) => {
+      const page = await (await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })).newPage()
+      await login(page, email)
+      const drawer = await openDrawer(page, 'S1 Selector')
+      return { page, section: drawer.getByLabel('Tipo de seguimiento'), drawer }
+    }
+    // commercial: selector visible but cannot save (no write button reaches the server as logistics would)
+    const c = await open('comm', seed.emails.comm)
+    await expect(c.section.getByLabel('Shalom — Automático (predeterminado)')).toBeChecked()
+    await c.section.getByLabel('Otras agencias — Seguimiento manual').check()
+    await c.section.getByLabel('Nombre de la agencia').fill('Olva Comercial')
+    c.page.once('dialog', (d) => d.accept())
+    await c.section.getByRole('button', { name: 'Guardar modalidad' }).click()
+    await expect(c.section.getByRole('alert')).toBeVisible()
+    expect((await admin.from('order_tracking_modes').select('tracking_mode').eq('order_id', o).maybeSingle()).data).toBeNull()
+    await c.page.context().close()
+    // logistics: switches to manual Olva
+    const l = await open('logi', seed.emails.logi)
+    await l.section.getByLabel('Otras agencias — Seguimiento manual').check()
+    await l.section.getByLabel('Nombre de la agencia').fill('Olva Courier')
+    l.page.once('dialog', (d) => d.accept())
+    await l.section.getByRole('button', { name: 'Guardar modalidad' }).click()
+    await expect.poll(async () => (await admin.from('order_tracking_modes').select('tracking_mode,manual_agency_name').eq('order_id', o).maybeSingle()).data).toMatchObject({ tracking_mode: 'manual', manual_agency_name: 'Olva Courier' })
+    await l.page.context().close()
+    // effective agency is shown in Pedidos confirmados
+    const v = await open('sup', seed.emails.sup)
+    await expect(v.drawer.getByTestId('order-agency')).toContainText('Seguimiento: Olva Courier')
+    await v.page.context().close()
+    // after packaging starts the mode cannot change
+    const d = await uploadReceipt(U.sup, o, 'g-s1-receipt')
+    await startPacking(o, d)
+    const r = await post(U.sup, `${base(o)}/tracking-mode/configure`, { tracking_mode: 'shalom', manual_agency_name: null })
+    expect(r.status()).toBe(409)
+    expect((await admin.from('order_tracking_modes').select('tracking_mode').eq('order_id', o).maybeSingle()).data.tracking_mode).toBe('manual')
+    expect(metaCalls()).toHaveLength(0)
+  })
+}

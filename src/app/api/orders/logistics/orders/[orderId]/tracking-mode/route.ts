@@ -7,8 +7,7 @@ import { isUuid } from '@/lib/orders/logistics/files'
 import { resolveTrackingMode } from '@/lib/orders/tracking-mode'
 import { isValidTrackingModeRecord } from '@/lib/orders/tracking-mode-validation'
 
-// READ ONLY, unmounted by existing UI. No POST/PUT route until manual mode cannot
-// activate Shalom polling and packaging has its own validated manual pathway.
+// READ ONLY (the selector reads the current mode here; changes go through ./configure).
 // Never infer manual tracking from the free-text 'agency' on an order.
 export async function GET(_request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
