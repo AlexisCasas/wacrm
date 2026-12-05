@@ -38,7 +38,7 @@ SQL
     for f in "$M1" "$M2"; do t=$(date +%s%N); prod_psql -f "$f"; echo "applied $(basename "$f") in $(ms "$t") ms"; done
     snap "$OUT/snap-new.txt"; cat "$OUT/snap-new.txt"
     grep -q 'col mark_payment_pending boolean NO false' "$OUT/snap-new.txt" || { echo 'column missing/not default false' >&2; exit 1; }
-    diff <(grep '^can_view' "$OUT/snap-base.txt" | sed -E 's/ body=.*//') <(grep '^can_view' "$OUT/snap-new.txt" | sed -E 's/ body=.*//') && echo 'can_view_commercial_payment_pending: signature, result, grants and config unchanged (body replaced on purpose)' ;;
+    diff <(grep '^can_view' "$OUT/snap-base.txt" | sed -E 's/ body=.*//') <(grep '^can_view' "$OUT/snap-new.txt" | sed -E 's/ body=.*//') >&2 || { echo 'COMPAT CHECK FAILED' >&2; exit 1; }; echo 'can_view_commercial_payment_pending: signature, result, grants and config unchanged (body replaced on purpose)' ;;
   oldcode) # production code's statements against the NEW schema
     psql "$URL" -X -q -v ON_ERROR_STOP=1 <<SQL
 SET session_replication_role = replica;
@@ -51,17 +51,17 @@ SQL
     echo 'OLD CODE statements (insert/update without the column) work on the new schema; rows default to unflagged' ;;
   rerun)
     for i in 1 2; do for f in "$M1" "$M2"; do t=$(date +%s%N); prod_psql -f "$f"; echo "re-applied $(basename "$f") (#$i) in $(ms "$t") ms"; done; done
-    snap "$OUT/snap-rerun.txt"; diff "$OUT/snap-new.txt" "$OUT/snap-rerun.txt" && echo 'RE-EXECUTION IS IDEMPOTENT' ;;
+    snap "$OUT/snap-rerun.txt"; diff "$OUT/snap-new.txt" "$OUT/snap-rerun.txt" >&2 || { echo 'COMPAT CHECK FAILED' >&2; exit 1; }; echo 'RE-EXECUTION IS IDEMPOTENT' ;;
   rollback-refusal) # a flagged quick reply must make the recovery refuse and change nothing
     psql "$URL" -X -q -v ON_ERROR_STOP=1 -c "SET session_replication_role = replica; UPDATE public.quick_replies SET mark_payment_pending=true WHERE title='qa-compat-old-code';"
     set +e; err="$(prod_psql -f "$R1" 2>&1)"; rc=$?; set -e
     [ "$rc" != 0 ] && echo "$err" | grep -q POSTFIX02_ROLLBACK_REFUSED || { echo "rollback did not refuse: $err" >&2; exit 1; }
-    snap "$OUT/snap-refused.txt"; diff "$OUT/snap-new.txt" "$OUT/snap-refused.txt" && echo 'ROLLBACK REFUSED, NOTHING CHANGED'
+    snap "$OUT/snap-refused.txt"; diff "$OUT/snap-new.txt" "$OUT/snap-refused.txt" >&2 || { echo 'COMPAT CHECK FAILED' >&2; exit 1; }; echo 'ROLLBACK REFUSED, NOTHING CHANGED'
     psql "$URL" -X -q -c "UPDATE public.quick_replies SET mark_payment_pending=false WHERE title='qa-compat-old-code';" ;;
   rollback)
     for f in "$R1" "$R2"; do t=$(date +%s%N); prod_psql -f "$f"; echo "recovery $(basename "$f") applied in $(ms "$t") ms"; done
     snap "$OUT/snap-rolled.txt"
-    diff "$OUT/snap-base.txt" "$OUT/snap-rolled.txt" && echo 'RECOVERY RESTORES FUNCTION (body hash), GRANTS, COLUMNS, CONSTRAINTS AND TRIGGERS EXACTLY'
+    diff "$OUT/snap-base.txt" "$OUT/snap-rolled.txt" >&2 || { echo 'COMPAT CHECK FAILED' >&2; exit 1; }; echo 'RECOVERY RESTORES FUNCTION (body hash), GRANTS, COLUMNS, CONSTRAINTS AND TRIGGERS EXACTLY'
     prod_psql -f "$R1"; prod_psql -f "$R2"; echo 'recovery SQL is re-executable' ;;
   cleanup)
     psql "$URL" -X -q -c "SET session_replication_role = replica; DELETE FROM public.quick_replies WHERE title LIKE 'qa-compat-old-code%';" ;;

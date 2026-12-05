@@ -11,12 +11,14 @@ BEGIN
   SELECT account_id INTO acc_f FROM profiles WHERE user_id = (SELECT v FROM ids WHERE k='foreign');
   INSERT INTO ids VALUES ('acc', acc), ('acc_f', acc_f);
   -- 'owner' is the sole owner without any operational role
+  -- account_id first: the trigger clear_operational_role_on_account_change resets operational_role when account_id changes,
+  -- so operational_role is set in a SEPARATE following UPDATE (same pattern as commercial-payment-pending-test.sql).
   UPDATE profiles SET account_id = acc, account_role = 'admin' WHERE user_id = (SELECT v FROM ids WHERE k='admin');
-  UPDATE profiles SET account_id = acc, account_role = 'agent', operational_role = 'supervisor' WHERE user_id = (SELECT v FROM ids WHERE k='sup');
-  UPDATE profiles SET account_id = acc, account_role = 'agent', operational_role = 'commercial' WHERE user_id = (SELECT v FROM ids WHERE k='comm');
-  UPDATE profiles SET account_id = acc, account_role = 'agent', operational_role = 'logistics' WHERE user_id = (SELECT v FROM ids WHERE k='logi');
-  UPDATE profiles SET account_id = acc, account_role = 'admin', operational_role = 'logistics' WHERE user_id = (SELECT v FROM ids WHERE k='owner_logi');
-  UPDATE profiles SET account_id = acc, account_role = 'agent' WHERE user_id = (SELECT v FROM ids WHERE k='none');
+  UPDATE profiles SET account_id = acc, account_role = 'agent' WHERE user_id IN (SELECT v FROM ids WHERE k IN ('sup','comm','logi','none'));
+  UPDATE profiles SET account_id = acc, account_role = 'admin' WHERE user_id = (SELECT v FROM ids WHERE k='owner_logi');
+  UPDATE profiles SET operational_role = 'supervisor' WHERE user_id = (SELECT v FROM ids WHERE k='sup');
+  UPDATE profiles SET operational_role = 'commercial' WHERE user_id = (SELECT v FROM ids WHERE k='comm');
+  UPDATE profiles SET operational_role = 'logistics' WHERE user_id IN (SELECT v FROM ids WHERE k IN ('logi','owner_logi'));
   c := gen_random_uuid(); cv := gen_random_uuid();
   INSERT INTO contacts (id, user_id, account_id, phone, name) VALUES (c, (SELECT v FROM ids WHERE k='owner'), acc, '5196' || floor(random()*1e8)::int, 'PV');
   INSERT INTO conversations (id, user_id, account_id, contact_id) VALUES (cv, (SELECT v FROM ids WHERE k='owner'), acc, c);

@@ -4,7 +4,9 @@ CREATE OR REPLACE FUNCTION public.can_view_commercial_payment_pending(p_account_
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.profiles p
-    WHERE p.user_id = auth.uid() AND p.account_id = p_account_id AND p.operational_role IN ('commercial', 'supervisor')
+    WHERE p.user_id = auth.uid()
+      AND p.account_id = p_account_id
+      AND p.operational_role IN ('commercial', 'supervisor')
   );
 $$;
 ALTER FUNCTION public.can_view_commercial_payment_pending(uuid) OWNER TO postgres;
