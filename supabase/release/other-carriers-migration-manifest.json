@@ -100,6 +100,18 @@
       "file": "20261223000003_manual_packaging_evidence.sql",
       "sha256": "796c9b6402d1f58e424a941eb1e254c39571f2a713226fe6b03f75591c78fa52",
       "note": "OLVA-FIX-01 incremental, additive, applied once AFTER the 18 above; never part of the frozen 18"
+    },
+    {
+      "version": "20261224000000",
+      "file": "20261224000000_manual_receipt_withdrawal.sql",
+      "sha256": "cd2bc36587fe3578d5fb8e8f5d7cb993f7aeda5b30c1b33b79ee370851f7e15f",
+      "note": "OLVA-FIX-02 incremental, additive: receipt withdrawal; applied once AFTER OLVA-FIX-01; never part of the frozen 18"
+    },
+    {
+      "version": "20261224000001",
+      "file": "20261224000001_manual_packaging_restart.sql",
+      "sha256": "477ccf510abe4217fb760cefca9e7ea8bdbc6ba7e33a35b65c021fa3c5c61b44",
+      "note": "OLVA-FIX-02 incremental, additive: packaging restart; applied once AFTER the withdrawal migration"
     }
   ]
 }

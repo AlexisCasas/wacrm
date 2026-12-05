@@ -35,6 +35,7 @@ const order = (over: Record<string, unknown> = {}) => ({
   order_status: 'Pedido confirmado',
   delivery_status: 'held',
   agency: 'Shalom',
+  tracking: { mode: 'shalom' },
   destination: 'Lima',
   department: 'Lima',
   conversation_id: CONV,
@@ -88,6 +89,24 @@ describe('ConfirmedOrdersWorkspace: list', () => {
     expect(screen.getByText('delivery.held')).toBeTruthy()
     expect(screen.getByText('Angelo Jesus')).toBeTruthy()
     expect(container.textContent).not.toMatch(/dni|phone|tel[eé]fono/i)
+  })
+
+  it('manual Olva tracking: effective agency primary, commercial agency secondary; Shalom row unchanged; unknown shows no agency', async () => {
+    answer({
+      orders: [
+        order({ id: 'a1111111-1111-4111-8111-111111111111', customer_name: 'Cliente Olva', tracking: { mode: 'manual', name: 'Olva' } }),
+        order({ id: 'b2222222-2222-4222-8222-222222222222', customer_name: 'Cliente Shalom' }),
+        order({ id: 'c3333333-3333-4333-8333-333333333333', customer_name: 'Cliente Incierto', tracking: null }),
+      ],
+      next_cursor: null,
+    })
+    render(<ConfirmedOrdersWorkspace />)
+    await screen.findByText('Cliente Olva')
+    const cells = screen.getAllByTestId('order-agency')
+    expect(cells[0].textContent).toContain('trackingAgency:{"agency":"Olva"}')
+    expect(cells[0].textContent).toContain('commercialAgency:{"agency":"Shalom"}')
+    expect(cells[1].textContent).toBe('Shalom')
+    expect(cells[2].textContent).toBe('—')
   })
 
   it('a multi-product row shows "N products" and the product names, not a duplicated order', async () => {

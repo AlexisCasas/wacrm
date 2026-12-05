@@ -84,9 +84,22 @@ export async function uploadManualPackagingEvidence(
   return { ok: true, status: out.created === false ? 200 : 201, body: { evidence: row as ManualPackagingEvidenceView, created: out.created !== false } }
 }
 
+/**
+ * Start of the CURRENT packaging cycle, or null when there is none (never started, or restarted and not yet reopened). Photos created before it
+ * belong to an earlier cycle (FIX-02 restart) and are history: never offered, never sent.
+ */
+export async function currentPackagingCycleStart(
+  db: SupabaseClient, accountId: string, orderId: string,
+): Promise<{ ok: true; startedAt: string | null } | { ok: false }> {
+  const { data, error } = await db.from('order_manual_carrier_packaging')
+    .select('status, started_at').eq('account_id', accountId).eq('order_id', orderId).maybeSingle()
+  if (error) return { ok: false }
+  return { ok: true, startedAt: data && data.status !== 'restarted' ? (data.started_at as string) : null }
+}
+
 export async function listManualPackagingEvidence(
   ctx: LogisticsCaller, orderId: string,
-): Promise<ServiceResult<{ evidence: ManualPackagingEvidenceView[] }>> {
+): Promise<ServiceResult<{ evidence: ManualPackagingEvidenceView[]; historical_evidence: ManualPackagingEvidenceView[] }>> {
   if (!isUuid(orderId)) return fail(400, 'invalid_order_id')
   const { data: order, error: orderError } = await ctx.supabase.from('order_confirmations')
     .select('id').eq('account_id', ctx.accountId).eq('id', orderId).maybeSingle()
@@ -94,18 +107,29 @@ export async function listManualPackagingEvidence(
   if (!order) return fail(404, 'not_found')
   const { data, error } = await ctx.supabase.from('order_manual_packaging_evidence').select(COLS)
     .eq('account_id', ctx.accountId).eq('order_id', orderId)
-    .order('created_at', { ascending: false }).limit(20)
+    .order('created_at', { ascending: false }).limit(40)
   if (error) return fail(503, 'document_store_unavailable')
-  return { ok: true, status: 200, body: { evidence: (data ?? []) as ManualPackagingEvidenceView[] } }
+  const cycle = await currentPackagingCycleStart(ctx.supabase, ctx.accountId, orderId)
+  if (!cycle.ok) return fail(503, 'document_store_unavailable')
+  const rows = (data ?? []) as ManualPackagingEvidenceView[]
+  const isCurrent = (r: ManualPackagingEvidenceView) =>
+    cycle.startedAt !== null && Date.parse(r.created_at) >= Date.parse(cycle.startedAt)
+  return {
+    ok: true, status: 200,
+    body: { evidence: rows.filter(isCurrent), historical_evidence: rows.filter((r) => !isCurrent(r)) },
+  }
 }
 
-/** Header source: EXACTLY the photo the operator selected (account + order + id). Service-role read, filtered by all three. */
+/** Header source: EXACTLY the photo the operator selected (account + order + id) AND taken in the current packaging cycle. */
 export const dbManualHeaderSource: ManualHeaderDocumentSource = async (admin, accountId, orderId, evidenceId) => {
   if (!evidenceId) return null
+  const cycle = await currentPackagingCycleStart(admin, accountId, orderId)
+  if (!cycle.ok || cycle.startedAt === null) return null
   const { data, error } = await admin.from('order_manual_packaging_evidence')
-    .select('account_id, order_id, storage_bucket, storage_path, mime_type')
+    .select('account_id, order_id, storage_bucket, storage_path, mime_type, created_at')
     .eq('account_id', accountId).eq('order_id', orderId).eq('id', evidenceId).maybeSingle()
   if (error || !data) return null
+  if (Date.parse(data.created_at as string) < Date.parse(cycle.startedAt)) return null
   return data as { account_id: string; order_id: string; storage_bucket: string; storage_path: string; mime_type: string }
 }
 
