@@ -179,6 +179,8 @@ if (phase === 'F') {
   })
 
   test('F5 (5)(6) restart packaging with no template sent: photos kept as history and never reused', async () => {
+    setMode('ok')
+    const metaBase = metaCalls().length
     const { o, docs: [d1, d2] } = await manualOrder('F5 Reinicio', 2)
     await startPacking(o, d1)
     const oldPhoto = await photo(o, 'f5-photo-old', jpegOld)
@@ -210,13 +212,13 @@ if (phase === 'F') {
     const useOld = await sendTemplate('sup', o, 'f5-send-old', oldPhoto)
     expect(useOld.status()).toBe(409)
     expect((await useOld.json()).error).toBe('manual_header_evidence_required')
-    expect(metaCalls()).toHaveLength(0)
+    expect(metaCalls().length).toBe(metaBase)
     expect(await pdisp(o)).toHaveLength(0)
     // a new photo is accepted and is exactly what Meta receives
     const newPhoto = await photo(o, 'f5-photo-new', jpeg)
     const ok = await sendTemplate('sup', o, 'f5-send-new', newPhoto)
     expect(ok.status(), await ok.text()).toBe(200)
-    const calls = metaCalls()
+    const calls = metaCalls().slice(metaBase)
     expect(calls).toHaveLength(1)
     expect(calls[0].header.sha256).toBe(sha256(jpeg))
     expect(calls[0].header.sha256).not.toBe(sha256(jpegOld))
@@ -251,6 +253,7 @@ if (phase === 'F') {
   })
 
   test('F7 Procesado: Supervisor only, explicit acknowledgement, message never reverted, old key retired', async () => {
+    setMode('ok')
     const { o, docs: [d1, d2] } = await manualOrder('F7 Procesado', 2)
     await startPacking(o, d1)
     const ph = await photo(o, 'f7-photo-1', jpegOld)
@@ -281,6 +284,7 @@ if (phase === 'F') {
   })
 
   test('F8 (8) permissions: Commercial, outsider, anonymous and cross-account are refused with no change', async () => {
+    setMode('ok')
     const { o, docs: [d] } = await manualOrder('F8 Permisos')
     await startPacking(o, d)
     const spare = await uploadReceipt(U.sup, o, 'f8-spare')
@@ -318,6 +322,7 @@ if (phase === 'F') {
   })
 
   test('F9 (9) repeated and concurrent operations are idempotent and consistent', async () => {
+    setMode('ok')
     const { o, docs: [d1, d2] } = await manualOrder('F9 Concurrencia', 2)
     // 5 parallel withdrawals of the same receipt with the same key -> one record
     await budget('logi', 'withdraw', 5)
@@ -377,6 +382,7 @@ if (phase === 'F') {
   })
 
   test('F10 UI: per-receipt menu, confirmation with mandatory reason, packaging restart, visible history', async ({ browser }) => {
+    setMode('ok')
     const { o, docs: [d1, d2] } = await manualOrder('F10 Interfaz', 2)
     const page = await (await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })).newPage()
     await login(page, seed.emails.sup)
@@ -415,6 +421,7 @@ if (phase === 'F') {
   })
 
   test('F11 UI: sent receipt asks Supervisor acknowledgement; Logistics only sees the review requirement', async ({ browser }) => {
+    setMode('ok')
     const { o, docs: [d] } = await manualOrder('F11 Enviada UI')
     expect((await sendReceipt('sup', o, d, 'f11-send')).status()).toBe(200)
     const calls = metaCalls().length
