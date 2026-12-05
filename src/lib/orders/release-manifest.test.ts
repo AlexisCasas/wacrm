@@ -94,7 +94,11 @@ describe('release migration block', () => {
       migrations: Array<{ version: string }>
       post_release_migrations: Array<{ version: string; file: string; sha256: string }>
     }
-    expect(carrier.post_release_migrations.map((m) => m.file)).toEqual(['20261223000003_manual_packaging_evidence.sql'])
+    expect(carrier.post_release_migrations.map((m) => m.file)).toEqual([
+      '20261223000003_manual_packaging_evidence.sql',
+      '20261224000000_manual_receipt_withdrawal.sql',
+      '20261224000001_manual_packaging_restart.sql',
+    ])
     for (const m of carrier.post_release_migrations) {
       expect(m.version).toBe(version(m.file))
       expect(carrier.migrations.some((c) => c.version === m.version)).toBe(false)

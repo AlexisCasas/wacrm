@@ -1,5 +1,6 @@
 "use client";
 
+import { correctionRejected, packagingRestartMessage, packagingStartMessage, packagingStartRejected } from "@/lib/orders/manual-carrier-error-messages";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button"
@@ -12,6 +13,13 @@ import { api, LOGISTICS_CHANGED_EVENT, newRequestKey, notifyLogisticsChanged } f
 type Receipt = { id: string; original_filename: string };
 type Evidence = { id: string; original_filename: string; created_at?: string };
 type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
+type RestartEntry = { id: string; reason: string; actor_name: string | null; historical_photo_count: number; created_at: string };
+const REASON_MAX = 500;
+// OLVA-FIX-02 public flags are build-time; the server flags are independent.
+const QA_RESTART = (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "true" &&
+  process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED === "true") ||
+  (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
+   process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_CORRECTIONS === "true");
 
 export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const qaPackaging = isManualPackagingQaVisible();
@@ -25,6 +33,14 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [evidence, setEvidence] = useState<Evidence[]>([]);
+  const [historicalPhotos, setHistoricalPhotos] = useState(0);
+  const [exactStatus, setExactStatus] = useState("pending");
+  const [restartOpen, setRestartOpen] = useState(false);
+  const [restartReason, setRestartReason] = useState("");
+  const [restartError, setRestartError] = useState("");
+  const [restartNotice, setRestartNotice] = useState("");
+  const [restarts, setRestarts] = useState<RestartEntry[]>([]);
+  const restartKeyRef = useRef(newRequestKey());
   const sendKeyRef = useRef(newRequestKey());
   const uploadKeyRef = useRef(newRequestKey());
   const [previewUrl, setPreviewUrl] = useState<{ id: string; url: string } | null>(null);
@@ -54,11 +70,23 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         return;
       }
       if (state.body.status === "packing") {
-        const photos = await api<{ evidence: Evidence[] }>(
+        const photos = await api<{ evidence: Evidence[]; historical_evidence?: Evidence[] }>(
           `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`,
         );
         if (cancelled) return;
+        // Only photos of the CURRENT cycle are ever offered; earlier ones are history.
         setEvidence(photos.ok && Array.isArray(photos.body.evidence) ? photos.body.evidence : []);
+        setHistoricalPhotos(photos.ok && Array.isArray(photos.body.historical_evidence) ? photos.body.historical_evidence.length : 0);
+      } else {
+        setEvidence([]);
+      }
+      setExactStatus(state.body.status);
+      if (QA_RESTART) {
+        const history = await api<{ packaging_restarts?: RestartEntry[] }>(
+          `/api/orders/logistics/orders/${orderId}/manual-corrections`,
+        );
+        if (cancelled) return;
+        setRestarts(history.ok && Array.isArray(history.body.packaging_restarts) ? history.body.packaging_restarts : []);
       }
       setDocuments(receipts.body.documents);
       setReceiptId((previous) => receipts.body.documents.some((doc) => doc.id === previous) ? previous : "");
@@ -96,8 +124,13 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         body: JSON.stringify({ receipt_document_id: receiptId }) },
     );
     setBusy(false);
+    if (!response.ok && packagingStartRejected(response)) {
+      // Definite rejection: the order was not changed; keep the form usable.
+      setError(packagingStartMessage(response));
+      return;
+    }
     if (!response.ok || response.body.status !== "packing") {
-      setError("No se pudo confirmar el inicio. Revisa el estado del pedido antes de intentarlo otra vez.");
+      setError(packagingStartMessage(response));
       setPhase("blocked");
       return;
     }
@@ -146,6 +179,43 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
       return;
     }
     setPhase("processed");
+    notifyLogisticsChanged(orderId);
+  };
+
+  const canRestart = QA_RESTART && !busy && exactStatus === "packing";
+
+  const restart = async () => {
+    if (!canRestart) return;
+    const reason = restartReason.trim();
+    if (reason.length === 0 || reason.length > REASON_MAX) {
+      setRestartError("Escribe el motivo de la corrección (máximo 500 caracteres).");
+      return;
+    }
+    setBusy(true);
+    setRestartError("");
+    const response = await api<{ status: string }>(
+      `/api/orders/logistics/orders/${orderId}/manual-packaging/restart`,
+      { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ request_key: restartKeyRef.current, reason }) },
+    );
+    setBusy(false);
+    if (!response.ok || response.body.status !== "restarted") {
+      setRestartError(packagingRestartMessage(response));
+      // A definite refusal changed nothing, so the next attempt is a new intent; an uncertain answer keeps the key.
+      if (correctionRejected(response)) restartKeyRef.current = newRequestKey();
+      return;
+    }
+    // New cycle: nothing from the previous one may be reused by accident (keys, photo, receipt choice).
+    restartKeyRef.current = newRequestKey();
+    sendKeyRef.current = newRequestKey();
+    uploadKeyRef.current = newRequestKey();
+    setRestartOpen(false);
+    setRestartReason("");
+    setReceiptId("");
+    setEvidence([]);
+    setPreviewUrl(null);
+    setError("");
+    setRestartNotice("Embalaje reiniciado. Las fotos anteriores quedan solo como historial. Elige una boleta vigente para empezar de nuevo.");
     notifyLogisticsChanged(orderId);
   };
 
@@ -198,6 +268,50 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
       {phase === "processed" && <p role="status" className="text-xs">
         Envío confirmado: pedido Procesado. El seguimiento posterior es manual.
       </p>}
+      {QA_RESTART && exactStatus === "packing" && phase !== "loading" && phase !== "blocked" && (
+        <div className="space-y-2 rounded-md border border-border p-2">
+          {!restartOpen && (
+            <Button type="button" variant="outline" size="sm" disabled={!canRestart}
+              onClick={() => { setRestartOpen(true); setRestartError(""); setRestartNotice(""); }}>
+              Reiniciar embalaje
+            </Button>
+          )}
+          {restartOpen && (
+            <div role="dialog" aria-label="Reiniciar embalaje" className="space-y-2">
+              <p className="text-[11px] text-muted-foreground">
+                El pedido vuelve a «antes del embalaje». No cambia el pago. Las fotos y envíos anteriores quedan en el historial y no se reutilizan.
+              </p>
+              <label htmlFor={`restart-reason-${orderId}`} className="block text-xs font-medium">Motivo de corrección</label>
+              <textarea id={`restart-reason-${orderId}`} value={restartReason} maxLength={REASON_MAX} rows={2}
+                disabled={busy} onChange={(e) => setRestartReason(e.target.value)}
+                className="block w-full rounded border border-input bg-background p-1 text-xs" />
+              <div className="flex gap-2">
+                <Button type="button" size="sm" variant="destructive" disabled={busy || restartReason.trim().length === 0}
+                  onClick={() => void restart()}>{busy ? "Reiniciando…" : "Confirmar reinicio"}</Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy}
+                  onClick={() => setRestartOpen(false)}>Cancelar</Button>
+              </div>
+              {restartError && <p role="alert" className="text-xs text-destructive">{restartError}</p>}
+            </div>
+          )}
+        </div>
+      )}
+      {restartNotice && <p role="status" className="text-xs">{restartNotice}</p>}
+      {QA_RESTART && (restarts.length > 0 || historicalPhotos > 0) && (
+        <div className="space-y-1" aria-label="Historial de reinicios de embalaje">
+          <p className="text-xs font-semibold">Correcciones de embalaje</p>
+          {historicalPhotos > 0 && phase === "packing" && (
+            <p className="text-[11px] text-muted-foreground">{historicalPhotos} foto(s) de un embalaje anterior se conservan como historial y no se pueden enviar.</p>
+          )}
+          {restarts.map((r) => (
+            <p key={r.id} className="rounded-md border border-border p-2 text-[11px] text-muted-foreground">
+              Reiniciado {new Date(r.created_at).toLocaleString("es-PE")}{r.actor_name ? ` por ${r.actor_name}` : ""}
+. Motivo: {r.reason}
+              {r.historical_photo_count > 0 ? ` · ${r.historical_photo_count} foto(s) conservadas` : ""}
+            </p>
+          ))}
+        </div>
+      )}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </section>
   );
