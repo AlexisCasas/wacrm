@@ -55,6 +55,10 @@ export function NonPickupAgeWorkspace() {
   const [refresh, setRefresh] = useState(0);
   const [historyCase, setHistoryCase] = useState<string | null>(null);
   const [actionCase, setActionCase] = useState<AgeCase | null>(null);
+  const [openingCase, setOpeningCase] = useState<AgeCase | null>(null);
+  const [openReason, setOpenReason] = useState("");
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
   const [action, setAction] = useState<SafeNonPickupAction>("mark_offered");
   const [reason, setReason] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
@@ -130,6 +134,41 @@ export function NonPickupAgeWorkspace() {
       if (ticket === historySequence.current) setHistoryError("No se pudo consultar el historial.");
     } finally {
       if (ticket === historySequence.current) setHistoryLoading(false);
+    }
+  };
+
+  const startOpenCase = (item: AgeCase) => {
+    if (item.case_id || item.management_status !== null ||
+        !["review_offer", "abandonment_review"].includes(item.age_bucket)) return;
+    setOpeningCase(item);
+    setOpenReason("");
+    setOpenError(null);
+  };
+
+  const submitOpenCase = async () => {
+    if (!openingCase || opening || !openReason.trim() || openReason.trim().length > 500) return;
+    setOpening(true);
+    setOpenError(null);
+    try {
+      const response = await fetch("/api/orders/non-pickup/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order_id: openingCase.order_id, reason: openReason.trim() }),
+      });
+      if (!response.ok) {
+        setOpenError(response.status === 409
+          ? "El pedido ya no cumple los requisitos o tiene una gestión pendiente. Actualiza la bandeja."
+          : response.status === 403 ? "Esta operación no está habilitada o no tienes permiso."
+          : "No fue posible abrir el caso. No se modificó el pedido.");
+        return;
+      }
+      setOpeningCase(null);
+      setOpenReason("");
+      setRefresh(n => n + 1);
+    } catch {
+      setOpenError("No se pudo confirmar la apertura. Actualiza antes de intentarlo nuevamente.");
+    } finally {
+      setOpening(false);
     }
   };
 
@@ -246,7 +285,9 @@ export function NonPickupAgeWorkspace() {
                       <td className="p-2">{item.case_id ? <Button size="sm" type="button" variant="outline" onClick={() => void loadHistory(item.case_id!)}>Ver historial</Button> : <span className="text-muted-foreground">Sin caso</span>}</td>
                       <td className="p-2">{item.case_id && item.row_version && availableNonPickupActions(item.management_status).length
                         ? <Button size="sm" type="button" variant="outline" onClick={() => openAction(item)}>Gestionar</Button>
-                        : <span className="text-muted-foreground">—</span>}</td>
+                        : !item.case_id && item.management_status === null && ["review_offer", "abandonment_review"].includes(item.age_bucket)
+                          ? <Button size="sm" type="button" variant="outline" onClick={() => startOpenCase(item)}>Abrir caso</Button>
+                          : <span className="text-muted-foreground">—</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -256,6 +297,22 @@ export function NonPickupAgeWorkspace() {
         </Card>
       )}
       {state === "ready" && cursor && <Button type="button" variant="outline" disabled={loadingMore} onClick={() => void more()}>{loadingMore ? "Cargando…" : "Ver más"}</Button>}
+      {openingCase && (
+        <section aria-label="Abrir caso" className="space-y-3 rounded-xl border p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold">Abrir caso de seguimiento</h3>
+            <Button type="button" variant="ghost" size="sm" disabled={opening} onClick={() => setOpeningCase(null)}>Cerrar</Button>
+          </div>
+          <p className="text-sm text-muted-foreground">Pedido: {openingCase.order_id.slice(0, 8)}. El servidor comprobará la llegada acreditada y la situación actual. Esta acción no cancela, cobra, reserva ni envía mensajes.</p>
+          <Input aria-label="Motivo de apertura" value={openReason} maxLength={500}
+            onChange={event => setOpenReason(event.target.value)}
+            placeholder="Motivo obligatorio de apertura" disabled={opening} />
+          {openError && <p role="alert" className="text-sm text-destructive">{openError}</p>}
+          <Button type="button" disabled={opening || !openReason.trim()} onClick={() => void submitOpenCase()}>
+            {opening ? "Abriendo…" : "Confirmar apertura"}
+          </Button>
+        </section>
+      )}
       {actionCase && (
         <section aria-label="Gestionar caso" className="space-y-3 rounded-xl border p-4">
           <div className="flex items-center justify-between">
