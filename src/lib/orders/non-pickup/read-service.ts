@@ -26,7 +26,7 @@ const STATUSES = ['in_review', 'offered', 'referred', 'in_return', 'returned', '
 
 export async function readNonPickupCases(
   ctx: AccountContext,
-  admin: Pick<SupabaseClient, 'rpc'>,
+  admin: Pick<SupabaseClient, 'rpc' | 'from'>,
   params: URLSearchParams,
 ): Promise<ServiceResult<NonPickupReadPage>> {
   const parsed = parseNonPickupListQuery(params)
@@ -39,7 +39,9 @@ export async function readNonPickupCases(
 
   // The setting does not exist until the reviewed schema is deployed.
   // Missing table, RLS denial or a missing row all mean disabled.
-  const { data: setting, error: settingError } = await ctx.supabase
+  // This settings table grants no browser SELECT. Read through the privileged
+  // server client ONLY after verifying the session identity and Logistics access.
+  const { data: setting, error: settingError } = await admin
     .from('non_pickup_case_settings')
     .select('enabled')
     .eq('account_id', ctx.accountId)

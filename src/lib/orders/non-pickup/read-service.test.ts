@@ -15,7 +15,7 @@ function deps(enabled: boolean, rows: unknown[] = []) {
   const from = vi.fn(() => ({ select }))
   const rpc = vi.fn(async () => ({ data: rows, error: null }))
   const ctx = { accountId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', supabase: { from }, userId: orderId, role: 'agent' } as unknown as AccountContext
-  return { ctx, admin: { rpc }, rpc }
+  return { ctx, admin: { rpc, from }, rpc, from }
 }
 const row = { order_id: orderId, arrival_date: '2026-11-15', date_basis: 'calendar_date',
   outcome: 'eligible', age_bucket: 'review_offer', days_since_arrival: 20, management_status: 'offered' }
@@ -32,6 +32,7 @@ describe('F3-NR-04 server-only read contract', () => {
     const result = await readNonPickupCases(d.ctx, d.admin as never, new URLSearchParams())
     expect(result).toMatchObject({ ok: false, status: 403 })
     expect(d.rpc).not.toHaveBeenCalled()
+    expect(d.from).toHaveBeenCalledWith('non_pickup_case_settings')
   })
   it('passes only the session account and bounded parameters to the RPC', async () => {
     const d = deps(true, [row])
