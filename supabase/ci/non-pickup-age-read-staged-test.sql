@@ -75,7 +75,11 @@ BEGIN
     v_arrival := v_today - v_days;
     -- Match the established Shalom integration test's synthetic relationships.
     INSERT INTO public.contacts(id,user_id,account_id,phone,name)
-    VALUES(v_contact,v_user,v_account,'51900000000','NR04 synthetic');
+    VALUES(v_contact,v_user,v_account,
+      '5199900000' || CASE v_kind
+        WHEN 'd19' THEN '1' WHEN 'd20' THEN '2' WHEN 'd29' THEN '3'
+        WHEN 'd30' THEN '4' WHEN 'picked' THEN '5' END,
+      'NR04 synthetic');
     INSERT INTO public.conversations(id,user_id,account_id,contact_id)
     VALUES(v_conv,v_user,v_account,v_contact);
     INSERT INTO public.order_confirmations
