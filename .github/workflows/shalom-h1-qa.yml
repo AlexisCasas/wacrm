@@ -31,9 +31,17 @@ jobs:
       - run: npm ci
       - name: Start a disposable stack with every migration
         run: |
+          set -euo pipefail
           # the QA helper only accepts the local API on 55321
           printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
-          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          if ! supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit >"$RUNNER_TEMP/f3-h1-start.log" 2>&1; then
+            echo "H1_DISPOSABLE_STACK_START=FAIL"
+            # Only sanitized diagnostics: never reveal local keys or credentials.
+            sed -E 's/(eyJ[A-Za-z0-9_.-]+|sb_(secret|publishable)_[A-Za-z0-9_-]+|postgres(ql)?:\/\/[^[:space:]]+)/[REDACTED]/g' "$RUNNER_TEMP/f3-h1-start.log" | tail -n 65
+            echo "H1 stack start failed before H1 integration; tests that ignore stack state are not evidence of a successful start." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "H1_DISPOSABLE_STACK_START=PASS"
       - name: Export the local stack settings (loopback only)
         run: |
           eval "$(supabase status -o env)"
