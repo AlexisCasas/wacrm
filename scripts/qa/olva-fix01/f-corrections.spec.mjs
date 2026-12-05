@@ -468,12 +468,12 @@ if (phase === 'F') {
       const shRow = page.getByRole('button', { name: 'Ver el pedido de F12 Shalom' })
       await expect(shRow).toBeVisible()
       await expect(cellOf('F12 Shalom')).toHaveText('Shalom')
-      await page.screenshot({ path: `test-results-F/f12-list-${label}.png`, fullPage: true })
+      await page.screenshot({ path: `scripts/qa/olva-fix01/test-results-F/f12-list-${label}.png`, fullPage: true })
       await olvaRow.click()
       const dlg = page.getByRole('dialog', { name: /detalle/i })
       await expect(dlg.getByTestId('order-agency')).toContainText('Seguimiento: Olva')
       await expect(dlg.getByTestId('order-agency')).toContainText('Agencia comercial: Shalom')
-      await page.screenshot({ path: `test-results-F/f12-detail-${label}.png`, fullPage: true })
+      await page.screenshot({ path: `scripts/qa/olva-fix01/test-results-F/f12-detail-${label}.png`, fullPage: true })
     }
     await page.setViewportSize({ width: 1600, height: 950 })
     // the agency does not add per-row requests: the list is still loaded by the same endpoint, no per-order call
