@@ -1,0 +1,171 @@
+name: F3 registered candidate image (manual, artifact only)
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/f3-registered-candidate-image.yml"
+      - "docs/operations/F3-WORKFLOW-REGISTRATION.md"
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: "Exact 40-hex HEAD of qa/f3-artifact-prep-20261205"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f3-registered-candidate-${{ github.event.inputs.release_sha || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contract:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify registered workflow is artifact-only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path(".github/workflows/f3-registered-candidate-image.yml").read_text()
+          b = s.split("  build-candidate:\n", 1)[1]
+          assert "if: github.event_name == 'workflow_dispatch'" in b
+          assert "refs/heads/main" in b
+          assert "refs/heads/qa/f3-artifact-prep-20261205" in b
+          assert "WACRM_F3_APPROVED_PUBLIC_BUILD_CONFIG_SHA256" in b
+          assert "sha256sum -c SHA256SUMS" in b
+          assert "docker save" in b and "actions/upload-artifact@v4" in b
+          for forbidden in ("docker push", "docker load", "docker compose up", "ssh ", "scp ", "supabase db push"):
+              assert forbidden not in b, forbidden
+          assert "DEPLOYED=false" in b
+          # The approved fingerprint must use null-delimited values, as does the F3 candidate workflow.
+          assert b.count("printf '%s" + chr(92) + "0'") == 2
+          assert "printf '%s" + chr(92) + chr(92) + "0'" not in b
+          print("F3_REGISTRATION_CONTRACT=PASS")
+          PY
+
+  build-candidate:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED }}
+      APPROVED_CONFIG_HASH: ${{ vars.WACRM_F3_APPROVED_PUBLIC_BUILD_CONFIG_SHA256 }}
+    steps:
+      - name: Check input, dispatch source and existing production-config approval
+        id: gate
+        shell: bash
+        env:
+          INPUT_SHA: ${{ inputs.release_sha }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INVALID_INPUT_SHA"; exit 1; }
+          [ "$EVENT_REF" = "refs/heads/main" ] || { echo "MUST_DISPATCH_FROM_MAIN"; exit 1; }
+          [[ "$APPROVED_CONFIG_HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "NO_APPROVED_BUILD_CONFIGURATION"; exit 1; }
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "MISSING_PUBLIC_BUILD_CONFIG"; exit 1; }
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "PUBLIC_URL_MUST_USE_HTTPS"; exit 1 ;; esac
+          for key in NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED; do
+            case "${!key:-}" in true|false) ;; *) echo "MISSING_OR_INVALID_FLAG=$key"; exit 1 ;; esac
+          done
+          {
+            printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE"
+            printf '%s\0' "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED"
+          } | sha256sum | cut -d' ' -f1 > /tmp/f3-public-config.sha256
+          [ "$(cat /tmp/f3-public-config.sha256)" = "$APPROVED_CONFIG_HASH" ] || { echo "BUILD_CONFIG_NOT_APPROVED"; exit 1; }
+          echo "source_sha=$INPUT_SHA" >> "$GITHUB_OUTPUT"
+          echo "F3_REGISTERED_CONFIG_GATE=PASS"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm exact approved head and lineage before build
+        id: identity
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.gate.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$SOURCE_SHA" ] || { echo "CHECKOUT_DRIFT"; exit 1; }
+          branch_head="$(git ls-remote origin refs/heads/qa/f3-artifact-prep-20261205 | cut -f1)"
+          [ "$branch_head" = "$SOURCE_SHA" ] || { echo "PR_BRANCH_MOVED_OR_NOT_HEAD"; exit 1; }
+          git cat-file -e 75453483abd269bfa8182a278dd933779eb1f514^{commit}
+          git merge-base --is-ancestor 75453483abd269bfa8182a278dd933779eb1f514 "$SOURCE_SHA" || { echo "F3_INTEGRATION_BASE_MISSING"; exit 1; }
+          echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+          echo "tag=wacrm-app:f3-candidate-${SOURCE_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          echo "F3_REGISTERED_SOURCE_GATE=PASS"
+      - name: Build candidate Docker image (GitHub only)
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.gate.outputs.source_sha }}
+          SOURCE_TREE: ${{ steps.identity.outputs.tree }}
+          TAG: ${{ steps.identity.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL \
+            --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --label "io.wacrm.source-tree=$SOURCE_TREE" \
+            -t "$TAG" .
+          [ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$TAG")" = "$SOURCE_SHA" ]
+          [ "$(docker image inspect -f '{{index .Config.Labels "io.wacrm.source-tree"}}' "$TAG")" = "$SOURCE_TREE" ]
+          [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$TAG")" = "linux/amd64" ]
+          env_names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TAG" | cut -d= -f1)"
+          if printf '%s\n' "$env_names" | grep -Eiq 'SERVICE_ROLE|ENCRYPTION|PRIVATE|PASSWORD|META_APP_SECRET|DATABASE_URL'; then
+            echo "UNEXPECTED_SERVER_SECRET_NAME"; exit 1
+          fi
+          echo "F3_REGISTERED_BUILD=PASS"
+      - name: Export archive and integrity manifest
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.gate.outputs.source_sha }}
+          SOURCE_TREE: ${{ steps.identity.outputs.tree }}
+          TAG: ${{ steps.identity.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          docker save "$TAG" | gzip -1 > release/image.tar.gz
+          image_id="$(docker image inspect -f '{{.Id}}' "$TAG")"
+          {
+            echo "SOURCE_SHA=$SOURCE_SHA"
+            echo "SOURCE_TREE=$SOURCE_TREE"
+            echo "IMAGE_ID=$image_id"
+            echo "IMAGE_TAG=$TAG"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$(cat /tmp/f3-public-config.sha256)"
+            echo "REGISTRY_PUSH=false"
+            echo "DEPLOYED=false"
+          } > release/manifest.txt
+          (cd release && sha256sum image.tar.gz manifest.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+          echo "F3_REGISTERED_ARCHIVE=PASS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f3-candidate-${{ steps.gate.outputs.source_sha }}
+          path: release/
+          retention-days: 7
+          if-no-files-found: error
