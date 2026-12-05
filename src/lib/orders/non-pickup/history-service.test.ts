@@ -53,6 +53,39 @@ describe('F3-NR-03 authenticated history reader', () => {
     const d = deps([{ ...opened, case_id: 'other' }])
     expect(await readNonPickupHistory(d.ctx, caseId, new URLSearchParams())).toMatchObject({ ok: false, status: 500 })
   })
+  it('paginates a full event window without revealing operator identifiers', async () => {
+    // Responses are sorted descending by PostgREST; the last row is lookahead.
+    const history = Array.from({ length: 26 }, (_, i) => ({
+      ...opened,
+      version: 26 - i,
+      action: (26 - i) === 1 ? 'opened' : 'refer',
+      from_status: (26 - i) === 1 ? null : 'referred',
+      to_status: (26 - i) === 1 ? 'in_review' : 'referred',
+    }))
+    const d = deps(history)
+    const result = await readNonPickupHistory(d.ctx, caseId, new URLSearchParams('limit=25'))
+    expect(result).toMatchObject({ ok: true, body: { next_before_version: 2 } })
+    if (!result.ok) return
+    expect(result.body.events).toHaveLength(25)
+    expect(result.body.events.map(e => e.version)).toEqual(Array.from({ length: 25 }, (_, i) => 26 - i))
+    expect(JSON.stringify(result.body)).not.toContain('private-actor')
+    expect(d.limit).toHaveBeenCalledWith(26)
+  })
+  it('rejects repeated, negative and out-of-range cursors without querying events', async () => {
+    const d = deps([])
+    for (const query of ['before_version=-1', 'before_version=0',
+      'before_version=1&before_version=2', 'limit=1&limit=2',
+      'before_version=9007199254740992', 'limit=0']) {
+      expect(await readNonPickupHistory(d.ctx, caseId, new URLSearchParams(query)))
+        .toMatchObject({ ok: false, status: 400 })
+    }
+    expect(d.from).not.toHaveBeenCalled()
+  })
+  it('rejects event records whose case does not match the authenticated request', async () => {
+    const d = deps([{ ...opened, case_id: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' }])
+    expect(await readNonPickupHistory(d.ctx, caseId, new URLSearchParams()))
+      .toMatchObject({ ok: false, status: 500 })
+  })
   it('reads the prior page with a strict version cursor', async () => {
     const d = deps([opened])
     const result = await readNonPickupHistory(d.ctx, caseId, new URLSearchParams('before_version=2&limit=1'))
