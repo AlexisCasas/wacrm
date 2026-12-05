@@ -42,15 +42,9 @@ export async function sendManualPackagingTemplate(
   // and would otherwise reject an already completed request.
   const { data: prior, error: priorError } = await ctx.supabase
     .from('order_manual_packaging_dispatches')
-    .select('id, status, request_key, order_manual_packaging_dispatch_supersessions(dispatch_id)')
+    .select('id, status, request_key')
     .eq('account_id', ctx.accountId).eq('order_id', orderId).eq('request_key', requestKey).maybeSingle()
   if (priorError) return fail(503, 'manual_dispatch_unavailable')
-  // FIX-02: a dispatch superseded by a Supervisor restart belongs to a closed cycle; its key is retired for good.
-  const supersession = (prior as { order_manual_packaging_dispatch_supersessions?: unknown } | null)
-    ?.order_manual_packaging_dispatch_supersessions
-  if (prior && (Array.isArray(supersession) ? supersession.length > 0 : Boolean(supersession))) {
-    return fail(409, 'request_key_retired')
-  }
   if (prior?.status === 'sent') {
     return { ok: true, status: 200, body: { dispatch_id: prior.id, status: 'sent', order_status: 'processed', replay: true } }
   }

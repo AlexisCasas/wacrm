@@ -107,15 +107,12 @@ export function receiptWithdrawMessage(failure: ManualCarrierFailure): string {
 
 const PACKAGING_RESTART: Record<string, string> = {
   manual_packaging_restart_not_enabled: 'Reiniciar el embalaje todavía no está habilitado. No se cambió el pedido.',
-  manual_processed_restart_not_enabled: 'Reabrir un pedido ya procesado todavía no está habilitado. No se cambió el pedido.',
   manual_mode_required: 'Este pedido no está en seguimiento manual. No se cambió el pedido.',
   manual_packaging_not_started: 'El embalaje de este pedido no está iniciado. No hay nada que reiniciar.',
   reason_required: 'Escribe el motivo de la corrección (máximo 500 caracteres).',
   invalid_request_key: 'No se pudo preparar la operación. Actualiza la pantalla e inténtalo de nuevo.',
   dispatch_unreconciled: 'Hay un envío de plantilla en curso o sin confirmar. Concílialo antes de reiniciar el embalaje.',
-  supervisor_review_required: 'La plantilla de embalaje ya se envió al cliente. Solo un Supervisor puede reabrir este pedido.',
-  sent_acknowledgement_required: 'Confirma que entiendes que el mensaje ya enviado al cliente no se puede deshacer.',
-  reopen_required: 'El pedido está finalizado. Un Supervisor debe reabrirlo primero a Procesado.',
+  template_already_sent: 'La plantilla de embalaje ya se envió al cliente. El mensaje enviado no se puede deshacer, por eso no se puede reiniciar el embalaje.',
   request_key_conflict: 'La operación ya se usó en otro pedido. Actualiza la pantalla e inténtalo de nuevo.',
   not_authorized: 'No tienes permiso para reiniciar el embalaje. No se cambió el pedido.',
   forbidden: 'No tienes permiso para reiniciar el embalaje. No se cambió el pedido.',

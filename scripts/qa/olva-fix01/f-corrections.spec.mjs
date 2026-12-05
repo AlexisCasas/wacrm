@@ -43,9 +43,9 @@ const withdraw = async (who, o, d, key, reason, ack) => {
   await budget(who, 'withdraw')
   return post(U[who], `${base(o)}/manual-carrier-documents/${d}/withdraw`, { request_key: key, reason, ...(ack ? { acknowledge_sent: true } : {}) })
 }
-const restart = async (who, o, key, reason, ack) => {
+const restart = async (who, o, key, reason) => {
   await budget(who, 'restart')
-  return post(U[who], `${base(o)}/manual-packaging/restart`, { request_key: key, reason, ...(ack ? { acknowledge_sent_message: true } : {}) })
+  return post(U[who], `${base(o)}/manual-packaging/restart`, { request_key: key, reason })
 }
 const pack = async (o) => (await admin.from('order_manual_carrier_packaging').select('status,receipt_document_id,started_at').eq('order_id', o).maybeSingle()).data
 const withdrawals = async (o) => (await admin.from('order_manual_carrier_document_withdrawals').select('*').eq('order_id', o)).data
@@ -188,17 +188,17 @@ if (phase === 'F') {
     expect((await restart('logi', o, 'f5-r', '')).status()).toBe(400)
     const r = await restart('logi', o, 'f5-r', 'Embale el paquete equivocado')
     expect(r.status(), await r.text()).toBe(200)
-    expect(await r.json()).toMatchObject({ status: 'restarted', changed: true, had_sent_message: false })
+    expect(await r.json()).toMatchObject({ status: 'restarted', changed: true })
     expect((await pack(o)).status).toBe('restarted')
     const rs = await restarts(o)
     expect(rs).toHaveLength(1)
-    expect(rs[0]).toMatchObject({ actor_user_id: seed.logi, actor_role: 'logistics', reason: 'Embale el paquete equivocado', from_status: 'packing', prior_receipt_document_id: d1 })
+    expect(rs[0]).toMatchObject({ actor_user_id: seed.logi, actor_role: 'logistics', reason: 'Embale el paquete equivocado', prior_receipt_document_id: d1 })
     expect(rs[0].historical_evidence_ids).toEqual([oldPhoto])
     expect((await admin.from('order_manual_packaging_evidence').select('id').eq('id', oldPhoto)).data).toHaveLength(1)
     // payment side untouched; the order is "before packaging" for the UI
     expect((await admin.from('order_logistics').select('order_id').eq('order_id', o)).data).toHaveLength(0)
     const st = await (await U.logi.request.get(`${base(o)}/manual-status`)).json()
-    expect(st).toMatchObject({ status: 'pending', restarted: true, open_dispatch: false, template_sent: false })
+    expect(st).toMatchObject({ status: 'pending', restarted: true })
     // no photo can be uploaded or sent until a new cycle starts
     expect((await uploadPhoto(U.sup, o, 'f5-while-restarted', jpeg)).status()).toBe(409)
     // new cycle with a different receipt
@@ -252,35 +252,27 @@ if (phase === 'F') {
     expect(metaCalls().length).toBe(before + 1)
   })
 
-  test('F7 Procesado: Supervisor only, explicit acknowledgement, message never reverted, old key retired', async () => {
+  test('F7 Procesado: a template already sent is never reverted; restart refused to Logistics and Supervisor', async () => {
     setMode('ok')
-    const { o, docs: [d1, d2] } = await manualOrder('F7 Procesado', 2)
+    const { o, docs: [d1] } = await manualOrder('F7 Procesado', 1)
     await startPacking(o, d1)
     const ph = await photo(o, 'f7-photo-1', jpegOld)
     expect((await sendTemplate('sup', o, 'f7-send-1', ph)).status()).toBe(200)
     expect((await pack(o)).status).toBe('processed')
     const calls = metaCalls().length
-    const l = await restart('logi', o, 'f7-r1', 'Foto equivocada', true)
-    expect((await l.json()).error).toBe('supervisor_review_required')
-    const noAck = await restart('sup', o, 'f7-r2', 'Foto equivocada')
-    expect((await noAck.json()).error).toBe('sent_acknowledgement_required')
+    for (const [who, key] of [['logi', 'f7-r1'], ['sup', 'f7-r2']]) {
+      const r = await restart(who, o, key, 'Foto equivocada')
+      expect(r.status()).toBe(409)
+      expect((await r.json()).error).toBe('template_already_sent')
+    }
     expect((await pack(o)).status).toBe('processed')
-    const ok = await restart('sup', o, 'f7-r3', 'Foto equivocada', true)
-    expect(ok.status(), await ok.text()).toBe(200)
-    expect(await ok.json()).toMatchObject({ status: 'restarted', had_sent_message: true })
+    expect(await restarts(o)).toHaveLength(0)
     expect(metaCalls().length).toBe(calls)
     expect((await pdisp(o)).map((x) => x.status)).toEqual(['sent'])
-    expect((await admin.from('order_manual_packaging_dispatch_supersessions').select('dispatch_id').eq('order_id', o)).data).toHaveLength(1)
-    // new cycle: the old key is retired, the old photo is history, a deliberate new send is possible
-    await startPacking(o, d2)
-    const retired = await sendTemplate('sup', o, 'f7-send-1', ph)
-    expect(retired.status()).toBe(409)
-    expect((await retired.json()).error).toBe('request_key_retired')
-    const ph2 = await photo(o, 'f7-photo-2', jpeg)
-    const second = await sendTemplate('sup', o, 'f7-send-2', ph2)
-    expect(second.status(), await second.text()).toBe(200)
-    expect(metaCalls().length).toBe(calls + 1)
-    expect((await pdisp(o)).filter((x) => x.status === 'sent')).toHaveLength(2)
+    // and the same send key still replays the original result, never a second WhatsApp message
+    const replay = await sendTemplate('sup', o, 'f7-send-1', ph)
+    expect(replay.status()).toBe(200)
+    expect(metaCalls().length).toBe(calls)
   })
 
   test('F8 (8) permissions: Commercial, outsider, anonymous and cross-account are refused with no change', async () => {

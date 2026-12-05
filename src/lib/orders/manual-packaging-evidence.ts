@@ -85,7 +85,7 @@ export async function uploadManualPackagingEvidence(
 }
 
 /**
- * Start of the CURRENT packaging cycle, or null when no cycle is open. Photos created before it
+ * Start of the CURRENT packaging cycle, or null when there is none (never started, or restarted and not yet reopened). Photos created before it
  * belong to an earlier cycle (FIX-02 restart) and are history: never offered, never sent.
  */
 export async function currentPackagingCycleStart(
@@ -94,7 +94,7 @@ export async function currentPackagingCycleStart(
   const { data, error } = await db.from('order_manual_carrier_packaging')
     .select('status, started_at').eq('account_id', accountId).eq('order_id', orderId).maybeSingle()
   if (error) return { ok: false }
-  return { ok: true, startedAt: data?.status === 'packing' ? (data.started_at as string) : null }
+  return { ok: true, startedAt: data && data.status !== 'restarted' ? (data.started_at as string) : null }
 }
 
 export async function listManualPackagingEvidence(

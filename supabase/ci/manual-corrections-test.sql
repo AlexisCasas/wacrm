@@ -144,7 +144,7 @@ BEGIN
   PERFORM pg_temp.eq('restart ok', (v_r->>'ok')||'/'||(v_r->>'changed')||'/'||(v_r->>'status'),'true/true/restarted');
   PERFORM pg_temp.eq('same packaging row kept', (SELECT count(*)::text||'/'||status FROM public.order_manual_carrier_packaging WHERE order_id=v_o2 GROUP BY status),'1/restarted');
   PERFORM pg_temp.eq('photo kept as history', (SELECT count(*)::text FROM public.order_manual_packaging_evidence WHERE id=v_e1),'1');
-  PERFORM pg_temp.eq('audit', (SELECT actor_role||'|'||from_status||'|'||reason||'|'||prior_receipt_document_id::text||'|'||cardinality(historical_evidence_ids)::text||'|'||had_sent_message::text FROM public.order_manual_packaging_restarts WHERE order_id=v_o2), 'logistics|packing|Foto de otro paquete|'||v_d5||'|1|false');
+  PERFORM pg_temp.eq('audit', (SELECT actor_role||'|'||reason||'|'||prior_receipt_document_id::text||'|'||cardinality(historical_evidence_ids)::text FROM public.order_manual_packaging_restarts WHERE order_id=v_o2), 'logistics|Foto de otro paquete|'||v_d5||'|1');
   PERFORM pg_temp.eq('payment/voucher side untouched', (SELECT count(*)::text FROM public.order_logistics WHERE order_id=v_o2),'0');
   PERFORM pg_temp.eq('replay same key', (public.restart_manual_carrier_packaging(v_account,v_logi,v_o2,'rs-1','Foto de otro paquete')->>'changed'),'false');
   PERFORM pg_temp.eq('second restart with new key', public.restart_manual_carrier_packaging(v_account,v_logi,v_o2,'rs-1b','otra')->>'reason','manual_packaging_not_started');
@@ -152,24 +152,26 @@ BEGIN
   PERFORM pg_temp.eq('no photo upload while restarted', public.register_manual_packaging_evidence(v_account,v_logi,v_o2,v_e2,'corr-e2','account-'||v_account||'/orders/'||v_o2||'/manual-packaging-evidence/2.jpg','2.jpg','image/jpeg',1000,repeat('2',64))->>'reason','manual_packaging_not_started');
   PERFORM pg_temp.eq('no template while restarted', public.claim_manual_packaging_dispatch(v_account,v_logi,v_o2,'tpl-x','t','es')->>'reason','packaging_not_open');
 
-  v_stage := 'B2 new cycle: choose a new valid receipt';
-  PERFORM pg_temp.eq('withdrawn receipt refused', public.start_manual_carrier_packaging(v_account,v_logi,v_o1,v_d1)->>'reason','receipt_withdrawn');
-  v_r := public.start_manual_carrier_packaging(v_account,v_sup,v_o2,v_d6);
+  v_stage := 'B2 new cycle: choose a new valid receipt (the existing start function is unchanged)';
+  PERFORM pg_temp.eq('existing start does not reopen a restarted row', public.start_manual_carrier_packaging(v_account,v_logi,v_o2,v_d6)->>'reason','packaging_already_started');
+  PERFORM pg_temp.eq('reopen refused on a row that is not restarted', public.reopen_manual_carrier_packaging(v_account,v_logi,v_o1,v_d4)->>'reason','not_restarted');
+  PERFORM pg_temp.eq('reopen needs a receipt of the order', public.reopen_manual_carrier_packaging(v_account,v_logi,v_o2,v_d4)->>'reason','manual_receipt_required');
+  v_r := public.reopen_manual_carrier_packaging(v_account,v_sup,v_o2,v_d6);
   PERFORM pg_temp.eq('new cycle', (v_r->>'ok')||'/'||(v_r->>'changed')||'/'||(v_r->>'status'),'true/true/packing');
   PERFORM pg_temp.eq('new receipt and starter', (SELECT receipt_document_id::text||'|'||started_by::text FROM public.order_manual_carrier_packaging WHERE order_id=v_o2), v_d6::text||'|'||v_sup::text);
   PERFORM pg_temp.eq('old photo predates the new cycle (never reusable)', (SELECT (e.created_at < k.started_at)::text FROM public.order_manual_packaging_evidence e, public.order_manual_carrier_packaging k WHERE e.id=v_e1 AND k.order_id=v_o2),'true');
   PERFORM pg_temp.eq('cycle start moved', (SELECT (started_at > v_t0)::text FROM public.order_manual_carrier_packaging WHERE order_id=v_o2),'true');
   PERFORM pg_temp.eq('start replay idempotent', public.start_manual_carrier_packaging(v_account,v_sup,v_o2,v_d6)->>'changed','false');
+  PERFORM pg_temp.eq('reopen replay changes nothing', public.reopen_manual_carrier_packaging(v_account,v_sup,v_o2,v_d6)->>'reason','not_restarted');
   PERFORM pg_temp.eq('mode stays locked', pg_temp.try(format('select public.configure_order_tracking_mode(%L,%L,%L,%L,%L)',v_account,v_logi,v_o2,'manual','Mercosur')),'ERR:23514');
 
-  v_stage := 'B3 request keys of an earlier cycle are retired';
+  v_stage := 'B3 a failed dispatch does not block a restart';
   v_r := public.claim_manual_packaging_dispatch(v_account,v_logi,v_o2,'tpl-old','embalaje','es');
   v_disp := (v_r->>'dispatch_id')::uuid;
   PERFORM public.mark_manual_packaging_dispatch_sending(v_account,v_logi,v_disp);
   PERFORM public.finish_manual_packaging_dispatch(v_account,v_logi,v_disp,'failed',NULL,NULL,'meta_rejected');
   PERFORM pg_temp.eq('failed dispatch does not block restart', public.restart_manual_carrier_packaging(v_account,v_logi,v_o2,'rs-2','Receipt equivocado')->>'ok','true');
-  PERFORM public.start_manual_carrier_packaging(v_account,v_logi,v_o2,v_d5);
-  PERFORM pg_temp.eq('old key retired', public.claim_manual_packaging_dispatch(v_account,v_logi,v_o2,'tpl-old','embalaje','es')->>'reason','request_key_retired');
+  PERFORM pg_temp.eq('reopen with the other receipt', public.reopen_manual_carrier_packaging(v_account,v_logi,v_o2,v_d5)->>'ok','true');
   PERFORM pg_temp.eq('new key accepted', public.claim_manual_packaging_dispatch(v_account,v_logi,v_o2,'tpl-new','embalaje','es')->>'ok','true');
 
   v_stage := 'B4 open or uncertain dispatch blocks the restart';
@@ -179,50 +181,36 @@ BEGIN
   PERFORM pg_temp.eq('sending blocks', public.restart_manual_carrier_packaging(v_account,v_logi,v_o2,'rs-3','m')->>'reason','dispatch_unreconciled');
   PERFORM public.finish_manual_packaging_dispatch(v_account,v_logi,v_disp,'uncertain',NULL,NULL,'timeout');
   PERFORM pg_temp.eq('uncertain blocks (logistics)', public.restart_manual_carrier_packaging(v_account,v_logi,v_o2,'rs-3','m')->>'reason','dispatch_unreconciled');
-  PERFORM pg_temp.eq('uncertain blocks (supervisor)', public.restart_manual_carrier_packaging(v_account,v_sup,v_o2,'rs-3','m',true)->>'reason','dispatch_unreconciled');
+  PERFORM pg_temp.eq('uncertain blocks (supervisor)', public.restart_manual_carrier_packaging(v_account,v_sup,v_o2,'rs-3','m')->>'reason','dispatch_unreconciled');
   PERFORM pg_temp.eq('order untouched', (SELECT status FROM public.order_manual_carrier_packaging WHERE order_id=v_o2),'packing');
   PERFORM public.resolve_manual_packaging_dispatch(v_account,v_logi,v_disp,'confirmed_not_sent');
   PERFORM pg_temp.eq('after reconcile as not sent', public.restart_manual_carrier_packaging(v_account,v_logi,v_o2,'rs-3','Conciliado')->>'ok','true');
 
-  v_stage := 'B5 Procesado: Supervisor only, acknowledgement, message never reverted';
+  v_stage := 'B5 Procesado: a sent template is never reverted, restart refused for everyone';
   PERFORM public.register_manual_carrier_document(v_account,v_logi,v_o3,v_d7,'corr-r7','account-'||v_account||'/orders/'||v_o3||'/manual-carrier/g.jpg','g.jpg','image/jpeg',1000,repeat('7',64));
-  PERFORM public.register_manual_carrier_document(v_account,v_logi,v_o3,v_d8,'corr-r8','account-'||v_account||'/orders/'||v_o3||'/manual-carrier/h.jpg','h.jpg','image/jpeg',1000,repeat('8',64));
   PERFORM public.configure_order_tracking_mode(v_account,v_logi,v_o3,'manual','Olva');
   PERFORM public.start_manual_carrier_packaging(v_account,v_logi,v_o3,v_d7);
   v_r := public.claim_manual_packaging_dispatch(v_account,v_logi,v_o3,'tpl-p1','embalaje','es');
   v_disp := (v_r->>'dispatch_id')::uuid;
   PERFORM public.mark_manual_packaging_dispatch_sending(v_account,v_logi,v_disp);
   PERFORM pg_temp.eq('processed', public.finish_manual_packaging_dispatch(v_account,v_logi,v_disp,'sent','wamid.corr.p1',NULL,NULL)->>'order_status','processed');
-  PERFORM pg_temp.eq('logistics refused', public.restart_manual_carrier_packaging(v_account,v_logi,v_o3,'rs-p','m',true)->>'reason','supervisor_review_required');
-  PERFORM pg_temp.eq('supervisor needs acknowledgement', public.restart_manual_carrier_packaging(v_account,v_sup,v_o3,'rs-p','m')->>'reason','sent_acknowledgement_required');
-  v_r := public.restart_manual_carrier_packaging(v_account,v_sup,v_o3,'rs-p','Plantilla enviada con foto equivocada',true);
-  PERFORM pg_temp.eq('supervisor reopens', (v_r->>'ok')||'/'||(v_r->>'had_sent_message'),'true/true');
+  PERFORM pg_temp.eq('logistics refused', public.restart_manual_carrier_packaging(v_account,v_logi,v_o3,'rs-p','m')->>'reason','template_already_sent');
+  PERFORM pg_temp.eq('supervisor refused too', public.restart_manual_carrier_packaging(v_account,v_sup,v_o3,'rs-p','m')->>'reason','template_already_sent');
   PERFORM pg_temp.eq('sent dispatch never rewritten', (SELECT status||'/'||wamid FROM public.order_manual_packaging_dispatches WHERE id=v_disp),'sent/wamid.corr.p1');
-  PERFORM pg_temp.eq('superseded recorded', (SELECT count(*)::text FROM public.order_manual_packaging_dispatch_supersessions WHERE dispatch_id=v_disp),'1');
-  PERFORM public.start_manual_carrier_packaging(v_account,v_sup,v_o3,v_d8);
-  PERFORM pg_temp.eq('old sent key retired', public.claim_manual_packaging_dispatch(v_account,v_sup,v_o3,'tpl-p1','embalaje','es')->>'reason','request_key_retired');
-  v_r := public.claim_manual_packaging_dispatch(v_account,v_sup,v_o3,'tpl-p2','embalaje','es');
-  PERFORM pg_temp.eq('a deliberate new send is possible', v_r->>'ok','true');
-  v_disp2 := (v_r->>'dispatch_id')::uuid;
-  PERFORM public.mark_manual_packaging_dispatch_sending(v_account,v_sup,v_disp2);
-  PERFORM pg_temp.eq('processed again', public.finish_manual_packaging_dispatch(v_account,v_sup,v_disp2,'sent','wamid.corr.p2',NULL,NULL)->>'order_status','processed');
-  PERFORM pg_temp.eq('both messages stay in the ledger', (SELECT count(*)::text FROM public.order_manual_packaging_dispatches WHERE order_id=v_o3 AND status='sent'),'2');
-  PERFORM pg_temp.eq('second send is still single-send guarded', public.claim_manual_packaging_dispatch(v_account,v_sup,v_o3,'tpl-p3','embalaje','es')->>'reason','packaging_not_open');
+  PERFORM pg_temp.eq('packaging stays processed', (SELECT status FROM public.order_manual_carrier_packaging WHERE order_id=v_o3),'processed');
+  PERFORM pg_temp.eq('no restart recorded', (SELECT count(*)::text FROM public.order_manual_packaging_restarts WHERE order_id=v_o3),'0');
 
-  v_stage := 'B6 Finalizado needs the existing Supervisor reopen first';
+  v_stage := 'B6 Finalizado is refused as well';
   PERFORM public.transition_manual_carrier_status(v_account,v_logi,v_o3,'finalize',NULL);
-  PERFORM pg_temp.eq('finalized refused', public.restart_manual_carrier_packaging(v_account,v_sup,v_o3,'rs-f','m',true)->>'reason','reopen_required');
-  PERFORM public.transition_manual_carrier_status(v_account,v_sup,v_o3,'reopen','Correccion');
-  PERFORM pg_temp.eq('after reopen it can be restarted', public.restart_manual_carrier_packaging(v_account,v_sup,v_o3,'rs-f','m',true)->>'ok','true');
+  PERFORM pg_temp.eq('finalized refused', public.restart_manual_carrier_packaging(v_account,v_sup,v_o3,'rs-f','m')->>'reason','template_already_sent');
 
   v_stage := 'B7 permissions and scope';
   PERFORM pg_temp.eq('commercial', pg_temp.try(format('select public.restart_manual_carrier_packaging(%L,%L,%L,%L,%L)',v_account,v_comm,v_o2,'rs-z','m')),'ERR:42501');
   PERFORM pg_temp.eq('outsider', pg_temp.try(format('select public.restart_manual_carrier_packaging(%L,%L,%L,%L,%L)',v_account,v_out,v_o2,'rs-z','m')),'ERR:42501');
   PERFORM pg_temp.eq('Shalom order', public.restart_manual_carrier_packaging(v_account,v_logi,v_o4,'rs-z','m')->>'reason','manual_mode_required');
   PERFORM pg_temp.eq('never started', public.restart_manual_carrier_packaging(v_account,v_logi,v_o5,'rs-z2','m')->>'reason','manual_packaging_not_started');
-  PERFORM pg_temp.eq('browser roles cannot execute', (has_function_privilege('anon','public.restart_manual_carrier_packaging(uuid,uuid,uuid,text,text,boolean)','EXECUTE') OR has_function_privilege('authenticated','public.restart_manual_carrier_packaging(uuid,uuid,uuid,text,text,boolean)','EXECUTE'))::text,'false');
+  PERFORM pg_temp.eq('browser roles cannot execute', (has_function_privilege('anon','public.restart_manual_carrier_packaging(uuid,uuid,uuid,text,text)','EXECUTE') OR has_function_privilege('authenticated','public.restart_manual_carrier_packaging(uuid,uuid,uuid,text,text)','EXECUTE') OR has_function_privilege('anon','public.reopen_manual_carrier_packaging(uuid,uuid,uuid,uuid)','EXECUTE') OR has_function_privilege('authenticated','public.reopen_manual_carrier_packaging(uuid,uuid,uuid,uuid)','EXECUTE'))::text,'false');
   PERFORM pg_temp.eq('restart history append-only', pg_temp.try('update public.order_manual_packaging_restarts set reason=''x'''),'ERR:42501');
-  PERFORM pg_temp.eq('supersession append-only', pg_temp.try('delete from public.order_manual_packaging_dispatch_supersessions'),'ERR:42501');
 
   v_stage := 'C Shalom and payments untouched';
   PERFORM pg_temp.eq('no Shalom shipment rows', (SELECT count(*)::text FROM public.order_shipments WHERE account_id=v_account),'0');

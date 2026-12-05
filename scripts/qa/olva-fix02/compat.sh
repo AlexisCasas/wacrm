@@ -7,7 +7,7 @@ URL="$(bash "$HEAD_DIR/scripts/qa/voucher-drafts/db-url.sh")"
 M1="$HEAD_DIR/supabase/migrations/20261224000000_manual_receipt_withdrawal.sql"
 M2="$HEAD_DIR/supabase/migrations/20261224000001_manual_packaging_restart.sql"
 ROLLBACK="$HEAD_DIR/supabase/release/olva-fix02-rollback.sql"
-OUT="${COMPAT_OUT:-compat-out}"; mkdir -p "$OUT"
+OUT="${COMPAT_OUT:-${RUNNER_TEMP:-.}/compat-out}"; mkdir -p "$OUT"
 # Same session limits production uses when applying migrations.
 prod_psql() { PGOPTIONS='-c lock_timeout=3s -c statement_timeout=60s' psql "$URL" -X -q -v ON_ERROR_STOP=1 "$@"; }
 snap() { # $1 = file; signatures (+ body hash) of the two replaced functions and the status CHECK
@@ -56,7 +56,8 @@ SQL
       t=$(date +%s%N); prod_psql -f "$f"; echo "applied $(basename "$f") in $(ms "$t") ms"
     done
     snap "$OUT/snap-new.txt"; cat "$OUT/snap-new.txt"
-    diff <(sig_only "$OUT/snap-base.txt") <(sig_only "$OUT/snap-new.txt") && echo 'SIGNATURES, RESULT TYPES, GRANTS AND SECDEF UNCHANGED'
+    # start_manual_carrier_packaging and claim_manual_packaging_dispatch are NOT replaced: even the body hash must match.
+    diff <(grep -v '^check ' "$OUT/snap-base.txt") <(grep -v '^check ' "$OUT/snap-new.txt") && echo 'EXISTING FUNCTIONS UNCHANGED (signature, result, grants, config and body hash)'
     grep -q "'restarted'" "$OUT/snap-new.txt" || { echo 'status check not widened' >&2; exit 1; } ;;
   rerun) # idempotent / re-executable: second and third application succeed and change nothing
     for i in 1 2; do for f in "$M1" "$M2"; do t=$(date +%s%N); prod_psql -f "$f"; echo "re-applied $(basename "$f") (#$i) in $(ms "$t") ms"; done; done

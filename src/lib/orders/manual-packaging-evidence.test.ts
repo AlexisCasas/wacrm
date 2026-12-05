@@ -86,8 +86,8 @@ describe('dbManualHeaderSource', () => {
     const a = adminFor({ packaging: { status: 'packing', started_at: cycleStart }, photo: photo('2026-12-05T09:59:59.000Z') })
     expect(await dbManualHeaderSource(a.admin, accountId, orderId, evId)).toBeNull()
   })
-  it('no photo is usable while packaging is not open (restarted, processed or never started)', async () => {
-    for (const packaging of [{ status: 'restarted', started_at: cycleStart }, { status: 'processed', started_at: cycleStart }, null]) {
+  it('no photo is usable while there is no current cycle (restarted or never started)', async () => {
+    for (const packaging of [{ status: 'restarted', started_at: cycleStart }, null]) {
       const a = adminFor({ packaging, photo: photo('2026-12-05T10:05:00.000Z') })
       expect(await dbManualHeaderSource(a.admin, accountId, orderId, evId)).toBeNull()
     }

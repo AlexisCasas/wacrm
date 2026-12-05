@@ -7,7 +7,7 @@ import { restartManualCarrierPackaging } from '@/lib/orders/manual-carrier-corre
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
 // OLVA-FIX-02. OFF by default. Returns a manual order to "before packaging" with a mandatory reason.
-// Restarting an order whose template WAS already sent (Procesado) needs its own flag and a Supervisor.
+// Only while no template was sent: a sent WhatsApp message is never reverted.
 export async function POST(request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
     if (process.env.WACRM_MANUAL_CARRIER_WRITE_ENABLED !== 'true' ||
@@ -23,12 +23,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ ord
     if (!limit.success) return rateLimitResponse(limit) as NextResponse
     const body = await readJsonObject(request)
     if (!body) return NextResponse.json({ error: 'invalid_request' }, { status: 400 })
-    const acknowledgeSent = body.acknowledge_sent_message === true
-    if (acknowledgeSent && process.env.WACRM_MANUAL_CARRIER_PROCESSED_RESTART_ENABLED !== 'true') {
-      return NextResponse.json({ error: 'manual_processed_restart_not_enabled' }, { status: 403 })
-    }
     return respond(await restartManualCarrierPackaging(auth.ctx, supabaseAdmin(), {
-      orderId, requestKey: body.request_key, reason: body.reason, acknowledgeSent,
+      orderId, requestKey: body.request_key, reason: body.reason,
     }))
   } catch (error) {
     return toErrorResponse(error)

@@ -22,7 +22,7 @@ export function normalizeCorrectionReason(value: unknown): string | null {
 
 type RpcOutcome = {
   ok?: boolean; changed?: boolean; status?: string; reason?: string
-  withdrawal_id?: string; restart_id?: string; was_sent?: boolean; had_sent_message?: boolean
+  withdrawal_id?: string; restart_id?: string; was_sent?: boolean
 }
 
 function mapRpcFailure(error: { code?: string }): ServiceResult<never> {
@@ -53,8 +53,8 @@ export async function withdrawManualCarrierDocument(
 
 export async function restartManualCarrierPackaging(
   ctx: LogisticsCaller, admin: SupabaseClient,
-  input: { orderId: string; requestKey: unknown; reason: unknown; acknowledgeSent: boolean },
-): Promise<ServiceResult<{ status: 'restarted'; changed: boolean; had_sent_message: boolean }>> {
+  input: { orderId: string; requestKey: unknown; reason: unknown },
+): Promise<ServiceResult<{ status: 'restarted'; changed: boolean }>> {
   if (!isUuid(input.orderId)) return fail(400, 'invalid_order_id')
   if (typeof input.requestKey !== 'string' || !REQUEST_KEY_PATTERN.test(input.requestKey)) {
     return fail(400, 'invalid_request_key')
@@ -63,12 +63,12 @@ export async function restartManualCarrierPackaging(
   if (!reason) return fail(400, 'reason_required')
   const { data, error } = await admin.rpc('restart_manual_carrier_packaging', {
     p_account: ctx.accountId, p_actor: ctx.userId, p_order: input.orderId,
-    p_request_key: input.requestKey, p_reason: reason, p_ack_sent: input.acknowledgeSent === true,
+    p_request_key: input.requestKey, p_reason: reason,
   })
   if (error) return mapRpcFailure(error)
   const out = (data ?? {}) as RpcOutcome
   if (out.ok !== true) return fail(409, out.reason ?? 'rejected')
-  return { ok: true, status: 200, body: { status: 'restarted', changed: out.changed === true, had_sent_message: out.had_sent_message === true } }
+  return { ok: true, status: 200, body: { status: 'restarted', changed: out.changed === true } }
 }
 
 export interface ReceiptWithdrawalView {
@@ -77,7 +77,7 @@ export interface ReceiptWithdrawalView {
 }
 export interface PackagingRestartView {
   id: string; reason: string; actor_name: string | null; actor_role: string
-  from_status: string; had_sent_message: boolean; historical_photo_count: number; created_at: string
+  historical_photo_count: number; created_at: string
 }
 
 /** Read-only visible history of corrections for one order (RLS applies to every read). */
@@ -94,7 +94,7 @@ export async function listManualCorrections(
       .select('id, document_id, reason, actor_user_id, actor_role, was_sent, created_at')
       .eq('account_id', ctx.accountId).eq('order_id', orderId).order('created_at', { ascending: false }).limit(50),
     ctx.supabase.from('order_manual_packaging_restarts')
-      .select('id, reason, actor_user_id, actor_role, from_status, had_sent_message, historical_evidence_ids, created_at')
+      .select('id, reason, actor_user_id, actor_role, historical_evidence_ids, created_at')
       .eq('account_id', ctx.accountId).eq('order_id', orderId).order('created_at', { ascending: false }).limit(50),
     ctx.supabase.from('order_manual_carrier_documents').select('id, original_filename')
       .eq('account_id', ctx.accountId).eq('order_id', orderId),
@@ -125,8 +125,7 @@ export async function listManualCorrections(
       })),
       packaging_restarts: (restarts.data ?? []).map((r) => ({
         id: r.id as string, reason: r.reason as string, actor_name: names.get(r.actor_user_id as string) ?? null,
-        actor_role: r.actor_role as string, from_status: r.from_status as string,
-        had_sent_message: r.had_sent_message === true,
+        actor_role: r.actor_role as string,
         historical_photo_count: Array.isArray(r.historical_evidence_ids) ? r.historical_evidence_ids.length : 0,
         created_at: r.created_at as string,
       })),

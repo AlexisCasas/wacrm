@@ -3,7 +3,7 @@ DO $v$
 DECLARE
   t text; f text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['order_manual_carrier_document_withdrawals','order_manual_packaging_restarts','order_manual_packaging_dispatch_supersessions'] LOOP
+  FOREACH t IN ARRAY ARRAY['order_manual_carrier_document_withdrawals','order_manual_packaging_restarts'] LOOP
     IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid=('public.'||t)::regclass) THEN
       RAISE EXCEPTION 'CORRECTIONS_GUARD_FAIL: RLS disabled on %', t;
     END IF;
@@ -19,7 +19,8 @@ BEGIN
   END LOOP;
   FOREACH f IN ARRAY ARRAY[
     'public.withdraw_manual_carrier_document(uuid,uuid,uuid,uuid,text,text,boolean)',
-    'public.restart_manual_carrier_packaging(uuid,uuid,uuid,text,text,boolean)',
+    'public.restart_manual_carrier_packaging(uuid,uuid,uuid,text,text)',
+    'public.reopen_manual_carrier_packaging(uuid,uuid,uuid,uuid)',
     'public.start_manual_carrier_packaging(uuid,uuid,uuid,uuid)',
     'public.claim_manual_packaging_dispatch(uuid,uuid,uuid,text,text,text)'] LOOP
     IF has_function_privilege('anon',f,'EXECUTE') OR has_function_privilege('authenticated',f,'EXECUTE')

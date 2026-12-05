@@ -13,16 +13,13 @@ import { api, LOGISTICS_CHANGED_EVENT, newRequestKey, notifyLogisticsChanged } f
 type Receipt = { id: string; original_filename: string };
 type Evidence = { id: string; original_filename: string; created_at?: string };
 type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
-type RestartEntry = { id: string; reason: string; actor_name: string | null; from_status: string; had_sent_message: boolean; historical_photo_count: number; created_at: string };
+type RestartEntry = { id: string; reason: string; actor_name: string | null; historical_photo_count: number; created_at: string };
 const REASON_MAX = 500;
 // OLVA-FIX-02 public flags are build-time; the server flags are independent.
 const QA_RESTART = (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "true" &&
   process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED === "true") ||
   (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_CORRECTIONS === "true");
-const QA_PROCESSED_RESTART = QA_RESTART && (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PROCESSED_RESTART_ENABLED === "true" ||
-  (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-   process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_CORRECTIONS === "true"));
 
 export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const qaPackaging = isManualPackagingQaVisible();
@@ -38,11 +35,8 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const [evidence, setEvidence] = useState<Evidence[]>([]);
   const [historicalPhotos, setHistoricalPhotos] = useState(0);
   const [exactStatus, setExactStatus] = useState("pending");
-  const [isSupervisor, setIsSupervisor] = useState(false);
-  const [openDispatch, setOpenDispatch] = useState(false);
   const [restartOpen, setRestartOpen] = useState(false);
   const [restartReason, setRestartReason] = useState("");
-  const [restartAck, setRestartAck] = useState(false);
   const [restartError, setRestartError] = useState("");
   const [restartNotice, setRestartNotice] = useState("");
   const [restarts, setRestarts] = useState<RestartEntry[]>([]);
@@ -63,7 +57,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         api<{ documents: Receipt[] }>(
           `/api/orders/logistics/orders/${orderId}/manual-carrier-documents`,
         ),
-        api<{ status: string; can_reopen?: boolean; open_dispatch?: boolean }>(
+        api<{ status: string }>(
           `/api/orders/logistics/orders/${orderId}/manual-status`,
         ),
       ]);
@@ -87,8 +81,6 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         setEvidence([]);
       }
       setExactStatus(state.body.status);
-      setIsSupervisor(state.body.can_reopen === true);
-      setOpenDispatch(state.body.open_dispatch === true);
       if (QA_RESTART) {
         const history = await api<{ packaging_restarts?: RestartEntry[] }>(
           `/api/orders/logistics/orders/${orderId}/manual-corrections`,
@@ -190,8 +182,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     notifyLogisticsChanged(orderId);
   };
 
-  const canRestart = QA_RESTART && !busy && !openDispatch &&
-    (exactStatus === "packing" || (exactStatus === "processed" && QA_PROCESSED_RESTART && isSupervisor));
+  const canRestart = QA_RESTART && !busy && exactStatus === "packing";
 
   const restart = async () => {
     if (!canRestart) return;
@@ -200,17 +191,12 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
       setRestartError("Escribe el motivo de la corrección (máximo 500 caracteres).");
       return;
     }
-    const sent = exactStatus === "processed";
-    if (sent && !restartAck) {
-      setRestartError("Confirma que entiendes que el mensaje ya enviado al cliente no se puede deshacer.");
-      return;
-    }
     setBusy(true);
     setRestartError("");
     const response = await api<{ status: string }>(
       `/api/orders/logistics/orders/${orderId}/manual-packaging/restart`,
       { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ request_key: restartKeyRef.current, reason, acknowledge_sent_message: sent && restartAck }) },
+        body: JSON.stringify({ request_key: restartKeyRef.current, reason }) },
     );
     setBusy(false);
     if (!response.ok || response.body.status !== "restarted") {
@@ -225,14 +211,11 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     uploadKeyRef.current = newRequestKey();
     setRestartOpen(false);
     setRestartReason("");
-    setRestartAck(false);
     setReceiptId("");
     setEvidence([]);
     setPreviewUrl(null);
     setError("");
-    setRestartNotice(sent
-      ? "Embalaje reabierto. El mensaje ya enviado al cliente no se deshizo; un nuevo envío será una acción aparte. Elige una boleta vigente."
-      : "Embalaje reiniciado. Las fotos anteriores quedan solo como historial. Elige una boleta vigente para empezar de nuevo.");
+    setRestartNotice("Embalaje reiniciado. Las fotos anteriores quedan solo como historial. Elige una boleta vigente para empezar de nuevo.");
     notifyLogisticsChanged(orderId);
   };
 
@@ -285,17 +268,13 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
       {phase === "processed" && <p role="status" className="text-xs">
         Envío confirmado: pedido Procesado. El seguimiento posterior es manual.
       </p>}
-      {QA_RESTART && (exactStatus === "packing" || exactStatus === "processed") && phase !== "loading" && phase !== "blocked" && (
+      {QA_RESTART && exactStatus === "packing" && phase !== "loading" && phase !== "blocked" && (
         <div className="space-y-2 rounded-md border border-border p-2">
           {!restartOpen && (
             <Button type="button" variant="outline" size="sm" disabled={!canRestart}
               onClick={() => { setRestartOpen(true); setRestartError(""); setRestartNotice(""); }}>
               Reiniciar embalaje
             </Button>
-          )}
-          {openDispatch && <p className="text-[11px] text-muted-foreground">Hay un envío de plantilla en curso o sin confirmar: concílialo antes de reiniciar.</p>}
-          {exactStatus === "processed" && !(QA_PROCESSED_RESTART && isSupervisor) && (
-            <p className="text-[11px] text-muted-foreground">La plantilla ya se envió: reabrir este pedido requiere a un Supervisor.</p>
           )}
           {restartOpen && (
             <div role="dialog" aria-label="Reiniciar embalaje" className="space-y-2">
@@ -306,12 +285,6 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
               <textarea id={`restart-reason-${orderId}`} value={restartReason} maxLength={REASON_MAX} rows={2}
                 disabled={busy} onChange={(e) => setRestartReason(e.target.value)}
                 className="block w-full rounded border border-input bg-background p-1 text-xs" />
-              {exactStatus === "processed" && (
-                <label className="flex items-start gap-2 text-[11px]">
-                  <input type="checkbox" checked={restartAck} disabled={busy} onChange={(e) => setRestartAck(e.target.checked)} />
-                  <span>La plantilla de embalaje ya se envió al cliente. Entiendo que reiniciar no deshace ese mensaje.</span>
-                </label>
-              )}
               <div className="flex gap-2">
                 <Button type="button" size="sm" variant="destructive" disabled={busy || restartReason.trim().length === 0}
                   onClick={() => void restart()}>{busy ? "Reiniciando…" : "Confirmar reinicio"}</Button>
@@ -333,9 +306,8 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
           {restarts.map((r) => (
             <p key={r.id} className="rounded-md border border-border p-2 text-[11px] text-muted-foreground">
               Reiniciado {new Date(r.created_at).toLocaleString("es-PE")}{r.actor_name ? ` por ${r.actor_name}` : ""}
-              {r.from_status === "processed" ? " (pedido ya procesado)" : ""}. Motivo: {r.reason}
+. Motivo: {r.reason}
               {r.historical_photo_count > 0 ? ` · ${r.historical_photo_count} foto(s) conservadas` : ""}
-              {r.had_sent_message ? " · el mensaje enviado al cliente no se deshizo" : ""}
             </p>
           ))}
         </div>

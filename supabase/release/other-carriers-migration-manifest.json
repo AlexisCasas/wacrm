@@ -110,7 +110,7 @@
     {
       "version": "20261224000001",
       "file": "20261224000001_manual_packaging_restart.sql",
-      "sha256": "6155355ade072d4dc1bb5b4356d15e6c01c3cfd48fe1824ae03b5d74468cd641",
+      "sha256": "477ccf510abe4217fb760cefca9e7ea8bdbc6ba7e33a35b65c021fa3c5c61b44",
       "note": "OLVA-FIX-02 incremental, additive: packaging restart; applied once AFTER the withdrawal migration"
     }
   ]

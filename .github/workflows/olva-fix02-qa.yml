@@ -51,7 +51,7 @@ jobs:
           # No physical delete anywhere in the new SQL.
           ! grep -nEi '(^|[^_a-z])(delete[[:space:]]+from|truncate|drop[[:space:]]+table)' supabase/migrations/20261224000000_manual_receipt_withdrawal.sql supabase/migrations/20261224000001_manual_packaging_restart.sql || fail "destructive SQL in new migrations"
           # Server flags are default OFF: no deploy/env file may enable them.
-          ! git diff "$FIX01_SHA"...HEAD -- . ':!docs' ':!.github' ':!scripts/qa' | grep -E '^\+.*WACRM_MANUAL_CARRIER_(RECEIPT_WITHDRAW|PACKAGING_RESTART|PROCESSED_RESTART)_ENABLED[=:][[:space:]]*.?true' || fail "a correction flag is enabled outside QA"
+          ! git diff "$FIX01_SHA"...HEAD -- . ':!docs' ':!.github' ':!scripts/qa' | grep -E '^\+.*WACRM_MANUAL_CARRIER_(RECEIPT_WITHDRAW|PACKAGING_RESTART)_ENABLED[=:][[:space:]]*.?true' || fail "a correction flag is enabled outside QA"
           node scripts/release/migration-ledger.cjs verify
       - name: Typecheck and lint
         run: |
@@ -99,7 +99,6 @@ jobs:
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'true'
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED: 'true'
           NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED: 'true'
-          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PROCESSED_RESTART_ENABLED: 'true'
         run: npm run build
       - name: Install Chromium
         run: |
@@ -177,7 +176,6 @@ jobs:
           WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
           WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED=true \
           WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true \
-          WACRM_MANUAL_CARRIER_PROCESSED_RESTART_ENABLED=true \
           nohup npx next start -p 3100 > app-f.log 2>&1 &
           echo $! > app.pid
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
@@ -246,7 +244,6 @@ jobs:
       ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
       META_APP_SECRET: synthetic-only
       HEAD_DIR: ${{ github.workspace }}
-      COMPAT_OUT: ${{ runner.temp }}/compat-out
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -442,7 +439,7 @@ jobs:
           test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
           names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
           if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'Secret-like env name in image'; exit 1; fi
-          if echo "$names" | grep -Eq 'WACRM_MANUAL_CARRIER_(RECEIPT_WITHDRAW|PACKAGING_RESTART|PROCESSED_RESTART)'; then echo 'A correction flag is baked into the image env'; exit 1; fi
+          if echo "$names" | grep -Eq 'WACRM_MANUAL_CARRIER_(RECEIPT_WITHDRAW|PACKAGING_RESTART)'; then echo 'A correction flag is baked into the image env'; exit 1; fi
           if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo 'Secret-like name in history'; exit 1; fi
           mkdir -p release/migrations
           docker save "$tag" | gzip -1 > release/image.tar.gz
@@ -461,7 +458,7 @@ jobs:
             echo "PUBLIC_BUILD_CONFIG_SHA256=$cfg"
             echo "NEW_MIGRATIONS=20261224000000,20261224000001 (additive; apply BEFORE the image cutover; copies in migrations/)"
             echo "RECOVERY_SQL=olva-fix02-rollback.sql (restores pre-FIX-02 functions and CHECK; keeps additive tables)"
-            echo "SERVER_FLAGS=none set. Corrections need runtime WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED / _PACKAGING_RESTART_ENABLED (/ _PROCESSED_RESTART_ENABLED) AND the correction UI public build flags, which this image does not include"
+            echo "SERVER_FLAGS=none set. Corrections need runtime WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED / _PACKAGING_RESTART_ENABLED AND the correction UI public build flags, which this image does not include"
             echo "DEPLOYED=false"
             echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
           } > release/manifest.txt

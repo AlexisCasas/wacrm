@@ -57,12 +57,12 @@ describe('withdrawManualCarrierDocument', () => {
 
 describe('restartManualCarrierPackaging', () => {
   it('requires a reason and a valid key, then maps the outcome', async () => {
-    const { admin, rpc } = adminWith({ data: { ok: true, changed: true, had_sent_message: true } })
-    expect(await restartManualCarrierPackaging(ctx, admin, { orderId: O, requestKey: 'k', reason: '', acknowledgeSent: false })).toMatchObject({ ok: false, error: 'reason_required' })
+    const { admin, rpc } = adminWith({ data: { ok: true, changed: true } })
+    expect(await restartManualCarrierPackaging(ctx, admin, { orderId: O, requestKey: 'k', reason: '' })).toMatchObject({ ok: false, error: 'reason_required' })
     expect(rpc).not.toHaveBeenCalled()
-    const out = await restartManualCarrierPackaging(ctx, admin, { orderId: O, requestKey: 'k', reason: 'foto equivocada', acknowledgeSent: true })
-    expect(out).toMatchObject({ ok: true, body: { status: 'restarted', had_sent_message: true } })
-    expect(rpc).toHaveBeenCalledWith('restart_manual_carrier_packaging', expect.objectContaining({ p_ack_sent: true, p_reason: 'foto equivocada' }))
+    const out = await restartManualCarrierPackaging(ctx, admin, { orderId: O, requestKey: 'k', reason: 'foto equivocada' })
+    expect(out).toMatchObject({ ok: true, body: { status: 'restarted', changed: true } })
+    expect(rpc).toHaveBeenCalledWith('restart_manual_carrier_packaging', expect.objectContaining({ p_reason: 'foto equivocada' }))
   })
 })
 
@@ -73,7 +73,7 @@ describe('operator messages', () => {
     expect(receiptWithdrawMessage(f(409, 'supervisor_review_required'))).toContain('Supervisor')
     expect(receiptWithdrawMessage(f(409, 'receipt_in_use'))).toContain('embalaje')
     expect(packagingRestartMessage(f(409, 'dispatch_unreconciled'))).toContain('Concílialo')
-    expect(packagingRestartMessage(f(409, 'reopen_required'))).toContain('finalizado')
+    expect(packagingRestartMessage(f(409, 'template_already_sent'))).toContain('ya se envió')
     expect(packagingRestartMessage(f(403, 'manual_packaging_restart_not_enabled'))).toContain('No se cambió')
   })
   it('definite refusals vs uncertain answers', () => {
