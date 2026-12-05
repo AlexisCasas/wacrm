@@ -7,7 +7,7 @@ BEGIN
     RAISE EXCEPTION 'invalid template owner privileges';
   END IF;
   IF EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid=m.roleid WHERE p.rolname='wacrm_customer_template_owner') THEN
-    RAISE EXCEPTION 'template owner role must have no members';
+    RAISE EXCEPTION 'template owner role has members: %', (SELECT string_agg(r.rolname, ',') FROM pg_auth_members m JOIN pg_roles p ON p.oid=m.roleid JOIN pg_roles r ON r.oid=m.member WHERE p.rolname='wacrm_customer_template_owner');
   END IF;
   IF has_schema_privilege('wacrm_customer_template_owner', 'public', 'CREATE') THEN
     RAISE EXCEPTION 'template owner unexpectedly can create in public';
