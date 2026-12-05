@@ -7,6 +7,7 @@ on:
       - 'supabase/staged/non_pickup_case_actions_DRAFT.sql'
       - 'supabase/ci/non-pickup-actions-staged-test.sql'
       - 'supabase/ci/non-pickup-actions-schema-parse-test.sql'
+      - 'supabase/ci/non-pickup-actions-concurrency.sh'
       - '.github/workflows/f3-non-pickup-schema-qa.yml'
       - 'supabase/migrations/**'
   workflow_dispatch:
@@ -56,6 +57,8 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-actions-staged-test.sql
+      - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
+        run: bash supabase/ci/non-pickup-actions-concurrency.sh
       - name: Stop disposable database without backup
         if: always()
         run: supabase stop --no-backup >/dev/null 2>&1 || true
