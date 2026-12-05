@@ -6,8 +6,8 @@ BEGIN
   IF NOT FOUND OR v_role.rolcanlogin OR v_role.rolsuper OR v_role.rolbypassrls OR v_role.rolcreaterole OR v_role.rolcreatedb OR v_role.rolreplication THEN
     RAISE EXCEPTION 'invalid template owner privileges';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid=m.roleid WHERE p.rolname='wacrm_customer_template_owner') THEN
-    RAISE EXCEPTION 'template owner role has members: %', (SELECT string_agg(member_role.rolname, ',') FROM pg_auth_members m JOIN pg_roles p ON p.oid=m.roleid JOIN pg_roles member_role ON member_role.oid=m.member WHERE p.rolname='wacrm_customer_template_owner');
+  IF EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid=m.roleid JOIN pg_roles member_role ON member_role.oid=m.member JOIN pg_roles grantor ON grantor.oid=m.grantor WHERE p.rolname='wacrm_customer_template_owner' AND NOT (member_role.rolname='postgres' AND grantor.rolname='supabase_admin')) THEN
+    RAISE EXCEPTION 'template owner role has unexpected members';
   END IF;
   IF has_schema_privilege('wacrm_customer_template_owner', 'public', 'CREATE') THEN
     RAISE EXCEPTION 'template owner unexpectedly can create in public';

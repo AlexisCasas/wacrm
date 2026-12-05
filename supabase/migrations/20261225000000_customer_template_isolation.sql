@@ -14,7 +14,7 @@ GRANT SELECT, INSERT, UPDATE ON public.order_customer_template_dispatches TO wac
 GRANT EXECUTE ON FUNCTION public.order_logistics_actor(uuid, uuid), public.order_logistics_require_order(uuid, uuid) TO wacrm_customer_template_owner;
 
 -- Dedicated role can access only the tables required by the four internal functions.
--- It cannot log in and has no members; browser users do not inherit these policies.
+-- It cannot log in; browser users do not inherit these policies.
 CREATE POLICY customer_template_owner_logistics ON public.order_logistics FOR SELECT TO wacrm_customer_template_owner USING (true);
 CREATE POLICY customer_template_owner_documents ON public.order_documents FOR SELECT TO wacrm_customer_template_owner USING (true);
 CREATE POLICY customer_template_owner_orders ON public.order_confirmations FOR SELECT TO wacrm_customer_template_owner USING (true);
@@ -49,26 +49,19 @@ ALTER FUNCTION public.mark_order_customer_template_sending(uuid,uuid,uuid) OWNER
 ALTER FUNCTION public.finish_order_customer_template(uuid,uuid,uuid,text,uuid,text,text) OWNER TO wacrm_customer_template_owner;
 ALTER FUNCTION public.resolve_order_customer_template(uuid,uuid,uuid,text) OWNER TO wacrm_customer_template_owner;
 REVOKE CREATE ON SCHEMA public FROM wacrm_customer_template_owner;
--- The local Supabase bootstrap may auto-grant newly-created roles to postgres.
--- This role is new; remove all automatically granted memberships before the
--- executor relinquishes its own temporary administrative membership.
-DO $$
-DECLARE member_name text;
-BEGIN
-  FOR member_name IN
-    SELECT member.rolname FROM pg_auth_members m
-    JOIN pg_roles parent ON parent.oid = m.roleid
-    JOIN pg_roles member ON member.oid = m.member
-    WHERE parent.rolname = 'wacrm_customer_template_owner' AND member.rolname <> current_user
-  LOOP
-    EXECUTE format('REVOKE wacrm_customer_template_owner FROM %I', member_name);
-  END LOOP;
-END $$;
+-- The migration session relinquishes its own temporary grant. Supabase may
+-- retain the bootstrap grant from supabase_admin to postgres; that administrator
+-- already has elevated database access. Reject every other role membership.
 REVOKE wacrm_customer_template_owner FROM CURRENT_USER;
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid = m.roleid WHERE p.rolname = 'wacrm_customer_template_owner') THEN
-    RAISE EXCEPTION 'template owner role still has members: %, current user: %', (SELECT string_agg(member.rolname || ':super=' || member.rolsuper::text || ':grantor=' || grantor.rolname, ',') FROM pg_auth_members m JOIN pg_roles parent ON parent.oid=m.roleid JOIN pg_roles member ON member.oid=m.member JOIN pg_roles grantor ON grantor.oid=m.grantor WHERE parent.rolname='wacrm_customer_template_owner'), current_user;
+  IF EXISTS (
+    SELECT 1 FROM pg_auth_members m JOIN pg_roles parent ON parent.oid=m.roleid
+    JOIN pg_roles member ON member.oid=m.member JOIN pg_roles grantor ON grantor.oid=m.grantor
+    WHERE parent.rolname='wacrm_customer_template_owner'
+      AND NOT (member.rolname='postgres' AND grantor.rolname='supabase_admin')
+  ) THEN
+    RAISE EXCEPTION 'unexpected template owner role membership';
   END IF;
 END $$;
 

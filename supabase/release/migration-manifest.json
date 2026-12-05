@@ -662,7 +662,7 @@
     {
       "new_version": "20261225000000",
       "new_file": "20261225000000_customer_template_isolation.sql",
-      "sha256": "b852038924b553c5f7f7e6f3b8e293e9dff80bef204f6a8a69728aeca86bdac6",
+      "sha256": "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f",
       "depends_on": [
         "20261205000008",
         "20261224000002"
