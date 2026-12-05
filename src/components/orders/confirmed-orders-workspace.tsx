@@ -129,9 +129,10 @@ function AgencyLines({ order, variant }: { order: ConfirmedOrder; variant: "list
   }
   return (
     <div data-testid="order-agency" className="min-w-0">
-      <p className={variant === "list" ? "truncate text-xs font-medium text-foreground" : ""}>{t("trackingAgency", { agency: view.tracking })}</p>
+      {/* wraps instead of truncating: the effective agency must always be readable in the narrow list column */}
+      <p className={variant === "list" ? "break-words text-xs font-medium text-foreground" : ""}>{t("trackingAgency", { agency: view.tracking })}</p>
       {view.commercial ? (
-        <p className="truncate text-xs font-normal text-muted-foreground">{t("commercialAgency", { agency: view.commercial })}</p>
+        <p className="break-words text-xs font-normal text-muted-foreground">{t("commercialAgency", { agency: view.commercial })}</p>
       ) : null}
     </div>
   );

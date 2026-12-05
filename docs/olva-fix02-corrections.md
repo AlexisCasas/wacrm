@@ -106,3 +106,15 @@ Base desechable con **solo** las migraciones de producción, 200 000 filas sint�
 | Producción sigue en `24c7f0e2` | sí | cambió la base |
 | Respaldo reciente y migraciones con límites de producción | sí | falta |
 | Flags de corrección sin definir en el despliegue | sí | alguno activo |
+
+## 9. Evidencia de validación (el SHA exacto y los run ids se reportan en el PR y en `manifest.txt` del artefacto)
+
+El workflow «OLVA-FIX-02 isolated QA» debe terminar con **todos** sus pasos en `success` sobre el SHA validado (el job `candidate` solo corre si `qa` y `compat` pasan y contiene el `SOURCE_SHA` en su `manifest.txt`):
+
+- **Guardas del diff**: migraciones añadidas = exactamente las 2 de FIX-02, ninguna existente modificada; sin cambios en Shalom, pagos, vouchers, DNI ni Flows; ningún flag de corrección activado fuera de QA; ledger de migraciones verificado.
+- **SQL**: esquema y permisos (`verify-*`), flujo manual existente, `manual-corrections-test.sql` (retiro, reinicio, reapertura, permisos, append-only, concurrencia de claves, Shalom intacto) y `verify-manual-corrections.sql`.
+- **Unitarias y regresión**: `shalom`, `logistics`, `payments`, manual-carrier (gates, evidencia, mensajes, correcciones, agencia efectiva) y componentes de logística / Pedidos confirmados.
+- **E2E** (Postgres/Storage/Auth reales, WhatsApp simulado): fases A, B, C (regresión), **F** (12 pruebas: retiro, reemplazo, envío incierto, boleta enviada, reinicio, fotos históricas, Procesado rechazado, permisos, concurrencia, interfaz y **F12: agencia efectiva en lista y detalle, escritorio y móvil, con capturas**), **G** (flags de servidor apagados: rechaza sin cambiar nada) y regresión OLVA-INT-04 / Shalom / entre cuentas.
+- **Sin WhatsApp duplicado**: las fases F, G y la regresión contabilizan las llamadas al simulador de Meta (envío con la misma clave = una sola; carreras envío vs reinicio = ningún mensaje extra).
+- **Compat** (job `compat`): ver sección 7, con tiempos de migración y recuperación.
+- **Candidato**: `wacrm-app:olva-fix02-<sha8>`, `linux/amd64`, construido en el runner, sin secretos ni flags de corrección, hash de configuración pública igual al de producción, `SHA256SUMS`, copia de las 2 migraciones y del SQL de recuperación. `DEPLOYED=false`.
