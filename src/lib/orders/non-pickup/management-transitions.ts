@@ -47,7 +47,9 @@ const RECEIPT = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 /** Explicit, conservative state machine. No operation here changes a real order. */
 export function evaluateNonPickupTransition(request: NonPickupTransitionRequest): NonPickupTransitionResult {
   const { current, action, area, reason } = request
-  if (current !== null && !STATES.includes(current)) return { ok: false, reason: 'invalid_state' }
+  // Missing cases must be opened only by a separately authorized, idempotent create RPC.
+  // A transition cannot create an invisible case or resolve an unknown order.
+  if (current === null || !STATES.includes(current)) return { ok: false, reason: 'invalid_state' }
   if (!ACTIONS.includes(action) || !['logistics', 'supervisor'].includes(area)) {
     return { ok: false, reason: 'invalid_action' }
   }
