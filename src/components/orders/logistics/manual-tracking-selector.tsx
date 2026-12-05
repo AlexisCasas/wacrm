@@ -73,7 +73,9 @@ export function ManualTrackingSelector({
     );
     setBusy(false);
     if (!r.ok) {
-      const reason = r.body.error ?? "No se pudo guardar";
+      const reason = r.body.error === "packaging_already_started"
+        ? "El embalaje ya se inició: la modalidad de seguimiento ya no se puede cambiar. Actualiza la pantalla para ver el estado."
+        : (r.body.error ?? "No se pudo guardar");
       setNotice(reason);
       toast.error("No se cambió la modalidad del pedido");
       return;

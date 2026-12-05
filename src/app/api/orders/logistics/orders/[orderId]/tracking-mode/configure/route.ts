@@ -44,6 +44,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ ord
     })
     if (error) {
       if (error.code === '42501') return NextResponse.json({ error: 'not_found' }, { status: 404 })
+      // Manual packaging already started: the DB trigger trg_prevent_mode_change_after_manual_packaging refuses the change
+      // (check_violation). Same contract as the RPC reason path below: 409 packaging_already_started. The mode is untouched.
+      if (error.code === '23514' && String(error.message ?? '').includes('manual_packaging_already_started')) {
+        return NextResponse.json({ error: 'packaging_already_started' }, { status: 409 })
+      }
       console.error('[manual-tracking] configure failed:', error.code)
       return NextResponse.json({ error: 'internal_error' }, { status: 500 })
     }
