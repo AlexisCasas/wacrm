@@ -375,7 +375,7 @@ jobs:
           docker build --platform linux/amd64 "${args[@]}" \
             --build-arg NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
             --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100 --build-arg NEXT_PUBLIC_APP_LOCALE=en -t rf4-twin .
-          for m in 'Finalizar pedido' 'Resolución de envío incierto (Supervisor)' 'Acciones de la boleta' 'Confirmar retiro'; do
+          for m in 'Disponible cuando el voucher esté validado' 'Resolución de envío incierto (Supervisor)' 'Acciones de la boleta' 'Confirmar retiro'; do
             n="$(docker run --rm --entrypoint sh rf4-twin -c "grep -rl -F '$m' /app/.next/static | wc -l")"
             echo "twin marker '$m' client chunks: $n" | tee -a image-evidence/markers.txt
             [ "$n" -ge 1 ] || { echo "marker '$m' missing in the twin client bundle" >&2; exit 1; }
@@ -467,7 +467,7 @@ jobs:
           if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'Secret-like env name in image'; exit 1; fi
           if echo "$names" | grep -Eq '^WACRM_MANUAL_CARRIER_'; then echo 'A server flag is baked into the image env'; exit 1; fi
           [ "$(grep -c '=true$' release/compiled-public-flags.txt)" = 9 ] && [ "$(wc -l < release/compiled-public-flags.txt)" = 9 ] || fail "compiled public flags are not exactly the 9 production ones, all true"
-          for m in 'Finalizar pedido' 'Resolución de envío incierto (Supervisor)' 'Acciones de la boleta' 'Confirmar retiro'; do
+          for m in 'Disponible cuando el voucher esté validado' 'Resolución de envío incierto (Supervisor)' 'Acciones de la boleta' 'Confirmar retiro'; do
             n="$(docker run --rm --entrypoint sh "$tag" -c "grep -rl -F '$m' /app/.next/static | wc -l")"
             echo "candidate marker '$m' client chunks: $n" | tee -a release/client-chunk-markers.txt
             [ "$n" -ge 1 ] || fail "marker '$m' missing in the candidate client bundle"
@@ -547,7 +547,13 @@ jobs:
           docker build --platform linux/amd64 "${args[@]}" \
             --build-arg NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
             --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100 --build-arg NEXT_PUBLIC_APP_LOCALE=en -t rf4-prod-twin "$RUNNER_TEMP/prod"
-          docker run --rm --entrypoint sh rf4-prod-twin -c "grep -rl -F 'Finalizar pedido' /app/.next/static | wc -l" | grep -qx 0
+          # strings that exist ONLY in the new improvements (the production source has 0 matches): the production image must not contain them,
+          # proving this really is the previous image. ('Finalizar pedido' alone is not usable: production already has 'Finalizar pedido manual'.)
+          for m in 'Disponible cuando el voucher esté validado' 'Resolución de envío incierto (Supervisor)'; do
+            n="$(docker run --rm --entrypoint sh rf4-prod-twin -c "grep -rl -F '$m' /app/.next/static | wc -l")"
+            echo "production twin marker '$m' client chunks: $n"
+            [ "$n" = 0 ] || { echo "production twin contains new-improvement marker '$m'" >&2; exit 1; }
+          done
       - name: Install Chromium and seed synthetic data
         run: |
           set -euo pipefail
