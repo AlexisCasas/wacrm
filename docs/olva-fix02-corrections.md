@@ -68,21 +68,21 @@ Leyenda: ✅ permitido · ⛔ rechazado (código) · 🔒 requiere Supervisor.
 
 **UI**: `manual-carrier-documents-preview.tsx` (menú «Retirar boleta», confirmación, «Motivo de corrección», historial) y `manual-packaging-qa.tsx` («Reiniciar embalaje», historial). Solo visibles con los flags públicos de construcción, que la imagen candidata **sí** incluye (la acción sigue rechazada con 403 mientras los flags de servidor estén sin definir).
 
-## 5. Flags (todos apagados)
+## 5. Flags (se encienden en el MISMO cutover; decisión del usuario: un único despliegue con las tres correcciones operativas)
 
 | Variable | Tipo | Qué habilita | Despliegue base |
 |---|---|---|---|
-| `WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED` | servidor | `POST …/withdraw` | sin definir → 403 |
-| `WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED` | servidor | `POST …/manual-packaging/restart` | sin definir → 403 |
+| `WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED` | servidor | `POST …/withdraw` | se define `=true` en el cutover (hoy sin definir → 403) |
+| `WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED` | servidor | `POST …/manual-packaging/restart` | se define `=true` en el cutover (hoy sin definir → 403) |
 | `NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED`, `…_PACKAGING_RESTART_ENABLED` | público (se fija al construir) | muestra el menú y el botón | **compilados `=true`** en la imagen candidata (declarados en el `Dockerfile`, ARG/ENV, por defecto `false`) |
 
-Además rige el `WACRM_MANUAL_CARRIER_WRITE_ENABLED` actual. Activar las correcciones después = **solo** definir los dos flags de servidor y recrear el contenedor con la misma imagen (procedimiento y desactivación en `docs/olva-fix02-activation.md`, copia `ACTIVATION.md` en el artefacto; **no ejecutado**). La **agencia efectiva** (punto 3) no usa flag: es lectura y queda activa con la imagen.
+Además rige el `WACRM_MANUAL_CARRIER_WRITE_ENABLED` actual. La activación **ya no es posterior: forma parte del cutover blue/green**. Líneas exactas de `.env.local` = las dos flags de servidor `WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true` y `WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true`, junto a la existente `WACRM_MANUAL_CARRIER_WRITE_ENABLED`. `RECEIPT_SEND` y `SEND` siguen **sin definir** (ninguna prueba o documento las activa). Desactivación = quitar esas dos líneas y recrear con la misma imagen. Procedimiento en `docs/olva-fix02-activation.md` (copia `ACTIVATION.md` en el artefacto); **no ejecutado**, requiere GO expreso. La **agencia efectiva** (punto 3) no usa flag: es lectura y queda activa con la imagen.
 
 ## 6. Despliegue y rollback (NO ejecutar sin autorización expresa)
 
 1. Preflight: producción sigue en `24c7f0e2`; respaldo reciente de BD.
 2. Aplicar las 2 migraciones **antes** del cambio de imagen, con `lock_timeout=3s` y `statement_timeout=60s` (probado en CI).
-3. Cambiar la imagen a `olva-fix02-<sha8>` con los flags de servidor de corrección sin definir (los dos públicos de UI ya van compilados); verificar Shalom, boletas, embalaje, envío y la agencia en Pedidos confirmados.
+3. Cambiar la imagen a `olva-fix02-<sha8>` y, en el MISMO cutover, con las dos flags de servidor de corrección encendidas en `.env.local` (las dos públicas de UI ya van compiladas); verificar sin enviar mensajes; verificar Shalom, boletas, embalaje, envío y la agencia en Pedidos confirmados.
 4. Rollback de imagen: volver a `24c7f0e2`; el SQL nuevo puede quedarse (compatible, probado). Rollback de SQL: `supabase/release/olva-fix02-rollback.sql` (restaura el `CHECK`; conserva las tablas aditivas).
 
 ## 7. Compatibilidad con la imagen de producción (job `compat` del CI)

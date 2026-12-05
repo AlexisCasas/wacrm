@@ -508,7 +508,7 @@ jobs:
   candidate:
     # Candidate image for FIX-02, built on the GitHub runner (never on the VPS) from the PR HEAD, only after QA and compat are green.
     # Public build config and the 7 existing NEXT_PUBLIC_WACRM_MANUAL_CARRIER_* are IDENTICAL to production. Only the two FIX-02 UI public flags
-    # (RECEIPT_WITHDRAW, PACKAGING_RESTART) are added =true. Every correction SERVER flag stays unset (OFF) until a separate controlled activation.
+    # (RECEIPT_WITHDRAW, PACKAGING_RESTART) are added =true. The two correction SERVER flags are runtime env (not baked) and are switched on in the same blue/green cutover, after GO.
     needs: [qa, compat, image]
     if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/olva-fix02-corrections-20261205'
     runs-on: ubuntu-24.04
@@ -595,7 +595,7 @@ jobs:
             echo "RECOVERY_SQL=olva-fix02-rollback.sql (restores pre-FIX-02 functions and CHECK; keeps additive tables)"
             echo "COMPILED_PUBLIC_FLAGS=$(paste -sd, release/compiled-public-flags.txt)"
             echo "COMPILED_PUBLIC_FLAGS_NEW=NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true,NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true"
-            echo "SERVER_FLAGS=none set (runtime WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED / _PACKAGING_RESTART_ENABLED stay undefined = actions refused 403). Activation is a separate controlled step: ACTIVATION.md"
+            echo "SERVER_FLAGS=none set not baked in the image. The SAME cutover must add WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true and WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true to .env.local (ACTIVATION.md). RECEIPT_SEND and SEND stay undefined"
             echo "IMAGE_QA=twin images of this SHA/Dockerfile (loopback Supabase) passed phases N,A,B,C,G,F,INT04 as containers; see artifact olva-fix02-image-qa of the same run"
             echo "DEPLOYED=false"
             echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
