@@ -166,7 +166,8 @@ BEGIN
   PERFORM pg_temp.eq('claimed cannot be flagged as interrupted', public.flag_stale_manual_receipt_for_review(v_account,v_sup,v_o1,v_a,'Motivo suficiente')->>'reason','not_sending');
   PERFORM pg_temp.eq('fresh claim cannot be cancelled', public.cancel_abandoned_manual_receipt_claim(v_account,v_sup,v_o1,v_a,'Motivo suficiente')->>'reason','not_stale');
   PERFORM pg_temp.age(v_a, 6);
-  PERFORM pg_temp.eq('abandoned claim cancelled', (public.cancel_abandoned_manual_receipt_claim(v_account,v_sup,v_o1,v_a,'Reserva abandonada, nada salio')->>'changed')||'/'||(SELECT status||'/'||error_code FROM public.order_manual_carrier_receipt_dispatches WHERE id=v_a),'true/failed/abandoned_claim');
+  v_r := public.cancel_abandoned_manual_receipt_claim(v_account,v_sup,v_o1,v_a,'Reserva abandonada, nada salio');
+  PERFORM pg_temp.eq('abandoned claim cancelled', (v_r->>'changed')||'/'||(SELECT status||'/'||error_code FROM public.order_manual_carrier_receipt_dispatches WHERE id=v_a),'true/failed/abandoned_claim');
   PERFORM pg_temp.eq('cancel replay', public.cancel_abandoned_manual_receipt_claim(v_account,v_sup,v_o1,v_a,'Reserva abandonada, nada salio')->>'changed','false');
   PERFORM pg_temp.eq('claim audit', (SELECT actor_user_id::text FROM public.order_manual_receipt_claim_cancellations WHERE dispatch_id=v_a),v_sup::text);
   v_b := (public.claim_manual_carrier_receipt_send(v_account,v_logi,v_o1,d[7],'res-k7')->>'dispatch_id')::uuid;
@@ -174,7 +175,8 @@ BEGIN
   PERFORM pg_temp.eq('fresh sending cannot be flagged', public.flag_stale_manual_receipt_for_review(v_account,v_sup,v_o1,v_b,'Motivo suficiente')->>'reason','not_stale');
   PERFORM pg_temp.eq('sending cannot be resolved directly', public.resolve_manual_carrier_receipt_send(v_account,v_sup,v_o1,v_b,'confirmed_not_sent','Motivo suficiente')->>'reason','not_uncertain');
   UPDATE public.order_manual_carrier_receipt_dispatches SET claimed_at=claimed_at-interval '6 minutes', sending_at=sending_at-interval '6 minutes' WHERE id=v_b;
-  PERFORM pg_temp.eq('orphan sending flagged', (public.flag_stale_manual_receipt_for_review(v_account,v_sup,v_o1,v_b,'Proceso interrumpido sin respuesta')->>'status')||'/'||(SELECT error_code FROM public.order_manual_carrier_receipt_dispatches WHERE id=v_b),'uncertain/interrupted_send');
+  v_r := public.flag_stale_manual_receipt_for_review(v_account,v_sup,v_o1,v_b,'Proceso interrumpido sin respuesta');
+  PERFORM pg_temp.eq('orphan sending flagged', (v_r->>'status')||'/'||(SELECT error_code FROM public.order_manual_carrier_receipt_dispatches WHERE id=v_b),'uncertain/interrupted_send');
   PERFORM pg_temp.eq('flag replay', public.flag_stale_manual_receipt_for_review(v_account,v_sup,v_o1,v_b,'Proceso interrumpido sin respuesta')->>'changed','false');
   PERFORM pg_temp.eq('flag audit', (SELECT actor_user_id::text FROM public.order_manual_receipt_interruption_events WHERE dispatch_id=v_b),v_sup::text);
   PERFORM pg_temp.eq('flagging does not send or mark sent', (SELECT count(*)::text FROM public.order_manual_carrier_receipt_dispatches WHERE id=v_b AND status='sent'),'0');
