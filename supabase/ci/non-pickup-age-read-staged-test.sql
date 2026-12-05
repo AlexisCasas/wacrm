@@ -93,7 +93,7 @@ BEGIN
     -- The Shalom source timestamp is a trusted date-only field. The poll
     -- itself is current so last_success_at is fresher than the D+16 gate.
     v_result := public.apply_shipment_poll(
-      v_account,v_order,NULL,1,now(),now(),'cron','ok',200,10,
+      v_account,v_order,NULL,1,now() - interval '2 seconds',now() - interval '2 seconds','cron','ok',200,10,
       'at_destination',jsonb_build_object('destino_fecha',v_arrival::text),
       'h',v_arrival::timestamp AT TIME ZONE 'UTC',NULL,FALSE,NULL,now()
     );
