@@ -66,7 +66,7 @@ export async function readNonPickupCases(
         (item.management_status !== null && item.management_status !== undefined &&
          (typeof item.management_status !== 'string' || !STATUSES.includes(item.management_status))) ||
         (item.arrival_date !== null && typeof item.arrival_date !== 'string') ||
-        (item.days_since_arrival !== null && (!Number.isSafeInteger(item.days_since_arrival) || (item.days_since_arrival as number) < 0))) {
+        (item.days_since_arrival !== null && (typeof item.days_since_arrival !== 'number' || !Number.isSafeInteger(item.days_since_arrival) || item.days_since_arrival < 0))) {
       return fail(500, 'internal_error')
     }
     rows.push({
