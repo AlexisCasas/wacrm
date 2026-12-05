@@ -130,7 +130,9 @@ BEGIN
   SELECT count(*) INTO v_abandoned FROM public.list_non_pickup_age_candidates(v_account,'abandonment_review',NULL,25);
   SELECT count(*) INTO v_excluded FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,1);
   SELECT count(*) INTO v_resolved FROM public.list_non_pickup_age_candidates(v_account,'resolved',NULL,25);
-  IF v_active<>2 OR v_offer<>2 OR v_abandoned<>0 OR v_excluded<>1 OR v_resolved<>1 THEN
+  -- The SQL contract returns p_limit + 1 rows to signal another page;
+  -- a request for 1 item must fetch 2 when another item exists.
+  IF v_active<>2 OR v_offer<>2 OR v_abandoned<>0 OR v_excluded<>2 OR v_resolved<>1 THEN
     RAISE EXCEPTION 'NR04 age filters mismatch active=% offer=% abandonment=% first-page=% resolved=%',
       v_active,v_offer,v_abandoned,v_excluded,v_resolved;
   END IF;
