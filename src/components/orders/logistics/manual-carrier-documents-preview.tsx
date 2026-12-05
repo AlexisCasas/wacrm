@@ -1,5 +1,6 @@
 "use client";
 
+import { receiptSendMessage, receiptSendNothingSent } from "@/lib/orders/manual-carrier-error-messages";
 import { useEffect, useRef, useState } from "react";
 import { FileText, Loader2, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -134,10 +135,13 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
     );
     setSendingId(null);
     if (!result.ok) {
-      // Never retry a potentially delivered message automatically. An operator
-      // must investigate the dispatch ledger before trying another send.
-      setBlockedSendIds((previous) => [...new Set([...previous, documentId])]);
-      setSendError("Envío no confirmado. Revisa el historial antes de volver a intentar; no se reenviará automáticamente.");
+      // Block retries only when the response cannot prove that nothing was
+      // sent. A definite pre-dispatch rejection (disabled, forbidden, invalid)
+      // leaves the ledger untouched and the operator may retry.
+      if (!receiptSendNothingSent(result)) {
+        setBlockedSendIds((previous) => [...new Set([...previous, documentId])]);
+      }
+      setSendError(receiptSendMessage(result));
       return;
     }
     if (result.body.status !== "sent" || typeof result.body.dispatch_id !== "string") {
