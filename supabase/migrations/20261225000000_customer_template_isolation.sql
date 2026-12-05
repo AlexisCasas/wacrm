@@ -49,7 +49,28 @@ ALTER FUNCTION public.mark_order_customer_template_sending(uuid,uuid,uuid) OWNER
 ALTER FUNCTION public.finish_order_customer_template(uuid,uuid,uuid,text,uuid,text,text) OWNER TO wacrm_customer_template_owner;
 ALTER FUNCTION public.resolve_order_customer_template(uuid,uuid,uuid,text) OWNER TO wacrm_customer_template_owner;
 REVOKE CREATE ON SCHEMA public FROM wacrm_customer_template_owner;
+-- The local Supabase bootstrap may auto-grant newly-created roles to postgres.
+-- This role is new; remove all automatically granted memberships before the
+-- executor relinquishes its own temporary administrative membership.
+DO $$
+DECLARE member_name text;
+BEGIN
+  FOR member_name IN
+    SELECT member.rolname FROM pg_auth_members m
+    JOIN pg_roles parent ON parent.oid = m.roleid
+    JOIN pg_roles member ON member.oid = m.member
+    WHERE parent.rolname = 'wacrm_customer_template_owner' AND member.rolname <> current_user
+  LOOP
+    EXECUTE format('REVOKE wacrm_customer_template_owner FROM %I', member_name);
+  END LOOP;
+END $$;
 REVOKE wacrm_customer_template_owner FROM CURRENT_USER;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid = m.roleid WHERE p.rolname = 'wacrm_customer_template_owner') THEN
+    RAISE EXCEPTION 'template owner role still has members';
+  END IF;
+END $$;
 
 REVOKE ALL ON FUNCTION public.begin_order_customer_template(uuid,uuid,uuid,text), public.mark_order_customer_template_sending(uuid,uuid,uuid),
   public.finish_order_customer_template(uuid,uuid,uuid,text,uuid,text,text), public.resolve_order_customer_template(uuid,uuid,uuid,text)
