@@ -19,7 +19,7 @@ async function budget(who, bucket, n = 1) {
   }
 }
 let U
-let phoneSeq = phase === 'G' ? 51900002000 : 51900001000
+let phoneSeq = phase === 'N' ? 51900003000 : phase === 'G' ? 51900002000 : 51900001000
 async function newOrder(name) {
   phoneSeq += 1
   const c = await admin.from('contacts').insert({ account_id: seed.account, user_id: seed.sup, phone: String(phoneSeq), name }).select('id').single()
@@ -519,6 +519,26 @@ if (phase === 'G') {
     expect(await withdrawals(o)).toHaveLength(0)
     expect(await restarts(o)).toHaveLength(0)
     expect(metaCalls()).toHaveLength(0)
+    await page.context().close()
+  })
+}
+
+if (phase === 'N') {
+  // IMAGE QA, image built WITHOUT the two correction public flags (server flags ON): the correction UI must not exist.
+  test('N1 image without the correction public flags: no «Retirar boleta» menu and no «Reiniciar embalaje» button, even with server flags ON', async ({ browser }) => {
+    const { o, docs: [d] } = await manualOrder('N1 Sin banderas', 2)
+    await startPacking(o, d)
+    const page = await (await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })).newPage()
+    await login(page, seed.emails.sup)
+    const drawer = await openDrawer(page, 'N1 Sin banderas')
+    const section = drawer.getByLabel('Seguimiento manual de otra agencia')
+    await expect(section).toBeVisible()
+    await expect(section.getByText('Boletas de transporte')).toBeVisible()
+    await expect(section.getByRole('button', { name: /Acciones de la boleta/ })).toHaveCount(0)
+    await expect(drawer.getByRole('button', { name: 'Reiniciar embalaje' })).toHaveCount(0)
+    await expect(page.getByRole('menuitem', { name: 'Retirar boleta' })).toHaveCount(0)
+    expect(await withdrawals(o)).toHaveLength(0)
+    expect(await restarts(o)).toHaveLength(0)
     await page.context().close()
   })
 }

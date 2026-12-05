@@ -66,7 +66,7 @@ Leyenda: ✅ permitido · ⛔ rechazado (código) · 🔒 requiere Supervisor.
 - `manual-carrier-error-messages.ts`: mensajes nuevos (sin IDs) en el mismo archivo.
 - `src/app/api/orders/confirmed/route.ts`, `list-tracking-agency.ts`, `agency-presentation.ts`, `confirmed-orders-types.ts`, `confirmed-orders-workspace.tsx` (+tests), `messages/es.json`, `messages/en.json`: agencia efectiva (3 claves de texto). Una consulta por página, nada por fila.
 
-**UI**: `manual-carrier-documents-preview.tsx` (menú «Retirar boleta», confirmación, «Motivo de corrección», historial) y `manual-packaging-qa.tsx` («Reiniciar embalaje», historial). Solo visibles con flags públicos de construcción; la imagen candidata no los incluye.
+**UI**: `manual-carrier-documents-preview.tsx` (menú «Retirar boleta», confirmación, «Motivo de corrección», historial) y `manual-packaging-qa.tsx` («Reiniciar embalaje», historial). Solo visibles con los flags públicos de construcción, que la imagen candidata **sí** incluye (la acción sigue rechazada con 403 mientras los flags de servidor estén sin definir).
 
 ## 5. Flags (todos apagados)
 
@@ -74,15 +74,15 @@ Leyenda: ✅ permitido · ⛔ rechazado (código) · 🔒 requiere Supervisor.
 |---|---|---|---|
 | `WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED` | servidor | `POST …/withdraw` | sin definir → 403 |
 | `WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED` | servidor | `POST …/manual-packaging/restart` | sin definir → 403 |
-| `NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED`, `…_PACKAGING_RESTART_ENABLED` | público (se fija al construir) | muestra el menú y el botón | **no incluidos** en la imagen candidata |
+| `NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED`, `…_PACKAGING_RESTART_ENABLED` | público (se fija al construir) | muestra el menú y el botón | **compilados `=true`** en la imagen candidata (declarados en el `Dockerfile`, ARG/ENV, por defecto `false`) |
 
-Además rige el `WACRM_MANUAL_CARRIER_WRITE_ENABLED` actual. Activar correcciones después = reconstruir la imagen con los dos `NEXT_PUBLIC_…` y definir los dos de servidor; es una decisión posterior. La **agencia efectiva** (punto 3) no usa flag: es lectura y queda activa con la imagen.
+Además rige el `WACRM_MANUAL_CARRIER_WRITE_ENABLED` actual. Activar las correcciones después = **solo** definir los dos flags de servidor y recrear el contenedor con la misma imagen (procedimiento y desactivación en `docs/olva-fix02-activation.md`, copia `ACTIVATION.md` en el artefacto; **no ejecutado**). La **agencia efectiva** (punto 3) no usa flag: es lectura y queda activa con la imagen.
 
 ## 6. Despliegue y rollback (NO ejecutar sin autorización expresa)
 
 1. Preflight: producción sigue en `24c7f0e2`; respaldo reciente de BD.
 2. Aplicar las 2 migraciones **antes** del cambio de imagen, con `lock_timeout=3s` y `statement_timeout=60s` (probado en CI).
-3. Cambiar la imagen a `olva-fix02-<sha8>` con los flags de corrección sin definir; verificar Shalom, boletas, embalaje, envío y la agencia en Pedidos confirmados.
+3. Cambiar la imagen a `olva-fix02-<sha8>` con los flags de servidor de corrección sin definir (los dos públicos de UI ya van compilados); verificar Shalom, boletas, embalaje, envío y la agencia en Pedidos confirmados.
 4. Rollback de imagen: volver a `24c7f0e2`; el SQL nuevo puede quedarse (compatible, probado). Rollback de SQL: `supabase/release/olva-fix02-rollback.sql` (restaura el `CHECK`; conserva las tablas aditivas).
 
 ## 7. Compatibilidad con la imagen de producción (job `compat` del CI)
@@ -117,4 +117,6 @@ El workflow «OLVA-FIX-02 isolated QA» debe terminar con **todos** sus pasos en
 - **E2E** (Postgres/Storage/Auth reales, WhatsApp simulado): fases A, B, C (regresión), **F** (12 pruebas: retiro, reemplazo, envío incierto, boleta enviada, reinicio, fotos históricas, Procesado rechazado, permisos, concurrencia, interfaz y **F12: agencia efectiva en lista y detalle, escritorio y móvil, con capturas**), **G** (flags de servidor apagados: rechaza sin cambiar nada) y regresión OLVA-INT-04 / Shalom / entre cuentas.
 - **Sin WhatsApp duplicado**: las fases F, G y la regresión contabilizan las llamadas al simulador de Meta (envío con la misma clave = una sola; carreras envío vs reinicio = ningún mensaje extra).
 - **Compat** (job `compat`): ver sección 7, con tiempos de migración y recuperación.
-- **Candidato**: `wacrm-app:olva-fix02-<sha8>`, `linux/amd64`, construido en el runner, sin secretos ni flags de corrección, hash de configuración pública igual al de producción, `SHA256SUMS`, copia de las 2 migraciones y del SQL de recuperación. `DEPLOYED=false`.
+- **Imagen (job `image`)**: la imagen de producción lleva la URL/anon key de Supabase de producción compiladas (`NEXT_PUBLIC_SUPABASE_*`) y por eso no puede ejecutarse contra la base desechable. El CI construye con el **mismo `Dockerfile` y SHA** dos «gemelas» que solo difieren de la candidata en los 4 valores públicos de conexión (Supabase loopback, URL del sitio, idioma): **twin+** (con las dos flags de UI) y **twin−** (sin ellas), las ejecuta como **contenedores** y comprueba: `Config.Env` con las flags compiladas, marcadores en los chunks de cliente, **twin−**: sin menú «Retirar boleta» ni botón «Reiniciar embalaje» aun con flags de servidor encendidas (fase N); **twin+**: fases A, B, C (regresión), **G** (UI visible, 403 explicado, nada cambia, historial de solo lectura), **F** (correcciones completas, roles, concurrencia, F12 escritorio y móvil) e INT-04 (Shalom, pagos, vouchers, entre cuentas, sin WhatsApp duplicado).
+- **Candidato**: `wacrm-app:olva-fix02-<sha8>`, `linux/amd64`, construido en el runner, sin secretos ni flags de servidor, hash de configuración pública igual al de producción, con exactamente **9** flags públicas `NEXT_PUBLIC_WACRM_*` compiladas (las 7 actuales + `RECEIPT_WITHDRAW` y `PACKAGING_RESTART`) listadas en `compiled-public-flags.txt` y en `manifest.txt`, idénticas a las de la twin+ probada, marcadores de la UI de correcciones presentes en sus chunks de cliente (`client-chunk-markers.txt`), `SHA256SUMS`, copia de las 2 migraciones, del SQL de recuperación y de `ACTIVATION.md`. `DEPLOYED=false`.
+- **Límite honesto**: el contenedor candidato en sí (con la URL de producción) no se ejecuta en CI; su equivalencia con la twin+ se demuestra por mismo Dockerfile/SHA, mismas flags públicas (diff de `Config.Env`) y mismos marcadores en el bundle.

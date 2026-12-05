@@ -389,11 +389,127 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  image:
+    # IMAGE-LEVEL QA. Builds, on the runner, two "QA twins" of the release image from the SAME Dockerfile and SHA:
+    #   twin+ = the 9 public manual-carrier flags of the candidate (incl. the two FIX-02 UI flags)
+    #   twin- = the same WITHOUT the two FIX-02 UI flags (= what the previous candidate shipped)
+    # They differ from the candidate ONLY in the four public connection values (loopback Supabase instead of production),
+    # because NEXT_PUBLIC_SUPABASE_* is baked at build time and the production image cannot reach a disposable database.
+    # The twins run as containers (docker run) against the disposable Supabase; the candidate itself is checked by Config.Env + client chunks.
+    if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/olva-fix02-corrections-20261205'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0, ref: '${{ github.event.pull_request.head.sha }}' }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Disposable Supabase with all migrations (incl. FIX-02)
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || { echo 'checkout is not the PR HEAD' >&2; exit 1; }
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: Build the two QA twin images from the PR HEAD (docker build on the runner)
+        run: |
+          set -euo pipefail
+          common=(--platform linux/amd64
+            --build-arg NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
+            --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100 --build-arg NEXT_PUBLIC_APP_LOCALE=en
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true)
+          docker build "${common[@]}" \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true -t fix02-twin-plus .
+          docker build "${common[@]}" -t fix02-twin-minus .
+      - name: Compiled public flags of each twin (Config.Env) and client-chunk markers
+        run: |
+          set -euo pipefail
+          mkdir -p image-evidence
+          for t in plus minus; do
+            docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' fix02-twin-$t | grep '^NEXT_PUBLIC_WACRM_' | sort > image-evidence/flags-$t.txt
+            echo "--- twin-$t compiled public flags"; cat image-evidence/flags-$t.txt
+            for m in 'Confirmar retiro' 'Confirmar reinicio' 'Acciones de la boleta' 'Retirar boleta' 'Reiniciar embalaje'; do
+              n="$(docker run --rm --entrypoint sh fix02-twin-$t -c "grep -rl -F '$m' /app/.next/static | wc -l")"
+              echo "twin-$t marker '$m' client chunks: $n" | tee -a image-evidence/markers-$t.txt
+            done
+          done
+          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true$' image-evidence/flags-plus.txt
+          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true$' image-evidence/flags-plus.txt
+          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=false$' image-evidence/flags-minus.txt
+          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=false$' image-evidence/flags-minus.txt
+          # twin+ must carry the correction UI in its client bundle
+          for m in 'Confirmar retiro' 'Confirmar reinicio' 'Acciones de la boleta'; do
+            [ "$(docker run --rm --entrypoint sh fix02-twin-plus -c "grep -rl -F '$m' /app/.next/static | wc -l")" -ge 1 ] || { echo "marker '$m' missing in twin+" >&2; exit 1; }
+          done
+          # the two images differ ONLY in the two FIX-02 public flags
+          diff <(grep -v 'RECEIPT_WITHDRAW\|PACKAGING_RESTART' image-evidence/flags-plus.txt) <(grep -v 'RECEIPT_WITHDRAW\|PACKAGING_RESTART' image-evidence/flags-minus.txt)
+          # no server-only correction flag and no secret is baked in either twin
+          for t in plus minus; do
+            names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' fix02-twin-$t | cut -d= -f1)"
+            if echo "$names" | grep -Eq '^WACRM_MANUAL_CARRIER_'; then echo 'server flag baked in image' >&2; exit 1; fi
+            if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'secret-like env name in image' >&2; exit 1; fi
+          done
+      - name: Install Chromium and seed synthetic data
+        run: |
+          set -euo pipefail
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          node scripts/qa/olva-fix01/seed.mjs
+      - name: 'IMAGE twin- (no correction UI flags, correction server flags ON): UI absent'
+        run: bash scripts/qa/olva-fix02/image-run.sh fix02-twin-minus N on
+      - name: 'IMAGE twin+ phase A (production-like server flags)'
+        run: bash scripts/qa/olva-fix02/image-run.sh fix02-twin-plus A base
+      - name: 'IMAGE twin+ phase B (packaging and send ON, simulated WhatsApp)'
+        run: bash scripts/qa/olva-fix02/image-run.sh fix02-twin-plus B bc
+      - name: 'IMAGE twin+ phase C (Pago pendiente 24h, real Flow engine)'
+        run: bash scripts/qa/olva-fix02/image-run.sh fix02-twin-plus C bc
+      - name: 'IMAGE twin+ phase G (public flags ON, correction server flags OFF: UI visible, 403 explained, nothing changes)'
+        run: bash scripts/qa/olva-fix02/image-run.sh fix02-twin-plus G off
+      - name: 'IMAGE twin+ phase F (public + server flags ON: full corrections, roles, concurrency, F12 desktop and mobile)'
+        run: bash scripts/qa/olva-fix02/image-run.sh fix02-twin-plus F on
+      - name: 'IMAGE twin+ regression (OLVA-INT-04 manual flow, Shalom separation, cross-account; server flags OFF)'
+        run: bash scripts/qa/olva-fix02/image-run.sh fix02-twin-plus INT04 off
+      - uses: actions/upload-artifact@v4
+        with:
+          name: olva-fix02-twin-flags
+          path: image-evidence/flags-plus.txt
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: olva-fix02-image-qa
+          path: |
+            image-evidence/
+            app-img-*.log
+            scripts/qa/olva-fix01/playwright-report-*
+            scripts/qa/olva-fix01/test-results-*
+            scripts/qa/olva-int04/e2e/playwright-report
+            test-results
+          if-no-files-found: warn
+          retention-days: 7
+
   candidate:
     # Candidate image for FIX-02, built on the GitHub runner (never on the VPS) from the PR HEAD, only after QA and compat are green.
-    # Public build config and NEXT_PUBLIC_WACRM_MANUAL_CARRIER_* are IDENTICAL to production. The three FIX-02 public flags are NOT set:
-    # the correction UI is not in this bundle and every correction server flag stays unset (OFF). Enabling them later is a separate decision.
-    needs: [qa, compat]
+    # Public build config and the 7 existing NEXT_PUBLIC_WACRM_MANUAL_CARRIER_* are IDENTICAL to production. Only the two FIX-02 UI public flags
+    # (RECEIPT_WITHDRAW, PACKAGING_RESTART) are added =true. Every correction SERVER flag stays unset (OFF) until a separate controlled activation.
+    needs: [qa, compat, image]
     if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/olva-fix02-corrections-20261205'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -406,6 +522,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false, ref: '${{ github.event.pull_request.head.sha }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: olva-fix02-twin-flags, path: twin }
       - name: Build exactly the validated PR HEAD and inspect
         run: |
           set -euo pipefail
@@ -432,6 +550,8 @@ jobs:
             --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
             --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
             --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true \
             --label "org.opencontainers.image.revision=$SRC_SHA" \
             --label "io.wacrm.source-tree=$tree" -t "$tag" .
           test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SRC_SHA"
@@ -439,7 +559,21 @@ jobs:
           test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
           names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
           if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'Secret-like env name in image'; exit 1; fi
-          if echo "$names" | grep -Eq 'WACRM_MANUAL_CARRIER_(RECEIPT_WITHDRAW|PACKAGING_RESTART)'; then echo 'A correction flag is baked into the image env'; exit 1; fi
+          if echo "$names" | grep -Eq '^WACRM_MANUAL_CARRIER_'; then echo 'A server flag is baked into the image env'; exit 1; fi
+          mkdir -p release/migrations
+          docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | grep '^NEXT_PUBLIC_WACRM_' | sort > release/compiled-public-flags.txt
+          echo '--- compiled public flags of the candidate'; cat release/compiled-public-flags.txt
+          [ "$(grep -c '=true$' release/compiled-public-flags.txt)" = 9 ] && [ "$(wc -l < release/compiled-public-flags.txt)" = 9 ] || fail "compiled public flags are not exactly the 9 expected, all true"
+          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true$' release/compiled-public-flags.txt || fail "RECEIPT_WITHDRAW not compiled"
+          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true$' release/compiled-public-flags.txt || fail "PACKAGING_RESTART not compiled"
+          diff release/compiled-public-flags.txt twin/flags-plus.txt || fail "candidate compiled flags differ from the tested twin+"
+          for m in 'Confirmar retiro' 'Confirmar reinicio' 'Acciones de la boleta' 'Retirar boleta' 'Reiniciar embalaje'; do
+            n="$(docker run --rm --entrypoint sh "$tag" -c "grep -rl -F '$m' /app/.next/static | wc -l")"
+            echo "candidate marker '$m' client chunks: $n" | tee -a release/client-chunk-markers.txt
+          done
+          for m in 'Confirmar retiro' 'Confirmar reinicio' 'Acciones de la boleta'; do
+            [ "$(docker run --rm --entrypoint sh "$tag" -c "grep -rl -F '$m' /app/.next/static | wc -l")" -ge 1 ] || fail "marker '$m' missing in the candidate client bundle"
+          done
           if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo 'Secret-like name in history'; exit 1; fi
           mkdir -p release/migrations
           docker save "$tag" | gzip -1 > release/image.tar.gz
@@ -447,6 +581,7 @@ jobs:
           git diff --name-status "$FIX01_SHA" "$SRC_SHA" > release/changed-files.txt
           cp supabase/migrations/20261224000000_manual_receipt_withdrawal.sql supabase/migrations/20261224000001_manual_packaging_restart.sql release/migrations/
           cp supabase/release/olva-fix02-rollback.sql release/
+          cp docs/olva-fix02-activation.md release/ACTIVATION.md
           {
             echo "SOURCE_SHA=$SRC_SHA"
             echo "SOURCE_TREE=$tree"
@@ -458,7 +593,10 @@ jobs:
             echo "PUBLIC_BUILD_CONFIG_SHA256=$cfg"
             echo "NEW_MIGRATIONS=20261224000000,20261224000001 (additive; apply BEFORE the image cutover; copies in migrations/)"
             echo "RECOVERY_SQL=olva-fix02-rollback.sql (restores pre-FIX-02 functions and CHECK; keeps additive tables)"
-            echo "SERVER_FLAGS=none set. Corrections need runtime WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED / _PACKAGING_RESTART_ENABLED AND the correction UI public build flags, which this image does not include"
+            echo "COMPILED_PUBLIC_FLAGS=$(paste -sd, release/compiled-public-flags.txt)"
+            echo "COMPILED_PUBLIC_FLAGS_NEW=NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true,NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true"
+            echo "SERVER_FLAGS=none set (runtime WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED / _PACKAGING_RESTART_ENABLED stay undefined = actions refused 403). Activation is a separate controlled step: ACTIVATION.md"
+            echo "IMAGE_QA=twin images of this SHA/Dockerfile (loopback Supabase) passed phases N,A,B,C,G,F,INT04 as containers; see artifact olva-fix02-image-qa of the same run"
             echo "DEPLOYED=false"
             echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
           } > release/manifest.txt
