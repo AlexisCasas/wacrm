@@ -578,6 +578,9 @@ jobs:
           git diff --name-status "$FIX01_SHA" "$SRC_SHA" > release/changed-files.txt
           git diff --name-only --diff-filter=A "$FIX01_SHA" "$SRC_SHA" -- supabase/migrations/ | while read -r f; do cp "$f" release/migrations/; done
           cp docs/olva-fix02-activation.md release/ACTIVATION.md
+          cp supabase/release/post-fix02-quick-reply-marker-rollback.sql supabase/release/post-fix02-payment-visibility-rollback.sql release/
+          cp -r scripts/release/post-fix02 release/payment-marker-kit
+          cp docs/post-fix02/*.md release/
           {
             echo "SOURCE_SHA=$SRC_SHA"
             echo "SOURCE_TREE=$tree"
@@ -591,6 +594,8 @@ jobs:
             echo "COMPILED_PUBLIC_FLAGS=$(paste -sd, release/compiled-public-flags.txt)"
             echo "COMPILED_PUBLIC_FLAGS_NEW=NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true,NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true"
             echo "SERVER_FLAGS=none set not baked in the image. The SAME cutover must add WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true and WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true to .env.local (ACTIVATION.md). RECEIPT_SEND and SEND stay undefined"
+            echo "RECOVERY_SQL=post-fix02-quick-reply-marker-rollback.sql, post-fix02-payment-visibility-rollback.sql"
+            echo "KITS=payment-marker-kit/ (5 flow nodes + 6 quick replies, UNEXECUTED), payment-marker-activation-kit.md, receipt-resolution-design.md"
             echo "IMAGE_QA=twin images of this SHA/Dockerfile (loopback Supabase) passed phases N,A,B,C,G,F,INT04 as containers; see artifact post-fix02-image-qa of the same run"
             echo "DEPLOYED=false"
             echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
