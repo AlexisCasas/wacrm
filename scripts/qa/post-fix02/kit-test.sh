@@ -49,10 +49,14 @@ bash "$kit/payment-marker-kit.sh" apply all
 [ "$(q -c "select count(*) from quick_replies where mark_payment_pending")" = 6 ]
 [ "$(q -c "select mark_payment_pending from quick_replies where title='Otra' and account_id='$acc'")" = f ]
 bash "$kit/payment-marker-kit.sh" apply all   # idempotent
-[ "$(q -c "select count(*) from flow_nodes where config->>'mark_payment_pending_24h'='true'")" = 5 ]
-for f in "$work"/backup/*.tsv; do [ "$(stat -c %a "$f")" = 600 ]; done
-[ "$(ls "$work"/backup/*.tsv | wc -l)" -ge 4 ]
-grep -q 'a 20' "$work"/backup/flow-nodes-before-*.tsv   # full previous config kept
+[ "$(q -c "select count(*) from flow_nodes where config->>'mark_payment_pending_24h'='true'")" = 5 ] || { echo 'ASSERT: flagged node count after re-apply != 5' >&2; exit 1; }
+for f in "$work"/backup/*.tsv; do [ "$(stat -c %a "$f")" = 600 ] || { echo "ASSERT: backup $f is not mode 600" >&2; exit 1; }; done
+[ "$(stat -c %a "$work/backup")" = 700 ] || { echo 'ASSERT: backup dir is not mode 700' >&2; exit 1; }
+[ "$(ls "$work"/backup/flow-nodes-before-*.tsv | wc -l)" = 2 ] || { echo 'ASSERT: expected 2 distinct flow backups (one per apply, none overwritten)' >&2; exit 1; }
+[ "$(ls "$work"/backup/quick-replies-before-*.tsv | wc -l)" = 2 ] || { echo 'ASSERT: expected 2 distinct quick-reply backups' >&2; exit 1; }
+first="$(ls "$work"/backup/flow-nodes-before-*.tsv | sort | head -1)"
+grep -q 'a 20' "$first" || { echo 'ASSERT: first backup lost the original config' >&2; exit 1; }
+! grep -q 'mark_payment_pending_24h' "$first" || { echo 'ASSERT: first backup contains the flag (it was overwritten by the re-apply)' >&2; exit 1; }
 bash "$kit/payment-marker-kit.sh" revert all
 [ "$(q -c "select count(*) from flow_nodes where config ? 'mark_payment_pending_24h'")" = 0 ]
 [ "$(q -c "select count(*) from quick_replies where mark_payment_pending")" = 0 ]
