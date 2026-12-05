@@ -79,6 +79,8 @@ jobs:
           for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test quick-reply-payment-marker-test; do
             psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
           done
+      - name: Payment-marker activation kit logic (synthetic rows on the disposable database)
+        run: bash scripts/qa/post-fix02/kit-test.sh
       - name: Unit, mocked-WhatsApp, UI and Shalom/payments regression
         run: |
           set -euo pipefail
