@@ -42,6 +42,9 @@ jobs:
           for forbidden in ("docker push", "docker load", "docker compose up", "ssh ", "scp ", "supabase db push"):
               assert forbidden not in b, forbidden
           assert "DEPLOYED=false" in b
+          # The approved fingerprint must use null-delimited values, as does the F3 candidate workflow.
+          assert b.count("printf '%s" + chr(92) + "0'") == 2
+          assert "printf '%s" + chr(92) + chr(92) + "0'" not in b
           print("F3_REGISTRATION_CONTRACT=PASS")
           PY
 
@@ -80,8 +83,8 @@ jobs:
             case "${!key:-}" in true|false) ;; *) echo "MISSING_OR_INVALID_FLAG=$key"; exit 1 ;; esac
           done
           {
-            printf '%s\\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE"
-            printf '%s\\0' "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED"
+            printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE"
+            printf '%s\0' "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED"
           } | sha256sum | cut -d' ' -f1 > /tmp/f3-public-config.sha256
           [ "$(cat /tmp/f3-public-config.sha256)" = "$APPROVED_CONFIG_HASH" ] || { echo "BUILD_CONFIG_NOT_APPROVED"; exit 1; }
           echo "source_sha=$INPUT_SHA" >> "$GITHUB_OUTPUT"
@@ -133,7 +136,7 @@ jobs:
           [ "$(docker image inspect -f '{{index .Config.Labels "io.wacrm.source-tree"}}' "$TAG")" = "$SOURCE_TREE" ]
           [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$TAG")" = "linux/amd64" ]
           env_names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TAG" | cut -d= -f1)"
-          if printf '%s\\n' "$env_names" | grep -Eiq 'SERVICE_ROLE|ENCRYPTION|PRIVATE|PASSWORD|META_APP_SECRET|DATABASE_URL'; then
+          if printf '%s\n' "$env_names" | grep -Eiq 'SERVICE_ROLE|ENCRYPTION|PRIVATE|PASSWORD|META_APP_SECRET|DATABASE_URL'; then
             echo "UNEXPECTED_SERVER_SECRET_NAME"; exit 1
           fi
           echo "F3_REGISTERED_BUILD=PASS"
