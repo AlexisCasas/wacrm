@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
+import { agencyPresentation } from "@/lib/orders/agency-presentation";
 import {
   ArrowRight,
   CircleCheck,
@@ -116,6 +117,26 @@ function IntegrationBadge({ status }: { status: string }) {
 }
 
 /** The calculated state of the order. It comes from the server with each order: never from the filter in use. Unknown = a neutral dash. */
+function AgencyLines({ order, variant }: { order: ConfirmedOrder; variant: "list" | "detail" }) {
+  const t = useTranslations("ConfirmedOrders");
+  const view = agencyPresentation(order);
+  const primary = variant === "list" ? "truncate text-xs text-muted-foreground" : "";
+  if (view.kind === "unknown") {
+    return <span className={primary} title={t("agencyUnavailable")} data-testid="order-agency">—</span>;
+  }
+  if (view.kind === "shalom") {
+    return <p className={primary} data-testid="order-agency">{view.agency}</p>;
+  }
+  return (
+    <div data-testid="order-agency" className="min-w-0">
+      <p className={variant === "list" ? "truncate text-xs font-medium text-foreground" : ""}>{t("trackingAgency", { agency: view.tracking })}</p>
+      {view.commercial ? (
+        <p className="truncate text-xs font-normal text-muted-foreground">{t("commercialAgency", { agency: view.commercial })}</p>
+      ) : null}
+    </div>
+  );
+}
+
 function OrderStateBadge({ state }: { state?: OrderUiStatus | null }) {
   const t = useTranslations("ConfirmedOrders");
   if (!state) return <span className="text-[11px] text-muted-foreground">{t("none")}</span>;
@@ -618,7 +639,7 @@ export function ConfirmedOrdersWorkspace() {
                       <MapPin className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                       <div className="min-w-0">
                         <p className="truncate text-foreground">{o.destination}</p>
-                        <p className="truncate text-xs text-muted-foreground">{o.agency}</p>
+                        <AgencyLines order={o} variant="list" />
                       </div>
                     </div>
 
@@ -840,7 +861,7 @@ function OrderDrawer({
           <SectionTitle icon={Truck}>{t("shipping")}</SectionTitle>
           <dl className="grid grid-cols-[128px_1fr] gap-x-4 gap-y-2.5 text-sm">
             <dt className="text-muted-foreground">{t("colAgency")}</dt>
-            <dd className="font-medium text-foreground">{order.agency}</dd>
+            <dd className="font-medium text-foreground"><AgencyLines order={order} variant="detail" /></dd>
             <dt className="text-muted-foreground">{t("colDestination")}</dt>
             <dd className="font-medium text-foreground">{order.destination}</dd>
             <dt className="text-muted-foreground">{t("colDepartment")}</dt>

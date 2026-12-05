@@ -447,6 +447,39 @@ if (phase === 'F') {
     expect(metaCalls().length).toBe(calls)
     await sctx.close()
   })
+
+  test('F12 Pedidos confirmados shows the effective agency (Olva manual vs Shalom), desktop and mobile, nothing modified', async () => {
+    const sh = await newOrder('F12 Shalom')
+    const ol = await newOrder('F12 Olva')
+    await admin.from('order_confirmations').update({ agency: 'Shalom' }).in('id', [sh, ol])
+    await configureManual(U.sup, ol, 'Olva')
+    const before = (await admin.from('order_confirmations').select('id,agency').in('id', [sh, ol])).data
+    const modeBefore = (await admin.from('order_tracking_modes').select('order_id,tracking_mode,manual_agency_name').in('order_id', [sh, ol])).data
+    const page = U.sup
+    const urls = []
+    page.on('request', (r) => { if (r.url().includes('/api/orders/confirmed?') || r.url().endsWith('/api/orders/confirmed')) urls.push(r.url()) })
+    for (const [label, vp] of [['desktop', { width: 1600, height: 950 }], ['mobile', { width: 390, height: 844 }]]) {
+      await page.setViewportSize(vp)
+      await page.goto('/confirmed-orders')
+      const olvaRow = page.getByRole('button', { name: 'Ver el pedido de F12 Olva' })
+      await expect(olvaRow).toBeVisible()
+      await expect(olvaRow.getByTestId('order-agency')).toContainText('Seguimiento: Olva')
+      await expect(olvaRow.getByTestId('order-agency')).toContainText('Agencia comercial: Shalom')
+      const shRow = page.getByRole('button', { name: 'Ver el pedido de F12 Shalom' })
+      await expect(shRow.getByTestId('order-agency')).toHaveText('Shalom')
+      await page.screenshot({ path: `test-results-F/f12-list-${label}.png`, fullPage: true })
+      await olvaRow.click()
+      const dlg = page.getByRole('dialog', { name: /detalle/i })
+      await expect(dlg.getByTestId('order-agency')).toContainText('Seguimiento: Olva')
+      await expect(dlg.getByTestId('order-agency')).toContainText('Agencia comercial: Shalom')
+      await page.screenshot({ path: `test-results-F/f12-detail-${label}.png`, fullPage: true })
+    }
+    await page.setViewportSize({ width: 1600, height: 950 })
+    // the agency does not add per-row requests: the list is still loaded by the same endpoint, no per-order call
+    expect(urls.every((u) => !/orders\/confirmed\/[0-9a-f-]{36}/.test(u))).toBe(true)
+    expect((await admin.from('order_confirmations').select('id,agency').in('id', [sh, ol])).data).toEqual(before)
+    expect((await admin.from('order_tracking_modes').select('order_id,tracking_mode,manual_agency_name').in('order_id', [sh, ol])).data).toEqual(modeBefore)
+  })
 }
 
 if (phase === 'G') {
