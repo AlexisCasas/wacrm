@@ -68,7 +68,7 @@ REVOKE wacrm_customer_template_owner FROM CURRENT_USER;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles p ON p.oid = m.roleid WHERE p.rolname = 'wacrm_customer_template_owner') THEN
-    RAISE EXCEPTION 'template owner role still has members';
+    RAISE EXCEPTION 'template owner role still has members: %, current user: %', (SELECT string_agg(member.rolname || ':super=' || member.rolsuper::text || ':grantor=' || grantor.rolname, ',') FROM pg_auth_members m JOIN pg_roles parent ON parent.oid=m.roleid JOIN pg_roles member ON member.oid=m.member JOIN pg_roles grantor ON grantor.oid=m.grantor WHERE parent.rolname='wacrm_customer_template_owner'), current_user;
   END IF;
 END $$;
 
