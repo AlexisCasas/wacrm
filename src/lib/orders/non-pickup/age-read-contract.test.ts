@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 const sql = readFileSync('supabase/staged/20261223000000_non_pickup_age_read.sql', 'utf8')
 const executable = sql.replace(/--[^\n]*/g, '')
 
-describe('F3-NR-04: strictly read-only age-window query (not management history)', () => {
+describe('F3-NR-04: read-only age-window query joined with the staged management ledger', () => {
   it('uses the established Shalom evaluator and authoritative Lima calendar day', () => {
     expect(executable).toContain("public.shalom_no_pickup_evaluate(p_account, 16, now())")
     expect(executable).toContain("AT TIME ZONE 'America/Lima'")
@@ -33,8 +33,13 @@ describe('F3-NR-04: strictly read-only age-window query (not management history)
     expect(executable).toContain('s.shalom_tracking_enabled IS TRUE')
   })
 
-  it('cannot claim a resolved case while no management-status table exists', () => {
-    expect(executable).toContain("p_filter IN ('active', 'review_offer', 'abandonment_review', 'requires_review')")
-    expect(executable).not.toContain("p_filter = 'resolved'")
+  it('shows solved cases only in history and keeps other management states active', () => {
+    expect(executable).toContain("p_filter IN ('active', 'review_offer', 'abandonment_review', 'requires_review', 'resolved')")
+    expect(executable).toContain("p_filter = 'resolved' AND q.management_status = 'resolved'")
+    expect(executable).toContain("q.management_status IS DISTINCT FROM 'resolved'")
+    expect(executable).toContain('LEFT JOIN public.non_pickup_cases c')
+    expect(executable).toContain('c.identifier_version = e.identifier_version')
+    expect(executable).toContain('c.destination_episode = e.destination_episode')
+    expect(executable).toContain('c.arrival_date = e.arrival_date')
   })
 })
