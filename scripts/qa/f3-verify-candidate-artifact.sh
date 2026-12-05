@@ -21,7 +21,7 @@ done
   # Prevent checksum file entries from referencing outside files, other files or extra entries.
   [[ "$(wc -l < SHA256SUMS)" -eq 2 ]] || { echo "BAD_CHECKSUM_COUNT" >&2; exit 1; }
   awk '
-    { if ($1 !~ /^[0-9a-f]{64}$/ && length($1) != 64) exit 1;
+    { if (length($1) != 64 || $1 ~ /[^0-9a-f]/ || NF != 2) exit 1;
       if ($2 != "image.tar.gz" && $2 != "manifest.txt") exit 1;
       if (seen[$2]++) exit 1;
     }

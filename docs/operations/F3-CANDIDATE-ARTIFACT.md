@@ -44,3 +44,15 @@ El job `contract` compara los `ARG NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*` definidos
 ### Comprobación exacta de la huella de compilación
 
 El job `contract` identifica la línea que alimenta `/tmp/f3-public-config.sha256`, extrae las banderas incluidas en el `printf` y compara exactamente con los ARG del Dockerfile. Mencionar una variable en otro bloque del workflow ya no resulta suficiente. La paridad de **valores** reales frente a producción sigue pendiente y bloquea el artefacto definitivo.
+
+## Verificación offline del artefacto (antes de una carga autorizada)
+
+El script `scripts/qa/f3-verify-candidate-artifact.sh` exige cuatro argumentos: carpeta del artefacto, SHA del commit aprobado (40 hex), SHA del árbol aprobado (40 hex) y SHA-256 de la configuración pública **previamente comprobada** (64 hex). Lee exclusivamente `image.tar.gz`, `manifest.txt` y `SHA256SUMS`; valida checksum, identidad, etiqueta, plataforma y declaración de no despliegue. No ejecuta `docker load`, SQL ni conexiones.
+
+Ejemplo con valores **aportados y comprobados por el operador**, sin copiar secretos:
+
+```bash
+bash scripts/qa/f3-verify-candidate-artifact.sh /ruta/al/artefacto "$APPROVED_SHA" "$APPROVED_TREE_SHA" "$APPROVED_PUBLIC_CONFIG_SHA256"
+```
+
+El contrato del workflow ejecuta `scripts/qa/test-f3-verify-candidate-artifact.sh` con archivos sintéticos para cubrir manipulación del archivo, SHA ajeno, huella de compilación distinta, entradas extra de checksums y enlaces simbólicos. El PASS solo significa **integridad del paquete y coincidencia con expectativas suministradas**: no demuestra que el tar sea una imagen Docker funcional, que tenga configuración idéntica a producción, ni autoriza cargarlo o desplegarlo. El manifiesto no se evalúa como código.

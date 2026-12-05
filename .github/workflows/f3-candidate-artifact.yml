@@ -64,6 +64,7 @@ jobs:
           print("F3_MANUAL_CARRIER_DOCKERFILE_PARITY=PASS")
           print("F3_CANDIDATE_CONTRACT=PASS")
           PY
+          bash scripts/qa/test-f3-verify-candidate-artifact.sh
 
   build-candidate:
     if: github.event_name == 'workflow_dispatch'
