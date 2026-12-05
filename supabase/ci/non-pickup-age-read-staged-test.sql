@@ -44,6 +44,8 @@ DECLARE
   v_user UUID := gen_random_uuid();
   v_account UUID;
   v_order UUID;
+  v_contact UUID;
+  v_conv UUID;
   v_arrival DATE;
   v_result JSONB;
   v_kind TEXT;
@@ -68,11 +70,18 @@ BEGIN
     SELECT * FROM (VALUES ('d19',19),('d20',20),('d29',29),('d30',30),('picked',30)) AS days(kind,age)
   LOOP
     v_order := gen_random_uuid();
+    v_contact := gen_random_uuid();
+    v_conv := gen_random_uuid();
     v_arrival := v_today - v_days;
+    -- Match the established Shalom integration test's synthetic relationships.
+    INSERT INTO public.contacts(id,user_id,account_id,phone,name)
+    VALUES(v_contact,v_user,v_account,'51900000000','NR04 synthetic');
+    INSERT INTO public.conversations(id,user_id,account_id,contact_id)
+    VALUES(v_conv,v_user,v_account,v_contact);
     INSERT INTO public.order_confirmations
-      (id,account_id,customer_name,phone,product,quantity,price,destination,
+      (id,account_id,conversation_id,customer_name,phone,product,quantity,price,destination,
        seller_name,confirmed_by_name,request_key,delivery_status)
-    VALUES(v_order,v_account,'Synthetic NR04','900000000','Synthetic item',1,10,'Lima',
+    VALUES(v_order,v_account,v_conv,'Synthetic NR04','900000000','Synthetic item',1,10,'Lima',
        'Synthetic seller','Synthetic seller','NR04-'||v_kind,'held');
     INSERT INTO public.order_shipments(order_id,account_id,tracking_number,tracking_code,created_by)
     VALUES(v_order,v_account,'12345678','AB12',v_user);

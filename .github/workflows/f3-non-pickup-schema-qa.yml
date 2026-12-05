@@ -108,11 +108,23 @@ jobs:
           print('NR04_SQL_DELIMITERS=PASS')
           PY
       - name: Verify staged D+20/D+30 SQL permissions and rollback (no real accounts)
+        id: nr04_age
         run: |
           set -euo pipefail
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-age-read-staged-test.sql
+          log="$RUNNER_TEMP/f3-nr04-age.log"
+          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-age-read-staged-test.sql >"$log" 2>&1; then
+            echo "NR04_AGE_SQL=FAIL"
+            hint="$(grep -m1 -E 'ERROR:|psql:.*error:' "$log" | sed -E 's/[^a-zA-Z0-9 _:.()=-]/ /g' | cut -c1-130 || true)"
+            echo "nr04_failure_hint=${hint:-SQL_ERROR_UNAVAILABLE}" >> "$GITHUB_OUTPUT"
+            grep -E 'ERROR:|CONTEXT:|psql:|FATAL:|NR04' "$log" | tail -n 28 | sed -E 's@(postgres(ql)?://[^[:space:]]+|eyJ[A-Za-z0-9_.-]+|sb_secret_[A-Za-z0-9_-]+)@[REDACTED]@g' || true
+            exit 1
+          fi
+          echo "NR04_AGE_SQL=PASS"
+      - name: NR04 SQL error · ${{ steps.nr04_age.outputs.nr04_failure_hint }}
+        if: ${{ failure() && steps.nr04_age.outcome == 'failure' }}
+        run: echo "NR04_SQL_ERROR_CAPTURED"
       # Concurrency uses independent sessions, so it must run last.
       - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
         run: bash supabase/ci/non-pickup-actions-concurrency.sh
