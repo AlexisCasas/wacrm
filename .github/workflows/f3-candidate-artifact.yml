@@ -54,9 +54,12 @@ jobs:
           assert len(declared_flags) == 7, f"Unexpected Dockerfile manual-carrier ARG count: {len(declared_flags)}"
           passed_flags = set(re.findall(r"--build-arg (NEXT_PUBLIC_WACRM_MANUAL_CARRIER_[A-Z_]+)", b))
           assert declared_flags == passed_flags, f"Dockerfile/build-arg drift: {declared_flags ^ passed_flags}"
+          fingerprint_lines = [line for line in b.splitlines() if "/tmp/f3-public-config.sha256" in line and "printf " in line]
+          assert len(fingerprint_lines) == 1, "Expected exactly one public build fingerprint input line"
+          fingerprint_flags = set(re.findall(r'"\\$(NEXT_PUBLIC_WACRM_MANUAL_CARRIER_[A-Z_]+)"', fingerprint_lines[0]))
+          assert fingerprint_flags == declared_flags, f"Fingerprint/Dockerfile drift: {fingerprint_flags ^ declared_flags}"
           for flag in declared_flags:
               assert "vars.WACRM_" + flag in b, "Missing GitHub Actions variable: " + flag
-              assert flag in b.split("PUBLIC_BUILD_CONFIG_SHA256=", 1)[0], "Missing flag in workflow: " + flag
           assert "F3_MANUAL_CARRIER_BUILD_FLAGS=PASS" in b
           print("F3_MANUAL_CARRIER_DOCKERFILE_PARITY=PASS")
           print("F3_CANDIDATE_CONTRACT=PASS")

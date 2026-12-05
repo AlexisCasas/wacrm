@@ -40,3 +40,7 @@ No ejecutar `workflow_dispatch` ni hacer merge para sortear la limitación de re
 ### Control automático de deriva Dockerfile/workflow
 
 El job `contract` compara los `ARG NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*` definidos en el Dockerfile con los `--build-arg` del workflow, las variables GitHub Actions de compilación y su presencia en la huella de configuración. Falla si la lista cambia o pierde un valor, antes de construir la imagen. Este control es **estático**: no sustituye comparar los valores reales de producción.
+
+### Comprobación exacta de la huella de compilación
+
+El job `contract` identifica la línea que alimenta `/tmp/f3-public-config.sha256`, extrae las banderas incluidas en el `printf` y compara exactamente con los ARG del Dockerfile. Mencionar una variable en otro bloque del workflow ya no resulta suficiente. La paridad de **valores** reales frente a producción sigue pendiente y bloquea el artefacto definitivo.
