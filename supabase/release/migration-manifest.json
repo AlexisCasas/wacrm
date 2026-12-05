@@ -658,6 +658,17 @@
       ],
       "status": "pending",
       "note": "Historical voucher reconciliation: suppress messages for first-known destination episode only; preserve future arrival notifications."
+    },
+    {
+      "new_version": "20261225000000",
+      "new_file": "20261225000000_customer_template_isolation.sql",
+      "sha256": "a417e40318e288715431c6e4be46cedcbe1734973e4c8523f1fcfcf2b31ea6bb",
+      "depends_on": [
+        "20261205000008",
+        "20261224000002"
+      ],
+      "status": "pending",
+      "note": "Correct dispatch account correlation and reduce customer-template RPC owner privileges; requires dedicated database role and isolated verification."
     }
   ]
 }
