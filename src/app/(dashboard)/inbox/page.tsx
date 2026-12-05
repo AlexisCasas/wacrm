@@ -865,6 +865,7 @@ function InboxPageInner() {
             resyncToken={resyncToken}
             tagCatalogVersion={tagCatalogVersion}
             operationalRole={profile?.operational_role ?? null}
+            accountRole={profile?.account_role ?? null}
           />
         </div>
 

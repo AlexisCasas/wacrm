@@ -184,11 +184,12 @@ const NORMAL_CONV = conv({
   status: "closed",
 });
 
-function renderList(conversations: Conversation[], operationalRole: "commercial" | "supervisor" | "logistics" | null = null) {
+function renderList(conversations: Conversation[], operationalRole: "commercial" | "supervisor" | "logistics" | null = null, accountRole: "owner" | "admin" | "agent" | "viewer" | null = null) {
   return render(
     <ConversationList
       accountId="acct-1"
       operationalRole={operationalRole}
+      accountRole={accountRole}
       activeConversationId={null}
       onSelect={() => {}}
       conversations={conversations}
@@ -652,6 +653,27 @@ describe("ConversationList — commercial payment pending", () => {
       expect(screen.queryByRole("button", { name: "Pago pendiente" })).toBeNull();
       expect(screen.getAllByTitle("Caduca 24 horas después de enviar los métodos de pago")).toHaveLength(1);
       expect(screen.getByText("Otro Cliente")).toBeTruthy();
+    },
+  );
+
+  it.each([
+    ["owner", null], ["admin", null], ["owner", "logistics"], ["admin", "logistics"],
+  ] as const)("account %s (operational role %s) sees the row badge through the union of roles", async (accountRole, operationalRole) => {
+    h.paymentRows = [{ conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() }];
+    renderList([eligible], operationalRole, accountRole);
+    expect(await screen.findByText("Pago Cliente")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeTruthy());
+    expect(h.paymentReads).toBe(1);
+  });
+
+  it.each([["agent", "logistics"], ["agent", null], ["viewer", null]] as const)(
+    "account %s with operational role %s never queries or shows the marker",
+    async (accountRole, operationalRole) => {
+      h.paymentRows = [{ conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() }];
+      renderList([eligible], operationalRole, accountRole);
+      expect(await screen.findByText("Pago Cliente")).toBeTruthy();
+      expect(screen.queryByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeNull();
+      expect(h.paymentReads).toBe(0);
     },
   );
 

@@ -82,6 +82,8 @@ interface ConversationListProps {
   tagCatalogVersion?: number;
   /** Operational role from the parent Inbox auth context; absent in isolated tests. */
   operationalRole?: "commercial" | "logistics" | "supervisor" | null;
+  /** profiles.account_role of the caller: owner/admin also see the payment-pending badge (union with the operational role). */
+  accountRole?: "owner" | "admin" | "agent" | "viewer" | null;
 }
 
 
@@ -101,9 +103,10 @@ export function ConversationList({
   resyncToken = 0,
   tagCatalogVersion = 0,
   operationalRole = null,
+  accountRole = null,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
-  const canViewPaymentPending = operationalRole === "commercial" || operationalRole === "supervisor";
+  const canViewPaymentPending = operationalRole === "commercial" || operationalRole === "supervisor" || accountRole === "owner" || accountRole === "admin";
   const [paymentPendingByConversation, setPaymentPendingByConversation] = useState<ReadonlyMap<string, string>>(new Map());
   const [paymentClock, setPaymentClock] = useState(() => Date.now());
 
