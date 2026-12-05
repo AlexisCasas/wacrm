@@ -553,16 +553,17 @@ if (phase === 'G') {
       const drawer = await openDrawer(page, 'S1 Selector')
       return { page, section: drawer.getByLabel('Tipo de seguimiento'), drawer }
     }
-    // commercial: selector visible but cannot save (no write button reaches the server as logistics would)
-    const c = await open('comm', seed.emails.comm)
-    await expect(c.section.getByLabel('Shalom — Automático (predeterminado)')).toBeChecked()
-    await c.section.getByLabel('Otras agencias — Seguimiento manual').check()
-    await c.section.getByLabel('Nombre de la agencia').fill('Olva Comercial')
-    c.page.once('dialog', (d) => d.accept())
-    await c.section.getByRole('button', { name: 'Guardar modalidad' }).click()
-    await expect(c.section.getByRole('alert')).toBeVisible()
+    // commercial: has NO access to Pedidos confirmados by design (confirmed-orders.ts: only supervisor/logistics). The screen refuses
+    // and the write endpoint refuses too; nothing changes.
+    const cp = await (await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })).newPage()
+    await login(cp, seed.emails.comm)
+    await cp.goto('/confirmed-orders')
+    await expect(cp.getByText('Tu área operativa no te da acceso a los pedidos confirmados.')).toBeVisible()
+    await expect(cp.getByRole('button', { name: 'Ver el pedido de S1 Selector' })).toHaveCount(0)
+    const cr = await post(U.comm, `${base(o)}/tracking-mode/configure`, { tracking_mode: 'manual', manual_agency_name: 'Olva Comercial' })
+    expect([403, 404], await cr.text()).toContain(cr.status())
     expect((await admin.from('order_tracking_modes').select('tracking_mode').eq('order_id', o).maybeSingle()).data).toBeNull()
-    await c.page.context().close()
+    await cp.context().close()
     // logistics: switches to manual Olva
     const l = await open('logi', seed.emails.logi)
     await l.section.getByLabel('Otras agencias — Seguimiento manual').check()
