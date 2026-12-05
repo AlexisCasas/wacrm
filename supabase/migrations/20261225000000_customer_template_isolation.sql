@@ -36,7 +36,14 @@ CREATE POLICY order_customer_template_dispatches_select ON public.order_customer
 -- ALTER OWNER requires CREATE on the target schema; revoke it in the same migration.
 GRANT CREATE ON SCHEMA public TO wacrm_customer_template_owner;
 -- PostgreSQL 16+ requires the executor to have SET ROLE when changing ownership.
-GRANT wacrm_customer_template_owner TO CURRENT_USER WITH SET TRUE;
+DO $$
+BEGIN
+  IF current_setting('server_version_num')::integer >= 160000 THEN
+    EXECUTE format('GRANT wacrm_customer_template_owner TO %I WITH SET TRUE', current_user);
+  ELSE
+    EXECUTE format('GRANT wacrm_customer_template_owner TO %I', current_user);
+  END IF;
+END $$;
 ALTER FUNCTION public.begin_order_customer_template(uuid,uuid,uuid,text) OWNER TO wacrm_customer_template_owner;
 ALTER FUNCTION public.mark_order_customer_template_sending(uuid,uuid,uuid) OWNER TO wacrm_customer_template_owner;
 ALTER FUNCTION public.finish_order_customer_template(uuid,uuid,uuid,text,uuid,text,text) OWNER TO wacrm_customer_template_owner;
