@@ -124,6 +124,12 @@
       "file": "20261226000001_payment_pending_owner_admin_visibility.sql",
       "sha256": "e74526a2e7cdb8d1493898837375233168ea2459b7f8d22218c4081b6d8416ae",
       "note": "POST-FIX-02 incremental: can_view_commercial_payment_pending also admits account owner/admin (same signature); recovery SQL restores the previous definition"
+    },
+    {
+      "version": "20261229000000",
+      "file": "20261229000000_order_admin_closure.sql",
+      "sha256": "80ba26c35e8f87d9b9b4989239dae23fc18f63d67cb45e9ca760916db7f0237e",
+      "note": "LOGISTICS-CLOSE-01 incremental, additive: order_admin_closures + close_order_administratively + read models wrapped to show administratively closed orders as Finalizado; applied once AFTER the other post-release migrations"
     }
   ]
 }

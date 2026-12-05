@@ -100,6 +100,7 @@ describe('release migration block', () => {
       '20261224000001_manual_packaging_restart.sql',
       '20261226000000_quick_reply_payment_marker.sql',
       '20261226000001_payment_pending_owner_admin_visibility.sql',
+      '20261229000000_order_admin_closure.sql',
     ])
     for (const m of carrier.post_release_migrations) {
       expect(m.version).toBe(version(m.file))
