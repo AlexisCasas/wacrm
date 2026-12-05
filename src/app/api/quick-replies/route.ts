@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getCurrentAccount, requireRole, toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/automations/admin-client'
 import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
+import { canConfigurePaymentMarker } from '@/lib/inbox/quick-reply-payment-marker'
 
 // Quick replies — reusable snippets (plain text or a saved interactive
 // message) shared across the account. GET lists; POST creates. Mirrors
@@ -10,14 +11,15 @@ import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
 
 export async function GET() {
   try {
-    const { supabase } = await getCurrentAccount()
+    const { supabase, accountId, userId, role } = await getCurrentAccount()
     // RLS (quick_replies_select) scopes to the caller's account.
     const { data, error } = await supabase
       .from('quick_replies')
       .select('*')
       .order('created_at', { ascending: false })
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-    return NextResponse.json({ quick_replies: data ?? [] })
+    const can_configure_payment_marker = await canConfigurePaymentMarker(supabaseAdmin(), { accountId, userId, role })
+    return NextResponse.json({ quick_replies: data ?? [], can_configure_payment_marker })
   } catch (err) {
     return toErrorResponse(err)
   }

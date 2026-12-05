@@ -2374,6 +2374,8 @@
       "create": "Nueva respuesta rápida",
       "nameLabel": "Nombre",
       "namePlaceholder": "p. ej. Horario de atención",
+      "paymentMarker": "Marca «Pago pendiente» 24 h al enviarla",
+      "paymentMarkerHint": "Cuenta como el mensaje de métodos de pago solo si se envía sin editar. Solo propietario, administrador o supervisor pueden cambiarlo.",
       "kindText": "Texto",
       "kindInteractive": "Interactivo",
       "contentPlaceholder": "El texto del mensaje a insertar",

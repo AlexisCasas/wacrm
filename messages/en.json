@@ -2374,6 +2374,8 @@
       "create": "New quick reply",
       "nameLabel": "Name",
       "namePlaceholder": "e.g. Business hours",
+      "paymentMarker": "Mark \"Pago pendiente\" for 24 h when sent",
+      "paymentMarkerHint": "Only counts as the payment-methods message when sent unedited. Only owner, admin or supervisor can change it.",
       "kindText": "Text",
       "kindInteractive": "Interactive",
       "contentPlaceholder": "The message text to insert",

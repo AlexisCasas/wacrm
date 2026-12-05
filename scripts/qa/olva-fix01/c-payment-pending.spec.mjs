@@ -73,23 +73,23 @@ test('1b: all four payment nodes (S/ 20, 30, 40, 50) opt in; the thanks node and
   await point(P.flowMarked, 'send_message_12')
 })
 
-test('3,7: Comercial sees the badge and the filter finds only the pending conversation', async ({ page }) => {
+test('3,7: Comercial sees the row badge only on the pending conversation; the top yellow filter no longer exists', async ({ page }) => {
   await login(page, seed.emails.comm)
   await page.goto('/inbox')
   await expect(rowOf(page, 'PP Uno')).toContainText('Pago pendiente', { timeout: 30_000 })
   await expect(rowOf(page, 'PP Dos')).not.toContainText('Pago pendiente')
   await expect(rowOf(page, 'PP Tres')).not.toContainText('Pago pendiente')
-  await page.getByRole('button', { name: 'Pago pendiente', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Pago pendiente', exact: true })).toHaveCount(0)
   await expect(rowOf(page, 'PP Uno')).toBeVisible()
-  await expect(rowOf(page, 'PP Dos')).toHaveCount(0)
-  await expect(rowOf(page, 'PP Tres')).toHaveCount(0)
+  await expect(rowOf(page, 'PP Dos')).toBeVisible()
+  await expect(rowOf(page, 'PP Tres')).toBeVisible()
 })
 
 test('4: Supervisor sees the badge', async ({ page }) => {
   await login(page, seed.emails.sup)
   await page.goto('/inbox')
   await expect(rowOf(page, 'PP Uno')).toContainText('Pago pendiente', { timeout: 30_000 })
-  await expect(page.getByRole('button', { name: 'Pago pendiente', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pago pendiente', exact: true })).toHaveCount(0)
 })
 
 test('5: Logística can open the shared chat but sees no badge, no filter, and RLS returns nothing', async ({ page }) => {
@@ -164,10 +164,10 @@ test('10: the badge disappears exactly when the 24h expire (controlled browser t
   // 1 ms later the second expires too; the flow-created marker (24h ahead of real now) is not affected by this clock.
   await page.clock.setFixedTime(E + 1)
   await expect(edgePlus).not.toContainText('Pago pendiente', { timeout: 15_000 })
-  // Past expiry the filter shows no stale chat either.
-  await page.getByRole('button', { name: 'Pago pendiente', exact: true }).click()
-  await expect(rowOf(page, 'PP Borde')).toHaveCount(0)
-  await expect(rowOf(page, 'PP Limite')).toHaveCount(0)
+  // Past expiry no row shows a stale badge (the top filter was removed; the chats themselves stay listed).
+  await expect(page.getByRole('button', { name: 'Pago pendiente', exact: true })).toHaveCount(0)
+  await expect(rowOf(page, 'PP Borde')).not.toContainText('Pago pendiente')
+  await expect(rowOf(page, 'PP Limite')).not.toContainText('Pago pendiente')
 })
 
 test('12: browser users can never create, update or delete the marker directly', async () => {

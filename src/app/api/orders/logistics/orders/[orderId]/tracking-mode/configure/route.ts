@@ -7,8 +7,9 @@ import { isUuid } from '@/lib/orders/logistics/files'
 import { isManualTrackingWriteEnabled, parseTrackingConfiguration } from '@/lib/orders/manual-tracking-configuration'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
-// NO UI invokes this endpoint. Disabled by default until the full manual-carrier
-// workflow and Shalom regression have passed isolated QA. Never enable it alone.
+// Called by the tracking selector in Pedidos confirmados (manual-tracking-selector.tsx). Gated by the
+// runtime WACRM_MANUAL_CARRIER_WRITE_ENABLED flag; the database RPC re-checks role (logistics/supervisor),
+// refuses changes once packaging started or a Shalom shipment exists.
 export async function POST(request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
     // Independent rollout gate checked before any service-role query/mutation.
@@ -43,6 +44,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ ord
     })
     if (error) {
       if (error.code === '42501') return NextResponse.json({ error: 'not_found' }, { status: 404 })
+      // Manual packaging already started: the DB trigger trg_prevent_mode_change_after_manual_packaging refuses the change
+      // (check_violation). Same contract as the RPC reason path below: 409 packaging_already_started. The mode is untouched.
+      if (error.code === '23514' && String(error.message ?? '').includes('manual_packaging_already_started')) {
+        return NextResponse.json({ error: 'packaging_already_started' }, { status: 409 })
+      }
       console.error('[manual-tracking] configure failed:', error.code)
       return NextResponse.json({ error: 'internal_error' }, { status: 500 })
     }

@@ -82,6 +82,8 @@ interface ConversationListProps {
   tagCatalogVersion?: number;
   /** Operational role from the parent Inbox auth context; absent in isolated tests. */
   operationalRole?: "commercial" | "logistics" | "supervisor" | null;
+  /** profiles.account_role of the caller: owner/admin also see the payment-pending badge (union with the operational role). */
+  accountRole?: "owner" | "admin" | "agent" | "viewer" | null;
 }
 
 
@@ -101,18 +103,17 @@ export function ConversationList({
   resyncToken = 0,
   tagCatalogVersion = 0,
   operationalRole = null,
+  accountRole = null,
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
-  const canViewPaymentPending = operationalRole === "commercial" || operationalRole === "supervisor";
+  const canViewPaymentPending = operationalRole === "commercial" || operationalRole === "supervisor" || accountRole === "owner" || accountRole === "admin";
   const [paymentPendingByConversation, setPaymentPendingByConversation] = useState<ReadonlyMap<string, string>>(new Map());
-  const [onlyPaymentPending, setOnlyPaymentPending] = useState(false);
   const [paymentClock, setPaymentClock] = useState(() => Date.now());
 
   // One tenant-scoped read, not one query per chat. RLS also restricts operational roles.
   useEffect(() => {
     if (!accountId || !canViewPaymentPending) {
       setPaymentPendingByConversation(new Map());
-      setOnlyPaymentPending(false);
       return;
     }
     let cancelled = false;
@@ -645,10 +646,6 @@ export function ConversationList({
       );
     }
 
-    if (onlyPaymentPending && canViewPaymentPending) {
-      result = result.filter((c) => isPaymentPendingActive(paymentPendingByConversation.get(c.id), paymentClock));
-    }
-
     if (searchMode === "dni") {
       result = result.filter((c) => orderOnlyIds.has(c.id));
     } else if (appliedSearch.trim()) {
@@ -666,7 +663,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, appliedSearch, searchMode, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter, onlyPaymentPending, canViewPaymentPending, paymentPendingByConversation, paymentClock]);
+  }, [conversations, filter, appliedSearch, searchMode, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -787,13 +784,6 @@ export function ConversationList({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {canViewPaymentPending && (
-            <button type="button" aria-pressed={onlyPaymentPending}
-              onClick={() => setOnlyPaymentPending((value) => !value)}
-              className={cn("rounded-md px-2 py-1 text-xs hover:bg-muted", onlyPaymentPending ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
-              Pago pendiente
-            </button>
-          )}
           {tags.length > 0 && (
             <DropdownMenu>
               <DropdownMenuTrigger

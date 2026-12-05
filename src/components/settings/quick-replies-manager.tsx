@@ -32,6 +32,8 @@ interface DraftState {
   kind: QuickReplyKind;
   content_text: string;
   interactive_payload: InteractiveMessagePayload;
+  mark_payment_pending: boolean;
+  original_mark_payment_pending: boolean;
 }
 
 function emptyDraft(): DraftState {
@@ -40,6 +42,8 @@ function emptyDraft(): DraftState {
     kind: "text",
     content_text: "",
     interactive_payload: blankButtonsPayload(),
+    mark_payment_pending: false,
+    original_mark_payment_pending: false,
   };
 }
 
@@ -49,13 +53,17 @@ export function QuickRepliesManager() {
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<DraftState | null>(null);
   const [saving, setSaving] = useState(false);
+  const [canConfigureMarker, setCanConfigureMarker] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch("/api/quick-replies", { cache: "no-store" });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) setItems((data.quick_replies as QuickReply[]) ?? []);
+      if (res.ok) {
+        setItems((data.quick_replies as QuickReply[]) ?? []);
+        setCanConfigureMarker(data.can_configure_payment_marker === true);
+      }
     } finally {
       setLoading(false);
     }
@@ -74,6 +82,8 @@ export function QuickRepliesManager() {
       content_text: qr.content_text ?? "",
       interactive_payload:
         qr.interactive_payload ?? blankButtonsPayload(),
+      mark_payment_pending: qr.mark_payment_pending === true,
+      original_mark_payment_pending: qr.mark_payment_pending === true,
     });
 
   const save = useCallback(async () => {
@@ -85,7 +95,12 @@ export function QuickRepliesManager() {
     const payload =
       draft.kind === "interactive"
         ? { title: draft.title, kind: "interactive", interactive_payload: draft.interactive_payload }
-        : { title: draft.title, kind: "text", content_text: draft.content_text };
+        : {
+            title: draft.title, kind: "text", content_text: draft.content_text,
+            // Only sent when it changed; the server re-checks that the caller is owner/admin/supervisor.
+            ...(canConfigureMarker && draft.id && draft.mark_payment_pending !== draft.original_mark_payment_pending
+              ? { mark_payment_pending: draft.mark_payment_pending } : {}),
+          };
 
     setSaving(true);
     try {
@@ -212,6 +227,16 @@ export function QuickRepliesManager() {
                   onClick={() => setDraft({ ...draft, kind: "interactive" })}
                 />
               </div>
+              {draft.kind === "text" && canConfigureMarker && draft.id && (
+                <label className="flex items-start gap-2 text-xs">
+                  <input type="checkbox" className="mt-0.5" checked={draft.mark_payment_pending}
+                    onChange={(e) => setDraft({ ...draft, mark_payment_pending: e.target.checked })} />
+                  <span>
+                    <span className="font-medium">{t("paymentMarker")}</span>
+                    <span className="block text-muted-foreground">{t("paymentMarkerHint")}</span>
+                  </span>
+                </label>
+              )}
               {draft.kind === "text" ? (
                 <Textarea
                   value={draft.content_text}
