@@ -90,5 +90,80 @@ BEGIN
     RAISE EXCEPTION 'unexpected events after refused operations';
   END IF;
 END $$;
+
+-- Security regression: rejected calls must not create a history entry, mutate
+-- a case, or accept a stale request key under different parameters/actors.
+-- All examples use synthetic actors/accounts inside this disposable transaction.
+DO $$
+DECLARE
+  v JSONB;
+  event_count INTEGER;
+  request_count INTEGER;
+  current_version INTEGER;
+  current_status TEXT;
+BEGIN
+  SELECT count(*) INTO event_count FROM public.non_pickup_case_events;
+  SELECT count(*) INTO request_count FROM public.non_pickup_case_requests;
+  SELECT row_version, management_status INTO current_version, current_status
+    FROM public.non_pickup_cases WHERE id=pg_temp.ref('case');
+
+  -- A duplicate request key must not be reinterpreted as a new operation.
+  BEGIN
+    PERFORM pg_temp.act('logi','offer_test_001',1,'refer');
+    RAISE EXCEPTION 'request key accepted with a different action';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+  BEGIN
+    PERFORM pg_temp.act('sup','offer_test_001',1,'mark_offered');
+    RAISE EXCEPTION 'request key accepted with a different actor';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+
+  -- A service-role call to a nonexisting case must not create one.
+  BEGIN
+    PERFORM public.apply_non_pickup_case_action(
+      pg_temp.ref('account'),pg_temp.ref('logi'),gen_random_uuid(),
+      'missingcase001',5,'refer','Caso inexistente',NULL
+    );
+    RAISE EXCEPTION 'nonexistent case transition was accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- An operator cannot impersonate another account's actor/case or use
+  -- a switched-off account, even when the RPC is internally privileged.
+  BEGIN
+    PERFORM pg_temp.act('logi','wrongacct001',5,'refer','Caso ajeno','foreign_account');
+    RAISE EXCEPTION 'cross-account actor accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM pg_temp.act('foreign','disabled001',5,'refer','Cuenta apagada','foreign_account');
+    RAISE EXCEPTION 'disabled-account case accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  -- An invalid reason is rejected before any idempotency or business write.
+  BEGIN
+    PERFORM pg_temp.act('logi','blankreason001',5,'refer','  ');
+    RAISE EXCEPTION 'empty reason accepted';
+  EXCEPTION WHEN invalid_parameter_value THEN NULL;
+  END;
+
+  -- A case already reopened by the Supervisor cannot be reopened again.
+  v:=pg_temp.act('sup','reopen_again001',5,'reopen');
+  IF v->>'reason' IS DISTINCT FROM 'invalid_transition' THEN
+    RAISE EXCEPTION 'reopen of an open case was not refused: %',v;
+  END IF;
+
+  IF (SELECT count(*) FROM public.non_pickup_case_events)<>event_count
+     OR (SELECT count(*) FROM public.non_pickup_case_requests)<>request_count THEN
+    RAISE EXCEPTION 'refused action changed events or idempotency ledger';
+  END IF;
+  IF (SELECT row_version FROM public.non_pickup_cases WHERE id=pg_temp.ref('case'))<>current_version
+    OR (SELECT management_status FROM public.non_pickup_cases WHERE id=pg_temp.ref('case'))<>current_status THEN
+    RAISE EXCEPTION 'refused action changed a case';
+  END IF;
+END $$;
+
 ROLLBACK;
 SELECT 'F3_NR02_ACTIONS_ROLLBACK_PASS' AS result;
