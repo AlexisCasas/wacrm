@@ -100,41 +100,11 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import re
           s = Path('supabase/ci/non-pickup-age-read-staged-test.sql').read_text()
-          assert re.search(r'^END \$;$|^DO \$', s, flags=re.M) is None, 'incomplete PostgreSQL dollar delimiter'
-          assert len(re.findall(r'^DO \$\$', s, flags=re.M)) == 2
-          assert len(re.findall(r'^END \$\$;', s, flags=re.M)) == 2
-          assert len(re.findall(r'^END;
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-age-read-staged-test.sql
-      # Run the concurrency script LAST: unlike the transaction-only tests it
-      # stages synthetic tables for two independent sessions, then the entire
-      # disposable database is stopped without backup.
-      - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
-        run: bash supabase/ci/non-pickup-actions-concurrency.sh
-      - name: Stop disposable database without backup
-        if: always()
-        run: supabase stop --no-backup >/dev/null 2>&1 || true
-, s, flags=re.M)) == 1
-          assert len(re.findall(r'^\$nr04\$;
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-age-read-staged-test.sql
-      # Run the concurrency script LAST: unlike the transaction-only tests it
-      # stages synthetic tables for two independent sessions, then the entire
-      # disposable database is stopped without backup.
-      - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
-        run: bash supabase/ci/non-pickup-actions-concurrency.sh
-      - name: Stop disposable database without backup
-        if: always()
-        run: supabase stop --no-backup >/dev/null 2>&1 || true
-, s, flags=re.M)) == 1
+          assert '\nEND $;' not in s and '\nDO $\n' not in s, 'incomplete dollar quote'
+          assert s.count('DO $$') == 2
+          assert s.count('END; $$;') == 2
+          assert s.count('DO $nr04$') == 1 and s.count('$nr04$;') == 1
           print('NR04_SQL_DELIMITERS=PASS')
           PY
       - name: Verify staged D+20/D+30 SQL permissions and rollback (no real accounts)
@@ -143,9 +113,7 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-age-read-staged-test.sql
-      # Run the concurrency script LAST: unlike the transaction-only tests it
-      # stages synthetic tables for two independent sessions, then the entire
-      # disposable database is stopped without backup.
+      # Concurrency uses independent sessions, so it must run last.
       - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
         run: bash supabase/ci/non-pickup-actions-concurrency.sh
       - name: Stop disposable database without backup

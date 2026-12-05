@@ -126,5 +126,5 @@ BEGIN
   IF to_regprocedure('public.list_non_pickup_age_candidates(uuid,text,uuid,integer)') IS NOT NULL THEN
     RAISE EXCEPTION 'staged age listing remained after rollback';
   END IF;
-END $$;
+END; $$;
 SELECT 'F3_NR04_STAGED_AGE_SQL_PASS' AS result;
