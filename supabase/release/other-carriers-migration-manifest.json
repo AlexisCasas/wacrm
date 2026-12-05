@@ -112,6 +112,12 @@
       "file": "20261224000001_manual_packaging_restart.sql",
       "sha256": "477ccf510abe4217fb760cefca9e7ea8bdbc6ba7e33a35b65c021fa3c5c61b44",
       "note": "OLVA-FIX-02 incremental, additive: packaging restart; applied once AFTER the withdrawal migration"
+    },
+    {
+      "version": "20261226000000",
+      "file": "20261226000000_quick_reply_payment_marker.sql",
+      "sha256": "474bd7f955d7ef6d748ef62dff51bf794071c8137a5e215a513e14913d55f2ed",
+      "note": "POST-FIX-02 incremental, additive: quick_replies.mark_payment_pending (default false) + server-only guard trigger; applied once AFTER the FIX-02 migrations"
     }
   ]
 }

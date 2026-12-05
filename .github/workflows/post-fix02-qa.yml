@@ -13,7 +13,7 @@ permissions:
 env:
   FIX01_SHA: a3aab7a1c9723e4876fa3e560871e3336774f3d3
   # New migrations expected in this PR (none yet). Use a unique version >= 20261226000000 when one is truly needed.
-  EXPECTED_NEW_MIGRATIONS: ''
+  EXPECTED_NEW_MIGRATIONS: 'supabase/migrations/20261226000000_quick_reply_payment_marker.sql'
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
 jobs:
@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
           url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
-          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test; do
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test quick-reply-payment-marker-test; do
             psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
           done
       - name: Unit, mocked-WhatsApp, UI and Shalom/payments regression

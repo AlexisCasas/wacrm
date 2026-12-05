@@ -584,3 +584,81 @@ if (phase === 'G') {
     expect(metaCalls()).toHaveLength(0)
   })
 }
+
+if (phase === 'G') {
+  // POST-FIX-02: quick reply that marks "Pago pendiente" 24 h. Server rules through the real route, Postgres and the simulated Meta transport.
+  test('S2 quick reply payment marker: only a flagged, unedited quick reply, after a confirmed send; failed/other/foreign never mark; resend resets; roles', async () => {
+    const mkConv = async (name) => {
+      phoneSeq += 1
+      const c = await admin.from('contacts').insert({ account_id: seed.account, user_id: seed.sup, phone: String(phoneSeq), name }).select('id').single()
+      const cv = await admin.from('conversations').insert({ account_id: seed.account, user_id: seed.sup, contact_id: c.data.id }).select('id').single()
+      return cv.data.id
+    }
+    const qr = async (acct, title, text, flagged, kind = 'text') => (await admin.from('quick_replies').insert({
+      account_id: acct, user_id: seed.sup, title, kind, content_text: kind === 'text' ? text : null, mark_payment_pending: flagged,
+    }).select('id').single()).data.id
+    const marker = async (conv) => (await admin.from('commercial_payment_pending').select('sent_at,expires_at').eq('account_id', seed.account).eq('conversation_id', conv)).data
+    const send = (conv, text, quickReplyId) => U.sup.request.post('/api/whatsapp/send', { data: { conversation_id: conv, message_type: 'text', content_text: text, ...(quickReplyId ? { quick_reply_id: quickReplyId } : {}) } })
+    const TEXT = 'Yape 999 000 111 — S2'
+    const good = await qr(seed.account, 'S2 Metodos', TEXT, true)
+    const plain = await qr(seed.account, 'S2 plano', 'otro texto', false)
+    const foreign = await qr(seed.outAccount, 'S2 ajeno', TEXT, true)
+    const base = metaCalls().length
+
+    // 1) flagged + unedited + confirmed send -> marker, TTL = sent_at + 24h
+    const c1 = await mkConv('S2 uno')
+    expect((await send(c1, TEXT, good)).status()).toBe(200)
+    const m1 = await marker(c1)
+    expect(m1).toHaveLength(1)
+    expect(Date.parse(m1[0].expires_at) - Date.parse(m1[0].sent_at)).toBe(24 * 3600 * 1000)
+    expect(metaCalls().length - base).toBe(1)
+    // 2) trim-equal text still counts; edited text does not
+    const c2 = await mkConv('S2 dos')
+    expect((await send(c2, `  ${TEXT}  `, good)).status()).toBe(200)
+    expect(await marker(c2)).toHaveLength(1)
+    const c3 = await mkConv('S2 tres')
+    expect((await send(c3, `${TEXT} gracias`, good)).status()).toBe(200)
+    expect(await marker(c3)).toHaveLength(0)
+    // 3) unflagged, foreign-account and unknown ids never mark; no id never marks
+    const c4 = await mkConv('S2 cuatro')
+    for (const id of [plain, foreign, '00000000-0000-4000-8000-000000000000', undefined]) {
+      expect((await send(c4, id === plain ? 'otro texto' : TEXT, id)).status()).toBe(200)
+    }
+    expect(await marker(c4)).toHaveLength(0)
+    // 4) failed send neither creates nor renews
+    const c5 = await mkConv('S2 cinco')
+    setMode('reject')
+    const failed = await send(c5, TEXT, good)
+    expect(failed.status()).toBeGreaterThanOrEqual(400)
+    expect(await marker(c5)).toHaveLength(0)
+    const before = await marker(c1)
+    expect((await send(c1, TEXT, good)).status()).toBeGreaterThanOrEqual(400)
+    expect(await marker(c1)).toEqual(before)
+    setMode('ok')
+    // 5) resend resets the window and keeps a single row
+    await sleep(1100)
+    expect((await send(c1, TEXT, good)).status()).toBe(200)
+    const after = await marker(c1)
+    expect(after).toHaveLength(1)
+    expect(Date.parse(after[0].expires_at)).toBeGreaterThan(Date.parse(before[0].expires_at))
+    // 6) a marker write failure never turns a confirmed send into an error: covered by the unit test (quick-reply-payment-marker.test.ts)
+    // 7) who may change the flag: only owner/admin/supervisor of the account, server-side
+    const flip = (who, id, value) => U[who].request.patch(`/api/quick-replies/${id}`, { data: { mark_payment_pending: value } })
+    expect((await flip('logi', plain, true)).status()).toBe(403)
+    expect((await flip('comm', plain, true)).status()).toBe(403)
+    expect((await flip('out', plain, true)).status()).toBeGreaterThanOrEqual(400)
+    expect((await admin.from('quick_replies').select('mark_payment_pending').eq('id', plain).single()).data.mark_payment_pending).toBe(false)
+    expect((await flip('sup', plain, true)).status()).toBe(200)
+    expect((await admin.from('quick_replies').select('mark_payment_pending').eq('id', plain).single()).data.mark_payment_pending).toBe(true)
+    // editing a flagged reply as a non-privileged agent clears the flag (the text it vouched for changed)
+    expect((await U.logi.request.patch(`/api/quick-replies/${plain}`, { data: { content_text: 'cambiado' } })).status()).toBe(200)
+    expect((await admin.from('quick_replies').select('mark_payment_pending').eq('id', plain).single()).data.mark_payment_pending).toBe(false)
+    // only text replies can carry it
+    const inter = await qr(seed.account, 'S2 interactiva', null, false, 'interactive')
+    expect((await flip('sup', inter, true)).status()).toBe(400)
+    // account isolation: the supervisor cannot flag another account's quick reply
+    expect((await flip('sup', foreign, false)).status()).toBe(404)
+    // the foreign quick reply was never flipped nor used
+    expect((await admin.from('quick_replies').select('mark_payment_pending').eq('id', foreign).single()).data.mark_payment_pending).toBe(true)
+  })
+}

@@ -98,6 +98,7 @@ describe('release migration block', () => {
       '20261223000003_manual_packaging_evidence.sql',
       '20261224000000_manual_receipt_withdrawal.sql',
       '20261224000001_manual_packaging_restart.sql',
+      '20261226000000_quick_reply_payment_marker.sql',
     ])
     for (const m of carrier.post_release_migrations) {
       expect(m.version).toBe(version(m.file))

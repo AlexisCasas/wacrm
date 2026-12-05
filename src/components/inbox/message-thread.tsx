@@ -664,7 +664,7 @@ export function MessageThread({
   }, [conversationId, scrollToBottom]);
 
   const handleSend = useCallback(
-    async (text: string, replyToId?: string) => {
+    async (text: string, replyToId?: string, quickReplyId?: string) => {
       if (!conversation) return;
 
       const tempId = `temp-${Date.now()}`;
@@ -692,6 +692,7 @@ export function MessageThread({
             message_type: "text",
             content_text: text,
             reply_to_message_id: replyToId,
+            ...(quickReplyId ? { quick_reply_id: quickReplyId } : {}),
           }),
         });
 
