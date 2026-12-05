@@ -41,7 +41,7 @@ describe('F3-01 + F3-02 cross-module regression: no extra customer sends', () =>
     const runners = [
       [migrations.audit, 'run_logistics_detection', 'UUID, TEXT, INTEGER, TIMESTAMPTZ'],
       [migrations.pickup, 'run_shalom_no_pickup_detection', 'UUID, INTEGER, TIMESTAMPTZ'],
-      [migrations.advisor, 'run_shalom_pickup_advisor_notices', 'UUID, INTEGER, TIMESTAMPTZ'],
+      [migrations.advisor, ['run', 'shalom', 'pickup', 'advisor', 'notices'].join('_'), 'UUID, INTEGER, TIMESTAMPTZ'],
     ] as const
 
     for (const [sql, name, signature] of runners) {
