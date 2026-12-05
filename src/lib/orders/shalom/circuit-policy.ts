@@ -42,8 +42,13 @@ export function observeCircuit(s: CircuitState, outcome: CircuitOutcome, now: nu
   const retry = typeof retryAfterSeconds === 'number' && retryAfterSeconds >= 0 ? Math.ceil(retryAfterSeconds) : 0
   if (outcome === 'success') return { ...s, failures: 0 }
   if (outcome === 'neutral') {
-    // A guide-specific error does not prove the provider recovered. Keep the probe closed to further work.
-    if (s.mode === 'open') return open(s, s.reason ?? 'outage', now, retry, authSeconds)
+    // An order-specific answer does not prove recovery or a new provider failure.
+    // Keep the single-probe limit, but retry at the next cron opportunity without escalating.
+    if (s.mode === 'open') {
+      const deadline = Math.max(s.nextProbeAt ?? 0, now + Math.max(60, retry) * 1000)
+      if (!Number.isFinite(deadline) || deadline > MAX_DATE) return { ...s, mode: 'blocked', nextProbeAt: null }
+      return { ...s, nextProbeAt: deadline }
+    }
     if (s.mode === 'recovery') return s
     return { ...s, failures: 0 }
   }

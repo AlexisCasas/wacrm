@@ -1,0 +1,44 @@
+name: Olva and Shalom migration parity
+
+on:
+  pull_request:
+    branches: [integ/olva-int04-20261204]
+    paths:
+      - 'supabase/**'
+      - 'src/lib/orders/**'
+      - '.github/workflows/olva-shalom-parity.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integ/olva-shalom-migration-parity-20261205'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v7
+        with: {node-version: 22, cache: npm}
+      - uses: supabase/setup-cli@v1
+        with: {version: 2.113.0}
+      - run: npm ci
+      - name: Verify checksums and immutable alias
+        run: |
+          node scripts/release/migration-ledger.cjs verify
+          npx vitest run src/lib/orders/migration-alias.test.ts src/lib/orders/release-manifest.test.ts
+      - name: Replay all migrations into disposable Supabase
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Validate Olva and Shalom database behavior after replay
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client uuid-runtime
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges verify-manual-corrections manual-corrections-test; do
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+          bash scripts/qa/shalom-h1/run-sql.sh

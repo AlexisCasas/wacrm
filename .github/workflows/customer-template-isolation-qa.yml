@@ -1,0 +1,46 @@
+name: Customer template isolation QA
+on:
+  pull_request:
+    branches: [integ/olva-int04-20261204]
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/ci/customer-template-isolation.sql'
+      - 'src/lib/orders/logistics/customer-template-isolation.qa.test.ts'
+      - '.github/workflows/customer-template-isolation-qa.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'fix/customer-template-isolation-20261205'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      NODE_OPTIONS: --experimental-websocket
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v7
+        with: {node-version: 22, cache: npm}
+      - uses: supabase/setup-cli@v1
+        with: {version: 2.113.0}
+      - run: npm ci
+      - name: Verify migration manifest and unit tests
+        run: |
+          node scripts/release/migration-ledger.cjs verify
+          npx vitest run src/lib/orders/release-manifest.test.ts src/lib/orders/migration-alias.test.ts src/lib/orders/migration-ledger.test.ts
+      - name: Start disposable local Supabase
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) exit 1;; esac
+          { echo "LOCAL_URL=$API_URL"; echo "LOCAL_ANON=$ANON_KEY"; echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"; } >> "$GITHUB_ENV"
+      - name: Verify policy, privilege boundaries and four RPC owners
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          psql "$(bash scripts/qa/voucher-drafts/db-url.sh)" -X -v ON_ERROR_STOP=1 -f supabase/ci/customer-template-isolation.sql
+      - name: Test real RPCs, RLS, voucher and Shalom regression with synthetic data
+        run: |
+          npx vitest run src/lib/orders/logistics/customer-template-isolation.qa.test.ts
+          npx vitest run src/lib/orders/logistics/voucher-flow.qa.test.ts
+          npx vitest run src/lib/orders/shalom/voucher-auto-register.qa.test.ts

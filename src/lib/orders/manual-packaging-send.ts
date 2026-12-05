@@ -7,6 +7,8 @@ import { REQUEST_KEY_PATTERN } from '@/lib/orders/logistics/constants'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { classifySendError } from '@/lib/orders/logistics/packaging'
+import { resolveManualPackagingHeader, type ManualHeaderDocumentSource } from '@/lib/orders/manual-packaging-header'
+import { dbManualHeaderSource } from '@/lib/orders/manual-packaging-evidence'
 import { prepareManualPackagingTemplate } from '@/lib/orders/manual-packaging-template'
 import { sendMessageToConversation, type SendMessageParams, type SendMessageResult } from '@/lib/whatsapp/send-message'
 
@@ -30,6 +32,8 @@ export async function sendManualPackagingTemplate(
   orderId: string,
   requestKey: string,
   sendMessage: SendFn = sendMessageToConversation,
+  headerSource: ManualHeaderDocumentSource = dbManualHeaderSource,
+  evidenceId?: string,
 ): Promise<ServiceResult<ManualPackagingSendResult>> {
   if (!isUuid(orderId)) return fail(400, 'invalid_order_id')
   if (!REQUEST_KEY_PATTERN.test(requestKey)) return fail(400, 'invalid_request_key')
@@ -50,16 +54,17 @@ export async function sendManualPackagingTemplate(
 
   const prepared = await prepareManualPackagingTemplate(admin, ctx.accountId, orderId)
   if (!prepared.ok) return prepared
-  // Do not silently drop a required image/document header. Dedicated manual
-  // header transport and correct signed receipt support come in a later change.
-  if (prepared.body.headerType === 'image' || prepared.body.headerType === 'document' ||
-      prepared.body.headerType === 'video') return fail(409, 'manual_media_header_not_supported')
-
   try {
     await assertConversationOperationalAccess(ctx.supabase, ctx.accountId, prepared.body.conversationId)
   } catch (error) {
     return error instanceof ForbiddenError ? fail(403, 'conversation_forbidden') : fail(500, 'access_check_failed')
   }
+
+  // Media header (image/document): validated and signed BEFORE the claim, so a
+  // missing/incompatible file leaves no ledger row and never reaches Meta.
+  const header = await resolveManualPackagingHeader(
+    admin, ctx.accountId, orderId, prepared.body.headerType, headerSource, evidenceId)
+  if (!header.ok) return header
 
   const { data: claimed, error: claimError } = await admin.rpc('claim_manual_packaging_dispatch', {
     p_account: ctx.accountId, p_actor: ctx.userId, p_order: orderId,
@@ -89,7 +94,10 @@ export async function sendManualPackagingTemplate(
       templateName: prepared.body.name,
       templateLanguage: prepared.body.language,
       templateParams: prepared.body.params,
-      templateMessageParams: { body: prepared.body.params },
+      templateMessageParams: {
+        body: prepared.body.params,
+        ...(header.body.headerMediaUrl ? { headerMediaUrl: header.body.headerMediaUrl } : {}),
+      },
       origin: 'manual_reply',
       actor: { userId: ctx.userId },
       senderId: ctx.userId,
