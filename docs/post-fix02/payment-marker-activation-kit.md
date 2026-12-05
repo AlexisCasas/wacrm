@@ -21,34 +21,20 @@ Los datos de pago de este flow viajan en **dos imágenes** (`send_media`, `send_
 
 Ningún otro flow activo envía instrucciones de pago. Hoy 0 nodos tienen `mark_payment_pending_24h`.
 
-## B. SQL para los 4 nodos (una transacción; se detiene si algún nodo cambió desde la auditoría)
-```sql
-BEGIN;
-SET LOCAL lock_timeout = '3s'; SET LOCAL statement_timeout = '15s';
-CREATE TEMP TABLE _before AS
-  SELECT n.id, n.node_key, md5(n.config::text) AS md5_before FROM flow_nodes n
-  WHERE n.flow_id = '0ccac5ae-8f7b-4ebb-9f60-e77f296533c9' AND n.node_key IN ('send_message_2','send_message_5','send_message_8','send_message_12');
-WITH t(node_key, md5) AS (VALUES
-  ('send_message_2','115b950026898a826dbb4033227c16c0'), ('send_message_5','0b9fa653cfd1b9c60221b40f875ee1b8'),
-  ('send_message_8','27614592735bcd602a0e16190b3dd91d'), ('send_message_12','b8426cf2e22fcb79c6dcf99e4d23f83e'))
-UPDATE flow_nodes n SET config = n.config || '{"mark_payment_pending_24h": true}'::jsonb
-FROM t WHERE n.flow_id = '0ccac5ae-8f7b-4ebb-9f60-e77f296533c9' AND n.node_key = t.node_key AND md5(n.config::text) = t.md5;
--- esperado: UPDATE 4. Si no, ROLLBACK.
-SELECT b.node_key, b.md5_before, md5(n.config::text) AS md5_after, n.config->>'mark_payment_pending_24h' AS flag
-  FROM _before b JOIN flow_nodes n ON n.id = b.id ORDER BY 1;
-COMMIT;
-```
-Reversión (por `node_key` y flow): `UPDATE flow_nodes SET config = config - 'mark_payment_pending_24h' WHERE flow_id = '0ccac5ae-8f7b-4ebb-9f60-e77f296533c9' AND node_key IN ('send_message_2','send_message_5','send_message_8','send_message_12');` y comprobar que `md5(config::text)` vuelve a los valores previos de la tabla.
-Opcional (solo si el dueño lo decide): igual para `flow_id = 'e3e047fd-…'`, `node_key = 'send_message'`, md5 previo `8aea91a1d7b0464524ae7630354aa5fa`.
+**Aprobado por el dueño (5 nodos exactos):** `send_message_12` (S/ 20), `send_message_8` (S/ 30), `send_message_5` (S/ 40), `send_message_2` (S/ 50) de «Pregunta - Métodos de pago 2.0», y el `send_message` final de «PAGO O YAPE» (md5 `8aea91a1d7b0464524ae7630354aa5fa`). Sin extender el motor a `send_media`.
 
-## C. Respuestas rápidas (envío manual): flag `quick_replies.mark_payment_pending` (default false)
-Candidatas reales de la cuenta de producción: «Metodos de pago» (`7e5fe7fa-5960-42b3-8352-f7717edb81f8`, Yape/Plin) y «INTERBANK» (`c96f39b9-25b7-4df6-8803-af013be5a9d9`, cuenta bancaria); «Yape20/30/40/50» dicen «para agendar su pedido necesitamos lo siguiente» (no son instrucciones de pago). La decisión de cuáles marcar es del dueño; el despliegue no cambia ninguna fila.
-- Por la interfaz (recomendado): Configuración → Respuestas rápidas → editar la respuesta → casilla «Marca “Pago pendiente” 24 h al enviarla» → Guardar. Solo propietario, administrador o supervisor de esa cuenta ven la casilla y el servidor lo exige.
-- Alternativa SQL (una fila, con guardas):
-```sql
-UPDATE quick_replies SET mark_payment_pending = true
-WHERE id = '7e5fe7fa-5960-42b3-8352-f7717edb81f8' AND kind = 'text' AND title = 'Metodos de pago';
--- esperado: UPDATE 1
-```
-Reversión: `UPDATE quick_replies SET mark_payment_pending = false WHERE id = '…';` (no borra marcadores ya creados; caducan solos a las 24 h).
+## B. Kit ejecutable (no ejecutado): `scripts/release/post-fix02/`
+`payment-marker-kit.sh verify|apply|revert [flows|quick-replies|all]` con `KIT_DATABASE_URL` (nunca se imprime), `KIT_BACKUP_DIR` (se crea 700) y `KIT_QR_EXPECTED` (TSV id, título, longitud, md5 del texto: lo genera una lectura de solo lectura previa de las 6 respuestas).
+- **Preflight (verify, y dentro de apply/revert):** aborta con `KIT_PREFLIGHT_FAILED` si algo no coincide: flow id, `node_key`, tipo `send_message`, flow `active`, md5 de `config` igual al auditado (o ya aplicado: flag `true` y el resto idéntico); migración 20261226000000 aplicada; los 6 ids son exactamente los aprobados, de **una** cuenta (prefijo `4d04a2e0`), tipo texto y con título/longitud/md5 esperados.
+- **apply:** respaldo previo con la config completa de los 5 nodos y el estado de las 6 respuestas (`\copy` a `KIT_BACKUP_DIR`, modo 600) → transacción con `lock_timeout 3s`, solo `config || {"mark_payment_pending_24h": true}` en esos 5 nodos y `mark_payment_pending = true` en esas 6 filas (por id **y** cuenta) → verifica exactamente 5 y 6 marcados y que ningún otro nodo/respuesta lo lleva. **Idempotente** (lo ya aplicado se salta). Imprime md5 antes/después por nodo.
+- **revert:** quita la clave de esos 5 nodos y el flag de esas 6 filas, y comprueba que cada md5 vuelve al auditado. No toca nada más.
+- **Prueba en CI:** `scripts/qa/post-fix02/kit-test.sh` ejecuta verify/apply/re-apply/revert y un preflight que debe rechazar un nodo modificado, sobre filas sintéticas con los mismos ids (las huellas auditadas se sustituyen en una **copia**; la lógica SQL y el runner son los mismos).
+
+## C. Propagación de ediciones de Flows y seguridad del UPDATE directo
+- El motor lee `flow_nodes` de la base en cada avance (`loadAllNodes`; el `nodeCache` es local a una invocación de recuperación). No hay caché entre procesos ni versión publicada: un cambio de `config` se ve en el **siguiente** nodo que se ejecute (las ejecuciones en curso que aún no llegaron al nodo ya marcarán; las que ya lo pasaron no).
+- La ruta del editor (`PUT /api/flows/[id]` → `replace_flow_draft_atomic`) **reemplaza todo el grafo** (borra y reinserta los nodos): cambia ids y dispara los triggers por cada nodo. El `UPDATE` directo del kit modifica solo 5 filas, conserva ids y `node_key`, y dispara solo los triggers de `flow_nodes` sobre esas filas (incl. el constraint trigger diferido `bsuid_flow_autoauth_node`, ya corregido en 20261124000000; el kit lo ejercita en CI). Por eso se prefiere el `UPDATE` directo, con respaldo y verificación de md5. El editor muestra la casilla `mark_payment_pending_24h` en los nodos de texto, de modo que una edición posterior desde el editor conserva el valor.
+- Riesgo residual a vigilar tras aplicar: que el trigger de autorización automática BSUID no cambie la autorización de esos flows (comparar antes/después si el dueño lo pide).
+
+## D. Respuestas rápidas aprobadas (envío manual)
+Seis, de la cuenta `4d04a2e0`: «Metodos de pago» (`7e5fe7fa-5960-42b3-8352-f7717edb81f8`), «INTERBANK» (`c96f39b9-25b7-4df6-8803-af013be5a9d9`), «Yape20» (`a41cdbdb-6f0c-4892-b23b-d5c4c25f5f9d`), «Yape30» (`69565e2f-909e-41e4-90ef-a2c51c205905`), «Yape40» (`b4c63c59-9cbe-46d9-822e-6c787891cea2`), «Yape50» (`4e69597d-da40-4c56-8007-cadb4fa0efc1`). El despliegue no cambia ninguna fila; las activa el kit (o, una a una, la casilla en Configuración → Respuestas rápidas para propietario/admin/supervisor).
 Comportamiento: el marcador solo se escribe si se envía **sin editar** (comparación con `trim`), la cuenta coincide, el flag está activo y Meta confirmó el envío; si falla la escritura del marcador el envío sigue siendo un éxito; un envío fallido no crea ni renueva; reenviar reinicia las 24 h; la respuesta del cliente no lo limpia (ningún código lo borra). Editar una respuesta marcada sin ser propietario/admin/supervisor **quita** el flag.
