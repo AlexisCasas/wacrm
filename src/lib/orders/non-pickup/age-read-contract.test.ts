@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 // Structural guards, not database behaviour tests: SQL migration and actual
 // RLS/authorisation still require disposable Postgres integration checks.
-const sql = readFileSync('supabase/migrations/20261223000000_non_pickup_age_read.sql', 'utf8')
+const sql = readFileSync('supabase/staged/20261223000000_non_pickup_age_read.sql', 'utf8')
 const executable = sql.replace(/--[^\n]*/g, '')
 
 describe('F3-NR-04: strictly read-only age-window query (not management history)', () => {

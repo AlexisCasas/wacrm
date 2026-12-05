@@ -3,7 +3,9 @@
 -- assignments, tracking or any pre-existing Shalom function.
 -- The business D+20/D+30 labels are separate from the existing D+16
 -- detector and pre-existing Shalom "abandonment" semantics.
--- INERT until its explicit service-role caller is implemented and approved.
+-- STAGED ONLY: not in supabase/migrations, not applied to any database.
+-- Move to registered migrations only after a reviewed migration inventory,
+-- clean-DB integration checks and an explicit release gate.
 CREATE OR REPLACE FUNCTION public.list_non_pickup_age_candidates(
   p_account UUID,
   p_filter TEXT DEFAULT 'active',
