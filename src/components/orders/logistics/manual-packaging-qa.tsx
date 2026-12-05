@@ -1,5 +1,6 @@
 "use client";
 
+import { packagingStartMessage, packagingStartRejected } from "@/lib/orders/manual-carrier-error-messages";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, PackageCheck } from "lucide-react";
 import { Button } from "@/components/ui/button"
@@ -96,8 +97,13 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         body: JSON.stringify({ receipt_document_id: receiptId }) },
     );
     setBusy(false);
+    if (!response.ok && packagingStartRejected(response)) {
+      // Definite rejection: the order was not changed; keep the form usable.
+      setError(packagingStartMessage(response));
+      return;
+    }
     if (!response.ok || response.body.status !== "packing") {
-      setError("No se pudo confirmar el inicio. Revisa el estado del pedido antes de intentarlo otra vez.");
+      setError(packagingStartMessage(response));
       setPhase("blocked");
       return;
     }
