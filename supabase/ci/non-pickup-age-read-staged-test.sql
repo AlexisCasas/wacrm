@@ -2,6 +2,7 @@
 -- No arrivals/pickup/financial/message data mutated. No runnable migration.
 \set ON_ERROR_STOP on
 BEGIN;
+\i supabase/staged/non_pickup_case_management_DRAFT.sql
 \i supabase/staged/20261223000000_non_pickup_age_read.sql
 DO $$
 DECLARE
@@ -55,6 +56,7 @@ DECLARE
   v_offer INTEGER;
   v_abandoned INTEGER;
   v_excluded INTEGER;
+  v_resolved INTEGER;
 BEGIN
   INSERT INTO auth.users(id,email) VALUES(v_user,'nr04-age-synthetic@example.invalid');
   SELECT account_id INTO v_account FROM public.profiles WHERE user_id=v_user;
@@ -111,24 +113,37 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- Current-episode D+30 resolved, D+20 offered but still active.
+  INSERT INTO public.non_pickup_cases
+    (account_id,order_id,identifier_version,destination_episode,arrival_date,arrival_basis,management_status,resolved_at)
+  SELECT v_account,e.order_id,e.identifier_version,e.destination_episode,e.arrival_date,e.date_basis,
+    'resolved',clock_timestamp()
+  FROM public.shalom_no_pickup_evaluate(v_account,16,now()) e
+  JOIN nr04_synthetic_cases x ON x.order_id=e.order_id AND x.kind='d30';
+  INSERT INTO public.non_pickup_cases
+    (account_id,order_id,identifier_version,destination_episode,arrival_date,arrival_basis,management_status)
+  SELECT v_account,e.order_id,e.identifier_version,e.destination_episode,e.arrival_date,e.date_basis,'offered'
+  FROM public.shalom_no_pickup_evaluate(v_account,16,now()) e
+  JOIN nr04_synthetic_cases x ON x.order_id=e.order_id AND x.kind='d20';
   SELECT count(*) INTO v_active FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,25);
   SELECT count(*) INTO v_offer FROM public.list_non_pickup_age_candidates(v_account,'review_offer',NULL,25);
   SELECT count(*) INTO v_abandoned FROM public.list_non_pickup_age_candidates(v_account,'abandonment_review',NULL,25);
   SELECT count(*) INTO v_excluded FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,1);
-  IF v_active<>3 OR v_offer<>2 OR v_abandoned<>1 OR v_excluded<>2 THEN
-    RAISE EXCEPTION 'NR04 age filters mismatch active=% offer=% abandonment=% first-page=%',
-      v_active,v_offer,v_abandoned,v_excluded;
+  SELECT count(*) INTO v_resolved FROM public.list_non_pickup_age_candidates(v_account,'resolved',NULL,25);
+  IF v_active<>2 OR v_offer<>2 OR v_abandoned<>0 OR v_excluded<>2 OR v_resolved<>1 THEN
+    RAISE EXCEPTION 'NR04 age filters mismatch active=% offer=% abandonment=% first-page=% resolved=%',
+      v_active,v_offer,v_abandoned,v_excluded,v_resolved;
   END IF;
   IF EXISTS (
     SELECT 1 FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,25) a
     JOIN nr04_synthetic_cases k ON k.order_id=a.order_id
-    WHERE k.kind IN ('d19','picked')
+    WHERE k.kind IN ('d19','picked','d30')
   ) THEN RAISE EXCEPTION 'NR04 included not-due or picked-up shipment'; END IF;
   IF NOT EXISTS (
-    SELECT 1 FROM public.list_non_pickup_age_candidates(v_account,'abandonment_review',NULL,25) a
+    SELECT 1 FROM public.list_non_pickup_age_candidates(v_account,'resolved',NULL,25) a
     JOIN nr04_synthetic_cases k ON k.order_id=a.order_id
-    WHERE k.kind='d30' AND a.days_since_arrival=30
-  ) THEN RAISE EXCEPTION 'NR04 D+30 boundary missing'; END IF;
+    WHERE k.kind='d30' AND a.days_since_arrival=30 AND a.management_status='resolved'
+  ) THEN RAISE EXCEPTION 'NR04 resolved history missing'; END IF;
   RAISE NOTICE 'F3_NR04_AGE_BOUNDARY_SYNTHETIC_PASS';
 END;
 $nr04$;
