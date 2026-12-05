@@ -130,6 +130,12 @@
       "file": "20261227000000_shalom_voucher_direct_ready.sql",
       "sha256": "3bcc11fda05a92b603702c15eed0891502ea29603142bbd05ad7d7d78a3f8f85",
       "note": "SHALOM-PACK-SKIP-01 additive: per-account switch (default OFF) + frozen packaging_mode; a confirmed customer voucher send moves ONLY new eligible Shalom orders voucher_validated -> ready_for_dispatch; existing rows/orders untouched"
+    },
+    {
+      "version": "20261228000000",
+      "file": "20261228000000_manual_receipt_supervisor_resolution.sql",
+      "sha256": "4b4e0903f4dd4f317c6565a142a0261e8348ae5b03ccc1bae334f78f99c39927",
+      "note": "OLVA-RESOLUTION-01 incremental: Supervisor-only evidence-based resolution of uncertain/orphan receipt sends (same RPC signatures + review read model + evidence column); applied once AFTER the POST-FIX-02 migrations"
     }
   ]
 }
