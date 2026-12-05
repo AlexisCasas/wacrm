@@ -129,6 +129,13 @@ describe.skipIf(!QA_ENABLED)('PR-04 bulk vouchers: OCR -> conservative matching 
     if (!r.ok || r.body.outcome !== 'pending') throw new Error('shape')
     expect(r.body.candidates.map((c) => c.order_id).sort()).toEqual([orders.ambA, orders.ambB].sort())
     expect(r.body.candidates.every((c) => c.signals.join() === 'dni,phone')).toBe(true)
+    expect(r.body.audit_evidence).toMatchObject({
+      reason: 'ambiguous', candidate_count: 2,
+      candidates: expect.arrayContaining([
+        { order_id: orders.ambA, matched_signals: ['dni', 'phone'] },
+        { order_id: orders.ambB, matched_signals: ['dni', 'phone'] },
+      ]),
+    })
     expect(JSON.stringify(r)).not.toMatch(/20000002|51920000002/)
     expect(await row('amb')).toMatchObject({ association: 'pending', order_id: null })
   })
@@ -137,6 +144,7 @@ describe.skipIf(!QA_ENABLED)('PR-04 bulk vouchers: OCR -> conservative matching 
     const r = await process('single')
     expect(r).toMatchObject({ ok: true, body: { outcome: 'pending', reason: 'insufficient_signals' } })
     expect(r.ok && r.body.outcome === 'pending' && r.body.candidates.map((c) => c.order_id)).toEqual([orders.one])
+    if (r.ok && r.body.outcome === 'pending') expect(r.body.audit_evidence).toBeUndefined()
     expect(await row('single')).toMatchObject({ association: 'pending', order_id: null })
   })
 
