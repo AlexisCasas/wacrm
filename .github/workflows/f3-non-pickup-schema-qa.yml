@@ -1,0 +1,51 @@
+name: F3-NR-02 staged management schema QA (disposable, rollback)
+on:
+  pull_request:
+    paths:
+      - 'supabase/staged/non_pickup_case_management_DRAFT.sql'
+      - 'supabase/ci/non-pickup-management-staged-test.sql'
+      - '.github/workflows/f3-non-pickup-schema-qa.yml'
+      - 'supabase/migrations/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: f3-nr02-schema-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  staged-schema:
+    name: F3 NR02 staged schema parse, RLS and rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Verify no draft migration was promoted accidentally
+        run: |
+          set -euo pipefail
+          test -f supabase/staged/non_pickup_case_management_DRAFT.sql
+          test -f supabase/ci/non-pickup-management-staged-test.sql
+          if find supabase/migrations -maxdepth 1 -iname '*non_pickup_case_management*' | grep -q .; then
+            echo "DRAFT_PROMOTED_WITHOUT_RELEASE_GATE"; exit 1
+          fi
+      - name: Boot disposable local database
+        run: supabase db start
+      - name: Replay baseline migrations against synthetic database
+        run: supabase db reset --local --no-seed
+      - name: Check DRAFT SQL in transaction and ROLLBACK
+        run: |
+          set -euo pipefail
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client
+          fi
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "non-loopback database prohibited"; exit 1; }
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-management-staged-test.sql
+      - name: Stop disposable database without backup
+        if: always()
+        run: supabase stop --no-backup >/dev/null 2>&1 || true
