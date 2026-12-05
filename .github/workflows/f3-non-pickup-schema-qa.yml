@@ -61,12 +61,10 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-actions-staged-test.sql
-      - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
-        run: bash supabase/ci/non-pickup-actions-concurrency.sh
       - name: Validate shared Logistics read RLS and same-account events (ROLLBACK)
         run: |
           set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == \"DB_URL\" {gsub(/\"/, \"\", $2); print $2}')"
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-read-access-staged-test.sql
       - name: Verify staged D+20/D+30 SQL permissions and rollback (no real accounts)
@@ -75,6 +73,11 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-age-read-staged-test.sql
+      # Run the concurrency script LAST: unlike the transaction-only tests it
+      # stages synthetic tables for two independent sessions, then the entire
+      # disposable database is stopped without backup.
+      - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
+        run: bash supabase/ci/non-pickup-actions-concurrency.sh
       - name: Stop disposable database without backup
         if: always()
         run: supabase stop --no-backup >/dev/null 2>&1 || true
