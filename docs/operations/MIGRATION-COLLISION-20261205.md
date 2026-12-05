@@ -13,3 +13,7 @@ En el árbol consolidado, Olva conserva `20261224000000` y `20261224000001`. La 
 5. En despliegues futuros, conservar la protección de avisos históricos, el circuito y los flags Shalom y las funciones Olva. Rehacer el inventario tras comprobar el estado realmente productivo.
 
 La migración Shalom fue aplicada inicialmente antes del despliegue Olva según los informes. El nuevo orden en una base vacía ejecuta Olva 00 y 01 antes de Shalom 02; CI debe comprobar la reconstrucción y regresiones de ambos flujos. No hay autorización implícita para aplicar ni alterar los datos productivos al fusionar este cambio.
+
+## Auditoría de los registros
+
+La herramienta `node scripts/release/migration-ledger.cjs audit-records <directorio-applied>` conserva todos los archivos, identifica versiones compartidas y valida el nombre completo, el hash y la procedencia del alias registrado. Es de solo lectura y falla ante evidencia ausente o ambigua. No consulta el esquema productivo, no crea archivos, no ejecuta SQL ni decide automáticamente si una migración debe aplicarse. El comando `plan` sigue limitado a las 22 migraciones históricas del bloque: no planifica patches, migraciones de agencias ni aliases. Su salida lo indica expresamente. Las cuatro migraciones cuyo registro falta necesitan su revisión independiente.
