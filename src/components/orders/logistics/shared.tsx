@@ -24,12 +24,14 @@ export function limaDateTime(iso: string, locale: string): string {
 }
 
 /** The four visible logistic states as a compact stepper. Technical states (OCR, upload, template send) are never shown here. */
-export function StatusStepper({ status }: { status: LogisticsStatus }) {
+export function StatusStepper({ status, hidePackaging = false }: { status: LogisticsStatus; hidePackaging?: boolean }) {
   const t = useTranslations("OrderLogistics");
-  const current = STATUS_ORDER.indexOf(status);
+  // SHALOM-PACK-SKIP-01: three steps for the new eligible Shalom orders; the persisted status is untouched.
+  const steps = hidePackaging ? STATUS_ORDER.filter((s) => s !== "packing") : STATUS_ORDER;
+  const current = steps.indexOf(status);
   return (
-    <ol className="grid grid-cols-4 gap-1" aria-label={t("statusLabel")}>
-      {STATUS_ORDER.map((s, i) => {
+    <ol className={`grid ${hidePackaging ? "grid-cols-3" : "grid-cols-4"} gap-1`} aria-label={t("statusLabel")}>
+      {steps.map((s, i) => {
         const done = i < current || (status === "ready_for_dispatch" && i === current);
         const active = i === current && !done;
         return (

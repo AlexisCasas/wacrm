@@ -54,6 +54,24 @@ describe('all manual-carrier write routes are disabled by default', () => {
     expect(beforeAuth).toMatch(/status\s*:\s*403\b/)
   })
 
+  it('the Supervisor resolution review (GET) is read-only and gated by both server flags before auth', () => {
+    const contents = source('orders/[orderId]/manual-carrier-documents/[documentId]/resolution-review/route.ts')
+    expect(contents).not.toMatch(/export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)\s*\(/)
+    const handler = contents.slice(contents.indexOf('export async function GET('))
+    const beforeAuth = handler.slice(0, handler.indexOf('await authorize()'))
+    expect(beforeAuth).toContain("WACRM_MANUAL_CARRIER_WRITE_ENABLED !== 'true'")
+    expect(beforeAuth).toContain("WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED !== 'true'")
+    expect(beforeAuth).toMatch(/status\s*:\s*403\b/)
+    expect(contents).not.toMatch(/sendMessage|sendManualCarrierReceipt|meta-api/)
+  })
+
+  it('no resolution route can send a WhatsApp message', () => {
+    for (const path of ['resolve', 'flag-interrupted', 'cancel-abandoned', 'resolution-review']) {
+      const contents = source(`orders/[orderId]/manual-carrier-documents/[documentId]/${path}/route.ts`)
+      expect(contents).not.toMatch(/sendMessage|sendManualCarrierReceipt|sendTemplate|meta-api|whatsapp\/send/)
+    }
+  })
+
   it('configure route requires global write gate before auth', () => {
     const contents = source('orders/[orderId]/tracking-mode/configure/route.ts')
     const post = contents.slice(contents.indexOf('export async function POST('))
