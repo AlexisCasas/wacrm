@@ -1,0 +1,133 @@
+name: OLVA-RESOLUTION-01 isolated QA
+
+# Disposable loopback Supabase + synthetic data on a GitHub-hosted runner. WhatsApp/Meta is simulated (vi.mock of sendTemplateMessage); no production secret,
+# no deploy. Supervisor resolution of uncertain receipt sends (Mejora 2). Stacked on the frozen POST-FIX-02 candidate 72348285 (PR #276).
+on:
+  pull_request:
+    branches: [feat/post-fix02-integration-20261205]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 72348285cdfa0816bbba0b1cbdce7b5d601a62e8
+  EXPECTED_NEW_MIGRATIONS: |-
+    supabase/migrations/20261228000000_manual_receipt_supervisor_resolution.sql
+
+jobs:
+  qa:
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Diff is additive and scoped (Shalom integration, payments, Olva, Inbox, DNI, Flows untouched)
+        run: |
+          set -euo pipefail
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
+          git merge-base --is-ancestor "$BASE_SHA" HEAD || fail "branch is not stacked on 72348285"
+          git diff --name-status "$BASE_SHA"...HEAD | tee diff.txt
+          changed="$(git diff --name-only --diff-filter=DMRT "$BASE_SHA"...HEAD -- supabase/migrations/)"
+          [ -z "$changed" ] || fail "existing migrations touched: $changed"
+          actual="$(git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- supabase/migrations/ | sort)"
+          [ "$actual" = "$EXPECTED_NEW_MIGRATIONS" ] || fail "unexpected added migrations: $actual"
+          allowed='^(supabase/migrations/20261228000000_manual_receipt_supervisor_resolution\.sql|supabase/ci/(manual-corrections-test|manual-receipt-resolution-test)\.sql|supabase/release/other-carriers-migration-manifest\.json|src/lib/orders/(release-manifest\.test|manual-carrier-route-gates\.test|manual-receipt-resolution(-rules|\.qa\.test)?)\.ts|src/app/api/orders/logistics/orders/\[orderId\]/manual-carrier-documents/\[documentId\]/(resolve|flag-interrupted|cancel-abandoned|resolution-review)/route\.ts|src/components/orders/logistics/(manual-carrier-documents-preview|manual-receipt-resolution-panel(\.test)?)\.tsx|scripts/qa/olva-fix01/f-corrections\.spec\.mjs|\.github/workflows/olva-receipt-resolution-qa\.yml|docs/.*)$'
+          extra="$(git diff --name-only "$BASE_SHA"...HEAD | grep -Ev "$allowed" || true)"
+          [ -z "$extra" ] || fail "files outside the Mejora 2 scope: $extra"
+          ! git diff "$BASE_SHA"...HEAD -- . ':!docs' ':!.github' ':!scripts/qa' ':!src/**/*.test.*' | grep -E '^\+.*WACRM_MANUAL_CARRIER_RECEIPT_(SEND|RESOLUTION)_ENABLED[=:][[:space:]]*.?true' || fail "a receipt flag is enabled outside QA"
+          ! grep -nEi '(^|[^_a-z])(delete[[:space:]]+from|truncate|drop[[:space:]]+table|drop[[:space:]]+column)' supabase/migrations/20261228000000_manual_receipt_supervisor_resolution.sql || fail "destructive/bulk SQL in the new migration"
+          node scripts/release/migration-ledger.cjs verify
+      - name: Typecheck and lint
+        run: |
+          npx tsc --noEmit
+          npx eslint src/lib/orders src/components/orders "src/app/api/orders/logistics"
+      - name: Disposable Supabase with all migrations (incl. the new one)
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: Existing SQL QA (Olva manual carriers, payment marker, corrections) on the migrated database
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test quick-reply-payment-marker-test payment-pending-visibility-test manual-receipt-resolution-test; do
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - name: OLVA-RESOLUTION-01 QA (real stack, simulated WhatsApp)
+        run: npx vitest run src/lib/orders/manual-receipt-resolution.qa.test.ts --no-file-parallelism
+      - name: Regression (logistics incl. real-stack QA, Shalom, payments, Olva, UI)
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/orders/shalom --no-file-parallelism
+          npx vitest run src/lib/orders/logistics --no-file-parallelism
+          npx vitest run src/lib/orders/payments --no-file-parallelism
+          npx vitest run src/lib/orders/release-manifest.test.ts
+          npx vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts src/lib/orders/manual-packaging-evidence.test.ts src/lib/orders/manual-carrier-template-safety.test.ts src/lib/orders/manual-carrier-route-gates.test.ts src/lib/orders/manual-carrier-corrections.test.ts src/lib/orders/manual-carrier-error-messages.test.ts
+          npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics src/components/inbox/inbox-carrier-shipping.test.tsx
+      - name: Production build (public flags identical to the release image)
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED: 'true'
+        run: npm run build
+      - name: Install Chromium
+        run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - name: Seed synthetic accounts, orders, WhatsApp config and template
+        run: node scripts/qa/olva-fix01/seed.mjs
+      - name: 'E2E phase F (resolution ON: routes, auth, evidence, double click; simulated WhatsApp)'
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-f.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-f.json
+          FIX01_PHASE: F
+        run: |
+          set -euo pipefail
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true \
+          nohup npx next start -p 3100 > app-f.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase F server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: olva-receipt-resolution-qa
+          path: |
+            app-*.log
+            scripts/qa/olva-fix01/playwright-report-*
+            scripts/qa/olva-fix01/test-results-*
+          if-no-files-found: warn
+          retention-days: 7

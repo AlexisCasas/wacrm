@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, Loader2, MoreHorizontal, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, newRequestKey, notifyLogisticsChanged } from "@/components/orders/logistics/api";
+import { ManualReceiptResolutionPanel } from "@/components/orders/logistics/manual-receipt-resolution-panel";
 
 // Dedicated read-only panel for manually tracked agencies. No Shalom API,
 // payment mutations, document upload, WhatsApp actions or external links
@@ -306,6 +307,9 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
               </div>
             )}
           </div>
+        ))}
+        {view.documents.filter((doc) => doc.open === true || blockedSendIds.includes(doc.id)).map((doc) => (
+          <ManualReceiptResolutionPanel key={`resolution-${doc.id}`} orderId={orderId} documentId={doc.id} />
         ))}
       </div>
       {QA_WITHDRAW && withdrawId && (() => {
