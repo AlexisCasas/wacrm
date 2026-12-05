@@ -33,9 +33,95 @@ BEGIN
   IF v_count <> 0 THEN RAISE EXCEPTION 'unknown filter returned data'; END IF;
   SELECT count(*) INTO v_count FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,51);
   IF v_count <> 0 THEN RAISE EXCEPTION 'unbounded request returned data'; END IF;
-END $$;
+END $;
+
+-- Real evaluator integration using five completely synthetic shipments.
+-- Ages are relative to the Lima calendar day, not UTC: D+19 / +20 / +29 / +30.
+-- D+30 picked-up order is excluded from active offer/abandonment filters.
+CREATE TEMP TABLE nr04_synthetic_cases(kind TEXT PRIMARY KEY, order_id UUID NOT NULL);
+DO $nr04$
+DECLARE
+  v_user UUID := gen_random_uuid();
+  v_account UUID;
+  v_order UUID;
+  v_arrival DATE;
+  v_result JSONB;
+  v_kind TEXT;
+  v_days INTEGER;
+  v_today DATE := (now() AT TIME ZONE 'America/Lima')::date;
+  v_active INTEGER;
+  v_offer INTEGER;
+  v_abandoned INTEGER;
+  v_excluded INTEGER;
+BEGIN
+  INSERT INTO auth.users(id,email) VALUES(v_user,'nr04-age-synthetic@example.invalid');
+  SELECT account_id INTO v_account FROM public.profiles WHERE user_id=v_user;
+  IF v_account IS NULL THEN RAISE EXCEPTION 'NR04 fixture account was not created'; END IF;
+  INSERT INTO public.order_integration_settings(account_id,confirm_enabled,logistics_mvp_enabled)
+  VALUES(v_account,TRUE,TRUE)
+  ON CONFLICT(account_id) DO UPDATE SET logistics_mvp_enabled=TRUE;
+  INSERT INTO public.order_shipment_settings(account_id,shalom_tracking_enabled)
+  VALUES(v_account,TRUE)
+  ON CONFLICT(account_id) DO UPDATE SET shalom_tracking_enabled=TRUE;
+
+  FOR v_kind,v_days IN
+    SELECT * FROM (VALUES ('d19',19),('d20',20),('d29',29),('d30',30),('picked',30)) AS days(kind,age)
+  LOOP
+    v_order := gen_random_uuid();
+    v_arrival := v_today - v_days;
+    INSERT INTO public.order_confirmations
+      (id,account_id,customer_name,phone,product,quantity,price,destination,
+       seller_name,confirmed_by_name,request_key,delivery_status)
+    VALUES(v_order,v_account,'Synthetic NR04','900000000','Synthetic item',1,10,'Lima',
+       'Synthetic seller','Synthetic seller','NR04-'||v_kind,'held');
+    INSERT INTO public.order_shipments(order_id,account_id,tracking_number,tracking_code,created_by)
+    VALUES(v_order,v_account,'12345678','AB12',v_user);
+    INSERT INTO nr04_synthetic_cases VALUES(v_kind,v_order);
+    -- The Shalom source timestamp is a trusted date-only field. The poll
+    -- itself is current so last_success_at is fresher than the D+16 gate.
+    v_result := public.apply_shipment_poll(
+      v_account,v_order,NULL,1,now(),now(),'cron','ok',200,10,
+      'at_destination',jsonb_build_object('destino_fecha',v_arrival::text),
+      'h',v_arrival::timestamp AT TIME ZONE 'UTC',NULL,FALSE,NULL,now()
+    );
+    IF v_result->>'applied' IS DISTINCT FROM 'true' THEN
+      RAISE EXCEPTION 'NR04 fixture arrival for % failed: %',v_kind,v_result;
+    END IF;
+    IF v_kind = 'picked' THEN
+      v_result := public.apply_shipment_poll(
+        v_account,v_order,NULL,1,now(),now(),'cron','ok',200,10,
+        'delivered','{}'::jsonb,'h',NULL,NULL,FALSE,NULL,now()
+      );
+      IF v_result->>'applied' IS DISTINCT FROM 'true' THEN
+        RAISE EXCEPTION 'NR04 fixture picked-up state failed: %',v_result;
+      END IF;
+    END IF;
+  END LOOP;
+
+  SELECT count(*) INTO v_active FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,25);
+  SELECT count(*) INTO v_offer FROM public.list_non_pickup_age_candidates(v_account,'review_offer',NULL,25);
+  SELECT count(*) INTO v_abandoned FROM public.list_non_pickup_age_candidates(v_account,'abandonment_review',NULL,25);
+  SELECT count(*) INTO v_excluded FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,1);
+  IF v_active<>3 OR v_offer<>2 OR v_abandoned<>1 OR v_excluded<>2 THEN
+    RAISE EXCEPTION 'NR04 age filters mismatch active=% offer=% abandonment=% first-page=%',
+      v_active,v_offer,v_abandoned,v_excluded;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,25) a
+    JOIN nr04_synthetic_cases k ON k.order_id=a.order_id
+    WHERE k.kind IN ('d19','picked')
+  ) THEN RAISE EXCEPTION 'NR04 included not-due or picked-up shipment'; END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.list_non_pickup_age_candidates(v_account,'abandonment_review',NULL,25) a
+    JOIN nr04_synthetic_cases k ON k.order_id=a.order_id
+    WHERE k.kind='d30' AND a.days_since_arrival=30
+  ) THEN RAISE EXCEPTION 'NR04 D+30 boundary missing'; END IF;
+  RAISE NOTICE 'F3_NR04_AGE_BOUNDARY_SYNTHETIC_PASS';
+END;
+$nr04$;
+
 ROLLBACK;
-DO $$
+DO $
 BEGIN
   IF to_regprocedure('public.list_non_pickup_age_candidates(uuid,text,uuid,integer)') IS NOT NULL THEN
     RAISE EXCEPTION 'staged age listing remained after rollback';
