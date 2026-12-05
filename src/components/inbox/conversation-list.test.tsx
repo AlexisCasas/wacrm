@@ -637,7 +637,7 @@ describe("ConversationList — commercial payment pending", () => {
   });
 
   it.each(["commercial", "supervisor"] as const)(
-    "%s sees badge and filter only for active payment markers",
+    "%s sees the row badge (no top filter) only for active payment markers",
     async (role) => {
       h.paymentRows = [
         { conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() },
@@ -648,10 +648,10 @@ describe("ConversationList — commercial payment pending", () => {
       await waitFor(() => expect(screen.getByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeTruthy());
       expect(h.paymentReads).toBe(1);
       expect(h.eqCalls).toContainEqual(["commercial_payment_pending", "account_id", "acct-1"]);
-      const filter = screen.getByRole("button", { name: "Pago pendiente" });
-      fireEvent.click(filter);
-      expect(screen.getByText("Pago Cliente")).toBeTruthy();
-      expect(screen.queryByText("Otro Cliente")).toBeNull();
+      // the top yellow filter is gone; only the per-row badge remains, and only for the active marker
+      expect(screen.queryByRole("button", { name: "Pago pendiente" })).toBeNull();
+      expect(screen.getAllByTitle("Caduca 24 horas después de enviar los métodos de pago")).toHaveLength(1);
+      expect(screen.getByText("Otro Cliente")).toBeTruthy();
     },
   );
 
