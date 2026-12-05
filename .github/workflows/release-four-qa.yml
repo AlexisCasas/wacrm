@@ -319,6 +319,15 @@ jobs:
       - name: Re-apply twice (idempotent)
         working-directory: ${{ runner.temp }}/base
         run: bash "$HEAD_DIR/scripts/qa/release-four/compat.sh" rerun
+      - name: Recovery SQL refuses while rows exist that the old CHECK would reject
+        working-directory: ${{ runner.temp }}/base
+        run: bash "$HEAD_DIR/scripts/qa/release-four/compat.sh" rollback-refusal
+      - name: Recovery SQL restores the production definitions exactly (9 functions, 2 CHECKs) and is re-executable; migrations re-apply
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set -euo pipefail
+          bash "$HEAD_DIR/scripts/qa/release-four/compat.sh" rollback
+          bash "$HEAD_DIR/scripts/qa/release-four/compat.sh" migrate
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -410,9 +419,9 @@ jobs:
           retention-days: 7
 
   candidate:
-    # ONE candidate image for the single deployment, built on the GitHub runner (never on the VPS) from this exact SHA, only after qa + compat + image-qa are green.
+    # ONE candidate image for the single deployment, built on the GitHub runner (never on the VPS) from this exact SHA, only after qa + compat + image-qa + old-image-on-new-schema are green.
     # Public build config and the nine compiled NEXT_PUBLIC_WACRM_MANUAL_CARRIER_* flags are IDENTICAL to production; no new public flag. Server flags stay runtime-only.
-    needs: [qa, compat, image-qa]
+    needs: [qa, compat, image-qa, old-image-on-new-schema]
     if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -469,7 +478,7 @@ jobs:
           docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1 | sort > release/config-env-names.txt
           git diff --name-status "$PROD_SHA" "$SRC_SHA" > release/changed-files.txt
           for m in 20261226000000_quick_reply_payment_marker 20261226000001_payment_pending_owner_admin_visibility 20261227000000_shalom_voucher_direct_ready 20261228000000_manual_receipt_supervisor_resolution 20261229000000_order_admin_closure; do cp "supabase/migrations/$m.sql" release/migrations/; done
-          cp supabase/release/post-fix02-quick-reply-marker-rollback.sql supabase/release/post-fix02-payment-visibility-rollback.sql release/
+          cp supabase/release/post-fix02-quick-reply-marker-rollback.sql supabase/release/post-fix02-payment-visibility-rollback.sql docs/release-four/release-four-rollback.sql release/
           cp supabase/release/other-carriers-migration-manifest.json release/migration-manifest.json
           find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 | sort -z | xargs -0 sha256sum > release/all-migrations.sha256
           {
@@ -485,7 +494,8 @@ jobs:
             echo "NEW_MIGRATIONS=20261226000000,20261226000001,20261227000000,20261228000000,20261229000000 (additive; apply BEFORE the image cutover, in this order; copies in migrations/)"
             echo "COMPILED_PUBLIC_FLAGS=$(paste -sd, release/compiled-public-flags.txt) (identical to production; no new public flag)"
             echo "SERVER_FLAGS=none baked in the image. RECEIPT_SEND, RECEIPT_RESOLUTION, packaging SEND and the Shalom simplified-packaging switch (shalom_voucher_direct_from) stay OFF until separate explicit authorization"
-            echo "IMAGE_QA=twin image of this SHA/Dockerfile ran phases A,B,C,G,F,Mejora4,INT04 as a container; see artifact release-four-image-qa of the same run"
+            echo "IMAGE_QA=twin image of this SHA/Dockerfile ran phases A,B,C,G,F,Mejora4,INT04 as a container (artifact release-four-image-qa); the PRODUCTION image ran phases A,B,INT04 on the NEW schema (artifact release-four-old-image-on-new-schema); recovery SQL proven in job compat"
+            echo "RECOVERY_SQL=release-four-rollback.sql (+ post-fix02-*-rollback.sql for #276); preferred recovery is the previous image kept parked"
             echo "DEPLOYED=false"
             echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
           } > release/manifest.txt
@@ -495,4 +505,69 @@ jobs:
           name: release-four-candidate-${{ github.event.pull_request.head.sha }}
           path: release/
           if-no-files-found: error
+          retention-days: 7
+
+  old-image-on-new-schema:
+    # Rollback safety: the PRODUCTION image (built from a3aab7a1, twin with loopback public config) run as a container on the database AFTER the five migrations,
+    # driven by the existing browser phases A, B and INT04 (behaviour that must not change). Proves that returning to the previous image after migrating is safe.
+    needs: [qa]
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Disposable Supabase with all migrations (the NEW schema)
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: Build the PRODUCTION twin image from a3aab7a1
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/prod" "$PROD_SHA"
+          test "$(git -C "$RUNNER_TEMP/prod" rev-parse HEAD)" = "$PROD_SHA"
+          test ! -e "$RUNNER_TEMP/prod/supabase/migrations/20261229000000_order_admin_closure.sql"
+          args=(); for f in ENABLED PACKAGING_ENABLED PACKAGING_RESTART_ENABLED RECEIPT_SEND_ENABLED RECEIPT_UPLOAD_ENABLED RECEIPT_WITHDRAW_ENABLED SELECTOR_ENABLED SEND_ENABLED STATUS_ENABLED; do args+=(--build-arg "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_$f=true"); done
+          docker build --platform linux/amd64 "${args[@]}" \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+            --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100 --build-arg NEXT_PUBLIC_APP_LOCALE=en -t rf4-prod-twin "$RUNNER_TEMP/prod"
+          docker run --rm --entrypoint sh rf4-prod-twin -c "grep -rl -F 'Finalizar pedido' /app/.next/static | wc -l" | grep -qx 0
+      - name: Install Chromium and seed synthetic data
+        run: |
+          set -euo pipefail
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          node scripts/qa/olva-fix01/seed.mjs
+      - name: 'OLD IMAGE on NEW schema - phase A'
+        run: bash scripts/qa/release-four/image-run.sh rf4-prod-twin A base
+      - name: 'OLD IMAGE on NEW schema - phase B'
+        run: bash scripts/qa/release-four/image-run.sh rf4-prod-twin B bc
+      - name: 'OLD IMAGE on NEW schema - regression INT04'
+        run: bash scripts/qa/release-four/image-run.sh rf4-prod-twin INT04 off
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-four-old-image-on-new-schema
+          path: |
+            app-img-*.log
+            scripts/qa/olva-fix01/playwright-report-*
+            scripts/qa/olva-fix01/test-results-*
+            scripts/qa/olva-int04/e2e/playwright-report
+          if-no-files-found: warn
           retention-days: 7
