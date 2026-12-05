@@ -326,3 +326,173 @@ jobs:
           path: ${{ runner.temp }}/compat-out
           if-no-files-found: warn
           retention-days: 7
+
+  image-qa:
+    # The BUILT image (twin: same source, Dockerfile and compiled public flags; only the public Supabase URL/key are the loopback ones) run as a
+    # container against the disposable Supabase, driven by the same browser phases. Server flags are runtime env, never baked.
+    needs: [qa, compat]
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Disposable Supabase with all migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: Build the twin image and prove its compiled public flags and hygiene
+        run: |
+          set -euo pipefail
+          mkdir -p image-evidence
+          printf '%s\n' NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true | sort > image-evidence/flags.txt
+          args=(); while read -r l; do args+=(--build-arg "$l"); done < image-evidence/flags.txt
+          docker build --platform linux/amd64 "${args[@]}" \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+            --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100 --build-arg NEXT_PUBLIC_APP_LOCALE=en -t rf4-twin .
+          for m in 'Finalizar pedido' 'Resolución de envío incierto (Supervisor)' 'Acciones de la boleta' 'Confirmar retiro'; do
+            n="$(docker run --rm --entrypoint sh rf4-twin -c "grep -rl -F '$m' /app/.next/static | wc -l")"
+            echo "twin marker '$m' client chunks: $n" | tee -a image-evidence/markers.txt
+            [ "$n" -ge 1 ] || { echo "marker '$m' missing in the twin client bundle" >&2; exit 1; }
+          done
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' rf4-twin | cut -d= -f1)"
+          if echo "$names" | grep -Eq '^WACRM_MANUAL_CARRIER_'; then echo 'server flag baked in image' >&2; exit 1; fi
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'secret-like env name in image' >&2; exit 1; fi
+      - name: Install Chromium and seed synthetic data
+        run: |
+          set -euo pipefail
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          node scripts/qa/olva-fix01/seed.mjs
+      - name: 'IMAGE phase A (production-like server flags: packaging and send OFF)'
+        run: bash scripts/qa/release-four/image-run.sh rf4-twin A base
+      - name: 'IMAGE phase B (packaging and send ON, simulated WhatsApp)'
+        run: bash scripts/qa/release-four/image-run.sh rf4-twin B bc
+      - name: 'IMAGE phase C (Pago pendiente 24h, real Flow engine)'
+        run: bash scripts/qa/release-four/image-run.sh rf4-twin C bc
+      - name: 'IMAGE phase G (corrections server flags OFF)'
+        run: bash scripts/qa/release-four/image-run.sh rf4-twin G off
+      - name: 'IMAGE phase F (all runtime flags ON: receipt send, resolution, withdraw, restart)'
+        run: bash scripts/qa/release-four/image-run.sh rf4-twin F on
+      - name: 'IMAGE Mejora 4 (Finalizar pedido, server flags OFF: no flag is needed)'
+        run: bash scripts/qa/release-four/image-run.sh rf4-twin AC off
+      - name: 'IMAGE regression (OLVA-INT-04 manual flow, Shalom separation, cross-account)'
+        run: bash scripts/qa/release-four/image-run.sh rf4-twin INT04 off
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-four-image-qa
+          path: |
+            image-evidence/
+            app-img-*.log
+            scripts/qa/olva-fix01/playwright-report-*
+            scripts/qa/olva-fix01/test-results-*
+            scripts/qa/admin-close/test-results
+            scripts/qa/olva-int04/e2e/playwright-report
+            qa-screenshots
+          if-no-files-found: warn
+          retention-days: 7
+
+  candidate:
+    # ONE candidate image for the single deployment, built on the GitHub runner (never on the VPS) from this exact SHA, only after qa + compat + image-qa are green.
+    # Public build config and the nine compiled NEXT_PUBLIC_WACRM_MANUAL_CARRIER_* flags are IDENTICAL to production; no new public flag. Server flags stay runtime-only.
+    needs: [qa, compat, image-qa]
+    if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      EXPECTED_PUBLIC_CONFIG_SHA256: bbca458092377271bf488db108a0c47f44a93f7c18b1661e797c199f26feb804
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false, ref: '${{ github.event.pull_request.head.sha }}' }
+      - name: Build exactly the validated HEAD and inspect
+        run: |
+          set -euo pipefail
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
+          SRC_SHA="$HEAD_SHA"
+          [ "$(git rev-parse HEAD)" = "$SRC_SHA" ] || fail "checkout is not the validated HEAD"
+          git merge-base --is-ancestor "$PROD_SHA" "$SRC_SHA" || fail "production base a3aab7a1 is not an ancestor"
+          for pr in 72348285cdfa0816bbba0b1cbdce7b5d601a62e8 dde74de9e644e89bb0e59f9bb302e6be17771d3f 96c5ea28ab9233c5455e9c57675867a0f6c9ffa6 88921b81ed2771f6e292999dc11a06afaafecffe; do
+            git merge-base --is-ancestor "$pr" "$SRC_SHA" || fail "approved commit $pr is not in this build"
+          done
+          [ -z "$(git diff --name-only --diff-filter=DMRT "$PROD_SHA" "$SRC_SHA" -- supabase/migrations/)" ] || fail "an existing migration was modified"
+          expected=$'supabase/migrations/20261226000000_quick_reply_payment_marker.sql\nsupabase/migrations/20261226000001_payment_pending_owner_admin_visibility.sql\nsupabase/migrations/20261227000000_shalom_voucher_direct_ready.sql\nsupabase/migrations/20261228000000_manual_receipt_supervisor_resolution.sql\nsupabase/migrations/20261229000000_order_admin_closure.sql'
+          [ "$(git diff --name-only --diff-filter=A "$PROD_SHA" "$SRC_SHA" -- supabase/migrations/ | sort)" = "$expected" ] || fail "added migrations are not exactly the five approved files"
+          cfg="$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
+          [ "$cfg" = "$EXPECTED_PUBLIC_CONFIG_SHA256" ] || fail "public build config differs from production"
+          tag="wacrm-app:release-four-${SRC_SHA:0:8}"
+          tree="$(git rev-parse HEAD^{tree})"
+          mkdir -p release/migrations
+          printf '%s\n' NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true | sort > release/compiled-public-flags.txt
+          flag_args=(); while read -r l; do flag_args+=(--build-arg "$l"); done < release/compiled-public-flags.txt
+          docker build --platform linux/amd64 --pull "${flag_args[@]}" \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --label "org.opencontainers.image.revision=$SRC_SHA" \
+            --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SRC_SHA"
+          test "$(docker image inspect -f '{{index .Config.Labels "io.wacrm.source-tree"}}' "$tag")" = "$tree"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'Secret-like env name in image'; exit 1; fi
+          if echo "$names" | grep -Eq '^WACRM_MANUAL_CARRIER_'; then echo 'A server flag is baked into the image env'; exit 1; fi
+          [ "$(grep -c '=true$' release/compiled-public-flags.txt)" = 9 ] && [ "$(wc -l < release/compiled-public-flags.txt)" = 9 ] || fail "compiled public flags are not exactly the 9 production ones, all true"
+          for m in 'Finalizar pedido' 'Resolución de envío incierto (Supervisor)' 'Acciones de la boleta' 'Confirmar retiro'; do
+            n="$(docker run --rm --entrypoint sh "$tag" -c "grep -rl -F '$m' /app/.next/static | wc -l")"
+            echo "candidate marker '$m' client chunks: $n" | tee -a release/client-chunk-markers.txt
+            [ "$n" -ge 1 ] || fail "marker '$m' missing in the candidate client bundle"
+          done
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo 'Secret-like name in history'; exit 1; fi
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          docker image inspect "$tag" > release/inspect.json
+          docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1 | sort > release/config-env-names.txt
+          git diff --name-status "$PROD_SHA" "$SRC_SHA" > release/changed-files.txt
+          for m in 20261226000000_quick_reply_payment_marker 20261226000001_payment_pending_owner_admin_visibility 20261227000000_shalom_voucher_direct_ready 20261228000000_manual_receipt_supervisor_resolution 20261229000000_order_admin_closure; do cp "supabase/migrations/$m.sql" release/migrations/; done
+          cp supabase/release/post-fix02-quick-reply-marker-rollback.sql supabase/release/post-fix02-payment-visibility-rollback.sql release/
+          cp supabase/release/other-carriers-migration-manifest.json release/migration-manifest.json
+          find supabase/migrations -maxdepth 1 -type f -name '*.sql' -print0 | sort -z | xargs -0 sha256sum > release/all-migrations.sha256
+          {
+            echo "SOURCE_SHA=$SRC_SHA"
+            echo "SOURCE_TREE=$tree"
+            echo "BASE_PRODUCTION_SHA=$PROD_SHA (image wacrm-app:olva-fix02-a3aab7a1)"
+            echo "INCLUDED_APPROVED_COMMITS=#276 72348285, #280 dde74de9, #281 96c5ea28, #282 88921b81"
+            echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "IMAGE_TAR_SHA256=$(sha256sum release/image.tar.gz | cut -d' ' -f1)"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$cfg"
+            echo "NEW_MIGRATIONS=20261226000000,20261226000001,20261227000000,20261228000000,20261229000000 (additive; apply BEFORE the image cutover, in this order; copies in migrations/)"
+            echo "COMPILED_PUBLIC_FLAGS=$(paste -sd, release/compiled-public-flags.txt) (identical to production; no new public flag)"
+            echo "SERVER_FLAGS=none baked in the image. RECEIPT_SEND, RECEIPT_RESOLUTION, packaging SEND and the Shalom simplified-packaging switch (shalom_voucher_direct_from) stay OFF until separate explicit authorization"
+            echo "IMAGE_QA=twin image of this SHA/Dockerfile ran phases A,B,C,G,F,Mejora4,INT04 as a container; see artifact release-four-image-qa of the same run"
+            echo "DEPLOYED=false"
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-four-candidate-${{ github.event.pull_request.head.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
