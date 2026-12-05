@@ -15,6 +15,8 @@ interface AgeCandidate {
   age_bucket: string
   days_since_arrival: number | null
   management_status: string | null
+  case_id: string | null
+  row_version: number | null
 }
 export interface NonPickupReadPage {
   cases: AgeCandidate[]
@@ -67,6 +69,9 @@ export async function readNonPickupCases(
         !BUCKETS.includes(item.age_bucket) ||
         (item.management_status !== null && item.management_status !== undefined &&
          (typeof item.management_status !== 'string' || !STATUSES.includes(item.management_status))) ||
+        (item.case_id !== null && (typeof item.case_id !== 'string' || !UUID.test(item.case_id))) ||
+        (item.row_version !== null && (typeof item.row_version !== 'number' || !Number.isSafeInteger(item.row_version) || item.row_version < 1)) ||
+        ((item.case_id === null) !== (item.row_version === null)) ||
         (item.arrival_date !== null && typeof item.arrival_date !== 'string') ||
         (item.days_since_arrival !== null && (typeof item.days_since_arrival !== 'number' || !Number.isSafeInteger(item.days_since_arrival) || item.days_since_arrival < 0))) {
       return fail(500, 'internal_error')
@@ -79,6 +84,8 @@ export async function readNonPickupCases(
       age_bucket: item.age_bucket,
       days_since_arrival: item.days_since_arrival as number | null,
       management_status: (item.management_status ?? null) as string | null,
+      case_id: item.case_id as string | null,
+      row_version: item.row_version as number | null,
     })
   }
   if (rows.length > parsed.limit + 1) return fail(500, 'internal_error')

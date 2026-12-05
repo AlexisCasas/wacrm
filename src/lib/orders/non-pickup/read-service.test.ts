@@ -18,7 +18,7 @@ function deps(enabled: boolean, rows: unknown[] = []) {
   return { ctx, admin: { rpc, from }, rpc, from }
 }
 const row = { order_id: orderId, arrival_date: '2026-11-15', date_basis: 'calendar_date',
-  outcome: 'eligible', age_bucket: 'review_offer', days_since_arrival: 20, management_status: 'offered' }
+  outcome: 'eligible', age_bucket: 'review_offer', days_since_arrival: 20, management_status: 'offered', case_id: '22222222-3333-4444-8555-666666666666', row_version: 2 }
 
 describe('F3-NR-04 server-only read contract', () => {
   it('rejects browser-controlled identity before any privileged call', async () => {
@@ -47,6 +47,10 @@ describe('F3-NR-04 server-only read contract', () => {
     const result = await readNonPickupCases(d.ctx, d.admin as never, new URLSearchParams())
     expect(result.ok).toBe(true)
     if (result.ok) expect(JSON.stringify(result.body)).not.toContain('private')
+  })
+  it('fails closed on mismatched case version and identifier', async () => {
+    const d = deps(true, [{ ...row, case_id: null }])
+    expect(await readNonPickupCases(d.ctx, d.admin as never, new URLSearchParams())).toMatchObject({ ok: false, status: 500 })
   })
   it('rejects malformed privileged results instead of returning them', async () => {
     const d = deps(true, [{ ...row, order_id: 'bad-id' }])

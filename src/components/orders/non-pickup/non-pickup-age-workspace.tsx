@@ -22,6 +22,8 @@ interface AgeCase {
   age_bucket: string;
   days_since_arrival: number | null;
   management_status: ManagementStatus;
+  case_id: string | null;
+  row_version: number | null;
 }
 interface AgePage {
   cases: AgeCase[];
@@ -49,6 +51,12 @@ export function NonPickupAgeWorkspace() {
   const [items, setItems] = useState<AgeCase[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const [historyCase, setHistoryCase] = useState<string | null>(null);
+  const [history, setHistory] = useState<Array<{ version: number; action: string; to_status: string; actor_area: string; reason: string; created_at: string }>>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyBefore, setHistoryBefore] = useState<number | null>(null);
+  const historySequence = useRef(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const sequence = useRef(0);
 
@@ -94,6 +102,29 @@ export function NonPickupAgeWorkspace() {
     })();
     return () => { sequence.current += 1; };
   }, [load, refresh]);
+
+  const loadHistory = async (caseId: string, before: number | null = null) => {
+    const ticket = ++historySequence.current;
+    setHistoryCase(caseId);
+    setHistoryLoading(true);
+    setHistoryError(null);
+    if (before === null) { setHistory([]); setHistoryBefore(null); }
+    const query = new URLSearchParams({ limit: "25" });
+    if (before !== null) query.set("before_version", String(before));
+    try {
+      const response = await fetch(`/api/orders/non-pickup/${encodeURIComponent(caseId)}/history?${query}`, { cache: "no-store" });
+      if (ticket !== historySequence.current) return;
+      if (!response.ok) { setHistoryError("No se pudo consultar el historial."); return; }
+      const result = await response.json() as { events?: typeof history; next_before_version?: number | null };
+      if (!Array.isArray(result.events)) { setHistoryError("Historial no disponible."); return; }
+      setHistory(previous => before === null ? result.events ?? [] : [...previous, ...(result.events ?? [])]);
+      setHistoryBefore(typeof result.next_before_version === "number" ? result.next_before_version : null);
+    } catch {
+      if (ticket === historySequence.current) setHistoryError("No se pudo consultar el historial.");
+    } finally {
+      if (ticket === historySequence.current) setHistoryLoading(false);
+    }
+  };
 
   const more = async () => {
     if (!cursor || loadingMore) return;
@@ -148,7 +179,7 @@ export function NonPickupAgeWorkspace() {
             <p className="text-xs text-muted-foreground">Se muestran {items.length} registros cargados; no es un total global.</p>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[690px] text-left text-sm">
-                <thead><tr className="border-b text-muted-foreground"><th className="p-2">Pedido</th><th className="p-2">Llegada</th><th className="p-2">Días</th><th className="p-2">Evaluación</th><th className="p-2">Gestión</th></tr></thead>
+                <thead><tr className="border-b text-muted-foreground"><th className="p-2">Pedido</th><th className="p-2">Llegada</th><th className="p-2">Días</th><th className="p-2">Evaluación</th><th className="p-2">Gestión</th><th className="p-2">Historial</th></tr></thead>
                 <tbody>
                   {items.map(item => (
                     <tr key={item.order_id} className="border-b last:border-0">
@@ -157,6 +188,7 @@ export function NonPickupAgeWorkspace() {
                       <td className="p-2">{item.days_since_arrival ?? "—"}</td>
                       <td className="p-2">{item.age_bucket === "review_offer" ? "Evaluar oferta" : item.age_bucket === "abandonment_review" ? "En abandono" : "Revisar fecha"}</td>
                       <td className="p-2">{item.management_status ? MANAGEMENT[item.management_status] : "Sin gestión"}</td>
+                      <td className="p-2">{item.case_id ? <Button size="sm" type="button" variant="outline" onClick={() => void loadHistory(item.case_id!)}>Ver historial</Button> : <span className="text-muted-foreground">Sin caso</span>}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -166,6 +198,27 @@ export function NonPickupAgeWorkspace() {
         </Card>
       )}
       {state === "ready" && cursor && <Button type="button" variant="outline" disabled={loadingMore} onClick={() => void more()}>{loadingMore ? "Cargando…" : "Ver más"}</Button>}
+      {historyCase && (
+        <section aria-label="Historial del caso" className="space-y-3 rounded-xl border p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold">Historial de gestión</h3>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { historySequence.current += 1; setHistoryCase(null); setHistory([]); setHistoryBefore(null); }}>Cerrar</Button>
+          </div>
+          {historyLoading && <p role="status" className="text-sm">Consultando historial…</p>}
+          {historyError && <p role="alert" className="text-sm text-destructive">{historyError}</p>}
+          {!historyLoading && !historyError && history.length === 0 && <p className="text-sm text-muted-foreground">Sin movimientos registrados.</p>}
+          <ol className="space-y-2">
+            {history.map(event => (
+              <li key={event.version} className="rounded-md border px-3 py-2 text-sm">
+                <p className="font-medium">{event.action} · {event.to_status}</p>
+                <p className="text-muted-foreground">{event.actor_area} · {event.created_at}</p>
+                <p className="whitespace-pre-wrap break-words">{event.reason}</p>
+              </li>
+            ))}
+          </ol>
+          {historyBefore !== null && <Button size="sm" variant="outline" type="button" disabled={historyLoading} onClick={() => void loadHistory(historyCase, historyBefore)}>Historial anterior</Button>}
+        </section>
+      )
     </section>
   );
 }

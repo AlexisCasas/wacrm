@@ -21,7 +21,9 @@ RETURNS TABLE (
   outcome TEXT,
   age_bucket TEXT,
   days_since_arrival INTEGER,
-  management_status TEXT
+  management_status TEXT,
+  case_id UUID,
+  row_version INTEGER
 )
 LANGUAGE sql
 STABLE
@@ -31,7 +33,7 @@ AS $$
   WITH context AS (
     SELECT (now() AT TIME ZONE 'America/Lima')::date AS today_lima
   ), evaluations AS MATERIALIZED (
-    SELECT e.order_id, e.arrival_date, e.date_basis, e.outcome, c.management_status
+    SELECT e.order_id, e.arrival_date, e.date_basis, e.outcome, c.management_status, c.id AS case_id, c.row_version
     FROM public.shalom_no_pickup_evaluate(p_account, 16, now()) e
     LEFT JOIN public.non_pickup_cases c
       ON c.account_id = p_account AND c.order_id = e.order_id
@@ -50,7 +52,7 @@ AS $$
         WHERE s.account_id = p_account AND s.shalom_tracking_enabled IS TRUE
       )
   ), projected AS (
-    SELECT e.order_id, e.arrival_date, e.date_basis, e.outcome, e.management_status,
+    SELECT e.order_id, e.arrival_date, e.date_basis, e.outcome, e.management_status, e.case_id, e.row_version,
       CASE
         WHEN e.outcome IN ('eligible', 'not_due')
           AND e.date_basis IN ('calendar_date', 'zoned_timestamp')
@@ -73,7 +75,7 @@ AS $$
     FROM evaluations e CROSS JOIN context c
   )
   SELECT q.order_id, q.arrival_date, q.date_basis, q.outcome,
-         q.age_bucket, q.days_since_arrival, q.management_status
+         q.age_bucket, q.days_since_arrival, q.management_status, q.case_id, q.row_version
   FROM projected q
   WHERE p_filter IN ('active', 'review_offer', 'abandonment_review', 'requires_review', 'resolved')
     AND p_limit BETWEEN 1 AND 50
