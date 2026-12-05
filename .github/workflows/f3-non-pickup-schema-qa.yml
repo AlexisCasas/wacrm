@@ -61,12 +61,24 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-actions-staged-test.sql
-      - name: Validate shared Logistics read RLS and same-account events (ROLLBACK)
+      - name: NR03 read RLS · prepare synthetic schema and fixtures (ROLLBACK)
         run: |
           set -euo pipefail
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-read-access-staged-test.sql
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v NR_STAGE=setup -f supabase/ci/non-pickup-read-access-staged-test.sql
+      - name: NR03 read RLS · authorized Logistics, Supervisor and cross-account isolation (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v NR_STAGE=allowed -f supabase/ci/non-pickup-read-access-staged-test.sql
+      - name: NR03 read RLS · deny viewer, deny writes and disabled account (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v NR_STAGE=denied -f supabase/ci/non-pickup-read-access-staged-test.sql
       - name: Verify staged D+20/D+30 SQL permissions and rollback (no real accounts)
         run: |
           set -euo pipefail

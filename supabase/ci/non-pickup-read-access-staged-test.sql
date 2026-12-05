@@ -60,10 +60,19 @@ BEGIN
     RAISE EXCEPTION 'access mismatch for %: cases=% events=% expected=%',name,n,e,expected;
   END IF;
 END $$;
+-- Three independently reportable CI stages with the SAME fixtures and ROLLBACK.
+-- This isolates setup vs allowed-reader vs denied-reader failures.
+SELECT (:'NR_STAGE' = 'allowed') AS test_allowed \gset
+\if :test_allowed
 SELECT pg_temp.nr_as_actor('logi',1);
 SELECT pg_temp.nr_as_actor('sup',1);
 SELECT pg_temp.nr_as_actor('foreign',1);
+\endif
+SELECT (:'NR_STAGE' = 'denied') AS test_denied \gset
+\if :test_denied
 SELECT pg_temp.nr_as_actor('viewer',0);
+\endif
+\if :test_denied
 DO $$
 BEGIN
   IF has_table_privilege('authenticated','public.non_pickup_cases','INSERT') OR
@@ -81,6 +90,7 @@ END $$;
 UPDATE public.non_pickup_case_settings SET enabled=FALSE WHERE account_id=pg_temp.nr_id('acc');
 SELECT pg_temp.nr_as_actor('logi',0);
 SELECT pg_temp.nr_as_actor('sup',0);
+\endif
 ROLLBACK;
 DO $$
 BEGIN
