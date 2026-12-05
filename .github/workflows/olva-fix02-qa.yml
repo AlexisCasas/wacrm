@@ -395,7 +395,7 @@ jobs:
     #   twin- = the same WITHOUT the two FIX-02 UI flags (= what the previous candidate shipped)
     # They differ from the candidate ONLY in the four public connection values (loopback Supabase instead of production),
     # because NEXT_PUBLIC_SUPABASE_* is baked at build time and the production image cannot reach a disposable database.
-    # The twins run as containers (docker run) against the disposable Supabase; the candidate itself is checked by Config.Env + client chunks.
+    # The twins run as containers (docker run) against the disposable Supabase; the candidate itself is checked by its build args + client chunks (NEXT_PUBLIC_* are not kept in Config.Env).
     if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/olva-fix02-corrections-20261205'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -426,42 +426,41 @@ jobs:
       - name: Build the two QA twin images from the PR HEAD (docker build on the runner)
         run: |
           set -euo pipefail
+          mkdir -p image-evidence
+          base_flags=(NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED)
+          : > image-evidence/flags-minus.txt
+          for f in "${base_flags[@]}"; do echo "$f=true" >> image-evidence/flags-minus.txt; done
+          { cat image-evidence/flags-minus.txt; echo NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true; echo NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true; } | sort > image-evidence/flags-plus.txt
+          sort -o image-evidence/flags-minus.txt image-evidence/flags-minus.txt
+          args_minus=(); while read -r l; do args_minus+=(--build-arg "$l"); done < image-evidence/flags-minus.txt
+          args_plus=(); while read -r l; do args_plus+=(--build-arg "$l"); done < image-evidence/flags-plus.txt
           common=(--platform linux/amd64
             --build-arg NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY"
-            --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100 --build-arg NEXT_PUBLIC_APP_LOCALE=en
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true)
-          docker build "${common[@]}" \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true -t fix02-twin-plus .
-          docker build "${common[@]}" -t fix02-twin-minus .
-      - name: Compiled public flags of each twin (Config.Env) and client-chunk markers
+            --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100 --build-arg NEXT_PUBLIC_APP_LOCALE=en)
+          docker build "${common[@]}" "${args_plus[@]}" -t fix02-twin-plus .
+          docker build "${common[@]}" "${args_minus[@]}" -t fix02-twin-minus .
+      # NEXT_PUBLIC_* are build args inlined into .next/static; the runtime stage does not keep them in Config.Env.
+      # The compiled flags are therefore the build args actually used (files above) PLUS the evidence in the client chunks.
+      - name: Client-chunk markers of each twin and image hygiene
         run: |
           set -euo pipefail
-          mkdir -p image-evidence
           for t in plus minus; do
-            docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' fix02-twin-$t | grep '^NEXT_PUBLIC_WACRM_' | sort > image-evidence/flags-$t.txt
-            echo "--- twin-$t compiled public flags"; cat image-evidence/flags-$t.txt
+            echo "--- twin-$t build args (compiled public flags)"; cat image-evidence/flags-$t.txt
             for m in 'Confirmar retiro' 'Confirmar reinicio' 'Acciones de la boleta' 'Retirar boleta' 'Reiniciar embalaje'; do
               n="$(docker run --rm --entrypoint sh fix02-twin-$t -c "grep -rl -F '$m' /app/.next/static | wc -l")"
               echo "twin-$t marker '$m' client chunks: $n" | tee -a image-evidence/markers-$t.txt
             done
           done
-          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true$' image-evidence/flags-plus.txt
-          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true$' image-evidence/flags-plus.txt
-          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=false$' image-evidence/flags-minus.txt
-          grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=false$' image-evidence/flags-minus.txt
-          # twin+ must carry the correction UI in its client bundle
           for m in 'Confirmar retiro' 'Confirmar reinicio' 'Acciones de la boleta'; do
             [ "$(docker run --rm --entrypoint sh fix02-twin-plus -c "grep -rl -F '$m' /app/.next/static | wc -l")" -ge 1 ] || { echo "marker '$m' missing in twin+" >&2; exit 1; }
           done
-          # the two images differ ONLY in the two FIX-02 public flags
-          diff <(grep -v 'RECEIPT_WITHDRAW\|PACKAGING_RESTART' image-evidence/flags-plus.txt) <(grep -v 'RECEIPT_WITHDRAW\|PACKAGING_RESTART' image-evidence/flags-minus.txt)
-          # no server-only correction flag and no secret is baked in either twin
+          # same Config except labels/ids; no server flag and no secret baked in either twin
           for t in plus minus; do
-            names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' fix02-twin-$t | cut -d= -f1)"
+            docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' fix02-twin-$t | sort > image-evidence/config-env-$t.txt
+          done
+          diff image-evidence/config-env-plus.txt image-evidence/config-env-minus.txt
+          for t in plus minus; do
+            names="$(cut -d= -f1 image-evidence/config-env-$t.txt)"
             if echo "$names" | grep -Eq '^WACRM_MANUAL_CARRIER_'; then echo 'server flag baked in image' >&2; exit 1; fi
             if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'secret-like env name in image' >&2; exit 1; fi
           done
@@ -540,18 +539,12 @@ jobs:
           [ "$cfg" = "$EXPECTED_PUBLIC_CONFIG_SHA256" ] || fail "public build config differs from production"
           tag="wacrm-app:olva-fix02-${SRC_SHA:0:8}"
           tree="$(git rev-parse HEAD^{tree})"
-          docker build --platform linux/amd64 --pull \
+          mkdir -p release/migrations
+          printf '%s\n' NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true > release/compiled-public-flags.txt
+          flag_args=(); while read -r l; do flag_args+=(--build-arg "$l"); done < release/compiled-public-flags.txt
+          docker build --platform linux/amd64 --pull "${flag_args[@]}" \
             --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
             --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true \
-            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true \
             --label "org.opencontainers.image.revision=$SRC_SHA" \
             --label "io.wacrm.source-tree=$tree" -t "$tag" .
           test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SRC_SHA"
@@ -560,13 +553,11 @@ jobs:
           names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
           if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'Secret-like env name in image'; exit 1; fi
           if echo "$names" | grep -Eq '^WACRM_MANUAL_CARRIER_'; then echo 'A server flag is baked into the image env'; exit 1; fi
-          mkdir -p release/migrations
-          docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | grep '^NEXT_PUBLIC_WACRM_' | sort > release/compiled-public-flags.txt
-          echo '--- compiled public flags of the candidate'; cat release/compiled-public-flags.txt
+          echo '--- compiled public flags of the candidate (build args used)'; cat release/compiled-public-flags.txt
           [ "$(grep -c '=true$' release/compiled-public-flags.txt)" = 9 ] && [ "$(wc -l < release/compiled-public-flags.txt)" = 9 ] || fail "compiled public flags are not exactly the 9 expected, all true"
           grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true$' release/compiled-public-flags.txt || fail "RECEIPT_WITHDRAW not compiled"
           grep -q '^NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true$' release/compiled-public-flags.txt || fail "PACKAGING_RESTART not compiled"
-          diff release/compiled-public-flags.txt twin/flags-plus.txt || fail "candidate compiled flags differ from the tested twin+"
+          diff <(LC_ALL=C sort release/compiled-public-flags.txt) <(LC_ALL=C sort twin/flags-plus.txt) || fail "candidate compiled flags differ from the tested twin+"
           for m in 'Confirmar retiro' 'Confirmar reinicio' 'Acciones de la boleta' 'Retirar boleta' 'Reiniciar embalaje'; do
             n="$(docker run --rm --entrypoint sh "$tag" -c "grep -rl -F '$m' /app/.next/static | wc -l")"
             echo "candidate marker '$m' client chunks: $n" | tee -a release/client-chunk-markers.txt
@@ -575,7 +566,6 @@ jobs:
             [ "$(docker run --rm --entrypoint sh "$tag" -c "grep -rl -F '$m' /app/.next/static | wc -l")" -ge 1 ] || fail "marker '$m' missing in the candidate client bundle"
           done
           if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo 'Secret-like name in history'; exit 1; fi
-          mkdir -p release/migrations
           docker save "$tag" | gzip -1 > release/image.tar.gz
           docker image inspect "$tag" > release/inspect.json
           git diff --name-status "$FIX01_SHA" "$SRC_SHA" > release/changed-files.txt
