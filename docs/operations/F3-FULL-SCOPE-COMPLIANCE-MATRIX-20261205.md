@@ -4,6 +4,8 @@
 
 **Estado de partida:** PR #262 (integración sobre Olva, CI 9/9), #277 (artefacto, contrato+CI PASS), #278 (registro workflow aislado, CI PASS). Son PR abiertos y en draft, **no mergeados**. Ni la VPS QA real ni producción fueron certificadas, y no existe aún artefacto Docker candidato. La aprobación de CI no prueba el funcionamiento productivo.
 
+> **Actualización funcional confirmada (05/12/2026):** el dueño del producto aprobó D-NR-01..04 (20/30 días desde llegada a destino, Cobranza gestiona/Logística confirma retorno/Supervisor excepciones, cancelación normal con devolución registrada vs no recogido con evaluación de costos, salida de activos solo al marcar Atendido/Solucionado). Véanse [planning funcional](F3-NON-PICKUP-FUNCTIONAL-PLAN-20261205.md) y [planning técnico](F3-NON-PICKUP-TECHNICAL-PLAN-20261205.md). **Esto no aprueba retenciones, cargos, reventa ni despliegue.** Excluir modificación de plantilla/fotografía de embalaje. Las propuestas D03–D17 conservan pendientes las decisiones no cubiertas por esas cuatro aprobaciones.
+
 ## Definición de terminado (no negociable)
 
 **FASE 3 COMPLETA =** cada fila de esta matriz implementada o excluida mediante **decisión explícita de alcance**, con casos de aceptación probados en QA aislado con datos sintéticos, evidencias de seguridad/concurrencia/RLS y regresiones Shalom/Olva/Inbox/pagos; decisiones de negocio aprobadas; migraciones validadas contra el esquema real; backup y recuperación probados; despliegue único autorizado con Claude Code; humo, piloto por cuenta y observación productivos PASS. Hasta entonces: **NO-GO para declarar cierre de Fase 3 completa**.
