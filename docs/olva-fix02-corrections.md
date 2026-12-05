@@ -109,3 +109,38 @@ Leyenda: ✅ permitido · ⛔ rechazado (código) · 🔒 requiere Supervisor.
 
 ## 7. Pruebas (ver sección “Evidencia CI” al final)
 Pruebas del encargo → dónde se cubren: 1 retiro antes de envío (F1, SQL A2–A3); 2 reemplazo (F2); 3 envío incierto bloquea retiro (F3, SQL A5); 4 Supervisor para enviadas (F4, F11, SQL A6); 5 reiniciar sin plantilla (F5, SQL B1–B2); 6 fotos históricas (F5, unit evidence, SQL B2); 7 reinicio bloqueado con envío incierto (F6, SQL B4); 8 permisos (F8, SQL A8/B7, verify-manual-corrections); 9 repeticiones y concurrencia (F9, SQL idempotencia); 10 regresión Shalom completa (vitest `shalom`/`logistics`/`payments`, E2E OLVA-INT-04, fases A/B/C, F8 Shalom control). Fase G: flags apagados.
+
+## 8. Flags: qué controla cada variable (todos APAGADOS por defecto)
+
+| Variable | Tipo | Qué habilita | Estado en el despliegue base |
+|---|---|---|---|
+| `WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED` | servidor (runtime) | `POST …/manual-carrier-documents/[id]/withdraw` (retirar boleta) | **sin definir** → la ruta responde 403 |
+| `WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED` | servidor (runtime) | `POST …/manual-packaging/restart` (reiniciar embalaje) | **sin definir** → 403 |
+| `WACRM_MANUAL_CARRIER_PROCESSED_RESTART_ENABLED` | servidor (runtime) | además, reiniciar un pedido ya *Procesado* (solo Supervisor + confirmación) | **sin definir** → 403 |
+| `NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED`, `…_PACKAGING_RESTART_ENABLED`, `…_PROCESSED_RESTART_ENABLED` | público (se fija al **construir** la imagen) | muestra el menú «Retirar boleta» y el botón «Reiniciar embalaje» | **no incluidos en la imagen candidata** → la UI de correcciones no existe en el bundle |
+
+Además de estos, las rutas exigen el `WACRM_MANUAL_CARRIER_WRITE_ENABLED` ya vigente. La lectura del historial (`GET …/manual-corrections`) no escribe nada.
+Activar correcciones después del cutover requiere (1) una imagen reconstruida con los `NEXT_PUBLIC_…` correspondientes y (2) las variables de servidor del cuadro; el usuario decide ambos pasos. Esta imagen **no activa nada**. Con la UI incluida y los flags de servidor apagados, la interfaz explica que la función aún no está habilitada y no cambia nada (fase G).
+
+## 9. Compatibilidad de esquema con la imagen de producción (24c7f0e2)
+
+Prueba aislada (job `compat`, base de datos desechable, datos sintéticos): se arranca Supabase **solo con las migraciones de producción**, se cargan 200 000 filas sintéticas en `order_manual_carrier_packaging`, y después:
+
+1. **Bajo contención** (otra transacción mantiene un bloqueo en la tabla): la migración 20261224000001 falla en pocos segundos por `lock_timeout=3s` y **no deja ningún cambio parcial** (instantánea idéntica a la inicial).
+2. **Aplicación con los límites de producción** (`lock_timeout=3s`, `statement_timeout=60s`) de las dos migraciones; se mide el tiempo de cada una sobre la tabla cargada (incluye `DROP/ADD CONSTRAINT` con validación completa).
+3. **Firmas sin cambio**: `start_manual_carrier_packaging(uuid,uuid,uuid,uuid)` y `claim_manual_packaging_dispatch(uuid,uuid,uuid,text,text,text)` conservan argumentos, tipo de retorno, `SECURITY DEFINER`, permisos y `search_path`; una sola sobrecarga de cada una.
+4. **Re-ejecutable**: dos aplicaciones adicionales de ambas migraciones no cambian nada.
+5. **El código de producción (24c7f0e2) contra el esquema migrado**: se construye 24c7f0e2 y se ejecutan sus fases E2E A, B y C (con WhatsApp simulado) sobre la base ya migrada.
+6. **Recuperación**: ver sección 10.
+
+Implicación operativa: las migraciones se aplican **antes** del cambio de imagen y un rollback de imagen deja el SQL nuevo sin problema. La única combinación no soportada: si se usó «Reiniciar embalaje» (filas `restarted`) y luego se vuelve a la imagen 24c7f0e2, esa imagen no conoce ese estado; por eso la recuperación SQL **se niega a ejecutarse** mientras existan filas `restarted`, y con los flags apagados no pueden aparecer.
+
+## 10. SQL de recuperación (`supabase/release/olva-fix02-rollback.sql`, no es migración)
+
+Restaura las definiciones previas de `start_manual_carrier_packaging` (de 20261222000003) y `claim_manual_packaging_dispatch` (de 20261222000006) con sus permisos, y el `CHECK` `manual_carrier_packaging_status_check` = `('packing','processed','finalized')`. **Conserva** las tablas aditivas, los triggers de guarda y las funciones de retiro/reinicio (sin `DROP`). Se niega (`FIX02_ROLLBACK_REFUSED`) si hay filas `restarted`. Uso:
+
+```bash
+PGOPTIONS='-c lock_timeout=3s -c statement_timeout=60s' psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f supabase/release/olva-fix02-rollback.sql
+```
+
+Probado en la base desechable: rechazo con una fila `restarted`, restauración exacta (hash del cuerpo, permisos y `CHECK` idénticos a la línea base) y re-aplicación posterior de FIX-02. El mismo archivo viaja en el artefacto del candidato.

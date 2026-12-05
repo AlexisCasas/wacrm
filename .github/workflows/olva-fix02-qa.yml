@@ -12,6 +12,7 @@ permissions:
 
 env:
   FIX01_SHA: 24c7f0e2cd32eb864d254adb624eff54cf01184a
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
 jobs:
   qa:
@@ -232,4 +233,242 @@ jobs:
             scripts/qa/olva-int04/e2e/playwright-report
             test-results
           if-no-files-found: warn
+          retention-days: 7
+
+  compat:
+    # The PRODUCTION code (24c7f0e2, the image running now) against the schema AFTER the FIX-02 migrations, plus
+    # migration safety (prod session limits, contention, idempotency, ALTER on a loaded table) and the recovery SQL.
+    if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/olva-fix02-corrections-20261205'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+      HEAD_DIR: ${{ github.workspace }}
+      COMPAT_OUT: ${{ runner.temp }}/compat-out
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - name: Production code worktree (24c7f0e2) and its own dependencies
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$FIX01_SHA" "$HEAD_SHA"
+          git worktree add --detach "$RUNNER_TEMP/base" "$FIX01_SHA"
+          test "$(git -C "$RUNNER_TEMP/base" rev-parse HEAD)" = "$FIX01_SHA"
+          cd "$RUNNER_TEMP/base" && npm ci
+      - name: Disposable Supabase with the PRODUCTION migrations only (no FIX-02 yet)
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set -euo pipefail
+          test ! -e supabase/migrations/20261224000000_manual_receipt_withdrawal.sql
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+      - name: Baseline of the two replaced functions and the status CHECK
+        working-directory: ${{ runner.temp }}/base
+        run: bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" baseline
+      - name: Load 200k synthetic packaging rows, then migrate under contention (must fail fast, no partial change)
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set -euo pipefail
+          bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" load
+          bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" locktest
+      - name: Apply FIX-02 with production session limits (lock_timeout=3s, statement_timeout=60s), signatures unchanged, re-executable
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set -euo pipefail
+          bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" migrate
+          bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" rerun
+          bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" unload
+      - name: Production build of 24c7f0e2 (public flags identical to the running image)
+        working-directory: ${{ runner.temp }}/base
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'true'
+        run: npm run build
+      - name: Install Chromium
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - name: Seed synthetic data (production seed of 24c7f0e2)
+        working-directory: ${{ runner.temp }}/base
+        run: node scripts/qa/olva-fix01/seed.mjs
+      - name: 'OLD CODE on NEW SCHEMA, phase A (gates, packaging and send OFF)'
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-a.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-a.json
+          FIX01_PHASE: A
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set -euo pipefail
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+          nohup npx next start -p 3100 > app-a.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase A server
+        if: always()
+        working-directory: ${{ runner.temp }}/base
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: 'OLD CODE on NEW SCHEMA, phase B (packaging and send ON, simulated WhatsApp)'
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-b.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-b.json
+          FIX01_PHASE: B
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set -euo pipefail
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-b.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase B server
+        if: always()
+        working-directory: ${{ runner.temp }}/base
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: 'OLD CODE on NEW SCHEMA, phase C (Pago pendiente 24h, real Flow engine)'
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-c.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-c.json
+          FIX01_PHASE: C
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set -euo pipefail
+          node scripts/qa/olva-fix01/seed-pp.mjs
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-c.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase C server
+        if: always()
+        working-directory: ${{ runner.temp }}/base
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: Recovery SQL refuses with a restarted row, then restores the pre-FIX-02 definitions exactly, then FIX-02 re-applies
+        working-directory: ${{ runner.temp }}/base
+        run: |
+          set -euo pipefail
+          bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" rollback-refusal
+          bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" rollback
+          psql "$(bash "$HEAD_DIR/scripts/qa/voucher-drafts/db-url.sh")" -X -v ON_ERROR_STOP=1 -f "$HEAD_DIR/supabase/ci/other-carriers-manual-flow-test.sql"
+          bash "$HEAD_DIR/scripts/qa/olva-fix02/compat.sh" migrate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: olva-fix02-compat
+          path: |
+            ${{ runner.temp }}/compat-out
+            ${{ runner.temp }}/base/app-*.log
+            ${{ runner.temp }}/base/scripts/qa/olva-fix01/playwright-report-*
+            ${{ runner.temp }}/base/scripts/qa/olva-fix01/test-results-*
+          if-no-files-found: warn
+          retention-days: 7
+
+  candidate:
+    # Candidate image for FIX-02, built on the GitHub runner (never on the VPS) from the PR HEAD, only after QA and compat are green.
+    # Public build config and NEXT_PUBLIC_WACRM_MANUAL_CARRIER_* are IDENTICAL to production. The three FIX-02 public flags are NOT set:
+    # the correction UI is not in this bundle and every correction server flag stays unset (OFF). Enabling them later is a separate decision.
+    needs: [qa, compat]
+    if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/olva-fix02-corrections-20261205'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      EXPECTED_PUBLIC_CONFIG_SHA256: bbca458092377271bf488db108a0c47f44a93f7c18b1661e797c199f26feb804
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false, ref: '${{ github.event.pull_request.head.sha }}' }
+      - name: Build exactly the validated PR HEAD and inspect
+        run: |
+          set -euo pipefail
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
+          SRC_SHA="$HEAD_SHA"
+          [ "$(git rev-parse HEAD)" = "$SRC_SHA" ] || fail "checkout is not the PR HEAD"
+          git merge-base --is-ancestor "$FIX01_SHA" "$SRC_SHA" || fail "production base 24c7f0e2 is not an ancestor"
+          [ -z "$(git diff --name-only --diff-filter=DMRT "$FIX01_SHA" "$SRC_SHA" -- supabase/migrations/)" ] || fail "an existing migration was modified"
+          expected=$'supabase/migrations/20261224000000_manual_receipt_withdrawal.sql\nsupabase/migrations/20261224000001_manual_packaging_restart.sql'
+          [ "$(git diff --name-only --diff-filter=A "$FIX01_SHA" "$SRC_SHA" -- supabase/migrations/ | sort)" = "$expected" ] || fail "added migrations are not exactly the two FIX-02 files"
+          prot="$(git diff --name-only "$FIX01_SHA" "$SRC_SHA" | grep -E 'src/lib/orders/(shalom|payments)/|logistics/packaging\.ts|whatsapp/send-message\.ts|^src/lib/flows/|dni|src/lib/orders/logistics/vouchers' || true)"
+          [ -z "$prot" ] || fail "Shalom/payments/vouchers/DNI/flows files changed: $prot"
+          cfg="$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
+          [ "$cfg" = "$EXPECTED_PUBLIC_CONFIG_SHA256" ] || fail "public build config differs from production"
+          tag="wacrm-app:olva-fix02-${SRC_SHA:0:8}"
+          tree="$(git rev-parse HEAD^{tree})"
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --label "org.opencontainers.image.revision=$SRC_SHA" \
+            --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag")" = "$SRC_SHA"
+          test "$(docker image inspect -f '{{index .Config.Labels "io.wacrm.source-tree"}}' "$tag")" = "$tree"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL'; then echo 'Secret-like env name in image'; exit 1; fi
+          if echo "$names" | grep -Eq 'WACRM_MANUAL_CARRIER_(RECEIPT_WITHDRAW|PACKAGING_RESTART|PROCESSED_RESTART)'; then echo 'A correction flag is baked into the image env'; exit 1; fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$tag" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then echo 'Secret-like name in history'; exit 1; fi
+          mkdir -p release/migrations
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          docker image inspect "$tag" > release/inspect.json
+          git diff --name-status "$FIX01_SHA" "$SRC_SHA" > release/changed-files.txt
+          cp supabase/migrations/20261224000000_manual_receipt_withdrawal.sql supabase/migrations/20261224000001_manual_packaging_restart.sql release/migrations/
+          cp supabase/release/olva-fix02-rollback.sql release/
+          {
+            echo "SOURCE_SHA=$SRC_SHA"
+            echo "SOURCE_TREE=$tree"
+            echo "BASE_PRODUCTION_SHA=$FIX01_SHA"
+            echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "IMAGE_TAR_SHA256=$(sha256sum release/image.tar.gz | cut -d' ' -f1)"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$cfg"
+            echo "NEW_MIGRATIONS=20261224000000,20261224000001 (additive; apply BEFORE the image cutover; copies in migrations/)"
+            echo "RECOVERY_SQL=olva-fix02-rollback.sql (restores pre-FIX-02 functions and CHECK; keeps additive tables)"
+            echo "SERVER_FLAGS=none set. Corrections need runtime WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED / _PACKAGING_RESTART_ENABLED (/ _PROCESSED_RESTART_ENABLED) AND the correction UI public build flags, which this image does not include"
+            echo "DEPLOYED=false"
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: olva-fix02-candidate-${{ github.event.pull_request.head.sha }}
+          path: release/
+          if-no-files-found: error
           retention-days: 7
