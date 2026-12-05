@@ -221,15 +221,21 @@ test('mobile viewport: the right panel is hidden by the existing layout below lg
   await ctx.close()
 })
 
-test('rate limit on the write route, and no WhatsApp call during the whole run', async () => {
-  // Comercial is refused (403) before anything changes; after the per-user budget the route answers 429
+test('rate limit on the write route (Comercial is refused before the limiter), and no WhatsApp call during the whole run', async () => {
   const cv = await conversation('AC Rate')
   const o = await order(cv, 'rate', true)
-  const statuses = []
-  for (let i = 0; i < 13; i += 1) statuses.push((await U.comm.request.post(api(o))).status())
-  expect(statuses).toContain(429)
-  expect(statuses.filter((s) => s === 200)).toHaveLength(0)
+  // Comercial never reaches the limiter: 403 every time, nothing changes
+  const denied = []
+  for (let i = 0; i < 12; i += 1) denied.push((await U.comm.request.post(api(o))).status())
+  expect(denied.every((s) => s === 403)).toBe(true)
   expect(await closure(o)).toHaveLength(0)
+  // an allowed actor hammering the route: the first call closes, repeats are idempotent, and the per-user budget ends in 429
+  const statuses = []
+  for (let i = 0; i < 14; i += 1) statuses.push((await U.sup.request.post(api(o))).status())
+  expect(statuses[0]).toBe(200)
+  expect(statuses).toContain(429)
+  expect(statuses.filter((s) => s !== 200 && s !== 429)).toHaveLength(0)
+  expect(await closure(o)).toHaveLength(1)
   expect(metaCalls()).toHaveLength(0)
   expect(blockedCalls()).toHaveLength(0)
 })
