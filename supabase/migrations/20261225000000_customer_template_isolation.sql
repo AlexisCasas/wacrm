@@ -1,5 +1,6 @@
 -- Constrain customer-template functions to a dedicated non-login, non-superuser owner.
 -- Existing data, template content, delivery status and function signatures remain unchanged.
+BEGIN;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'wacrm_customer_template_owner') THEN
@@ -34,11 +35,14 @@ CREATE POLICY order_customer_template_dispatches_select ON public.order_customer
 
 -- ALTER OWNER requires CREATE on the target schema; revoke it in the same migration.
 GRANT CREATE ON SCHEMA public TO wacrm_customer_template_owner;
+-- PostgreSQL 16+ requires the executor to have SET ROLE when changing ownership.
+GRANT wacrm_customer_template_owner TO CURRENT_USER WITH SET TRUE;
 ALTER FUNCTION public.begin_order_customer_template(uuid,uuid,uuid,text) OWNER TO wacrm_customer_template_owner;
 ALTER FUNCTION public.mark_order_customer_template_sending(uuid,uuid,uuid) OWNER TO wacrm_customer_template_owner;
 ALTER FUNCTION public.finish_order_customer_template(uuid,uuid,uuid,text,uuid,text,text) OWNER TO wacrm_customer_template_owner;
 ALTER FUNCTION public.resolve_order_customer_template(uuid,uuid,uuid,text) OWNER TO wacrm_customer_template_owner;
 REVOKE CREATE ON SCHEMA public FROM wacrm_customer_template_owner;
+REVOKE wacrm_customer_template_owner FROM CURRENT_USER;
 
 REVOKE ALL ON FUNCTION public.begin_order_customer_template(uuid,uuid,uuid,text), public.mark_order_customer_template_sending(uuid,uuid,uuid),
   public.finish_order_customer_template(uuid,uuid,uuid,text,uuid,text,text), public.resolve_order_customer_template(uuid,uuid,uuid,text)
@@ -46,3 +50,5 @@ REVOKE ALL ON FUNCTION public.begin_order_customer_template(uuid,uuid,uuid,text)
 GRANT EXECUTE ON FUNCTION public.begin_order_customer_template(uuid,uuid,uuid,text), public.mark_order_customer_template_sending(uuid,uuid,uuid),
   public.finish_order_customer_template(uuid,uuid,uuid,text,uuid,text,text), public.resolve_order_customer_template(uuid,uuid,uuid,text)
   TO service_role;
+
+COMMIT;
