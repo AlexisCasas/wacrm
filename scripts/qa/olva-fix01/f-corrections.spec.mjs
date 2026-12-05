@@ -1,0 +1,490 @@
+// OLVA-FIX-02 corrections. PHASE F: correction flags ON (+ send, resolution, packaging); PHASE G: correction server flags OFF.
+// Real browser, Next routes, Auth, RLS, private Storage, PostgreSQL. WhatsApp simulated by meta-mock.cjs. Synthetic data only.
+import { test, expect } from '@playwright/test'
+import { admin, seed, login, base, png, jpeg, jpegOld, sha256, setMode, metaCalls, blockedCalls, configureManual, uploadReceipt, uploadPhoto } from './common.mjs'
+
+test.describe.configure({ mode: 'serial' })
+const phase = process.env.FIX01_PHASE
+const LIMIT = { withdraw: 10, restart: 10, rsend: 10, psend: 10 }
+const stamps = new Map()
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// Stay below the per-user rate limits of the routes so a legitimate QA run never sees a 429.
+async function budget(who, bucket, n = 1) {
+  const k = `${who}:${bucket}`
+  for (;;) {
+    const now = Date.now()
+    const live = (stamps.get(k) ?? []).filter((t) => now - t < 61_000)
+    if (live.length + n <= LIMIT[bucket] - 1) { stamps.set(k, [...live, ...Array(n).fill(now)]); return }
+    await sleep(Math.max(1000, 61_000 - (now - live[0])))
+  }
+}
+let U
+let phoneSeq = phase === 'G' ? 51900002000 : 51900001000
+async function newOrder(name) {
+  phoneSeq += 1
+  const c = await admin.from('contacts').insert({ account_id: seed.account, user_id: seed.sup, phone: String(phoneSeq), name }).select('id').single()
+  const cv = await admin.from('conversations').insert({ account_id: seed.account, user_id: seed.sup, contact_id: c.data.id }).select('id').single()
+  const o = await admin.from('order_confirmations').insert({
+    account_id: seed.account, conversation_id: cv.data.id, customer_name: name, phone: String(phoneSeq), product: 'Producto sintético',
+    quantity: 1, price: 99, destination: 'Lima', seller_name: 'QA', confirmed_by_name: 'QA', request_key: `f2-${phase}-${name.replace(/[^A-Za-z0-9]/g, '-')}`, delivery_status: 'held',
+  }).select('id').single()
+  if (o.error) throw new Error(JSON.stringify(o.error))
+  return o.data.id
+}
+async function manualOrder(name, receipts = 1) {
+  const o = await newOrder(name)
+  await configureManual(U.sup, o, 'Olva QA')
+  const docs = []
+  for (let i = 0; i < receipts; i++) docs.push(await uploadReceipt(U.sup, o, `f2-${phase}-${name.replace(/[^A-Za-z0-9]/g, '-')}-${i}`))
+  return { o, docs }
+}
+const post = async (page, path, data) => page.request.post(path, { data })
+const withdraw = async (who, o, d, key, reason, ack) => {
+  await budget(who, 'withdraw')
+  return post(U[who], `${base(o)}/manual-carrier-documents/${d}/withdraw`, { request_key: key, reason, ...(ack ? { acknowledge_sent: true } : {}) })
+}
+const restart = async (who, o, key, reason, ack) => {
+  await budget(who, 'restart')
+  return post(U[who], `${base(o)}/manual-packaging/restart`, { request_key: key, reason, ...(ack ? { acknowledge_sent_message: true } : {}) })
+}
+const pack = async (o) => (await admin.from('order_manual_carrier_packaging').select('status,receipt_document_id,started_at').eq('order_id', o).maybeSingle()).data
+const withdrawals = async (o) => (await admin.from('order_manual_carrier_document_withdrawals').select('*').eq('order_id', o)).data
+const restarts = async (o) => (await admin.from('order_manual_packaging_restarts').select('*').eq('order_id', o)).data
+const rdisp = async (o) => (await admin.from('order_manual_carrier_receipt_dispatches').select('id,status,request_key,document_id').eq('order_id', o)).data
+const pdisp = async (o) => (await admin.from('order_manual_packaging_dispatches').select('id,status,request_key').eq('order_id', o)).data
+const startPacking = async (o, doc) => { const r = await post(U.sup, `${base(o)}/manual-packaging/start`, { receipt_document_id: doc }); expect(r.status(), await r.text()).toBe(200) }
+async function photo(o, key, buf = jpeg) { const r = await uploadPhoto(U.sup, o, key, buf); expect(r.status(), await r.text()).toBe(201); return (await r.json()).evidence.id }
+async function sendTemplate(who, o, key, evidenceId) {
+  await budget(who, 'psend')
+  return post(U[who], `${base(o)}/manual-packaging/send`, { request_key: key, evidence_id: evidenceId })
+}
+async function sendReceipt(who, o, d, key) {
+  await budget(who, 'rsend')
+  return post(U[who], `${base(o)}/manual-carrier-documents/${d}/send`, { request_key: key })
+}
+async function openDrawer(page, name) {
+  await page.goto('/confirmed-orders')
+  await page.getByRole('button', { name: `Ver el pedido de ${name}` }).click()
+  return page.getByRole('dialog', { name: /detalle/i })
+}
+
+test.beforeAll(async ({ browser }) => {
+  U = {}
+  for (const [who, email] of [['sup', seed.emails.sup], ['logi', seed.emails.logi], ['comm', seed.emails.comm], ['out', seed.emails.out]]) {
+    const ctx = await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })
+    U[who] = await ctx.newPage()
+    await login(U[who], email)
+  }
+})
+
+if (phase === 'F') {
+  test('F1 (1) withdraw a receipt before it is sent: recorded, hidden, original kept', async () => {
+    setMode('ok')
+    const { o, docs } = await manualOrder('F1 Retiro', 2)
+    const [d1, d2] = docs
+    expect((await withdraw('logi', o, d1, 'f1-w', '')).status()).toBe(400)
+    expect((await withdraw('logi', o, d1, 'f1-w', 'x'.repeat(501))).status()).toBe(400)
+    expect(await withdrawals(o)).toHaveLength(0)
+    const r = await withdraw('logi', o, d1, 'f1-w', 'Boleta de otro pedido')
+    expect(r.status(), await r.text()).toBe(200)
+    expect(await r.json()).toMatchObject({ status: 'withdrawn', changed: true, was_sent: false })
+    const rows = await withdrawals(o)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ document_id: d1, actor_user_id: seed.logi, actor_role: 'logistics', reason: 'Boleta de otro pedido', was_sent: false })
+    // original document and its private file are untouched
+    const doc = (await admin.from('order_manual_carrier_documents').select('storage_path').eq('id', d1).single()).data
+    const dl = await admin.storage.from('order-docs').download(doc.storage_path)
+    expect(dl.error).toBeNull()
+    expect(sha256(Buffer.from(await dl.data.arrayBuffer()))).toBe(sha256(png))
+    // hidden from the active list, present in history
+    const list = await (await U.logi.request.get(`${base(o)}/manual-carrier-documents`)).json()
+    expect(list.documents.map((d) => d.id)).toEqual([d2])
+    expect(list.withdrawn_documents.map((d) => d.id)).toEqual([d1])
+    const hist = await (await U.logi.request.get(`${base(o)}/manual-corrections`)).json()
+    expect(hist.receipt_withdrawals[0]).toMatchObject({ document_id: d1, reason: 'Boleta de otro pedido', actor_role: 'logistics' })
+    // repeated operation: same key and a different key are both no-ops
+    expect((await (await withdraw('logi', o, d1, 'f1-w', 'Boleta de otro pedido')).json()).changed).toBe(false)
+    expect((await (await withdraw('sup', o, d1, 'f1-w-other', 'otra')).json()).changed).toBe(false)
+    expect(await withdrawals(o)).toHaveLength(1)
+    // the signed URL of the original is still readable for audit
+    expect((await U.logi.request.get(`${base(o)}/manual-carrier-documents/${d1}/url`)).status()).toBe(200)
+    expect(metaCalls()).toHaveLength(0)
+  })
+
+  test('F2 (2) a replacement can be uploaded and selected; the withdrawn one can be neither sent nor selected', async () => {
+    const { o, docs: [d1] } = await manualOrder('F2 Reemplazo')
+    expect((await withdraw('logi', o, d1, 'f2-w', 'Foto borrosa')).status()).toBe(200)
+    const sendWithdrawn = await sendReceipt('sup', o, d1, 'f2-send')
+    expect(sendWithdrawn.status()).toBe(409)
+    expect((await sendWithdrawn.json()).error).toBe('document_withdrawn')
+    expect(await rdisp(o)).toHaveLength(0)
+    const selectOld = await post(U.sup, `${base(o)}/manual-packaging/start`, { receipt_document_id: d1 })
+    expect(selectOld.status()).toBe(409)
+    expect((await selectOld.json()).error).toBe('receipt_withdrawn')
+    expect(await pack(o)).toBeNull()
+    const fresh = await uploadReceipt(U.sup, o, 'f2-new')
+    await startPacking(o, fresh)
+    expect((await pack(o)).receipt_document_id).toBe(fresh)
+    expect(metaCalls()).toHaveLength(0)
+    expect(blockedCalls()).toHaveLength(0)
+  })
+
+  test('F3 (3) an uncertain receipt dispatch blocks the withdrawal until it is reconciled', async () => {
+    const { o, docs: [d] } = await manualOrder('F3 Incierto')
+    setMode('timeout')
+    const before = metaCalls().length
+    const s = await sendReceipt('sup', o, d, 'f3-send')
+    expect(s.status()).toBe(409)
+    expect(metaCalls().length).toBe(before + 1)
+    setMode('ok')
+    const rows = await rdisp(o)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].status).toBe('uncertain')
+    const blocked = await withdraw('logi', o, d, 'f3-w', 'Quiero retirarla')
+    expect(blocked.status()).toBe(409)
+    expect((await blocked.json()).error).toBe('dispatch_unreconciled')
+    const asSup = await withdraw('sup', o, d, 'f3-w2', 'Quiero retirarla', true)
+    expect((await asSup.json()).error).toBe('dispatch_unreconciled')
+    expect(await withdrawals(o)).toHaveLength(0)
+    expect(metaCalls().length).toBe(before + 1)
+    // reconcile as NOT sent through the existing resolution endpoint, then the withdrawal works
+    const resolved = await post(U.sup, `${base(o)}/manual-carrier-documents/${d}/resolve`, { dispatch_id: rows[0].id, resolution: 'confirmed_not_sent', reason: 'Verificado en el panel de Meta' })
+    expect(resolved.status(), await resolved.text()).toBe(200)
+    expect((await withdraw('logi', o, d, 'f3-w3', 'Ahora si')).status()).toBe(200)
+    expect((await rdisp(o))[0].status).toBe('failed')
+    expect(metaCalls().length).toBe(before + 1)
+  })
+
+  test('F4 (4) a receipt already sent needs Supervisor review; the WhatsApp message is never unsent', async () => {
+    const { o, docs: [d] } = await manualOrder('F4 Enviada')
+    const sent = await sendReceipt('sup', o, d, 'f4-send')
+    expect(sent.status(), await sent.text()).toBe(200)
+    const calls = metaCalls().length
+    const l = await withdraw('logi', o, d, 'f4-w1', 'Se envio la equivocada')
+    expect(l.status()).toBe(409)
+    expect((await l.json()).error).toBe('supervisor_review_required')
+    const s1 = await withdraw('sup', o, d, 'f4-w2', 'Se envio la equivocada')
+    expect((await s1.json()).error).toBe('sent_acknowledgement_required')
+    expect(await withdrawals(o)).toHaveLength(0)
+    const s2 = await withdraw('sup', o, d, 'f4-w3', 'Se envio la equivocada', true)
+    expect(s2.status(), await s2.text()).toBe(200)
+    expect(await s2.json()).toMatchObject({ changed: true, was_sent: true })
+    expect((await withdrawals(o))[0]).toMatchObject({ actor_role: 'supervisor', was_sent: true, supervisor_reviewed: true })
+    expect((await rdisp(o))[0].status).toBe('sent')
+    expect(metaCalls().length).toBe(calls)
+    // and it cannot be sent again
+    const again = await sendReceipt('sup', o, d, 'f4-send-2')
+    expect(again.status()).toBe(409)
+    expect(metaCalls().length).toBe(calls)
+  })
+
+  test('F5 (5)(6) restart packaging with no template sent: photos kept as history and never reused', async () => {
+    const { o, docs: [d1, d2] } = await manualOrder('F5 Reinicio', 2)
+    await startPacking(o, d1)
+    const oldPhoto = await photo(o, 'f5-photo-old', jpegOld)
+    const before = await pack(o)
+    expect((await restart('logi', o, 'f5-r', '')).status()).toBe(400)
+    const r = await restart('logi', o, 'f5-r', 'Embale el paquete equivocado')
+    expect(r.status(), await r.text()).toBe(200)
+    expect(await r.json()).toMatchObject({ status: 'restarted', changed: true, had_sent_message: false })
+    expect((await pack(o)).status).toBe('restarted')
+    const rs = await restarts(o)
+    expect(rs).toHaveLength(1)
+    expect(rs[0]).toMatchObject({ actor_user_id: seed.logi, actor_role: 'logistics', reason: 'Embale el paquete equivocado', from_status: 'packing', prior_receipt_document_id: d1 })
+    expect(rs[0].historical_evidence_ids).toEqual([oldPhoto])
+    expect((await admin.from('order_manual_packaging_evidence').select('id').eq('id', oldPhoto)).data).toHaveLength(1)
+    // payment side untouched; the order is "before packaging" for the UI
+    expect((await admin.from('order_logistics').select('order_id').eq('order_id', o)).data).toHaveLength(0)
+    const st = await (await U.logi.request.get(`${base(o)}/manual-status`)).json()
+    expect(st).toMatchObject({ status: 'pending', restarted: true, open_dispatch: false, template_sent: false })
+    // no photo can be uploaded or sent until a new cycle starts
+    expect((await uploadPhoto(U.sup, o, 'f5-while-restarted', jpeg)).status()).toBe(409)
+    // new cycle with a different receipt
+    await startPacking(o, d2)
+    const after = await pack(o)
+    expect(after.receipt_document_id).toBe(d2)
+    expect(Date.parse(after.started_at)).toBeGreaterThan(Date.parse(before.started_at))
+    const ev = await (await U.sup.request.get(`${base(o)}/manual-packaging/evidence`)).json()
+    expect(ev.evidence).toHaveLength(0)
+    expect(ev.historical_evidence.map((e) => e.id)).toEqual([oldPhoto])
+    const useOld = await sendTemplate('sup', o, 'f5-send-old', oldPhoto)
+    expect(useOld.status()).toBe(409)
+    expect((await useOld.json()).error).toBe('manual_header_evidence_required')
+    expect(metaCalls()).toHaveLength(0)
+    expect(await pdisp(o)).toHaveLength(0)
+    // a new photo is accepted and is exactly what Meta receives
+    const newPhoto = await photo(o, 'f5-photo-new', jpeg)
+    const ok = await sendTemplate('sup', o, 'f5-send-new', newPhoto)
+    expect(ok.status(), await ok.text()).toBe(200)
+    const calls = metaCalls()
+    expect(calls).toHaveLength(1)
+    expect(calls[0].header.sha256).toBe(sha256(jpeg))
+    expect(calls[0].header.sha256).not.toBe(sha256(jpegOld))
+    expect((await pack(o)).status).toBe('processed')
+  })
+
+  test('F6 (7) an uncertain or in-flight template dispatch blocks the restart until reconciled', async () => {
+    const { o, docs: [d] } = await manualOrder('F6 Bloqueo')
+    await startPacking(o, d)
+    const ph = await photo(o, 'f6-photo')
+    setMode('timeout')
+    const before = metaCalls().length
+    const s = await sendTemplate('sup', o, 'f6-send', ph)
+    expect(s.status()).toBe(409)
+    expect((await s.json()).error).toBe('send_uncertain')
+    setMode('ok')
+    expect(metaCalls().length).toBe(before + 1)
+    const rows = await pdisp(o)
+    expect(rows.map((x) => x.status)).toEqual(['uncertain'])
+    for (const who of ['logi', 'sup']) {
+      const r = await restart(who, o, `f6-r-${who}`, 'Quiero reiniciar', who === 'sup')
+      expect(r.status()).toBe(409)
+      expect((await r.json()).error).toBe('dispatch_unreconciled')
+    }
+    expect((await pack(o)).status).toBe('packing')
+    expect(await restarts(o)).toHaveLength(0)
+    expect(metaCalls().length).toBe(before + 1)
+    const res = await admin.rpc('resolve_manual_packaging_dispatch', { p_account: seed.account, p_actor: seed.sup, p_dispatch: rows[0].id, p_resolution: 'confirmed_not_sent' })
+    expect(res.error).toBeNull()
+    expect((await restart('logi', o, 'f6-r-final', 'Conciliado: no salio')).status()).toBe(200)
+    expect(metaCalls().length).toBe(before + 1)
+  })
+
+  test('F7 Procesado: Supervisor only, explicit acknowledgement, message never reverted, old key retired', async () => {
+    const { o, docs: [d1, d2] } = await manualOrder('F7 Procesado', 2)
+    await startPacking(o, d1)
+    const ph = await photo(o, 'f7-photo-1', jpegOld)
+    expect((await sendTemplate('sup', o, 'f7-send-1', ph)).status()).toBe(200)
+    expect((await pack(o)).status).toBe('processed')
+    const calls = metaCalls().length
+    const l = await restart('logi', o, 'f7-r1', 'Foto equivocada', true)
+    expect((await l.json()).error).toBe('supervisor_review_required')
+    const noAck = await restart('sup', o, 'f7-r2', 'Foto equivocada')
+    expect((await noAck.json()).error).toBe('sent_acknowledgement_required')
+    expect((await pack(o)).status).toBe('processed')
+    const ok = await restart('sup', o, 'f7-r3', 'Foto equivocada', true)
+    expect(ok.status(), await ok.text()).toBe(200)
+    expect(await ok.json()).toMatchObject({ status: 'restarted', had_sent_message: true })
+    expect(metaCalls().length).toBe(calls)
+    expect((await pdisp(o)).map((x) => x.status)).toEqual(['sent'])
+    expect((await admin.from('order_manual_packaging_dispatch_supersessions').select('dispatch_id').eq('order_id', o)).data).toHaveLength(1)
+    // new cycle: the old key is retired, the old photo is history, a deliberate new send is possible
+    await startPacking(o, d2)
+    const retired = await sendTemplate('sup', o, 'f7-send-1', ph)
+    expect(retired.status()).toBe(409)
+    expect((await retired.json()).error).toBe('request_key_retired')
+    const ph2 = await photo(o, 'f7-photo-2', jpeg)
+    const second = await sendTemplate('sup', o, 'f7-send-2', ph2)
+    expect(second.status(), await second.text()).toBe(200)
+    expect(metaCalls().length).toBe(calls + 1)
+    expect((await pdisp(o)).filter((x) => x.status === 'sent')).toHaveLength(2)
+  })
+
+  test('F8 (8) permissions: Commercial, outsider, anonymous and cross-account are refused with no change', async () => {
+    const { o, docs: [d] } = await manualOrder('F8 Permisos')
+    await startPacking(o, d)
+    const spare = await uploadReceipt(U.sup, o, 'f8-spare')
+    for (const who of ['comm', 'out']) {
+      for (const [path, data] of [
+        [`${base(o)}/manual-carrier-documents/${spare}/withdraw`, { request_key: `f8-${who}-w`, reason: 'x' }],
+        [`${base(o)}/manual-packaging/restart`, { request_key: `f8-${who}-r`, reason: 'x' }],
+      ]) {
+        const r = await post(U[who], path, data)
+        expect([403, 404], `${who} ${path} -> ${r.status()}`).toContain(r.status())
+      }
+      expect([403, 404]).toContain((await U[who].request.get(`${base(o)}/manual-corrections`)).status())
+    }
+    for (const path of [`${base(o)}/manual-carrier-documents/${spare}/withdraw`, `${base(o)}/manual-packaging/restart`]) {
+      const anon = await fetch(`http://127.0.0.1:3100${path}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json' }, body: '{}' })
+      expect([307, 401, 403, 404]).toContain(anon.status)
+    }
+    expect(await withdrawals(o)).toHaveLength(0)
+    expect(await restarts(o)).toHaveLength(0)
+    expect((await pack(o)).status).toBe('packing')
+    // supervisor of ANOTHER account on this order
+    const x = await post(U.out, `${base(o)}/manual-packaging/restart`, { request_key: 'f8-cross', reason: 'x' })
+    expect([403, 404]).toContain(x.status())
+    // Shalom control order: manual-only operations are refused and nothing changes
+    const w = await withdraw('logi', seed.S.order, spare, 'f8-shalom-w', 'x')
+    expect(w.status()).toBe(409)
+    const r = await restart('logi', seed.S.order, 'f8-shalom-r', 'x')
+    expect(r.status()).toBe(409)
+    expect((await r.json()).error).toBe('manual_mode_required')
+    expect(((await (await U.sup.request.get(`${base(seed.S.order)}/tracking-mode`)).json()).tracking_mode)).toBe('shalom')
+    expect(await withdrawals(seed.S.order)).toHaveLength(0)
+    // invalid input
+    expect((await post(U.sup, `${base(o)}/manual-packaging/restart`, { request_key: 'bad key!', reason: 'x' })).status()).toBe(400)
+    expect((await post(U.sup, `${base('not-a-uuid')}/manual-packaging/restart`, { request_key: 'k', reason: 'x' })).status()).toBe(400)
+  })
+
+  test('F9 (9) repeated and concurrent operations are idempotent and consistent', async () => {
+    const { o, docs: [d1, d2] } = await manualOrder('F9 Concurrencia', 2)
+    // 5 parallel withdrawals of the same receipt with the same key -> one record
+    await budget('logi', 'withdraw', 5)
+    const same = await Promise.all(Array.from({ length: 5 }, () => post(U.logi, `${base(o)}/manual-carrier-documents/${d1}/withdraw`, { request_key: 'f9-w', reason: 'Carrera' })))
+    const bodies = await Promise.all(same.map(async (r) => ({ s: r.status(), b: await r.json() })))
+    expect(bodies.every((x) => x.s === 200), JSON.stringify(bodies)).toBe(true)
+    expect(bodies.filter((x) => x.b.changed === true)).toHaveLength(1)
+    expect(await withdrawals(o)).toHaveLength(1)
+    // 4 parallel withdrawals with DIFFERENT keys for another receipt -> still one record
+    await budget('logi', 'withdraw', 4)
+    const diff = await Promise.all(Array.from({ length: 4 }, (_, i) => post(U.logi, `${base(o)}/manual-carrier-documents/${d2}/withdraw`, { request_key: `f9-w-${i}`, reason: 'Carrera' })))
+    expect((await Promise.all(diff.map(async (r) => (await r.json()).changed))).filter(Boolean)).toHaveLength(1)
+    expect((await withdrawals(o)).filter((w) => w.document_id === d2)).toHaveLength(1)
+
+    // parallel restarts: same key -> one event; different keys -> exactly one winner, the rest are "not started"
+    const p = await manualOrder('F9 Reinicio')
+    await startPacking(p.o, p.docs[0])
+    await budget('logi', 'restart', 4)
+    const rs = await Promise.all(Array.from({ length: 4 }, () => post(U.logi, `${base(p.o)}/manual-packaging/restart`, { request_key: 'f9-r', reason: 'Carrera' })))
+    expect(rs.every((r) => r.status() === 200)).toBe(true)
+    expect(await restarts(p.o)).toHaveLength(1)
+    const q = await manualOrder('F9 Reinicio 2')
+    await startPacking(q.o, q.docs[0])
+    await budget('logi', 'restart', 4)
+    const rq = await Promise.all(Array.from({ length: 4 }, (_, i) => post(U.logi, `${base(q.o)}/manual-packaging/restart`, { request_key: `f9-rq-${i}`, reason: 'Carrera' })))
+    expect(rq.filter((r) => r.status() === 200)).toHaveLength(1)
+    expect(await restarts(q.o)).toHaveLength(1)
+
+    // restart racing a template send: either order is acceptable, but the result must be consistent
+    const c = await manualOrder('F9 Send vs Restart')
+    await startPacking(c.o, c.docs[0])
+    const ph = await photo(c.o, 'f9-photo')
+    const before = metaCalls().length
+    await budget('sup', 'psend')
+    await budget('logi', 'restart')
+    const [sendRes, restartRes] = await Promise.all([
+      post(U.sup, `${base(c.o)}/manual-packaging/send`, { request_key: 'f9-send', evidence_id: ph }),
+      post(U.logi, `${base(c.o)}/manual-packaging/restart`, { request_key: 'f9-race-r', reason: 'Carrera' }),
+    ])
+    const sentRows = (await pdisp(c.o)).filter((x) => x.status === 'sent')
+    const status = (await pack(c.o)).status
+    const sentCalls = metaCalls().length - before
+    expect(sentCalls).toBe(sentRows.length)
+    if (sentRows.length === 1) {
+      // send won: the restart of a Procesado order is refused to Logistics and nothing was reverted
+      expect(sendRes.status()).toBe(200)
+      expect(status).toBe('processed')
+      expect(restartRes.status()).toBe(409)
+      expect(await restarts(c.o)).toHaveLength(0)
+    } else {
+      // restart won: the send never claimed a dispatch and nothing left to Meta
+      expect(restartRes.status()).toBe(200)
+      expect(status).toBe('restarted')
+      expect(sendRes.status()).not.toBe(200)
+      expect(sentCalls).toBe(0)
+    }
+  })
+
+  test('F10 UI: per-receipt menu, confirmation with mandatory reason, packaging restart, visible history', async ({ browser }) => {
+    const { o, docs: [d1, d2] } = await manualOrder('F10 Interfaz', 2)
+    const page = await (await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })).newPage()
+    await login(page, seed.emails.sup)
+    const drawer = await openDrawer(page, 'F10 Interfaz')
+    const section = drawer.getByLabel('Seguimiento manual de otra agencia')
+    await section.getByRole('button', { name: /Acciones de la boleta/ }).first().click()
+    await section.getByRole('menuitem', { name: 'Retirar boleta' }).click()
+    const dialog = section.getByRole('dialog', { name: 'Retirar boleta' })
+    await expect(dialog.getByRole('button', { name: 'Confirmar retiro' })).toBeDisabled()
+    await dialog.getByLabel('Motivo de corrección').fill('La boleta es de otro cliente')
+    await dialog.getByRole('button', { name: 'Confirmar retiro' }).click()
+    await expect(section.getByText(/Boleta retirada\. Queda en el historial/)).toBeVisible()
+    await expect(section.getByText('Boletas retiradas')).toBeVisible()
+    await expect(section.getByText(/Motivo: La boleta es de otro cliente/)).toBeVisible()
+    const rows = await withdrawals(o)
+    expect(rows).toHaveLength(1)
+    const kept = [d1, d2].filter((x) => x !== rows[0].document_id)[0]
+    // the withdrawn receipt is no longer an option for packaging
+    const select = drawer.getByLabel('Boleta logística')
+    await expect(select.locator('option')).toHaveCount(2)
+    await select.selectOption(kept)
+    page.once('dialog', (dd) => dd.accept())
+    await drawer.getByRole('button', { name: 'Iniciar embalaje manual' }).click()
+    await expect(drawer.getByText('En embalaje')).toBeVisible()
+    // restart from the packaging section
+    await drawer.getByRole('button', { name: 'Reiniciar embalaje' }).click()
+    const rd = drawer.getByRole('dialog', { name: 'Reiniciar embalaje' })
+    await expect(rd.getByRole('button', { name: 'Confirmar reinicio' })).toBeDisabled()
+    await rd.getByLabel('Motivo de corrección').fill('Elegí mal la boleta')
+    await rd.getByRole('button', { name: 'Confirmar reinicio' }).click()
+    await expect(drawer.getByText(/Embalaje reiniciado\. Las fotos anteriores quedan solo como historial/)).toBeVisible()
+    await expect(drawer.getByText(/Motivo: Elegí mal la boleta/)).toBeVisible()
+    expect((await pack(o)).status).toBe('restarted')
+    await expect(drawer.getByLabel('Boleta logística')).toBeVisible()
+    await page.context().close()
+  })
+
+  test('F11 UI: sent receipt asks Supervisor acknowledgement; Logistics only sees the review requirement', async ({ browser }) => {
+    const { o, docs: [d] } = await manualOrder('F11 Enviada UI')
+    expect((await sendReceipt('sup', o, d, 'f11-send')).status()).toBe(200)
+    const calls = metaCalls().length
+    const lctx = await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })
+    const lp = await lctx.newPage()
+    await login(lp, seed.emails.logi)
+    // routing: logistics only opens orders handed off to its stage
+    await admin.from('conversation_routing').insert({ conversation_id: (await admin.from('order_confirmations').select('conversation_id').eq('id', o).single()).data.conversation_id, account_id: seed.account, stage: 'logistics' })
+    const ld = await openDrawer(lp, 'F11 Enviada UI')
+    const ls = ld.getByLabel('Seguimiento manual de otra agencia')
+    await ls.getByRole('button', { name: /Acciones de la boleta/ }).click()
+    await expect(ls.getByRole('menuitem', { name: 'Retirar boleta' })).toBeDisabled()
+    await expect(ls.getByText(/requiere revisión de un Supervisor/)).toBeVisible()
+    await lctx.close()
+    const sctx = await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })
+    const sp = await sctx.newPage()
+    await login(sp, seed.emails.sup)
+    const sd = await openDrawer(sp, 'F11 Enviada UI')
+    const ss = sd.getByLabel('Seguimiento manual de otra agencia')
+    await ss.getByRole('button', { name: /Acciones de la boleta/ }).click()
+    await ss.getByRole('menuitem', { name: 'Retirar boleta' }).click()
+    const dialog = ss.getByRole('dialog', { name: 'Retirar boleta' })
+    await dialog.getByLabel('Motivo de corrección').fill('Boleta enviada por error')
+    await dialog.getByRole('button', { name: 'Confirmar retiro' }).click()
+    await expect(dialog.getByText(/no se puede deshacer/)).toBeVisible()
+    expect(await withdrawals(o)).toHaveLength(0)
+    await dialog.getByRole('checkbox').check()
+    await dialog.getByRole('button', { name: 'Confirmar retiro' }).click()
+    await expect(ss.getByText(/ya enviada al cliente/)).toBeVisible()
+    expect(metaCalls().length).toBe(calls)
+    await sctx.close()
+  })
+}
+
+if (phase === 'G') {
+  test('G1 correction server flags OFF: both endpoints refuse, nothing changes, read-only history still works', async ({ browser }) => {
+    const { o, docs: [d] } = await manualOrder('G1 Apagado')
+    await startPacking(o, d)
+    const spare = await uploadReceipt(U.sup, o, 'g1-spare')
+    for (const who of ['sup', 'logi']) {
+      const w = await post(U[who], `${base(o)}/manual-carrier-documents/${spare}/withdraw`, { request_key: `g1-w-${who}`, reason: 'x' })
+      expect(w.status()).toBe(403)
+      expect((await w.json()).error).toBe('manual_receipt_withdraw_not_enabled')
+      const r = await post(U[who], `${base(o)}/manual-packaging/restart`, { request_key: `g1-r-${who}`, reason: 'x' })
+      expect(r.status()).toBe(403)
+      expect((await r.json()).error).toBe('manual_packaging_restart_not_enabled')
+    }
+    expect(await withdrawals(o)).toHaveLength(0)
+    expect(await restarts(o)).toHaveLength(0)
+    expect((await pack(o)).status).toBe('packing')
+    expect((await U.sup.request.get(`${base(o)}/manual-corrections`)).status()).toBe(200)
+    // UI: the actions exist (public flags in the build) but the server answer is explained and nothing changes
+    const page = await (await browser.newContext({ baseURL: 'http://127.0.0.1:3100' })).newPage()
+    await login(page, seed.emails.sup)
+    const drawer = await openDrawer(page, 'G1 Apagado')
+    const section = drawer.getByLabel('Seguimiento manual de otra agencia')
+    await section.getByRole('button', { name: /Acciones de la boleta/ }).first().click()
+    await section.getByRole('menuitem', { name: 'Retirar boleta' }).click()
+    const dialog = section.getByRole('dialog', { name: 'Retirar boleta' })
+    await dialog.getByLabel('Motivo de corrección').fill('Prueba apagada')
+    await dialog.getByRole('button', { name: 'Confirmar retiro' }).click()
+    await expect(dialog.getByText(/Retirar boletas todavía no está habilitado\. No se cambió nada/)).toBeVisible()
+    await drawer.getByRole('button', { name: 'Reiniciar embalaje' }).click()
+    const rd = drawer.getByRole('dialog', { name: 'Reiniciar embalaje' })
+    await rd.getByLabel('Motivo de corrección').fill('Prueba apagada')
+    await rd.getByRole('button', { name: 'Confirmar reinicio' }).click()
+    await expect(rd.getByText(/Reiniciar el embalaje todavía no está habilitado\. No se cambió el pedido/)).toBeVisible()
+    expect(await withdrawals(o)).toHaveLength(0)
+    expect(await restarts(o)).toHaveLength(0)
+    expect(metaCalls()).toHaveLength(0)
+    await page.context().close()
+  })
+}

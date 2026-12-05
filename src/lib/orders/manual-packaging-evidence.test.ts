@@ -59,25 +59,46 @@ describe('manual packaging evidence upload (synthetic, no network)', () => {
 
 describe('dbManualHeaderSource', () => {
   const evId = '66666666-6666-4666-8666-666666666666'
-  it('filters by account, order AND the selected photo id', async () => {
-    const calls: Array<[string, unknown]> = []
-    const chain: Record<string, unknown> = {}
-    chain.select = vi.fn(() => chain)
-    chain.eq = vi.fn((c: string, v: unknown) => { calls.push([c, v]); return chain })
-    chain.maybeSingle = vi.fn().mockResolvedValue({ data: { account_id: accountId, order_id: orderId, storage_bucket: 'order-docs', storage_path: 'p', mime_type: 'image/jpeg' }, error: null })
-    const admin = { from: vi.fn(() => chain) } as unknown as SupabaseClient
-    const doc = await dbManualHeaderSource(admin, accountId, orderId, evId)
+  const cycleStart = '2026-12-05T10:00:00.000Z'
+  function adminFor(opts: { packaging: unknown; photo: unknown; photoError?: unknown }) {
+    const calls: Array<[string, string, unknown]> = []
+    const from = vi.fn((table: string) => {
+      const chain: Record<string, unknown> = {}
+      chain.select = vi.fn(() => chain)
+      chain.eq = vi.fn((c: string, v: unknown) => { calls.push([table, c, v]); return chain })
+      chain.maybeSingle = vi.fn().mockResolvedValue(table === 'order_manual_carrier_packaging'
+        ? { data: opts.packaging, error: null }
+        : { data: opts.photo, error: opts.photoError ?? null })
+      return chain
+    })
+    return { admin: { from } as unknown as SupabaseClient, from, calls }
+  }
+  const photo = (created_at: string) => ({ account_id: accountId, order_id: orderId, storage_bucket: 'order-docs', storage_path: 'p', mime_type: 'image/jpeg', created_at })
+  it('filters by account, order AND the selected photo id, inside the current cycle', async () => {
+    const a = adminFor({ packaging: { status: 'packing', started_at: cycleStart }, photo: photo('2026-12-05T10:05:00.000Z') })
+    const doc = await dbManualHeaderSource(a.admin, accountId, orderId, evId)
     expect(doc?.mime_type).toBe('image/jpeg')
-    expect(calls).toEqual([['account_id', accountId], ['order_id', orderId], ['id', evId]])
-    expect(admin.from).toHaveBeenCalledWith('order_manual_packaging_evidence')
+    expect(a.calls.filter(([t]) => t === 'order_manual_packaging_evidence').map(([, c, v]) => [c, v]))
+      .toEqual([['account_id', accountId], ['order_id', orderId], ['id', evId]])
+    expect(a.from).toHaveBeenCalledWith('order_manual_packaging_evidence')
+  })
+  it('a photo from an earlier packaging cycle is history and is never usable as a header', async () => {
+    const a = adminFor({ packaging: { status: 'packing', started_at: cycleStart }, photo: photo('2026-12-05T09:59:59.000Z') })
+    expect(await dbManualHeaderSource(a.admin, accountId, orderId, evId)).toBeNull()
+  })
+  it('no photo is usable while packaging is not open (restarted, processed or never started)', async () => {
+    for (const packaging of [{ status: 'restarted', started_at: cycleStart }, { status: 'processed', started_at: cycleStart }, null]) {
+      const a = adminFor({ packaging, photo: photo('2026-12-05T10:05:00.000Z') })
+      expect(await dbManualHeaderSource(a.admin, accountId, orderId, evId)).toBeNull()
+    }
   })
   it('returns null without an id, on error, or when there is no row', async () => {
     const admin = { from: vi.fn() } as unknown as SupabaseClient
     expect(await dbManualHeaderSource(admin, accountId, orderId)).toBeNull()
     expect(admin.from).not.toHaveBeenCalled()
-    const chain: Record<string, unknown> = {}
-    for (const k of ['select', 'eq']) chain[k] = vi.fn(() => chain)
-    chain.maybeSingle = vi.fn().mockResolvedValue({ data: null, error: { code: 'x' } })
-    expect(await dbManualHeaderSource({ from: () => chain } as unknown as SupabaseClient, accountId, orderId, evId)).toBeNull()
+    const e = adminFor({ packaging: { status: 'packing', started_at: cycleStart }, photo: null, photoError: { code: 'x' } })
+    expect(await dbManualHeaderSource(e.admin, accountId, orderId, evId)).toBeNull()
+    const n = adminFor({ packaging: { status: 'packing', started_at: cycleStart }, photo: null })
+    expect(await dbManualHeaderSource(n.admin, accountId, orderId, evId)).toBeNull()
   })
 })

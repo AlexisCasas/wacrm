@@ -1,0 +1,235 @@
+name: OLVA-FIX-02 isolated QA
+
+# Runs ONLY on GitHub-hosted runners with a disposable loopback Supabase and synthetic data.
+# WhatsApp is simulated by scripts/qa/olva-fix01/meta-mock.cjs; no production secret is used.
+# Stacked on OLVA-FIX-01 (PR #268, 24c7f0e2). Never deploys anything.
+on:
+  pull_request:
+    branches: [integ/release03-shalom-20261204]
+
+permissions:
+  contents: read
+
+env:
+  FIX01_SHA: 24c7f0e2cd32eb864d254adb624eff54cf01184a
+
+jobs:
+  qa:
+    if: github.repository == 'AlexisCasas/wacrm' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/olva-fix02-corrections-20261205'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: 'true'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: 'true'
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: 'true'
+      WACRM_MANUAL_CARRIER_SEND_ENABLED: 'false'
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Diff is additive and scoped (existing migrations, Shalom, payments, Flows untouched)
+        run: |
+          set -euo pipefail
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
+          git merge-base --is-ancestor "$FIX01_SHA" HEAD || fail "branch is not stacked on FIX-01 (#268)"
+          git diff --name-status "$FIX01_SHA"...HEAD | tee diff.txt
+          changed="$(git diff --name-only --diff-filter=DMRT "$FIX01_SHA"...HEAD -- supabase/migrations/)"
+          [ -z "$changed" ] || fail "existing migrations touched: $changed"
+          expected=$'supabase/migrations/20261224000000_manual_receipt_withdrawal.sql\nsupabase/migrations/20261224000001_manual_packaging_restart.sql'
+          actual="$(git diff --name-only --diff-filter=A "$FIX01_SHA"...HEAD -- supabase/migrations/ | sort)"
+          [ "$actual" = "$expected" ] || fail "unexpected added migrations: $actual"
+          prot="$(git diff --name-only "$FIX01_SHA"...HEAD | grep -E 'src/lib/orders/(shalom|payments)/|logistics/packaging\.ts|whatsapp/send-message\.ts|^src/lib/flows/|dni|src/lib/orders/logistics/vouchers' || true)"
+          [ -z "$prot" ] || fail "protected files touched: $prot"
+          # No physical delete anywhere in the new SQL.
+          ! grep -nEi '(^|[^_a-z])(delete[[:space:]]+from|truncate|drop[[:space:]]+table)' supabase/migrations/20261224000000_manual_receipt_withdrawal.sql supabase/migrations/20261224000001_manual_packaging_restart.sql || fail "destructive SQL in new migrations"
+          # Server flags are default OFF: no deploy/env file may enable them.
+          ! git diff "$FIX01_SHA"...HEAD -- . ':!docs' ':!.github' ':!scripts/qa' | grep -E '^\+.*WACRM_MANUAL_CARRIER_(RECEIPT_WITHDRAW|PACKAGING_RESTART|PROCESSED_RESTART)_ENABLED[=:][[:space:]]*.?true' || fail "a correction flag is enabled outside QA"
+          node scripts/release/migration-ledger.cjs verify
+      - name: Typecheck and lint
+        run: |
+          npx tsc --noEmit
+          npx eslint src/lib/orders src/components/orders "src/app/api/orders/logistics"
+      - name: Disposable Supabase with all migrations (incl. FIX-02)
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: SQL QA (existing manual-carrier + FIX-02 corrections)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test; do
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - name: Unit, mocked-WhatsApp, UI and Shalom/payments regression
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/orders/shalom --no-file-parallelism
+          npx vitest run src/lib/orders/logistics --no-file-parallelism
+          npx vitest run src/lib/orders/payments --no-file-parallelism
+          npx vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts src/lib/orders/manual-packaging-evidence.test.ts src/lib/orders/manual-carrier-template-safety.test.ts src/lib/orders/manual-carrier-route-gates.test.ts src/lib/orders/manual-carrier-corrections.test.ts src/lib/orders/manual-carrier-error-messages.test.ts
+          npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics src/components/inbox/inbox-carrier-shipping.test.tsx
+      - name: Production build (public flags identical to the release image)
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW: ''
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING: ''
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS: ''
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PROCESSED_RESTART_ENABLED: 'true'
+        run: npm run build
+      - name: Install Chromium
+        run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - name: Seed synthetic accounts, orders, WhatsApp config and template
+        run: node scripts/qa/olva-fix01/seed.mjs
+      - name: E2E phase A (production-like server flags, packaging and send OFF)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-a.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-a.json
+          FIX01_PHASE: A
+        run: |
+          set -euo pipefail
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+          nohup npx next start -p 3100 > app-a.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase A server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: E2E phase B (packaging and send ON, simulated WhatsApp transport)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-b.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-b.json
+          FIX01_PHASE: B
+        run: |
+          set -euo pipefail
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-b.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase B server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: E2E phase C (Pago pendiente 24h, real Flow engine, simulated WhatsApp, roles, accounts, time)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-c.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-c.json
+          FIX01_PHASE: C
+        run: |
+          set -euo pipefail
+          node scripts/qa/olva-fix01/seed-pp.mjs
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-c.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase C server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: 'E2E phase F (corrections ON - withdraw receipt, restart packaging, uncertain and sent guards, roles, concurrency, UI)'
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-f.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-f.json
+          FIX01_PHASE: F
+        run: |
+          set -euo pipefail
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true \
+          WACRM_MANUAL_CARRIER_PROCESSED_RESTART_ENABLED=true \
+          nohup npx next start -p 3100 > app-f.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase F server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: 'E2E phase G (correction server flags OFF - refused, nothing changes, UI explains)'
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-g.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-g.json
+          FIX01_PHASE: G
+        run: |
+          set -euo pipefail
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=false WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-g.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: Stop phase G server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: Regression E2E (existing OLVA-INT-04 manual flow, Shalom separation, cross-account)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-r.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-r.json
+        run: |
+          set -euo pipefail
+          node scripts/qa/olva-int04/e2e/seed.mjs
+          if curl -s -o /dev/null --max-time 1 http://127.0.0.1:3100/login; then echo 'port 3100 still in use' >&2; exit 1; fi
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=false WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+          nohup npx next start -p 3100 > app-r.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-int04/e2e/playwright.config.mjs
+          bash scripts/qa/olva-fix01/stop-server.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: olva-fix02-qa
+          path: |
+            diff.txt
+            app-*.log
+            scripts/qa/olva-fix01/playwright-report-*
+            scripts/qa/olva-fix01/test-results-*
+            scripts/qa/olva-int04/e2e/playwright-report
+            test-results
+          if-no-files-found: warn
+          retention-days: 7

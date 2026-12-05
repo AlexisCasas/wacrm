@@ -23,6 +23,7 @@ const RECEIPT_SEND: Record<string, string> = {
   manual_receipt_send_not_enabled: 'El envío de boletas por WhatsApp todavía no está habilitado. No se envió nada.',
   manual_mode_required: 'Este pedido no está en seguimiento manual. No se envió nada.',
   document_not_found: 'La boleta ya no está disponible. No se envió nada.',
+  document_withdrawn: 'Esta boleta fue retirada y ya no se puede enviar. No se envió nada.',
   invalid_document_type: 'El tipo de archivo de la boleta no se puede enviar. No se envió nada.',
   order_without_conversation: 'El pedido no tiene una conversación de WhatsApp asociada. No se envió nada.',
   conversation_forbidden: 'No tienes acceso a la conversación de este pedido. No se envió nada.',
@@ -51,6 +52,7 @@ const PACKAGING_START: Record<string, string> = {
   manual_receipt_required: 'Selecciona una boleta de transporte registrada para este pedido.',
   packaging_already_started: 'El embalaje ya se inició con otra boleta. Actualiza la pantalla para ver el estado.',
   invalid_receipt_document_id: 'Selecciona una boleta de transporte válida.',
+  receipt_withdrawn: 'Esa boleta fue retirada. Selecciona otra boleta registrada.',
   not_found: 'No tienes acceso a este pedido o ya no existe.',
   forbidden: 'No tienes permiso para iniciar el embalaje.',
   rate_limited: 'Demasiados intentos seguidos. Espera un minuto y reintenta.',
@@ -68,4 +70,63 @@ export function packagingStartMessage(failure: ManualCarrierFailure): string {
   if (PACKAGING_START[code]) return PACKAGING_START[code]
   if (failure.status === 403) return PACKAGING_START.forbidden
   return 'No se pudo confirmar el inicio. Revisa el estado del pedido antes de intentarlo otra vez.'
+}
+
+// ---- OLVA-FIX-02: corrections (withdraw a receipt, restart packaging) ----
+
+const RECEIPT_WITHDRAW: Record<string, string> = {
+  manual_receipt_withdraw_not_enabled: 'Retirar boletas todavía no está habilitado. No se cambió nada.',
+  manual_mode_required: 'Este pedido no está en seguimiento manual. No se cambió nada.',
+  document_not_found: 'La boleta ya no está disponible. No se cambió nada.',
+  reason_required: 'Escribe el motivo de la corrección (máximo 500 caracteres).',
+  invalid_request_key: 'No se pudo preparar la operación. Actualiza la pantalla e inténtalo de nuevo.',
+  invalid_id: 'No se pudo identificar la boleta. Actualiza la pantalla.',
+  dispatch_unreconciled: 'Esta boleta tiene un envío en curso o sin confirmar. Revisa y concilia el envío antes de retirarla.',
+  receipt_in_use: 'Esta boleta se usa en el embalaje del pedido. Reinicia el embalaje antes de retirarla.',
+  supervisor_review_required: 'Esta boleta ya se envió al cliente. Solo un Supervisor puede revisar y retirarla.',
+  sent_acknowledgement_required: 'Confirma que entiendes que el mensaje ya enviado al cliente no se puede deshacer.',
+  request_key_conflict: 'La operación ya se usó con otra boleta. Actualiza la pantalla e inténtalo de nuevo.',
+  not_authorized: 'No tienes permiso para retirar boletas. No se cambió nada.',
+  forbidden: 'No tienes permiso para retirar boletas. No se cambió nada.',
+  rate_limited: 'Demasiados intentos seguidos. Espera un minuto y reintenta.',
+}
+
+/** A definite refusal (4xx) changed nothing; network failures and 5xx may have, so the UI re-reads the order. */
+export function correctionRejected(failure: ManualCarrierFailure): boolean {
+  return failure.status >= 400 && failure.status < 500
+}
+
+export function receiptWithdrawMessage(failure: ManualCarrierFailure): string {
+  const code = failure.body?.error ?? ''
+  if (failure.status === 429) return RECEIPT_WITHDRAW.rate_limited
+  if (RECEIPT_WITHDRAW[code]) return RECEIPT_WITHDRAW[code]
+  if (failure.status === 403) return RECEIPT_WITHDRAW.forbidden
+  if (correctionRejected(failure)) return 'No se pudo retirar la boleta. No se cambió nada.'
+  return 'No se pudo confirmar el retiro. Actualiza la pantalla para ver el estado antes de reintentar.'
+}
+
+const PACKAGING_RESTART: Record<string, string> = {
+  manual_packaging_restart_not_enabled: 'Reiniciar el embalaje todavía no está habilitado. No se cambió el pedido.',
+  manual_processed_restart_not_enabled: 'Reabrir un pedido ya procesado todavía no está habilitado. No se cambió el pedido.',
+  manual_mode_required: 'Este pedido no está en seguimiento manual. No se cambió el pedido.',
+  manual_packaging_not_started: 'El embalaje de este pedido no está iniciado. No hay nada que reiniciar.',
+  reason_required: 'Escribe el motivo de la corrección (máximo 500 caracteres).',
+  invalid_request_key: 'No se pudo preparar la operación. Actualiza la pantalla e inténtalo de nuevo.',
+  dispatch_unreconciled: 'Hay un envío de plantilla en curso o sin confirmar. Concílialo antes de reiniciar el embalaje.',
+  supervisor_review_required: 'La plantilla de embalaje ya se envió al cliente. Solo un Supervisor puede reabrir este pedido.',
+  sent_acknowledgement_required: 'Confirma que entiendes que el mensaje ya enviado al cliente no se puede deshacer.',
+  reopen_required: 'El pedido está finalizado. Un Supervisor debe reabrirlo primero a Procesado.',
+  request_key_conflict: 'La operación ya se usó en otro pedido. Actualiza la pantalla e inténtalo de nuevo.',
+  not_authorized: 'No tienes permiso para reiniciar el embalaje. No se cambió el pedido.',
+  forbidden: 'No tienes permiso para reiniciar el embalaje. No se cambió el pedido.',
+  rate_limited: 'Demasiados intentos seguidos. Espera un minuto y reintenta.',
+}
+
+export function packagingRestartMessage(failure: ManualCarrierFailure): string {
+  const code = failure.body?.error ?? ''
+  if (failure.status === 429) return PACKAGING_RESTART.rate_limited
+  if (PACKAGING_RESTART[code]) return PACKAGING_RESTART[code]
+  if (failure.status === 403) return PACKAGING_RESTART.forbidden
+  if (correctionRejected(failure)) return 'No se pudo reiniciar el embalaje. No se cambió el pedido.'
+  return 'No se pudo confirmar el reinicio. Actualiza la pantalla para ver el estado antes de reintentar.'
 }

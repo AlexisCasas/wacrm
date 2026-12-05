@@ -23,27 +23,36 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     if (orderError) return NextResponse.json({ error: 'internal_error' }, { status: 500 })
     if (!order) return NextResponse.json({ error: 'not_found' }, { status: 404 })
 
-    const [mode, packing, actor] = await Promise.all([
+    const [mode, packing, actor, dispatches] = await Promise.all([
       auth.ctx.supabase.from('order_tracking_modes').select('tracking_mode')
         .eq('account_id', auth.ctx.accountId).eq('order_id', orderId).maybeSingle(),
       auth.ctx.supabase.from('order_manual_carrier_packaging').select('status')
         .eq('account_id', auth.ctx.accountId).eq('order_id', orderId).maybeSingle(),
       auth.ctx.supabase.from('profiles').select('operational_role')
         .eq('account_id', auth.ctx.accountId).eq('user_id', auth.ctx.userId).maybeSingle(),
+      auth.ctx.supabase.from('order_manual_packaging_dispatches').select('id, status')
+        .eq('account_id', auth.ctx.accountId).eq('order_id', orderId),
     ])
-    if (mode.error || packing.error || actor.error) {
+    if (mode.error || packing.error || actor.error || dispatches.error) {
       return NextResponse.json({ error: 'manual_status_unavailable' }, { status: 503 })
     }
     if (mode.data?.tracking_mode !== 'manual') {
       return NextResponse.json({ error: 'manual_mode_required' }, { status: 409 })
     }
-    const status = packing.data?.status ?? 'pending'
+    // FIX-02: a restarted cycle is "before packaging" for every consumer of this endpoint.
+    const stored = packing.data?.status ?? 'pending'
+    const status = stored === 'restarted' ? 'pending' : stored
     if (!['pending', 'packing', 'processed', 'finalized'].includes(status)) {
       return NextResponse.json({ error: 'manual_status_inconsistent' }, { status: 503 })
     }
+    const rows = dispatches.data ?? []
     return NextResponse.json({
       status,
       can_reopen: actor.data?.operational_role === 'supervisor',
+      // Drives which corrections the UI offers; the database decides every real outcome.
+      restarted: stored === 'restarted',
+      open_dispatch: rows.some((d) => ['claimed', 'sending', 'uncertain'].includes(d.status as string)),
+      template_sent: rows.some((d) => d.status === 'sent'),
     }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     return toErrorResponse(error)

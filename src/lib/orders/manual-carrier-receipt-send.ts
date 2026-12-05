@@ -31,6 +31,12 @@ export async function sendManualCarrierReceipt(
     .eq('account_id', ctx.accountId).eq('order_id', orderId).eq('id', documentId).maybeSingle()
   if (docError) return fail(503, 'document_unavailable')
   if (!doc) return fail(404, 'document_not_found')
+  // FIX-02: a withdrawn receipt is never sent (the database enforces the same rule).
+  const { data: withdrawn, error: withdrawnError } = await ctx.supabase
+    .from('order_manual_carrier_document_withdrawals').select('id')
+    .eq('account_id', ctx.accountId).eq('document_id', documentId).maybeSingle()
+  if (withdrawnError) return fail(503, 'document_unavailable')
+  if (withdrawn) return fail(409, 'document_withdrawn')
   const messageType = doc.mime_type === 'application/pdf' ? 'document' : 'image'
   if (messageType === 'image' && !['image/jpeg','image/png','image/webp'].includes(doc.mime_type)) {
     return fail(415, 'invalid_document_type')
