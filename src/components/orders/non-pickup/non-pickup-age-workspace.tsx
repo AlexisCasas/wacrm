@@ -218,7 +218,7 @@ export function NonPickupAgeWorkspace() {
           </ol>
           {historyBefore !== null && <Button size="sm" variant="outline" type="button" disabled={historyLoading} onClick={() => void loadHistory(historyCase, historyBefore)}>Historial anterior</Button>}
         </section>
-      )
+      )}
     </section>
   );
 }
