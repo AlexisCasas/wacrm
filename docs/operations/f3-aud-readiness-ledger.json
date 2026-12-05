@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "purpose": "F3-01B AUD-01..AUD-14 readiness ledger; passing its structural test is NOT a claim F3 is complete",
+  "states": {
+    "engine": "Implemented only in F3-01B detector; needs approved enablement and isolated VPS QA",
+    "separate": "Implemented in separately gated F3 module; not part of F3-01B detector",
+    "pending": "Not implemented; must not be silently counted as covered"
+  },
+  "catalog": [
+    {
+      "code": "AUD-01",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    },
+    {
+      "code": "AUD-02",
+      "state": "pending",
+      "blocker": "Persist and classify ambiguous match evidence; no safe automatic matching by guess"
+    },
+    {
+      "code": "AUD-03",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    },
+    {
+      "code": "AUD-04",
+      "state": "pending",
+      "blocker": "D10: required fields per operational phase"
+    },
+    {
+      "code": "AUD-05",
+      "state": "pending",
+      "blocker": "D09: inactivity threshold after confirmation"
+    },
+    {
+      "code": "AUD-06",
+      "state": "pending",
+      "blocker": "D09: time since validated voucher without packaging"
+    },
+    {
+      "code": "AUD-07",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    },
+    {
+      "code": "AUD-08",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    },
+    {
+      "code": "AUD-09",
+      "state": "pending",
+      "blocker": "D09: stale Shalom tracking threshold"
+    },
+    {
+      "code": "AUD-10",
+      "state": "separate",
+      "evidence": "supabase/migrations/20261211000000_shalom_no_pickup_detection.sql",
+      "owner": "F3-02A",
+      "blocker": "Real Shalom date and isolated VPS QA still required"
+    },
+    {
+      "code": "AUD-11",
+      "state": "pending",
+      "blocker": "Payment uncertainty condition and trusted source not approved"
+    },
+    {
+      "code": "AUD-12",
+      "state": "separate",
+      "evidence": "supabase/migrations/20261213000000_late_cancellation_requests.sql",
+      "owner": "F3-03A",
+      "blocker": "Request only; D03/D05 needed for final resolution"
+    },
+    {
+      "code": "AUD-13",
+      "state": "pending",
+      "blocker": "Definition of duplicate or inconsistent match; operator exception"
+    },
+    {
+      "code": "AUD-14",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    }
+  ],
+  "conditional": {
+    "code": "AUD-15",
+    "state": "not_in_base_catalog",
+    "blocker": "D16: authorized exhaustive Shalom guide source"
+  },
+  "completion": "NO_GO until all 14 codes have executed accepted behavior, all policy gates approved, VPS QA certified, F3-03B/F3-04B/F3-04C implemented, and explicit deploy GO."
+}
