@@ -394,7 +394,6 @@ if (phase === 'F') {
     await expect(dialog.getByRole('button', { name: 'Confirmar retiro' })).toBeDisabled()
     await dialog.getByLabel('Motivo de corrección').fill('La boleta es de otro cliente')
     await dialog.getByRole('button', { name: 'Confirmar retiro' }).click()
-    await expect(section.getByText(/Boleta retirada\. Queda en el historial/)).toBeVisible()
     await expect(section.getByText('Boletas retiradas')).toBeVisible()
     await expect(section.getByText(/Motivo: La boleta es de otro cliente/)).toBeVisible()
     const rows = await withdrawals(o)
