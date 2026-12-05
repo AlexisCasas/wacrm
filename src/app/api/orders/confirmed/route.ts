@@ -17,6 +17,7 @@ import {
   toOrder,
 } from '@/lib/orders/confirmed-orders'
 import { readListUiStatus } from '@/lib/orders/list-ui-status'
+import { readListTrackingAgency } from '@/lib/orders/list-tracking-agency'
 
 // GET /api/orders/confirmed   "Pedidos confirmados" workspace (PR-02). READ-ONLY: it never writes, never calls InkaClick/WhatsApp and never changes
 // a delivery status.
@@ -132,12 +133,16 @@ export async function GET(request: Request) {
       }
     }
 
-    const uiStatus = await readListUiStatus(ctx.supabase, ctx.accountId, page.map((r) => r.id))
+    const pageIds = page.map((r) => r.id)
+    const [uiStatus, tracking] = await Promise.all([
+      readListUiStatus(ctx.supabase, ctx.accountId, pageIds),
+      readListTrackingAgency(ctx.supabase, ctx.accountId, pageIds),
+    ])
 
     const last = page[page.length - 1]
     return NextResponse.json({
       enabled: true,
-      orders: page.map((row) => ({ ...toOrder(row, itemsByOrder.get(row.id) ?? []), ui_status: uiStatus.get(row.id) ?? null })),
+      orders: page.map((row) => ({ ...toOrder(row, itemsByOrder.get(row.id) ?? []), ui_status: uiStatus.get(row.id) ?? null, tracking: tracking.get(row.id) ?? null })),
       next_cursor: hasMore && last ? encodeCursor({ t: last.confirmed_at, id: last.id }) : null,
     })
   } catch (error) {

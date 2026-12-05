@@ -37,13 +37,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     if (mode.data?.tracking_mode !== 'manual') {
       return NextResponse.json({ error: 'manual_mode_required' }, { status: 409 })
     }
-    const status = packing.data?.status ?? 'pending'
+    // FIX-02: a restarted cycle is "before packaging" for every consumer of this endpoint.
+    const stored = packing.data?.status ?? 'pending'
+    const status = stored === 'restarted' ? 'pending' : stored
     if (!['pending', 'packing', 'processed', 'finalized'].includes(status)) {
       return NextResponse.json({ error: 'manual_status_inconsistent' }, { status: 503 })
     }
     return NextResponse.json({
       status,
       can_reopen: actor.data?.operational_role === 'supervisor',
+      restarted: stored === 'restarted',
     }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     return toErrorResponse(error)

@@ -91,9 +91,22 @@ export async function uploadManualCarrierDocument(
   return { ok: true, status: out.created === false ? 200 : 201, body: { document: document as ManualCarrierDocumentView, created: out.created !== false } }
 }
 
+/** Per-receipt dispatch state the UI needs to offer or hide corrections (no ids, no internals). */
+export interface ManualCarrierDocumentState {
+  /** A WhatsApp send of this receipt was confirmed. */
+  sent: boolean
+  /** A send is in flight or uncertain: must be reconciled before any correction. */
+  open: boolean
+}
+export interface ManualCarrierDocumentListItem extends ManualCarrierDocumentView, ManualCarrierDocumentState {}
+export interface WithdrawnManualCarrierDocument extends ManualCarrierDocumentView {
+  withdrawn_at: string
+  withdrawn_reason: string
+}
+
 export async function listManualCarrierDocuments(
   ctx: LogisticsCaller, orderId: string,
-): Promise<ServiceResult<{ documents: ManualCarrierDocumentView[] }>> {
+): Promise<ServiceResult<{ documents: ManualCarrierDocumentListItem[]; withdrawn_documents: WithdrawnManualCarrierDocument[] }>> {
   if (!isUuid(orderId)) return fail(400, 'invalid_order_id')
   const { data: order, error: orderError } = await ctx.supabase.from('order_confirmations')
     .select('id').eq('account_id', ctx.accountId).eq('id', orderId).maybeSingle()
@@ -103,7 +116,33 @@ export async function listManualCarrierDocuments(
     .select(COLS).eq('account_id', ctx.accountId).eq('order_id', orderId)
     .order('created_at', { ascending: false }).limit(50)
   if (error) return fail(503, 'document_store_unavailable')
-  return { ok: true, status: 200, body: { documents: (data ?? []) as ManualCarrierDocumentView[] } }
+  const [withdrawals, dispatches] = await Promise.all([
+    ctx.supabase.from('order_manual_carrier_document_withdrawals')
+      .select('document_id, reason, created_at').eq('account_id', ctx.accountId).eq('order_id', orderId),
+    ctx.supabase.from('order_manual_carrier_receipt_dispatches')
+      .select('document_id, status').eq('account_id', ctx.accountId).eq('order_id', orderId),
+  ])
+  if (withdrawals.error || dispatches.error) return fail(503, 'document_store_unavailable')
+  const withdrawn = new Map((withdrawals.data ?? []).map((w) => [w.document_id as string, w]))
+  const state = (id: string): ManualCarrierDocumentState => {
+    const rows = (dispatches.data ?? []).filter((d) => d.document_id === id)
+    return {
+      sent: rows.some((d) => d.status === 'sent'),
+      open: rows.some((d) => ['claimed', 'sending', 'uncertain'].includes(d.status as string)),
+    }
+  }
+  const all = (data ?? []) as ManualCarrierDocumentView[]
+  // `documents` holds ONLY active receipts, so a withdrawn one can never be offered as a choice.
+  return {
+    ok: true, status: 200,
+    body: {
+      documents: all.filter((d) => !withdrawn.has(d.id)).map((d) => ({ ...d, ...state(d.id) })),
+      withdrawn_documents: all.filter((d) => withdrawn.has(d.id)).map((d) => ({
+        ...d, withdrawn_at: withdrawn.get(d.id)!.created_at as string,
+        withdrawn_reason: withdrawn.get(d.id)!.reason as string,
+      })),
+    },
+  }
 }
 
 export async function manualCarrierSignedUrl(
