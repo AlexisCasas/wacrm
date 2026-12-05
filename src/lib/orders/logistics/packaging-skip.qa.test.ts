@@ -306,6 +306,7 @@ describe.skipIf(!QA_ENABLED)('SHALOM-PACK-SKIP-01: voucher send -> ready_for_dis
 
     it('Shalom tracking afterwards is unchanged: the order is eligible and the guide registers through the existing service', async () => {
       const o = await mk('new-shalom')
+      expect((await w.admin.from('order_shipment_settings').upsert({ account_id: w.acc, shalom_tracking_enabled: true })).error).toBeNull() // disposable DB only: the existing Shalom tracking flag
       expect(await sendVoucher(o.order)).toMatchObject({ ok: true })
       const reg = await registerShipment(w.ctxOf(w.logi, w.acc), w.admin, o.order, { numero: '98765432', codigo: 'XYZ1' })
       expect(reg).toMatchObject({ ok: true, body: { created: true } })
