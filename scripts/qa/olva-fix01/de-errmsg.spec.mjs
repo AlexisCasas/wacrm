@@ -12,7 +12,7 @@ async function newOrder(name) {
   const cv = await admin.from('conversations').insert({ account_id: seed.account, user_id: seed.sup, contact_id: c.data.id }).select('id').single()
   const o = await admin.from('order_confirmations').insert({
     account_id: seed.account, conversation_id: cv.data.id, customer_name: name, phone: String(phoneSeq), product: 'Producto sintético',
-    quantity: 1, price: 99, destination: 'Lima', seller_name: 'QA', confirmed_by_name: 'QA', request_key: `de-${name}`, delivery_status: 'held',
+    quantity: 1, price: 99, destination: 'Lima', seller_name: 'QA', confirmed_by_name: 'QA', request_key: `de-${name.replace(/[^A-Za-z0-9]/g, '-')}`, delivery_status: 'held',
   }).select('id').single()
   if (o.error) throw new Error(JSON.stringify(o.error))
   return o.data.id
@@ -29,7 +29,7 @@ async function manualWithReceipt(browser, name) {
   const o = await newOrder(name)
   const s = await as(browser, seed.emails.sup)
   await configureManual(s.page, o, 'Olva QA')
-  const receipt = await uploadReceipt(s.page, o, `rk-${name}`)
+  const receipt = await uploadReceipt(s.page, o, `rk-${name.replace(/[^A-Za-z0-9]/g, '-')}`)
   await s.ctx.close()
   return { o, receipt }
 }
