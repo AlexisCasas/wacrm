@@ -33,7 +33,7 @@ BEGIN
   IF v_count <> 0 THEN RAISE EXCEPTION 'unknown filter returned data'; END IF;
   SELECT count(*) INTO v_count FROM public.list_non_pickup_age_candidates(v_account,'active',NULL,51);
   IF v_count <> 0 THEN RAISE EXCEPTION 'unbounded request returned data'; END IF;
-END $;
+END; $$;
 
 -- Real evaluator integration using five completely synthetic shipments.
 -- Ages are relative to the Lima calendar day, not UTC: D+19 / +20 / +29 / +30.
@@ -121,7 +121,7 @@ END;
 $nr04$;
 
 ROLLBACK;
-DO $
+DO $$
 BEGIN
   IF to_regprocedure('public.list_non_pickup_age_candidates(uuid,text,uuid,integer)') IS NOT NULL THEN
     RAISE EXCEPTION 'staged age listing remained after rollback';
