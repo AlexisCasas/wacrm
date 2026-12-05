@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { uploadVoucher } from '@/lib/orders/logistics/documents'
 import { reviewDocument } from '@/lib/orders/logistics/review'
 import { createWorld, pdfBytes, QA_ENABLED, type QaActor, type QaWorld } from '@/lib/orders/logistics/test-support/qa-env'
+import { enablePayments } from '@/lib/orders/payments/test-support/payments-ops'
 
 let w: QaWorld
 let n = 0
@@ -29,7 +30,8 @@ async function conversation(label: string): Promise<string> {
 
 /** An order of `conv` whose voucher is uploaded, and validated when `validate` is true. */
 async function order(label: string, conv: string, validate = true): Promise<string> {
-  const id = await w.mkOrder(w.acc, key(label), { conversation_id: conv, customer_name: 'Cliente Prueba', product: 'Producto Uno' })
+  const { data: cv } = await w.admin.from('conversations').select('contact_id').eq('id', conv).single()
+  const id = await w.mkOrder(w.acc, key(label), { conversation_id: conv, contact_id: (cv as { contact_id: string }).contact_id, customer_name: 'Cliente Prueba', product: 'Producto Uno' })
   const up = await uploadVoucher(w.ctxOf(w.logi, w.acc), w.admin, { fileName: `${label}.pdf`, bytes: pdfBytes(label), orderId: id, batchId: null, requestKey: key(label), allowDuplicate: false })
   if (!up.ok) throw new Error(`voucher upload failed: ${up.error}`)
   const { data: row } = await w.admin.from('order_documents').select('storage_path').eq('id', up.body.document.id).single()
@@ -83,7 +85,7 @@ describe.skipIf(!QA_ENABLED)('Administrative closure of an order from the Inbox 
     expect(await uiStates(o)).toBe('finalized')
     expect(await inFilter('finalized', o)).toBe(true)
     expect(await inFilter('processed', o)).toBe(false)
-    const inbox = (await w.logi.client.rpc('inbox_conversation_order_states', { p_account_id: w.acc, p_conversation_ids: [conv] })).data as Array<{ ui_status: string }>
+    const inbox = (await w.sup.client.rpc('inbox_conversation_order_states', { p_account_id: w.acc, p_conversation_ids: [conv] })).data as Array<{ ui_status: string }>
     expect(inbox[0].ui_status).toBe('finalized')
     // history preserved, nothing sent, NOT a delivery
     expect(await count('order_documents', 'order_id', o)).toBe(vouchersBefore)
@@ -155,6 +157,7 @@ describe.skipIf(!QA_ENABLED)('Administrative closure of an order from the Inbox 
 
   it('refuses cancelled, excluded and physically delivered orders; none of them is altered', async () => {
     const conv = await conversation('inc')
+    await enablePayments(w, w.acc)
     const cancelled = await order('cancel', conv)
     const c = await w.admin.rpc('cancel_order_confirmation', { p_account: w.acc, p_actor: w.logi.id, p_order: cancelled, p_reason: 'cliente desistió', p_ack_paid: false, p_now: new Date().toISOString() })
     expect(c.error, JSON.stringify(c.error)).toBeNull()
