@@ -57,8 +57,8 @@ CREATE INDEX IF NOT EXISTS manual_packaging_supersession_order_idx
 
 ALTER TABLE public.order_manual_packaging_restarts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.order_manual_packaging_dispatch_supersessions ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.order_manual_packaging_restarts FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON public.order_manual_packaging_dispatch_supersessions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.order_manual_packaging_restarts FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON public.order_manual_packaging_dispatch_supersessions FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.order_manual_packaging_restarts TO authenticated, service_role;
 GRANT SELECT ON public.order_manual_packaging_dispatch_supersessions TO authenticated, service_role;
 DROP POLICY IF EXISTS manual_packaging_restart_read ON public.order_manual_packaging_restarts;

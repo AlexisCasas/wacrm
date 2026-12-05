@@ -43,7 +43,7 @@ CREATE INDEX IF NOT EXISTS manual_receipt_withdrawal_order_idx
   ON public.order_manual_carrier_document_withdrawals (account_id, order_id, created_at DESC);
 
 ALTER TABLE public.order_manual_carrier_document_withdrawals ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.order_manual_carrier_document_withdrawals FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.order_manual_carrier_document_withdrawals FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.order_manual_carrier_document_withdrawals TO authenticated, service_role;
 DROP POLICY IF EXISTS manual_receipt_withdrawal_read ON public.order_manual_carrier_document_withdrawals;
 CREATE POLICY manual_receipt_withdrawal_read ON public.order_manual_carrier_document_withdrawals
