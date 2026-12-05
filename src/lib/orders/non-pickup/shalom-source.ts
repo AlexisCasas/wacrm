@@ -1,7 +1,7 @@
 import { projectNonPickup, type ArrivalBasis, type NonPickupProjection } from './eligibility'
 
 // Data contract for the EXISTING service-role-only read evaluator,
-// shalom_no_pickup_evaluate (F3-02A). This does not call the RPC.
+// the F3-02A Shalom read evaluator. This does not call the RPC.
 // A future HTTP read service must authorize Logistics / Supervisor for the
 // session's account FIRST and never return another account's rows.
 export type ExistingShalomOutcome =
