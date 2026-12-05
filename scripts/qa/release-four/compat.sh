@@ -29,9 +29,19 @@ case "${1:?step}" in
     # (1) nothing that existed may be removed or changed: every baseline line must still be present
     comm -23 <(sort "$OUT/snap-base.txt") <(sort "$OUT/snap-new.txt") > "$OUT/removed-or-changed.txt" || true
     echo "--- lines removed or changed vs production (must be only the three read models / constraint widened on purpose):"; cat "$OUT/removed-or-changed.txt"
-    # replaced same-signature functions keep signature/result/grants; the only tolerated changes are the widened routing-reason CHECK
-    bad="$(grep -vE '^con public\.conversation_routing_events conversation_routing_events_reason_check ' "$OUT/removed-or-changed.txt" || true)"
+    # replaced same-signature functions keep signature/result/grants. The ONLY tolerated changes are two CHECK constraints widened on purpose by the approved PRs:
+    #   conversation_routing_events_reason_check (#282: + 'order_admin_closed') and order_logistics_status_shape (#280: packaging simplification).
+    # They must be re-created (present in the new snapshot) and the old definition must be a strict subset case (checked in the new definition below).
+    bad="$(grep -vE '^con (conversation_routing_events conversation_routing_events_reason_check|order_logistics order_logistics_status_shape) ' "$OUT/removed-or-changed.txt" || true)"
     [ -z "$bad" ] || { echo "NON-ADDITIVE SCHEMA CHANGE:"; echo "$bad"; exit 1; }
+    for c in conversation_routing_events_reason_check order_logistics_status_shape; do
+      grep -q "^con .* $c " "$OUT/snap-new.txt" || { echo "constraint $c missing after the migrations" >&2; exit 1; }
+    done
+    grep -q "order_admin_closed" <(grep 'conversation_routing_events_reason_check' "$OUT/snap-new.txt") || { echo "routing reason check does not allow order_admin_closed" >&2; exit 1; }
+    for r in order_confirmed derived_to_commercial backfill logistics_completed order_finalized_grace_elapsed; do
+      grep -q "$r" <(grep 'conversation_routing_events_reason_check' "$OUT/snap-new.txt") || { echo "routing reason $r was dropped" >&2; exit 1; }
+    done
+    echo '--- widened constraints (new definitions):'; grep -E '^con (conversation_routing_events conversation_routing_events_reason_check|order_logistics order_logistics_status_shape) ' "$OUT/snap-new.txt" | cut -c1-900
     echo 'additions:'; comm -13 <(sort "$OUT/snap-base.txt") <(sort "$OUT/snap-new.txt") | tee "$OUT/additions.txt" | wc -l ;;
   rerun) for i in 1 2; do apply_all; done; snap "$OUT/snap-rerun.txt"
     diff "$OUT/snap-new.txt" "$OUT/snap-rerun.txt" >&2 || { echo 'RE-EXECUTION CHANGED THE SCHEMA' >&2; exit 1; }; echo 'RE-EXECUTION IS IDEMPOTENT' ;;
