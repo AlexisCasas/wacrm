@@ -4,9 +4,11 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { authorize, readJsonObject } from '@/lib/orders/logistics/http'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { resolutionOutcomeResponse, validResolutionReason } from '@/lib/orders/manual-receipt-resolution'
 
-// Human reconciliation ONLY after manually checking the conversation/provider.
-// This does not send messages. OFF by default; local QA required.
+// Supervisor-only reconciliation of an uncertain send, after checking the
+// conversation/provider. The RPC enforces role, evidence and wait rules.
+// This never sends messages. OFF by default.
 export async function POST(request: Request, { params }: {
   params: Promise<{ orderId: string; documentId: string }>
 }) {
@@ -24,8 +26,7 @@ export async function POST(request: Request, { params }: {
     const body = await readJsonObject(request)
     if (!body || !isUuid(body.dispatch_id) ||
         (body.resolution !== 'confirmed_sent' && body.resolution !== 'confirmed_not_sent') ||
-        typeof body.reason !== 'string' || !body.reason.trim() ||
-        body.reason.trim().length > 500 || /[\u0000-\u001f\u007f-\u009f]/u.test(body.reason) ||
+        body.confirmed_checked !== true || validResolutionReason(body.reason) === null ||
         (body.resolution === 'confirmed_sent' && (typeof body.wamid !== 'string' || !body.wamid.trim() || body.wamid.length > 200))) {
       return NextResponse.json({ error: 'invalid_resolution' }, { status: 400 })
     }
@@ -39,7 +40,7 @@ export async function POST(request: Request, { params }: {
     const { data, error } = await supabaseAdmin().rpc('resolve_manual_carrier_receipt_send', {
       p_account: auth.ctx.accountId, p_actor: auth.ctx.userId, p_order: orderId,
       p_dispatch: body.dispatch_id, p_resolution: body.resolution,
-      p_reason: body.reason.trim(),
+      p_reason: validResolutionReason(body.reason) as string,
       p_wamid: body.resolution === 'confirmed_sent' ? (body.wamid as string).trim() : null,
     })
     if (error) {
@@ -47,9 +48,7 @@ export async function POST(request: Request, { params }: {
       console.error('[manual-receipt] resolution failed:', error.code)
       return NextResponse.json({ error: 'internal_error' }, { status: 500 })
     }
-    const result = (data ?? {}) as { ok?: boolean; changed?: boolean; status?: string; reason?: string }
-    if (result.ok !== true) return NextResponse.json({ error: result.reason ?? 'rejected' }, { status: 409 })
-    return NextResponse.json({ changed: result.changed === true, status: result.status }, { headers: { 'Cache-Control': 'no-store' } })
+    return resolutionOutcomeResponse(data)
   } catch (error) {
     return toErrorResponse(error)
   }

@@ -51,6 +51,14 @@ const pack = async (o) => (await admin.from('order_manual_carrier_packaging').se
 const withdrawals = async (o) => (await admin.from('order_manual_carrier_document_withdrawals').select('*').eq('order_id', o)).data
 const restarts = async (o) => (await admin.from('order_manual_packaging_restarts').select('*').eq('order_id', o)).data
 const rdisp = async (o) => (await admin.from('order_manual_carrier_receipt_dispatches').select('id,status,request_key,document_id').eq('order_id', o)).data
+// Mejora 2: a "not sent" resolution waits 10 minutes (a late Meta answer); the test ages the attempt instead of waiting.
+const ageDispatch = async (id, minutes = 20) => {
+  const shift = (iso) => (iso ? new Date(new Date(iso).getTime() - minutes * 60_000).toISOString() : null)
+  const { data: cur } = await admin.from('order_manual_carrier_receipt_dispatches').select('claimed_at,sending_at,finished_at').eq('id', id).single()
+  const { error } = await admin.from('order_manual_carrier_receipt_dispatches')
+    .update({ claimed_at: shift(cur.claimed_at), sending_at: shift(cur.sending_at), finished_at: shift(cur.finished_at) }).eq('id', id)
+  expect(error).toBeNull()
+}
 const pdisp = async (o) => (await admin.from('order_manual_packaging_dispatches').select('id,status,request_key').eq('order_id', o)).data
 const startPacking = async (o, doc) => { const r = await post(U.sup, `${base(o)}/manual-packaging/start`, { receipt_document_id: doc }); expect(r.status(), await r.text()).toBe(200) }
 async function photo(o, key, buf = jpeg) { const r = await uploadPhoto(U.sup, o, key, buf); expect(r.status(), await r.text()).toBe(201); return (await r.json()).evidence.id }
@@ -148,10 +156,42 @@ if (phase === 'F') {
     expect(await withdrawals(o)).toHaveLength(0)
     expect(metaCalls().length).toBe(before + 1)
     // reconcile as NOT sent through the existing resolution endpoint, then the withdrawal works
-    const resolved = await post(U.sup, `${base(o)}/manual-carrier-documents/${d}/resolve`, { dispatch_id: rows[0].id, resolution: 'confirmed_not_sent', reason: 'Verificado en el panel de Meta' })
+    await ageDispatch(rows[0].id)
+    const resolved = await post(U.sup, `${base(o)}/manual-carrier-documents/${d}/resolve`, { dispatch_id: rows[0].id, resolution: 'confirmed_not_sent', reason: 'Verificado en el panel de Meta', confirmed_checked: true })
     expect(resolved.status(), await resolved.text()).toBe(200)
     expect((await withdraw('logi', o, d, 'f3-w3', 'Ahora si')).status()).toBe(200)
     expect((await rdisp(o))[0].status).toBe('failed')
+    expect(metaCalls().length).toBe(before + 1)
+  })
+
+  test('F3b Mejora 2: only a Supervisor reviews and resolves an uncertain send (routes, auth, evidence, double click)', async () => {
+    const { o, docs: [d] } = await manualOrder('F3b Incierto')
+    setMode('timeout')
+    const before = metaCalls().length
+    expect((await sendReceipt('sup', o, d, 'f3b-send')).status()).toBe(409)
+    setMode('ok')
+    const [row] = await rdisp(o)
+    expect(row.status).toBe('uncertain')
+    const url = `${base(o)}/manual-carrier-documents/${d}`
+    expect((await U.logi.request.get(`${url}/resolution-review`)).status()).toBe(403)
+    const review = await U.sup.request.get(`${url}/resolution-review`)
+    expect(review.status(), await review.text()).toBe(200)
+    expect((await review.json()).dispatches[0]).toMatchObject({ status: 'uncertain', can_resolve: true })
+    const body = { dispatch_id: row.id, resolution: 'confirmed_not_sent', reason: 'Verificado en el panel de Meta', confirmed_checked: true }
+    expect((await post(U.logi, `${url}/resolve`, body)).status()).toBe(403)
+    expect((await post(U.sup, `${url}/resolve`, { ...body, confirmed_checked: undefined })).status()).toBe(400)
+    expect((await post(U.sup, `${url}/resolve`, { ...body, reason: 'corto' })).status()).toBe(400)
+    const early = await post(U.sup, `${url}/resolve`, body)
+    expect(early.status()).toBe(409)
+    expect((await early.json()).error).toBe('too_recent')
+    expect((await rdisp(o))[0].status).toBe('uncertain')
+    await ageDispatch(row.id)
+    const results = await Promise.all([post(U.sup, `${url}/resolve`, body), post(U.sup, `${url}/resolve`, body), post(U.sup, `${url}/resolve`, body)])
+    const bodies = await Promise.all(results.map((r) => r.json()))
+    expect(results.map((r) => r.status())).toEqual([200, 200, 200])
+    expect(bodies.filter((b) => b.changed === true)).toHaveLength(1)
+    expect((await rdisp(o))[0].status).toBe('failed')
+    // resolving never sends anything
     expect(metaCalls().length).toBe(before + 1)
   })
 
