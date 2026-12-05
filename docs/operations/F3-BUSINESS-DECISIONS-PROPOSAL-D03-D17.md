@@ -4,6 +4,8 @@
 
 > **Actualización funcional confirmada (05/12/2026):** el dueño del producto aprobó D-NR-01..04 (20/30 días desde llegada a destino, Cobranza gestiona/Logística confirma retorno/Supervisor excepciones, cancelación normal con devolución registrada vs no recogido con evaluación de costos, salida de activos solo al marcar Atendido/Solucionado). Véanse [planning funcional](F3-NON-PICKUP-FUNCTIONAL-PLAN-20261205.md) y [planning técnico](F3-NON-PICKUP-TECHNICAL-PLAN-20261205.md). **Esto no aprueba retenciones, cargos, reventa ni despliegue.** Excluir modificación de plantilla/fotografía de embalaje. Las propuestas D03–D17 conservan pendientes las decisiones no cubiertas por esas cuatro aprobaciones.
 
+**Aclaración de acceso operativo (05/12/2026):** el filtro de no recogidos/ofertas y la coordinación de derivaciones son compartidos por usuarios autorizados de Logística dentro de una misma cuenta; no son exclusivos de Cobranza. Esto no amplía permisos de devolución, retención, reventa o constatación física.
+
 **Aclaración D03:** la devolución registrada para **cancelaciones normales** está confirmada. Para **no recogidos** se aprobó la revisión de gastos por Cobranza según política aplicable, pero no un importe, causal o aprobación automática de retención. Las propuestas de este documento siguen siendo propuestas para cancelaciones tardías y reventa.
 
 ## Propuesta prioritaria

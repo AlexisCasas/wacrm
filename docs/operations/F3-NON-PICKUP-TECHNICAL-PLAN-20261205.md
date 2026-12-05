@@ -1,6 +1,6 @@
 # WACRM Fase 3 — Planning técnico: bandeja D+20/D+30, roles, retorno y cierre
 
-**Fecha:** 05/12/2026 · **Estado:** diseño, no implementación ni aprobación de cambios productivos. Basado en decisiones confirmadas D-NR-01..04; contrato funcional: `docs/operations/F3-NON-PICKUP-FUNCTIONAL-PLAN-20261205.md`.
+**Fecha:** 05/12/2026 · **Estado:** diseño, no implementación ni aprobación de cambios productivos. Basado en decisiones confirmadas D-NR-01..04 y la aclaración confirmada sobre visibilidad compartida para Logística; contrato funcional: `docs/operations/F3-NON-PICKUP-FUNCTIONAL-PLAN-20261205.md`.
 
 **Exclusión:** sin cambios en la plantilla/fotografía adicional de embalaje, su facturación, envío o comportamiento.
 
@@ -19,12 +19,23 @@
 | NR-00 | Inventario de fuente de llegada y permisos reales, matriz de compatibilidad D+15/D+16/D+20/D+30, política de históricos y condiciones de stock | No inventar fechas; definir `reliable_arrival`; PASS QA de solo lectura. |
 | NR-01 | Proyección de **antigüedad** por cuenta/pedido/guía/episodio y fecha Lima, con etiquetas calculadas `review_offer` D+20 y `abandonment_review` D+30; excluir no recogidos no demostrables | No tocar estados comerciales/logísticos ni escribir sobre tracking; la llegada D+0 usa primer dato fiable, después de corregir guía revisar ambigüedad. |
 | NR-02 | Modelo separado de **gestión**: `in_review`, `offered`, `referred`, `in_return`, `returned`, `resolved`; historial append-only, responsable, motivo, notas/evidencia, `row_version` y `request_key` | Activar solo con feature flag OFF inicial; estados no sobrescriben tracking; `resolved` es único criterio de salida de activos. |
-| NR-03 | RPC server-side, roles/áreas y RLS por cuenta: Cobranza gestiona; Logística confirma retorno; Supervisor excepciones/cierre autorizado/reapertura; validaciones también en DB | No confiar en botones UI; impedir cross-account, elevación de permisos, cambios simultáneos y doble resolución. |
-| NR-04 | API/Bandeja en Confirmados «Seguimiento de no recogidos», filtros de agencia/antigüedad/responsable/estado y vista histórica | Paginación, índice por cuenta y fecha; límites de consulta; sin lectura masiva/PII innecesaria; sin mensajes automáticos nuevos. |
+| NR-03 | RPC server-side, roles/áreas y RLS por cuenta: usuarios habilitados de Logística consultan/filtran y, según capacidad, ofertan/derivan; Cobranza coordina condiciones comerciales; Logística verifica retorno; Supervisor excepciones/cierre autorizado/reapertura; validaciones también en DB | No confiar en botones UI; impedir cross-account, elevación de permisos, cambios simultáneos y doble resolución. |
+| NR-04 | API/Bandeja **compartida** en Confirmados «Seguimiento de no recogidos», visible para todos los usuarios autorizados de Logística de la misma cuenta; filtros de agencia/antigüedad/responsable/estado y vista histórica | Paginación, índice por cuenta y fecha; límites de consulta; sin lectura masiva/PII innecesaria; sin mensajes automáticos nuevos. |
 | NR-05 | Gestión informativa de gastos, solicitud de resolución financiera y devolución **registrada** (no pagos Yape ejecutados por sistema) | Auditoría de montos y comprobantes; revisión normativa/contrato; no auto-retener ni recalcular adelantos. |
 | NR-06 | Modelo F3-04B/C de retorno físico, inspección, disponibilidad, reserva exclusiva y nueva orden vinculada | **Bloqueado** hasta aprobar reglas físicas, titularidad, costo, autorizaciones y conciliación; no vender por etiqueta. |
 | NR-07 | Pruebas de DB/RLS/PostgREST y browser en QA sintético; registros D+19/20/29/30, guías cambiadas, stock, concurrencia, regreso de cliente original, histórico | Ningún PASS genérico sustituye evidencias por escenario; sin afectar Shalom/Olva. |
 | NR-08 | Integración única, dry-run migraciones, verificación VPS/capacidad, restauración y rollback, piloto por cuenta y GO explícito | Sin merge ni despliegue hasta QA integral, aprobación, seguridad y plan de recuperación. |
+
+## Matriz de acceso compartido (aclaración confirmada)
+
+| Perfil/capacidad | Ver y filtrar casos | Ofertar/derivar | Confirmar retorno | Dinero/reventa |
+|---|---|---|---|---|
+| Logística de la misma cuenta con acceso al módulo | **Sí** | Sí, con permiso operativo, actor y trazabilidad | Solo operador verificador autorizado, con evidencia | No automáticamente |
+| Cobranza habilitada en el módulo | **Sí** | Sí | Solo con verificación logística | Decisiones según política y aprobación correspondiente |
+| Supervisor habilitado | **Sí** | Según capacidades | Según verificación física | Excepciones autorizadas |
+| Otras cuentas o sin acceso | **No** | No | No | No |
+
+**Importante:** «para todos» significa todos los usuarios habilitados de Logística **en la misma cuenta**, no cualquier usuario de WACRM. Reutilizar permisos existentes, sin inventar un rol Cobranza. QA: dos operadores logísticos comparten filtro y pueden derivar con registro de actor; otra cuenta obtiene cero datos; no hay elevación de permisos económicos ni stock.
 
 ## 2. Modelo recomendado (borrador, sujeto a auditoría del esquema)
 
