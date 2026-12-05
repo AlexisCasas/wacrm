@@ -4,6 +4,8 @@ on:
     paths:
       - 'supabase/staged/non_pickup_case_management_DRAFT.sql'
       - 'supabase/ci/non-pickup-management-staged-test.sql'
+      - 'supabase/staged/non_pickup_case_actions_DRAFT.sql'
+      - 'supabase/ci/non-pickup-actions-staged-test.sql'
       - '.github/workflows/f3-non-pickup-schema-qa.yml'
       - 'supabase/migrations/**'
   workflow_dispatch:
@@ -46,6 +48,7 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "non-loopback database prohibited"; exit 1; }
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-management-staged-test.sql
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-actions-staged-test.sql
       - name: Stop disposable database without backup
         if: always()
         run: supabase stop --no-backup >/dev/null 2>&1 || true
