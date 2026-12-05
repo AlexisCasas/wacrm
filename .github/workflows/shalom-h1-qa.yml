@@ -46,7 +46,26 @@ jobs:
         run: npx vitest run src/lib/orders/shalom/voucher-auto-register.qa.test.ts
       - name: QA20 · existing Shalom tracking regression
         if: success() || failure()
-        run: npx vitest run src/lib/orders/shalom --no-file-parallelism --exclude '**/voucher-auto-register.qa.test.ts'
+        run: |
+          set -o pipefail
+          npx vitest run src/lib/orders/shalom --no-file-parallelism --exclude '**/voucher-auto-register.qa.test.ts' --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa20-regression.log"
+      - name: QA20 · diagnostic summary (failure only)
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/qa20-regression.log" ]; then
+            echo '### QA20 - Shalom regression failure excerpts' >> "$GITHUB_STEP_SUMMARY"
+            echo 'This is diagnostic output only; it does not approve or skip any test.' >> "$GITHUB_STEP_SUMMARY"
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+            grep -E '(^ *[×❯]|FAIL |Error:|AssertionError|Timed out|Test Files |Tests |Duration )' "$RUNNER_TEMP/qa20-regression.log" | tail -n 90 >> "$GITHUB_STEP_SUMMARY" || true
+            echo '~~~' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: qa20-shalom-diagnostic
+          path: ${{ runner.temp }}/qa20-regression.log
+          if-no-files-found: ignore
+          retention-days: 3
       - name: QA18 · packaging and voucher regression
         if: success() || failure()
         run: npx vitest run src/lib/orders/logistics --no-file-parallelism
