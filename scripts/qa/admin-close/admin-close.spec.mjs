@@ -167,7 +167,7 @@ test('desktop: the button is the LAST element of the Logistica panel; disabled u
   if (notDelivered.status() === 200) expect(JSON.stringify(await notDelivered.json())).not.toContain(o)
 
   // (d) a NEW customer message afterwards is attendable from Comercial: the conversation is visible to the commercial user and carries no logistics button
-  const m = await admin.from('messages').insert({ conversation_id: cv.conv, sender_type: 'customer', content_type: 'text', content: 'Hola, ¿ya llegó mi pedido?' })
+  const m = await admin.from('messages').insert({ conversation_id: cv.conv, sender_type: 'customer', content_type: 'text', content_text: 'Hola, ¿ya llegó mi pedido?' })
   expect(m.error, JSON.stringify(m.error)).toBeNull()
   await U.comm.goto(`/inbox?c=${cv.conv}`)
   await expect(U.comm.getByText(cv.name).first()).toBeVisible({ timeout: 30_000 })
