@@ -96,7 +96,7 @@ describe.skipIf(!QA_ENABLED)('SHALOM-PACK-SKIP-01: voucher send -> ready_for_dis
     w = await createWorld()
     templateName = `${w.tag}_voucher`
     for (const [acc, user] of [[w.acc, w.owner], [w.accForeign, w.foreign]] as const) {
-      const cfg = await w.admin.from('whatsapp_config').insert({ user_id: user.id, account_id: acc, phone_number_id: `10000000000${acc === w.acc ? 1 : 2}`, waba_id: `20000000000${acc === w.acc ? 1 : 2}`, access_token: encrypt('qa-token-not-real'), status: 'connected' })
+      const cfg = await w.admin.from('whatsapp_config').insert({ user_id: user.id, account_id: acc, phone_number_id: `1${randomBytes(6).readUIntBE(0, 6)}`, waba_id: `2${randomBytes(6).readUIntBE(0, 6)}`, access_token: encrypt('qa-token-not-real'), status: 'connected' })
       if (cfg.error) throw cfg.error
       const tpl = await w.admin.from('message_templates').insert({ user_id: user.id, account_id: acc, name: templateName, category: 'Utility', language: 'es', header_type: 'image', body_text: 'Hola {{1}}, {{2}}, destino {{3}}', status: 'APPROVED' })
       if (tpl.error) throw tpl.error
