@@ -88,6 +88,41 @@ async function parallelHttpReads(stage,personas,account,conv,expected) {
   results['concurrent.'+stage]={status:200,checks:responses.length,deniedCorrectly:responses.filter(x=>!expected[x.person]).length}
 }
 
+
+async function refreshJwtGate(person, account, conv, allowed) {
+  // Auth-issued refresh token, not a forged or self-signed JWT.
+  const prior=await person.client.auth.getSession()
+  if(prior.error || !prior.data.session?.refresh_token) fail('refresh precondition '+person.label,{error:prior.error?.code})
+  const tokenBefore=prior.data.session.access_token
+  const refreshed=await person.client.auth.refreshSession()
+  if(refreshed.error || !refreshed.data.session?.access_token) fail('refresh failed '+person.label,{code:refreshed.error?.code})
+  const tokenAfter=refreshed.data.session.access_token
+  if(tokenAfter===tokenBefore) fail('JWT refresh did not rotate token '+person.label,{rotated:false})
+  const who=await person.client.auth.getUser()
+  if(who.error || who.data.user?.id!==person.id) fail('JWT identity changed '+person.label,{match:who.data.user?.id===person.id})
+  const read=countResponse(await person.client.from('conversations').select('id').eq('id',conv).eq('account_id',account))
+  if(read.status!==200 || read.error!==null || read.count!==(allowed?1:0)) fail('JWT refresh authorization '+person.label,read)
+  results['jwt.refresh.'+person.label]={status:read.status,count:read.count,rotated:true}
+}
+
+async function concurrentRoutingGate(admin,personas,account,conv) {
+  // Commit each transition BEFORE beginning a concurrent batch: no
+  // unspecified in-flight snapshot assumptions.
+  for(const [i,stage] of ['logistics','shared','commercial'].entries()){
+    const routed=await admin.from('conversation_routing')
+      .upsert({account_id:account,conversation_id:conv,stage,version:10+i},{onConflict:'conversation_id'})
+      .select('conversation_id,stage').single()
+    if(routed.error || routed.data.stage!==stage) fail('concurrent stage commit '+stage,{code:routed.error?.code})
+    const expected={
+      supervisor:true, commercial:stage!=='logistics',
+      logistics:stage!=='commercial',noarea:false,foreign:false,anon:false
+    }
+    // 12 requests per identity after each committed transition; after a previous
+    // transition all queries must reflect the NEW stage, not stale cached permissions.
+    await parallelHttpReads('transition_'+stage,personas,account,conv,expected)
+  }
+}
+
 async function main(){
  try {
   const owner=await makeUser('owner')
@@ -152,6 +187,14 @@ async function main(){
     await parallelHttpReads(stage,personas,account,conv,expected[stage])
     await exercise(foreign.client,foreign.account,forbiddenConv,'allowed',stage+'.foreign_own')
   }
+  // Both valid and formerly allowed users must respect a newly issued access token.
+  // Start in shared: commercial and logistics both allowed; cross-account user still denied.
+  await refreshJwtGate(commercial,account,conv,true)
+  await refreshJwtGate(logistics,account,conv,true)
+  await refreshJwtGate(foreign,account,conv,false)
+  // In-flight requests are not judged against a stage they did not snapshot. Each
+  // post-commit concurrent wave MUST reflect its committed routing transition.
+  await concurrentRoutingGate(admin,personas,account,conv)
   // DELETE test: move the separate synthetic target to logistics so Comercial is
   // forbidden under the ORIGINAL policies, independently of CPU-02 SELECT.
   await ok(await admin.from('conversation_routing').upsert({
