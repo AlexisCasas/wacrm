@@ -554,6 +554,40 @@ def cpu02_context_preflight():
     (OUT / "cpu02-context-metrics.json").write_text(json.dumps(baseline, indent=1))
     return baseline
 
+
+# ---------------------------------------------------------------- CPU-02 SELECT-only RLS experiment on disposable CI
+def cpu02_select_variant(baseline_reads, baseline_writes):
+    """Prove effective visibility identical before/after a QA-only SELECT policy edit."""
+    psql((HERE / "cpu02/select-variant.sql").read_text(), user="postgres")
+    print("CPU02 QA conversations SELECT variant applied; UPDATE/DELETE and other policies unchanged")
+    # The oracle checks all 13 personas against independent seed expectations, and
+    # the before/after digest detects any change even where the oracle has blind spots.
+    after_reads = matrix_reads()
+    changes = []
+    for name in baseline_reads:
+        for table, before in baseline_reads[name].items():
+            after = after_reads[name].get(table)
+            if before != after:
+                changes.append(f"{name}.{table}: {before} -> {after}")
+    check(not changes, f"cpu02 SELECT matrix equality: {changes[:10]}")
+    baseline_metrics = {}
+    for person in ("supervisor", "commercial", "logistics", "b_owner_flag_off"):
+        label = PERSONAS[person][1]
+        account = scalar(f"select id from qa.accounts where label='{label}'")
+        # Covers large scans, ordered Inbox rows, PK reads and lookup by message.
+        q = queries(label, account)
+        for key in ("cpu01_list_default_1000", "cpu02_count_conversations", "cpu02_conversation_by_pk"):
+            metric, _ = measure(person, q[key], repeats=3)
+            print(f"CPU02 SELECT COMPARE {person} {key}: ms={metric['median_ms']} "
+                  f"profiles_scans={metric['table_scans'].get('profiles',0)} buffers={metric['buffers']}")
+            baseline_metrics.setdefault(person,{})[key] = metric
+    # Writes must remain unchanged, including self escalation and cross-tenant targets.
+    after_writes = matrix_writes()
+    check(after_writes == baseline_writes, "cpu02 write matrix identical after select policy change")
+    (OUT / "cpu02-select-comparison.json").write_text(json.dumps(baseline_metrics, indent=1))
+    (OUT / "cpu02-select-matrix-changes.json").write_text(json.dumps(changes, indent=1))
+
+
 def summary(parity_result, settings_result, metric_result, cpu01_result):
     lines = ["## CPU baseline (disposable database, synthetic data)", "",
              f"Checks passed: {passes} · failed: {len(failures)} · PostgreSQL {settings_result.get('server_version', '?')}", "",
@@ -589,12 +623,15 @@ def main():
         parity_result = parity()
         settings_result = settings()
         print(psql((HERE / "seed.sql").read_text()).stdout.strip())
-        (OUT / "matrix-reads.json").write_text(json.dumps(matrix_reads(), indent=1))
-        (OUT / "matrix-writes.json").write_text(json.dumps(matrix_writes(), indent=1))
+        baseline_reads = matrix_reads()
+        baseline_writes = matrix_writes()
+        (OUT / "matrix-reads.json").write_text(json.dumps(baseline_reads, indent=1))
+        (OUT / "matrix-writes.json").write_text(json.dumps(baseline_writes, indent=1))
         metric_result = metrics()
         (OUT / "metrics.json").write_text(json.dumps(metric_result, indent=1))
-        cpu01_result.update(cpu01_experiment())
         cpu02_context_preflight()
+        cpu02_select_variant(baseline_reads, baseline_writes)
+        cpu01_result.update(cpu01_experiment())
     except Exception as error:  # report what was collected, then fail
         failures.append(f"aborted: {str(error)[:1500]}")
         print(f"FAIL aborted: {error}")
