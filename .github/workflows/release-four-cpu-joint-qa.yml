@@ -104,6 +104,11 @@ jobs:
         run: |
           set -euo pipefail
           set -a; source "$RUNNER_TEMP/keys.env"; set +a
+          # The real-stack suites only accept the loopback ports 55321/57321: forward 55321 to the local API (loopback only).
+          sudo apt-get install -y -qq socat
+          nohup socat TCP-LISTEN:55321,bind=127.0.0.1,fork,reuseaddr TCP:127.0.0.1:54321 > /dev/null 2>&1 &
+          sleep 1
+          export API_URL='http://127.0.0.1:55321'
           export LOCAL_URL="$API_URL" LOCAL_ANON="$ANON_KEY" LOCAL_SERVICE="$SERVICE_ROLE_KEY"
           export NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
           npx vitest run src/lib/orders/logistics/packaging-skip.qa.test.ts --no-file-parallelism
