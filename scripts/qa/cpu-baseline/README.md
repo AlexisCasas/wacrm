@@ -33,3 +33,43 @@ and flag come from `auth.uid()` inside `SECURITY DEFINER` functions pinned to `s
 gets an empty answer, as with `conversation_operational_access`). `run.py` checks their shape and grants, tries to call them for other
 accounts and with null arguments, repeats the read and write matrices and reports before/after timings, buffers and profile reads per row.
 Not covered: Realtime change authorization (no reproducible harness here).
+
+## CPU-02 cross-service release gates (PR #290)
+
+`cpu02_concurrent_sql_gate()` runs 48 independent SQL requests over eight concurrent
+GitHub runner sessions, with the same JWT-scoped role/persona handling used by the
+permission matrix. It checks candidate SELECT against the original access helpers,
+including cross-account, signed-out and users without a profile. This detects basic
+cross-session leakage but does **not** prove correctness under simultaneous writes,
+transactional isolation issues or high connection-pool pressure.
+
+`cpu02_transport_metadata()` records the current Realtime publication list from the
+disposable catalog and emits `cpu02-transport-gates.json` containing explicit
+`NOT_VERIFIED` labels for the **WebSocket Realtime authorization**, **HTTP/PostgREST
+authorization**, and **HTTP concurrency** gates. The original workflow starts only
+`supabase db start` (database); a passed SQL-only CI job is **not** an approval of
+these network-layer gates.
+
+### Required separate isolated end-to-end run before any release decision
+
+1. Start ephemeral local Auth, PostgREST, Realtime and PostgreSQL against fully
+   synthetic accounts on a GitHub-hosted runner or a separately vetted isolated
+   QA environment. Do not use production credentials, network endpoints or data.
+2. Exercise HTTP GET/PATCH/DELETE across the Comercial, Logística, Supervisor,
+   Viewer, no-area, anon and cross-tenant personas with both original and candidate
+   policies. Check HTTP status, exact JSON payload, and that updates/deletes cannot
+   bypass access. Confirm error semantics for signed-out users.
+3. Exercise a Realtime authenticated WebSocket subscription per persona to both
+   permitted and forbidden conversations, including routing transitions, role
+   changes, token renewal and reconnect. Verify **no events or payloads from foreign
+   accounts**; check that the actual publication/policy combination is supported
+   by Realtime, not merely that `pg_publication_tables` contains names.
+4. Run concurrent HTTP requests alongside synthetic routing and role changes,
+   separately verifying each subsequent authorized read and write against the
+   original access logic. Capture errors, p50/p95, buffers and function/scans.
+5. Redact and inspect public CI logs/artifacts, confirm full compatibility of
+   Realtime authorization, role grants, SET search_path, and precise production
+   SQL migration/revert plan. Require independent approval before production.
+
+**NO-GO until the separate HTTP/RealtIme gates pass.** Never merge the QA-only
+PRs into a production release simply because the disposable SQL CI is green.
