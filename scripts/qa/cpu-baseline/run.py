@@ -18,6 +18,15 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 OUT = Path(os.environ.get("OUT", "cpu-baseline-out")).resolve()
 CONTAINER = "supabase_db_wacrm"
+# CPU_RELEASE_MIGRATIONS=1: instead of the QA-only variants, apply the candidate production migrations of ops/cpu01-cpu02 to the disposable
+# database and run the same checks against them. REF_SCHEMA holds the original CPU-01 function, VAR_SCHEMA the one under test.
+RELEASE = os.environ.get("CPU_RELEASE_MIGRATIONS") == "1"
+MIG = ROOT / "ops/cpu01-cpu02/migrations"
+ROLLBACK = ROOT / "ops/cpu01-cpu02/rollback"
+MIG01, MIG02 = "20261226000001_cpu01_inbox_order_states_early_filter.sql", "20261226000002_cpu02_conversations_select_cached_context.sql"
+RB01, RB02 = "20261226000001_cpu01_rollback.sql", "20261226000002_cpu02_rollback.sql"
+CPU02_SCHEMA = "wacrm_rls_ctx" if RELEASE else "cpu02_qa"
+REF_SCHEMA, VAR_SCHEMA = ("cpu01_qa", "public") if RELEASE else ("public", "cpu01_qa")
 sys.path.insert(0, str(HERE))
 from digest import digests  # noqa: E402
 
@@ -385,8 +394,8 @@ def cpu01_definition_guard():
         attrs = scalar("select concat_ws('|', l.lanname, p.prosecdef, p.provolatile, p.proisstrict, p.proparallel, pg_get_function_arguments(p.oid), "
                        f"pg_get_function_result(p.oid), coalesce(array_to_string(p.proconfig, ','), '')) from pg_proc p join pg_language l on l.oid = p.prolang where p.oid = {oid}")
         return attrs, scalar(f"select prosrc from pg_proc where oid = {oid}")
-    ref_attrs, ref_body = definition("public")
-    var_attrs, var_body = definition("cpu01_qa")
+    ref_attrs, ref_body = definition(REF_SCHEMA)
+    var_attrs, var_body = definition(VAR_SCHEMA)
     stripped, blocks = re.subn(r"/\* cpu01\+ \*/.*?/\* cpu01- \*/", " ", var_body, flags=re.S)
     check(blocks == 2, f"cpu01 definition: 2 marked blocks (got {blocks})")
     check(ref_attrs == var_attrs, f"cpu01 definition attributes: public={ref_attrs} variant={var_attrs}")
@@ -399,11 +408,11 @@ def rows_of(source):
 
 
 def cpu01_compare(person, label, account, ids, results=None):
-    original = read_as(person, rows_of(f"public.{RPC}('{account}',{ids})"))
-    variant = read_as(person, rows_of(f"cpu01_qa.{RPC}('{account}',{ids})"))
+    original = read_as(person, rows_of(f"{REF_SCHEMA}.{RPC}('{account}',{ids})"))
+    variant = read_as(person, rows_of(f"{VAR_SCHEMA}.{RPC}('{account}',{ids})"))
     if original != variant:
         # Synthetic data only: report mismatching rows, not just a checksum.
-        sample = read_as(person, f"with o as (select * from public.{RPC}('{account}',{ids})), n as (select * from cpu01_qa.{RPC}('{account}',{ids})) "
+        sample = read_as(person, f"with o as (select * from {REF_SCHEMA}.{RPC}('{account}',{ids})), n as (select * from {VAR_SCHEMA}.{RPC}('{account}',{ids})) "
                                  "select string_agg(x, ';') from (select concat_ws('|', conversation_id, o.ui_status, n.ui_status, o.financial_status, n.financial_status) x "
                                  "from o full join n using (conversation_id) where o::text is distinct from n::text order by conversation_id limit 12) q")
         print(f"CPU01 DIFF {person} {label}: {sample}")
@@ -448,13 +457,13 @@ def cpu01_equivalence(accounts, samples, results):
     # Every visible conversation, requested in batches of 500 (as the Inbox does), must add up to the unfiltered answer.
     for person in ("supervisor", "logistics", "c_commercial"):
         account = accounts[PERSONAS[person][1]]
-        whole = read_as(person, rows_of(f"public.{RPC}('{account}')"))
+        whole = read_as(person, rows_of(f"{REF_SCHEMA}.{RPC}('{account}')"))
         batched = read_as(person, rows_of("(with b as (select array_agg(id) ids from (select id, (row_number() over (order by id) - 1) / 500 g "
                                           f"from public.conversations where account_id = '{account}') x group by g) "
-                                          f"select r.* from b cross join lateral cpu01_qa.{RPC}('{account}', b.ids) r)"))
+                                          f"select r.* from b cross join lateral {VAR_SCHEMA}.{RPC}('{account}', b.ids) r)"))
         check(whole == batched and not whole.startswith("error"), f"cpu01 batches of 500 {person}: all={whole} batched={batched}")
     for person in ("supervisor", "logistics"):
-        got = read_as(person, rows_of(f"public.{RPC}('{accounts['A']}')"))
+        got = read_as(person, rows_of(f"{REF_SCHEMA}.{RPC}('{accounts['A']}')"))
         check(int(got.split()[0]) > 1000, f"cpu01 comparison is not vacuous for {person}: {got}")
 
 
@@ -466,7 +475,7 @@ def cpu01_performance(accounts, samples):
         for test in ("one", "five_hundred", "all"):
             ids = samples[label][test]
             pair = {}
-            for name, schema in (("reference", "public"), ("variant", "cpu01_qa")):
+            for name, schema in (("reference", REF_SCHEMA), ("variant", VAR_SCHEMA)):
                 pair[name], plan = measure(person, f"select * from {schema}.{RPC}('{accounts[label]}',{ids})", repeats=7)
                 (OUT / "plans" / f"cpu01.{person}.{test}.{name}.json").write_text(json.dumps(plan, indent=1))
             performance[person][test] = pair
@@ -492,7 +501,7 @@ def cpu01_regressions(accounts, results):
     expected = "(select qa.id('regconv' || s) conversation_id, ui_status, financial_status from qa.reg_expected {where})"
     visible = {"supervisor": "", "logistics": "where s <> 'hidden_from_logistics'"}
     for person, where in visible.items():
-        for schema in ("public", "cpu01_qa"):
+        for schema in (REF_SCHEMA, VAR_SCHEMA):
             want = scalar(rows_of(expected.format(where=where)))
             got = read_as(person, rows_of(f"{schema}.{RPC}('{accounts['A']}',{every})"))
             check(got == want, f"cpu01 expected states {person} {schema}: want {want} got {got}")
@@ -500,18 +509,22 @@ def cpu01_regressions(accounts, results):
             ids = id_array(f"select qa.id('regconv{name}') id")
             clause = f"where s = '{name}'" + (" and false" if where and name == "hidden_from_logistics" else "")
             want = scalar(rows_of(expected.format(where=clause)))
-            for schema in ("public", "cpu01_qa"):
+            for schema in (REF_SCHEMA, VAR_SCHEMA):
                 got = read_as(person, rows_of(f"{schema}.{RPC}('{accounts['A']}',{ids})"))
                 check(got == want, f"cpu01 scenario {name} {person} {schema}: want {want} got {got}")
     for person in ("commercial", "viewer_supervisor", "no_area", "b_owner_flag_off", "c_commercial", "authenticated_without_profile", "anon"):
-        got = read_as(person, rows_of(f"cpu01_qa.{RPC}('{accounts['A']}',{every})"))
+        got = read_as(person, rows_of(f"{VAR_SCHEMA}.{RPC}('{accounts['A']}',{every})"))
         check(got.startswith("0 ") or got == "denied", f"cpu01 regression access {person}: {got}")
 
 
 def cpu01_experiment():
     """Compare variant vs reference with the full result payload, RLS, and identical benchmark inputs."""
-    psql((HERE / "cpu01/early-filter.sql").read_text(), user="postgres")
-    print("CPU01 QA variant installed (schema cpu01_qa only)")
+    if RELEASE:
+        psql((MIG / MIG01).read_text(), user="postgres")
+        print(f"CPU01 production migration applied: {MIG01}")
+    else:
+        psql((HERE / "cpu01/early-filter.sql").read_text(), user="postgres")
+        print("CPU01 QA variant installed (schema cpu01_qa only)")
     cpu01_definition_guard()
     accounts = {label: scalar(f"select id from qa.accounts where label = '{label}'") for label in "ABC"}
     samples = cpu01_samples(accounts)
@@ -565,7 +578,7 @@ def cpu02_context_checks():
         "select string_agg(concat_ws('|', p.proname, pg_get_userbyid(p.proowner), p.prosecdef, coalesce(array_to_string(p.proconfig, ','), ''), "
         "pg_get_function_arguments(p.oid), has_function_privilege('public', p.oid, 'EXECUTE'), has_function_privilege('anon', p.oid, 'EXECUTE'), "
         "has_function_privilege('authenticated', p.oid, 'EXECUTE'), has_function_privilege('service_role', p.oid, 'EXECUTE')), E'\\n') "
-        "from pg_proc p where p.pronamespace = 'cpu02_qa'::regnamespace").split("\n")}
+        f"from pg_proc p where p.pronamespace = '{CPU02_SCHEMA}'::regnamespace").split("\n")}
     expect_args = {"caller_account": "", "caller_mode": "", "stage_visible": "p_account_id uuid, p_conversation_id uuid"}
     for name, args in expect_args.items():
         row = shape.get(name)
@@ -574,7 +587,7 @@ def cpu02_context_checks():
     check(set(shape) == set(expect_args), f"cpu02 schema contains only the expected helpers: {sorted(shape)}")
     results = {}
     for name, (number, label, role, area) in PERSONAS.items():
-        account, mode = read_as(name, "select cpu02_qa.caller_account()::text"), read_as(name, "select cpu02_qa.caller_mode()")
+        account, mode = read_as(name, f"select {CPU02_SCHEMA}.caller_account()::text"), read_as(name, f"select {CPU02_SCHEMA}.caller_mode()")
         if label is None:
             check(account == "" and mode == "none", f"cpu02 caller helpers {name} must answer nothing (never an error, never data): account={account!r} mode={mode!r}")
         else:
@@ -587,7 +600,7 @@ def cpu02_context_checks():
                 acc_label, n = {"a_logistics": ("A", 1), "a_shared": ("A", 1601), "a_commercial_routed": ("A", 1661), "a_unrouted": ("A", 30000),
                                 "b": ("B", 1), "c_logistics": ("C", 1)}[target]
                 conv = scalar(f"select id from qa.conv where acc = '{acc_label}' and n = {n}")
-                direct = read_as(name, f"select cpu02_qa.stage_visible('{accounts[other]}', '{conv}')")
+                direct = read_as(name, f"select {CPU02_SCHEMA}.stage_visible('{accounts[other]}', '{conv}')")
                 if other != label:
                     check(direct in ("f", "false"), f"cpu02 stage_visible forged {name} account {other} target {target}: {direct}")
                 else:
@@ -595,7 +608,7 @@ def cpu02_context_checks():
                     original = read_as(name, f"select (public.is_account_member('{accounts[other]}') and public.conversation_operational_access('{accounts[other]}', '{conv}'))")
                     check(direct == original, f"cpu02 stage_visible own account {name} {target}: helper={direct} original={original}")
         for first, second in (("null", "null"), (f"'{accounts['A']}'", "null"), ("null", f"'{uid(1)}'")):
-            direct = read_as(name, f"select cpu02_qa.stage_visible({first}::uuid, {second}::uuid)")
+            direct = read_as(name, f"select {CPU02_SCHEMA}.stage_visible({first}::uuid, {second}::uuid)")
             original = read_as(name, f"select coalesce(public.is_account_member({first}::uuid) and public.conversation_operational_access({first}::uuid, {second}::uuid), false)")
             check(direct == original, f"cpu02 stage_visible with null arguments {name} ({first}, {second}): helper={direct} original={original}")
     (OUT / "cpu02-context.json").write_text(json.dumps(results, indent=1))
@@ -614,11 +627,16 @@ def dict_diff(before, after, depth=2):
 
 def cpu02_select_variant(baseline_reads, baseline_writes):
     """Same rows and same outcomes before and after a QA-only SELECT policy edit, with before/after measurements in the same run."""
-    psql((HERE / "cpu02/context.sql").read_text(), user="postgres")
-    print("CPU02 QA helpers installed (private QA schema; no caller-supplied authority)")
-    before = cpu02_measure_all()
-    psql((HERE / "cpu02/select-variant.sql").read_text(), user="postgres")
-    print("CPU02 QA conversations SELECT variant applied; UPDATE/DELETE and other policies unchanged")
+    if RELEASE:
+        before = cpu02_measure_all()
+        psql((MIG / MIG02).read_text(), user="postgres")
+        print(f"CPU02 production migration applied: {MIG02}")
+    else:
+        psql((HERE / "cpu02/context.sql").read_text(), user="postgres")
+        print("CPU02 QA helpers installed (private QA schema; no caller-supplied authority)")
+        before = cpu02_measure_all()
+        psql((HERE / "cpu02/select-variant.sql").read_text(), user="postgres")
+        print("CPU02 QA conversations SELECT variant applied; UPDATE/DELETE and other policies unchanged")
     cpu02_context_checks()
     after_reads = matrix_reads()
     read_changes = dict_diff(baseline_reads, after_reads)
@@ -644,6 +662,110 @@ def cpu02_select_variant(baseline_reads, baseline_writes):
     (OUT / "cpu02-select-matrix-changes.json").write_text(json.dumps({"reads": read_changes, "writes": write_changes}, indent=1))
     return comparison
 
+
+
+# ---------------------------------------------------------------- release candidate: migration / rollback lifecycle (CPU_RELEASE_MIGRATIONS=1)
+def listing():
+    return set(l for l in psql((HERE / "fingerprint.sql").read_text()).stdout.split("\n") if l.count("\t") == 2)
+
+
+def acl_listing():
+    return set(l for l in psql((HERE / "acl.sql").read_text()).stdout.split("\n") if l)
+
+
+def keys_of(lines):
+    return sorted({tuple(l.split("\t")[:2]) for l in lines})
+
+
+def run_file(path, label, expect_ok=True, contains=None):
+    r = psql(path.read_text(), user="postgres", check_rc=False)
+    ok = (r.returncode == 0) == expect_ok and (contains is None or contains in (r.stderr + r.stdout))
+    check(ok, f"release {label}: rc={r.returncode} {(r.stderr or r.stdout).strip()[:300]}")
+    return r
+
+
+def release_reference_copy():
+    """Frozen copy of the ORIGINAL public.inbox_conversation_order_states (taken before any migration) used as the reference of the CPU-01 harness."""
+    definition = scalar(f"select pg_get_functiondef('public.{RPC}(uuid,uuid[])'::regprocedure)")
+    check(definition.count(f"public.{RPC}") == 1, "release reference copy: definition names the function once")
+    psql("create schema cpu01_qa; revoke all on schema cpu01_qa from public; grant usage on schema cpu01_qa to authenticated;", user="postgres")
+    psql(definition.replace(f"public.{RPC}", f"cpu01_qa.{RPC}", 1), user="postgres")
+    psql(f"revoke all on function cpu01_qa.{RPC}(uuid,uuid[]) from public, anon; grant execute on function cpu01_qa.{RPC}(uuid,uuid[]) to authenticated;", user="postgres")
+
+
+def release_lifecycle():
+    """Apply and roll back each migration alone and together, in both orders: every rollback must return the exact fingerprint and ACL listing."""
+    base, base_acl = listing(), acl_listing()
+    original_def = scalar(f"select pg_get_functiondef('public.{RPC}(uuid,uuid[])'::regprocedure)")
+    prior = scalar(f"select md5(prosrc) from pg_proc where oid = 'public.{RPC}(uuid,uuid[])'::regprocedure")
+
+    def state(label):
+        return listing(), acl_listing()
+
+    run_file(MIG / MIG01, "migration 01 alone")
+    s01, a01 = state("01")
+    changed = keys_of(base ^ s01)
+    check(bool(changed) and all(c[0] == "function" and c[1].startswith(RPC) for c in changed), f"release 01 changes only the function row: {changed}")
+    check(a01 == base_acl, f"release 01 leaves every ACL untouched: {sorted(a01 ^ base_acl)[:5]}")
+    run_file(MIG / MIG01, "migration 01 is idempotent")
+    run_file(ROLLBACK / RB01, "rollback 01 alone")
+    s, a = state("rb01")
+    check(s == base and a == base_acl, f"release rollback 01 restores the exact fingerprint and ACLs: {keys_of(s ^ base)[:5]}")
+    check(scalar(f"select md5(prosrc) from pg_proc where oid = 'public.{RPC}(uuid,uuid[])'::regprocedure") == prior, "release rollback 01 restores the exact function source")
+
+    run_file(MIG / MIG02, "migration 02 alone")
+    s02, a02 = state("02")
+    changed = keys_of(base ^ s02)
+    check(bool(changed) and all(c == ("policy", "conversations.conversations_select") for c in changed), f"release 02 changes only conversations_select: {changed}")
+    check(a02 == base_acl, f"release 02 leaves every public ACL untouched: {sorted(a02 ^ base_acl)[:5]}")
+    run_file(MIG / MIG02, "migration 02 is idempotent")
+    run_file(ROLLBACK / RB02, "rollback 02 alone")
+    s, a = state("rb02")
+    check(s == base and a == base_acl, f"release rollback 02 restores the exact fingerprint and ACLs: {keys_of(s ^ base)[:5]}")
+    check(scalar("select count(*) from pg_namespace where nspname = 'wacrm_rls_ctx'") == "0", "release rollback 02 removes the helper schema")
+
+    # Independence: either rollback with the other migration still applied.
+    run_file(MIG / MIG01, "01 then")
+    run_file(MIG / MIG02, "02 (deployment order)")
+    run_file(ROLLBACK / RB01, "rollback 01 while 02 stays")
+    s, a = state("only02")
+    check(s == s02 and a == a02, f"release rollback 01 leaves CPU-02 exactly as applied alone: {keys_of(s ^ s02)[:5]}")
+    run_file(MIG / MIG01, "01 again")
+    run_file(ROLLBACK / RB02, "rollback 02 while 01 stays")
+    s, a = state("only01")
+    check(s == s01 and a == a01, f"release rollback 02 leaves CPU-01 exactly as applied alone: {keys_of(s ^ s01)[:5]}")
+    run_file(ROLLBACK / RB01, "rollback 01 (all back)")
+    s, a = state("none")
+    check(s == base and a == base_acl, f"release both rolled back: exact original: {keys_of(s ^ base)[:5]}")
+
+    # Guards refuse to overwrite anything unexpected, and leave it untouched.
+    psql(f"create or replace function public.{RPC}(p_account_id uuid, p_conversation_ids uuid[] default null) returns table(conversation_id uuid, ui_status text, financial_status text) "
+         "language sql stable as $$ select null::uuid, null::text, null::text where false $$;", user="postgres")
+    run_file(MIG / MIG01, "guard 01 refuses a foreign body", expect_ok=False, contains="CPU-01 guard")
+    run_file(ROLLBACK / RB01, "guard rollback 01 refuses a foreign body", expect_ok=False, contains="CPU-01 guard")
+    check(scalar(f"select count(*) from pg_proc where oid = 'public.{RPC}(uuid,uuid[])'::regprocedure and prosrc like '%where false%'") == "1", "release guard 01 left the foreign body untouched")
+    # Restore the original body (definition saved before any migration) for the next checks.
+    psql(original_def, user="postgres")
+    s, a = state("restored")
+    check(s == base and a == base_acl, f"release original function restored after the guard test: {keys_of(s ^ base)[:5]}")
+    psql("alter policy conversations_select on public.conversations using (true);", user="postgres")
+    run_file(MIG / MIG02, "guard 02 refuses a foreign policy", expect_ok=False, contains="CPU-02 guard")
+    run_file(ROLLBACK / RB02, "guard rollback 02 refuses a foreign policy", expect_ok=False, contains="CPU-02 guard")
+    check(scalar("select pg_get_expr(polqual, polrelid) from pg_policy where polname = 'conversations_select' and polrelid = 'public.conversations'::regclass") == "true",
+          "release guard 02 left the foreign policy untouched")
+    psql("alter policy conversations_select on public.conversations using (is_account_member(account_id) AND conversation_operational_access(account_id, id));", user="postgres")
+    s, a = state("restored2")
+    check(s == base and a == base_acl, f"release original policy restored after the guard test: {keys_of(s ^ base)[:5]}")
+
+    # Lock level of the policy change: nothing stronger than ShareUpdateExclusiveLock on the table (reads and writes keep running).
+    text = (MIG / MIG02).read_text().rsplit("commit;", 1)[0]
+    r = psql(text + "select string_agg(distinct mode, ',' order by mode) from pg_locks where relation = 'public.conversations'::regclass and pid = pg_backend_pid();\nrollback;")
+    modes = set(r.stdout.strip().split(",")) - {""}
+    allowed = {"AccessShareLock", "RowShareLock", "RowExclusiveLock", "ShareUpdateExclusiveLock"}
+    check(bool(modes) and modes <= allowed, f"release 02 lock modes on conversations: {sorted(modes)}")
+    s, a = state("after-lock-test")
+    check(s == base and a == base_acl, "release lock test left no change")
+    print(f"RELEASE lifecycle: 01 and 02 apply, are idempotent, roll back independently and exactly; lock modes {sorted(modes)}")
 
 
 # ---------------------------------------------------------------- CPU-02 dynamic authorization regression, disposable QA only
@@ -793,6 +915,9 @@ def main():
         parity_result = parity()
         settings_result = settings()
         print(psql((HERE / "seed.sql").read_text()).stdout.strip())
+        if RELEASE:
+            release_lifecycle()
+            release_reference_copy()
         baseline_reads = matrix_reads()
         baseline_writes = matrix_writes()
         (OUT / "matrix-reads.json").write_text(json.dumps(baseline_reads, indent=1))
