@@ -4,7 +4,7 @@
 -- Run as the owner (postgres). Changes ONLY the body of public.inbox_conversation_order_states(uuid,uuid[]): signature, language, volatility,
 -- SECURITY INVOKER, owner and ACL are preserved by CREATE OR REPLACE and re-checked by the guard. Nothing else is touched.
 begin;
-set local lock_timeout = '5s';
+set local lock_timeout = '2s';
 set local statement_timeout = '30s';
 do $guard$
 declare

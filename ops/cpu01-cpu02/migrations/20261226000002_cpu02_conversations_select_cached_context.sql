@@ -5,7 +5,7 @@
 -- reactions and Realtime publications are untouched. ALTER POLICY takes ShareUpdateExclusiveLock (reads and writes of conversations continue).
 -- Rollback: ops/cpu01-cpu02/rollback/20261226000002_cpu02_rollback.sql (independent of CPU-01).
 begin;
-set local lock_timeout = '5s';
+set local lock_timeout = '2s';
 set local statement_timeout = '30s';
 do $guard$
 declare

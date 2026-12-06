@@ -12,6 +12,7 @@ import re
 import statistics
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -757,15 +758,39 @@ def release_lifecycle():
     s, a = state("restored2")
     check(s == base and a == base_acl, f"release original policy restored after the guard test: {keys_of(s ^ base)[:5]}")
 
-    # Lock level of the policy change: nothing stronger than ShareUpdateExclusiveLock on the table (reads and writes keep running).
+    # Lock behaviour of the policy change. Probe the locks held by the session after each statement of the migration.
     text = (MIG / MIG02).read_text().rsplit("commit;", 1)[0]
-    r = psql(text + "select string_agg(distinct mode, ',' order by mode) from pg_locks where relation = 'public.conversations'::regclass and pid = pg_backend_pid();\nrollback;")
-    modes = set(r.stdout.strip().split(",")) - {""}
-    allowed = {"AccessShareLock", "RowShareLock", "RowExclusiveLock", "ShareUpdateExclusiveLock"}
-    check(bool(modes) and modes <= allowed, f"release 02 lock modes on conversations: {sorted(modes)}")
+    head, alter = text.split("\nalter policy", 1)
+    probe = ("select 'LOCKS ' || coalesce(string_agg(distinct mode, ',' order by mode), '') from pg_locks "
+             "where relation = 'public.conversations'::regclass and pid = pg_backend_pid();\n")
+    r = psql(head + "\n" + probe + "select clock_timestamp()::text;\nalter policy" + alter + "\nselect clock_timestamp()::text;\n" + probe + "rollback;")
+    lines = [l for l in r.stdout.split("\n") if l]
+    locks = [l[6:] for l in lines if l.startswith("LOCKS ")]
+    print(f"RELEASE lock modes on conversations before ALTER POLICY: {locks[0] if locks else '?'}; after: {locks[-1] if locks else '?'}")
+    stamps = [l for l in lines if l[:2] == "20" and " " in l and "LOCKS" not in l]
+    if len(stamps) >= 2:
+        r2 = scalar(f"select round(extract(epoch from ('{stamps[-1]}'::timestamptz - '{stamps[0]}'::timestamptz)) * 1000)::text")
+        print(f"RELEASE ALTER POLICY hold time on the disposable database: {r2} ms (synthetic, not a production measurement)")
+    check(bool(locks) and "AccessExclusiveLock" not in locks[0], f"release 02 helpers/guard take no AccessExclusiveLock on conversations before the policy change: {locks}")
+    # The policy change itself needs a strong table lock: it must fail fast (lock_timeout) behind a long reader instead of queueing, and change nothing.
+    reader = subprocess.Popen(["docker", "exec", "-i", CONTAINER, "psql", "-U", "postgres", "-d", "postgres", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    reader.stdin.write("begin; select count(*) from public.conversations; select pg_sleep(8); commit;\n")
+    reader.stdin.flush()
+    time.sleep(2)
+    started = time.time()
+    blocked = psql((MIG / MIG02).read_text(), user="postgres", check_rc=False)
+    waited = time.time() - started
+    check(blocked.returncode != 0 and "lock timeout" in blocked.stderr and waited < 6, f"release 02 behind a long reader fails fast on lock_timeout (waited {waited:.1f}s): {blocked.stderr.strip()[:200]}")
+    reader.communicate(timeout=60)
+    s, a = state("after-contention")
+    check(s == base and a == base_acl, "release 02 blocked by a reader changed nothing")
+    run_file(MIG / MIG02, "migration 02 succeeds once the reader is gone")
+    run_file(ROLLBACK / RB02, "rollback 02 after the contention test")
     s, a = state("after-lock-test")
-    check(s == base and a == base_acl, "release lock test left no change")
-    print(f"RELEASE lifecycle: 01 and 02 apply, are idempotent, roll back independently and exactly; lock modes {sorted(modes)}")
+    check(s == base and a == base_acl, "release lock tests left no change")
+    modes = {locks[-1]} if locks else set()
+    print(f"RELEASE lifecycle: 01 and 02 apply, are idempotent, roll back independently and exactly; lock after ALTER POLICY: {sorted(modes)}")
 
 
 # ---------------------------------------------------------------- CPU-02 dynamic authorization regression, disposable QA only

@@ -1,7 +1,7 @@
 -- CPU-02 rollback: restore the original conversations_select policy, then remove the helpers. Independent of CPU-01.
 -- The policy is restored BEFORE the helpers are dropped (the policy depends on them); DROP without CASCADE refuses if anything else uses them.
 begin;
-set local lock_timeout = '5s';
+set local lock_timeout = '2s';
 set local statement_timeout = '30s';
 do $guard$
 declare
