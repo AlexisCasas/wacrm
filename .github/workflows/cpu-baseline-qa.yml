@@ -1,0 +1,43 @@
+name: CPU baseline QA (disposable)
+# QA only. Disposable local Postgres on a GitHub-hosted runner, synthetic data, no secrets, no connection to any deployed system.
+on:
+  pull_request:
+    paths:
+      - 'scripts/qa/cpu-baseline/**'
+      - '.github/workflows/cpu-baseline-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cpu-baseline-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Disposable database from the production commit migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n\n[db.settings]\nshared_buffers = "128MB"\neffective_cache_size = "128MB"\nwork_mem = "4MB"\n' >> supabase/config.toml
+          supabase db start > "$RUNNER_TEMP/db-start.log" 2>&1 || { tail -n 40 "$RUNNER_TEMP/db-start.log"; exit 1; }
+          supabase db reset --local --no-seed > "$RUNNER_TEMP/db-reset.log" 2>&1 || { tail -n 40 "$RUNNER_TEMP/db-reset.log"; exit 1; }
+          echo "migrations replayed: $(ls supabase/migrations/*.sql | wc -l)"
+      - name: Parity, synthetic data, permission matrix and baseline metrics
+        run: |
+          set -o pipefail
+          OUT="$RUNNER_TEMP/out" python3 scripts/qa/cpu-baseline/run.py 2>&1 | tee "$RUNNER_TEMP/run.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cpu-baseline
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/out
+            ${{ runner.temp }}/run.log
