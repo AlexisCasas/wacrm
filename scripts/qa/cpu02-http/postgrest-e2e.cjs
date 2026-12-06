@@ -102,6 +102,7 @@ async function main(){
     .upsert({account_id:account,logistics_mvp_enabled:true,confirm_enabled:true}),'logistics flag')
   const conv=await makeConversation(owner,account,'main')
   const deleteTarget=await makeConversation(owner,account,'delete')
+  const logisticsDeleteTarget=await makeConversation(owner,account,'delete-logistics')
   const forbiddenConv=await makeConversation(foreign,foreign.account,'foreign')
   const personas=[supervisor,commercial,logistics,noArea,foreign,{label:'anon',client:anon}]
   const expected={
@@ -125,8 +126,13 @@ async function main(){
   await ok(await admin.from('conversation_routing').upsert({
     account_id:account,conversation_id:deleteTarget,stage:'logistics',version:1,
   },{onConflict:'conversation_id'}).select('conversation_id,stage'),'delete target routing')
-  // All denied users must leave the row intact; supervisor deletes it last.
-  for(const user of [commercial,logistics,noArea,foreign,{label:'anon',client:anon}]){
+  await ok(await admin.from('conversation_routing').upsert({
+    account_id:account,conversation_id:logisticsDeleteTarget,stage:'logistics',version:1,
+  },{onConflict:'conversation_id'}).select('conversation_id,stage'),'logistics delete target routing')
+  // Contract of the ORIGINAL policy (20261204000001, conversations_delete): agent-or-higher member AND conversation_operational_access.
+  // For a logistics-stage conversation Logistics has access, so Logistics MAY delete (second target below); Comercial, no-area,
+  // a member of another account and anon must be denied and leave the row intact; supervisor deletes the first target last.
+  for(const user of [commercial,noArea,foreign,{label:'anon',client:anon}]){
     const r=await user.client.from('conversations').delete().eq('id',deleteTarget).select('id')
     const x=countResponse(r)
     if(x.error===null && x.count!==0) fail('forbidden DELETE '+user.label,x)
@@ -134,6 +140,11 @@ async function main(){
   }
   const before=await ok(await admin.from('conversations').select('id').eq('id',deleteTarget),'delete preservation')
   if(before.length!==1) fail('DELETE protection',before.length)
+  const logiDel=countResponse(await logistics.client.from('conversations').delete().eq('id',logisticsDeleteTarget).select('id'))
+  if(logiDel.status!==200 || logiDel.error || logiDel.count!==1) fail('logistics DELETE of a logistics-stage conversation',logiDel)
+  results['delete.logistics']=logiDel
+  const logiGone=await ok(await admin.from('conversations').select('id').eq('id',logisticsDeleteTarget),'verify logistics deletion')
+  if(logiGone.length!==0) fail('logistics DELETE did not remove',logiGone.length)
   const removed=await supervisor.client.from('conversations').delete().eq('id',deleteTarget).select('id')
   const x=countResponse(removed)
   if(x.status!==200 || x.error || x.count!==1) fail('supervisor DELETE',x)
