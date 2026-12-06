@@ -7,6 +7,7 @@ independent oracle), baseline metrics. No policy, function or query is optimised
 import hashlib
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -371,77 +372,157 @@ def metrics():
 
 
 # ---------------------------------------------------------------- CPU-01 experiment (QA-only independent function)
-def cpu01_experiment():
-    """Compare variant vs reference with full result payload, RLS, and identical benchmark inputs."""
-    psql((HERE / "cpu01/early-filter.sql").read_text(), user="postgres")
-    print("CPU01 QA variant installed (schema cpu01_qa only)")
-    accounts = {label: scalar(f"select id from qa.accounts where label = '{label}'") for label in "ABC"}
-    # One, 500, all, empty and foreign IDs, plus repeated IDs to check array semantics.
+RPC = "inbox_conversation_order_states"
+
+
+def cpu01_definition_guard():
+    """The variant must be the effective public definition plus the marked filters: same body, signature and attributes."""
+    def definition(schema):
+        oid = f"'{schema}.{RPC}(uuid,uuid[])'::regprocedure"
+        attrs = scalar("select concat_ws('|', l.lanname, p.prosecdef, p.provolatile, p.proisstrict, p.proparallel, pg_get_function_arguments(p.oid), "
+                       f"pg_get_function_result(p.oid), coalesce(array_to_string(p.proconfig, ','), '')) from pg_proc p join pg_language l on l.oid = p.prolang where p.oid = {oid}")
+        return attrs, scalar(f"select prosrc from pg_proc where oid = {oid}")
+    ref_attrs, ref_body = definition("public")
+    var_attrs, var_body = definition("cpu01_qa")
+    stripped, blocks = re.subn(r"/\* cpu01\+ \*/.*?/\* cpu01- \*/", " ", var_body, flags=re.S)
+    check(blocks == 2, f"cpu01 definition: 2 marked blocks (got {blocks})")
+    check(ref_attrs == var_attrs, f"cpu01 definition attributes: public={ref_attrs} variant={var_attrs}")
+    check(" ".join(ref_body.split()) == " ".join(stripped.split()), "cpu01 definition: variant without marked blocks equals the effective public body")
+
+
+def rows_of(source):
+    """Complete payload: row count and digest of every column of every row (NULLs stay distinct from empty text)."""
+    return f"select count(*)::text || ' ' || coalesce(md5(string_agg(t::text, E'\\n' order by t::text)), '-') from {source} t"
+
+
+def cpu01_compare(person, label, account, ids, results=None):
+    original = read_as(person, rows_of(f"public.{RPC}('{account}',{ids})"))
+    variant = read_as(person, rows_of(f"cpu01_qa.{RPC}('{account}',{ids})"))
+    if original != variant:
+        # Synthetic data only: report mismatching rows, not just a checksum.
+        sample = read_as(person, f"with o as (select * from public.{RPC}('{account}',{ids})), n as (select * from cpu01_qa.{RPC}('{account}',{ids})) "
+                                 "select string_agg(x, ';') from (select concat_ws('|', conversation_id, o.ui_status, n.ui_status, o.financial_status, n.financial_status) x "
+                                 "from o full join n using (conversation_id) where o::text is distinct from n::text order by conversation_id limit 12) q")
+        print(f"CPU01 DIFF {person} {label}: {sample}")
+    both_ran = not original.startswith("error") and not variant.startswith("error")
+    check(original == variant and both_ran, f"cpu01 equality {person} {label}: old={original} new={variant}")
+    if results is not None:
+        results[f"{person}.{label}"] = {"match": original == variant, "reference": original, "variant": variant}
+    return original
+
+
+def id_array(sql):
+    values = scalar(f"select string_agg(quote_literal(id::text), ',' order by id) from ({sql}) q")
+    return f"array[{values}]::uuid[]"
+
+
+def cpu01_samples(accounts):
+    foreign = scalar("select id from qa.conv where acc='B' and n=1")
     samples = {}
     for label in "ABC":
         one = scalar(f"select id from qa.conv where acc='{label}' and n=1")
-        ids = scalar(f"select string_agg(quote_literal(id::text), ',' order by n) from (select id,n from qa.conv where acc='{label}' order by n limit 500) q")
-        samples[label] = {
-            "one": f"array['{one}']::uuid[]",
-            "five_hundred": f"array[{ids}]::uuid[]",
-            "all": "null::uuid[]",
-            "empty": "array[]::uuid[]",
-            "duplicate": f"array['{one}','{one}']::uuid[]",
-        }
-    foreign = scalar("select id from qa.conv where acc='B' and n=1")
-    for label in "ABC":
-        samples[label]["foreign"] = f"array['{foreign}']::uuid[]"
-    def payload(schema, account, ids):
-        return ("select count(*)::text || ' ' || coalesce(md5(string_agg("
-                "concat_ws('|',conversation_id::text,ui_status,coalesce(financial_status,'<NULL>')),"
-                "',' order by conversation_id::text)), '-') "
-                f"from {schema}.inbox_conversation_order_states('{account}',{ids})")
-    results = {}
+        first = id_array(f"select id from qa.conv where acc='{label}' and n <= 500")
+        second_orders = id_array("select id from qa.conv where acc='A' and n <= 100")
+        samples[label] = {"one": f"array['{one}']::uuid[]", "five_hundred": first, "all": "null::uuid[]", "empty": "array[]::uuid[]",
+                          "duplicate": f"array['{one}','{one}']::uuid[]", "foreign": f"array['{foreign}']::uuid[]",
+                          "mixed": f"array['{one}','{foreign}',null,'{uid(999999)}','{one}']::uuid[]", "null_element": "array[null]::uuid[]",
+                          "multi_order": second_orders}
+    return samples
+
+
+def cpu01_equivalence(accounts, samples, results):
     for person, (_, label, _, _) in PERSONAS.items():
-        account = accounts.get(label, accounts["A"])
-        for test, ids in samples.get(label or "A", samples["A"]).items():
-            original = read_as(person, payload("public", account, ids))
-            variant = read_as(person, payload("cpu01_qa", account, ids))
-            if original != variant:
-                # Synthetic data only: report mismatching rows, not just a checksum.
-                diagnostic = (
-                    "with old_rows as (select * from public.inbox_conversation_order_states('"
-                    + account + "'," + ids + ")), new_rows as (select * from cpu01_qa.inbox_conversation_order_states('"
-                    + account + "'," + ids + ")) "
-                    "select coalesce(o.conversation_id,n.conversation_id)::text || '|' || "
-                    "coalesce(o.ui_status,'<NULL>') || '|' || coalesce(n.ui_status,'<NULL>') || '|' || "
-                    "coalesce(o.financial_status,'<NULL>') || '|' || coalesce(n.financial_status,'<NULL>') "
-                    "from old_rows o full join new_rows n using (conversation_id) "
-                    "where o.conversation_id is null or n.conversation_id is null "
-                    "or o.ui_status is distinct from n.ui_status "
-                    "or o.financial_status is distinct from n.financial_status "
-                    "order by coalesce(o.conversation_id,n.conversation_id) limit 12"
-                )
-                sample = read_as(person, diagnostic)
-                print(f"CPU01 DIFF {person} {test}: {sample}")
-            check(original == variant, f"cpu01 equality {person} {test}: old={original} new={variant}")
-            results[f"{person}.{test}"] = {"match": original == variant}
-        # Call against a foreign account as well as foreign IDs.
-        other = accounts["B"] if label != "B" else accounts["A"]
-        orig = read_as(person, payload("public", other, "null::uuid[]"))
-        new = read_as(person, payload("cpu01_qa", other, "null::uuid[]"))
-        check(orig == new, f"cpu01 foreign account {person}: old={orig} new={new}")
+        own = label or "A"
+        for test, ids in samples[own].items():
+            cpu01_compare(person, test, accounts[own], ids, results)
+        # Every other account as p_account_id, with NULL, its own ids and the caller's ids.
+        for other in "ABC":
+            if other == own:
+                continue
+            for test, ids in (("all", "null::uuid[]"), ("theirs", samples[other]["five_hundred"]), ("mine", samples[own]["five_hundred"])):
+                got = cpu01_compare(person, f"account_{other}_{test}", accounts[other], ids, results)
+                check(got.startswith("0 ") or got == "denied", f"cpu01 isolation {person} -> account {other} {test}: {got}")
+    # Every visible conversation, requested in batches of 500 (as the Inbox does), must add up to the unfiltered answer.
+    for person in ("supervisor", "logistics", "c_commercial"):
+        account = accounts[PERSONAS[person][1]]
+        whole = read_as(person, rows_of(f"public.{RPC}('{account}')"))
+        batched = read_as(person, rows_of("(with b as (select array_agg(id) ids from (select id, (row_number() over (order by id) - 1) / 500 g "
+                                          f"from public.conversations where account_id = '{account}') x group by g) "
+                                          f"select r.* from b cross join lateral cpu01_qa.{RPC}('{account}', b.ids) r)"))
+        check(whole == batched and not whole.startswith("error"), f"cpu01 batches of 500 {person}: all={whole} batched={batched}")
+    for person in ("supervisor", "logistics"):
+        got = read_as(person, rows_of(f"public.{RPC}('{accounts['A']}')"))
+        check(int(got.split()[0]) > 1000, f"cpu01 comparison is not vacuous for {person}: {got}")
+
+
+def cpu01_performance(accounts, samples):
     performance = {}
     for person in ("supervisor", "commercial", "logistics", "b_owner_flag_off"):
         label = PERSONAS[person][1]
-        account = accounts[label]
         performance[person] = {}
         for test in ("one", "five_hundred", "all"):
             ids = samples[label][test]
-            original, _ = measure(person, f"select * from public.inbox_conversation_order_states('{account}',{ids})", repeats=3)
-            variant, _ = measure(person, f"select * from cpu01_qa.inbox_conversation_order_states('{account}',{ids})", repeats=3)
-            performance[person][test] = {"reference": original, "variant": variant}
-            print(f"CPU01 COMPARE {person} {test}: reference_ms={original['median_ms']} variant_ms={variant['median_ms']} "
-                  f"reference_buffers={original['buffers']} variant_buffers={variant['buffers']}")
+            pair = {}
+            for name, schema in (("reference", "public"), ("variant", "cpu01_qa")):
+                pair[name], plan = measure(person, f"select * from {schema}.{RPC}('{accounts[label]}',{ids})", repeats=7)
+                (OUT / "plans" / f"cpu01.{person}.{test}.{name}.json").write_text(json.dumps(plan, indent=1))
+            performance[person][test] = pair
+            check(pair["reference"]["rows"] == pair["variant"]["rows"], f"cpu01 measured rows {person} {test}")
+            for name, m in pair.items():
+                print(f"CPU01 PERF {person} {test} {name}: median_ms={m['median_ms']} min_ms={m['min_ms']} max_ms={m['max_ms']} buffers={m['buffers']} "
+                      f"rows={m['rows']} fn_calls={json.dumps(m['function_calls'], sort_keys=True)} scans={json.dumps(m['table_scans'], sort_keys=True)}")
+    return performance
+
+
+def cpu01_regressions(accounts, results):
+    print(psql((HERE / "cpu01/regression.sql").read_text()).stdout.strip())
+    every = id_array("select qa.id('regconv' || s) id from qa.reg")
+    foreign = scalar("select id from qa.conv where acc='B' and n=1")
+    first = scalar("select qa.id('regconvtwo_open')")
+    cases = {"reg_all_ids": every, "reg_null": "null::uuid[]", "reg_empty": "array[]::uuid[]", "reg_duplicates": f"array['{first}','{first}']::uuid[]",
+             "reg_mixed_foreign": f"{every} || array['{foreign}',null,'{uid(999999)}']::uuid[]"}
+    for person in PERSONAS:
+        for label in "ABC":
+            for test, ids in cases.items():
+                cpu01_compare(person, f"{test}_account_{label}", accounts[label], ids, results)
+    # Hand-written expected answers: both functions, one conversation at a time and all together.
+    expected = "(select qa.id('regconv' || s) conversation_id, ui_status, financial_status from qa.reg_expected {where})"
+    visible = {"supervisor": "", "logistics": "where s <> 'hidden_from_logistics'"}
+    for person, where in visible.items():
+        for schema in ("public", "cpu01_qa"):
+            want = scalar(rows_of(expected.format(where=where)))
+            got = read_as(person, rows_of(f"{schema}.{RPC}('{accounts['A']}',{every})"))
+            check(got == want, f"cpu01 expected states {person} {schema}: want {want} got {got}")
+        for name in scalar("select string_agg(s, ',' order by s) from qa.reg").split(","):
+            ids = id_array(f"select qa.id('regconv{name}') id")
+            clause = f"where s = '{name}'" + (" and false" if where and name == "hidden_from_logistics" else "")
+            want = scalar(rows_of(expected.format(where=clause)))
+            for schema in ("public", "cpu01_qa"):
+                got = read_as(person, rows_of(f"{schema}.{RPC}('{accounts['A']}',{ids})"))
+                check(got == want, f"cpu01 scenario {name} {person} {schema}: want {want} got {got}")
+    for person in ("commercial", "viewer_supervisor", "no_area", "b_owner_flag_off", "c_commercial", "authenticated_without_profile", "anon"):
+        got = read_as(person, rows_of(f"cpu01_qa.{RPC}('{accounts['A']}',{every})"))
+        check(got.startswith("0 ") or got == "denied", f"cpu01 regression access {person}: {got}")
+
+
+def cpu01_experiment():
+    """Compare variant vs reference with the full result payload, RLS, and identical benchmark inputs."""
+    psql((HERE / "cpu01/early-filter.sql").read_text(), user="postgres")
+    print("CPU01 QA variant installed (schema cpu01_qa only)")
+    cpu01_definition_guard()
+    accounts = {label: scalar(f"select id from qa.accounts where label = '{label}'") for label in "ABC"}
+    samples = cpu01_samples(accounts)
+    results = {}
+    cpu01_equivalence(accounts, samples, results)
+    performance = cpu01_performance(accounts, samples)
+    cpu01_regressions(accounts, results)
+    cpu01_equivalence(accounts, samples, results)  # again, with the regression fixtures present
     (OUT / "cpu01-equivalence.json").write_text(json.dumps(results, indent=1))
     (OUT / "cpu01-comparison.json").write_text(json.dumps(performance, indent=1))
+    return performance
 
-def summary(parity_result, settings_result, metric_result):
+
+def summary(parity_result, settings_result, metric_result, cpu01_result):
     lines = ["## CPU baseline (disposable database, synthetic data)", "",
              f"Checks passed: {passes} · failed: {len(failures)} · PostgreSQL {settings_result.get('server_version', '?')}", "",
              "| Parity category | Reference | CI | Result |", "|---|---|---|---|"]
@@ -451,6 +532,13 @@ def summary(parity_result, settings_result, metric_result):
         for persona, items in metric_result.items():
             lines += [f"| {persona} | {k} | {m['median_ms']} | {m['buffers']} | {m['rows']} | {sum(m['function_calls'].values())} | {m['table_scans'].get('profiles', 0)} |"
                       for k, m in items.items()]
+    if cpu01_result:
+        lines += ["", "### CPU-01: reference vs variant (same run)", "", "| Persona | Request | rows | median ms | buffers | function calls |", "|---|---|---|---|---|---|"]
+        for persona, items in cpu01_result.items():
+            for test, pair in items.items():
+                old, new = pair["reference"], pair["variant"]
+                lines.append(f"| {persona} | {test} | {old['rows']} | {old['median_ms']} -> {new['median_ms']} | {old['buffers']} -> {new['buffers']} | "
+                             f"{sum(old['function_calls'].values())} -> {sum(new['function_calls'].values())} |")
     if failures:
         lines += ["", "### Failures", ""] + [f"- {f}" for f in failures[:80]]
     text = "\n".join(lines) + "\n"
@@ -464,7 +552,7 @@ def summary(parity_result, settings_result, metric_result):
 def main():
     guard()
     OUT.mkdir(parents=True, exist_ok=True)
-    parity_result, settings_result, metric_result = {}, {}, {}
+    parity_result, settings_result, metric_result, cpu01_result = {}, {}, {}, {}
     try:
         parity_result = parity()
         settings_result = settings()
@@ -472,12 +560,12 @@ def main():
         (OUT / "matrix-reads.json").write_text(json.dumps(matrix_reads(), indent=1))
         (OUT / "matrix-writes.json").write_text(json.dumps(matrix_writes(), indent=1))
         metric_result = metrics()
-        cpu01_experiment()
         (OUT / "metrics.json").write_text(json.dumps(metric_result, indent=1))
+        cpu01_result.update(cpu01_experiment())
     except Exception as error:  # report what was collected, then fail
         failures.append(f"aborted: {str(error)[:1500]}")
         print(f"FAIL aborted: {error}")
-    summary(parity_result, settings_result, metric_result)
+    summary(parity_result, settings_result, metric_result, cpu01_result)
     print(f"RESULT passed={passes} failed={len(failures)}")
     sys.exit(1 if failures else 0)
 

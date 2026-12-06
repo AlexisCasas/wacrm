@@ -19,3 +19,9 @@ Output: job summary and the `cpu-baseline` artifact (fingerprint, matrices, metr
 variants within one run, and prefer buffers, function calls and table scans over milliseconds.
 
 Not covered: Realtime change authorization, storage policies, HTTP/PostgREST layer, concurrency and load.
+
+## CPU-01 experiment (`cpu01/`)
+
+`early-filter.sql` installs a separate `cpu01_qa` copy of `inbox_conversation_order_states`: the effective public body plus the marked
+early filters. `run.py` checks that equivalence structurally (body and attributes), then by complete payload for every persona, account
+and kind of id list, in batches of 500, and against the hand-written scenarios of `regression.sql`. Timings compare both in one run.
