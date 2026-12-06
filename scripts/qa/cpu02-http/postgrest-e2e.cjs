@@ -59,6 +59,35 @@ async function exercise(client,account,conv,mode,label){
   }else if(p.error === null && p.count!==0) fail(label+' PATCH forbidden',p)
   results[label+'.patch'] = p
 }
+
+async function parallelHttpReads(stage,personas,account,conv,expected) {
+  const repetitions=12
+  const calls=[]
+  for(let cycle=0;cycle<repetitions;cycle++) {
+    for(const person of personas) calls.push({person,cycle})
+  }
+  const begun=performance.now()
+  // Real overlapping HTTP requests with independently logged-in users. No app-level mutex.
+  const responses=await Promise.all(calls.map(async ({person,cycle}) => {
+    const started=performance.now()
+    const r=await person.client.from('conversations').select('id')
+      .eq('account_id',account).eq('id',conv)
+    const value=countResponse(r)
+    const allowed=expected[person.label]
+    if(value.status!==200 || value.error!==null || value.count!==(allowed?1:0))
+      fail('parallel GET '+stage+' '+person.label+' cycle='+cycle,value)
+    return {person:person.label,elapsed:performance.now()-started}
+  }))
+  const duration=performance.now()-begun
+  const times=responses.map(x=>x.elapsed).sort((a,b)=>a-b)
+  const percentile=p=>Math.round(times[Math.min(times.length-1,Math.ceil(p*times.length)-1)]*100)/100
+  const summary={requests:responses.length,distinctPersonas:personas.length,concurrency:responses.length,
+    p50_ms:percentile(0.5),p95_ms:percentile(0.95),total_ms:Math.round(duration)}
+  // Timings are runner observations, not a gating baseline-vs-variant equivalence metric.
+  console.log('CPU02_HTTP_CONCURRENT '+stage+' '+JSON.stringify(summary))
+  results['concurrent.'+stage]={status:200,checks:responses.length,deniedCorrectly:responses.filter(x=>!expected[x.person]).length}
+}
+
 async function main(){
  try {
   const owner=await makeUser('owner')
@@ -119,6 +148,8 @@ async function main(){
     for(const person of personas){
       await exercise(person.client,account,conv,expected[stage][person.label]?'allowed':'denied',stage+'.'+person.label)
     }
+    // RLS cache/session isolation under overlapping requests from six distinct users.
+    await parallelHttpReads(stage,personas,account,conv,expected[stage])
     await exercise(foreign.client,foreign.account,forbiddenConv,'allowed',stage+'.foreign_own')
   }
   // DELETE test: move the separate synthetic target to logistics so Comercial is
