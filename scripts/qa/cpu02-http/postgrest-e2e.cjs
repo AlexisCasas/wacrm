@@ -1,0 +1,131 @@
+/* CPU-02: real PostgREST HTTP authorization on a disposable GitHub-hosted local Supabase stack.
+   Compare normalised status/row counts AND independently assert expected visibility.
+   Never connects to or prints remote endpoints, tokens or production data. */
+const crypto = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
+const { createClient } = require('@supabase/supabase-js')
+if (process.env.GITHUB_ACTIONS !== 'true' || process.env.CPU02_FULLSTACK_QA !== 'true' ||
+    process.env.LOCAL_URL !== 'http://127.0.0.1:54321' ||
+    !['baseline','variant'].includes(process.env.CPU02_HTTP_PHASE)) throw Error('disposable Actions only')
+const url = process.env.LOCAL_URL
+const admin = createClient(url, process.env.LOCAL_SERVICE, { auth:{ persistSession:false, autoRefreshToken:false } })
+const anon = createClient(url, process.env.LOCAL_ANON, { auth:{ persistSession:false, autoRefreshToken:false } })
+const tag = 'http' + crypto.randomBytes(5).toString('hex')
+const users = []
+const accounts = new Set()
+const results = {}
+const fail = (label, actual) => { throw Error(label + ': ' + JSON.stringify(actual)) }
+async function ok(result, step) { if (result.error) fail(step, {code:result.error.code, message:result.error.message}); return result.data }
+async function makeUser(label) {
+  const password = crypto.randomBytes(18).toString('base64url')
+  const email = tag + '-' + label + '@example.invalid'
+  const made = await admin.auth.admin.createUser({email,password,email_confirm:true})
+  if(made.error) fail('create auth user '+label, {message:made.error.message})
+  const id = made.data.user.id
+  users.push(id)
+  const profile = await ok(await admin.from('profiles').select('account_id').eq('user_id',id).single(),'bootstrap '+label)
+  accounts.add(profile.account_id)
+  const client = createClient(url,process.env.LOCAL_ANON,{auth:{persistSession:false,autoRefreshToken:false}})
+  const auth = await client.auth.signInWithPassword({email,password})
+  if(auth.error) fail('login '+label,{message:auth.error.message})
+  return {label,id,client,account:profile.account_id}
+}
+async function makeConversation(owner, account, suffix){
+  const contact = await ok(await admin.from('contacts')
+    .insert({user_id:owner.id,account_id:account,phone:'519'+crypto.randomInt(100000000,999999999),name:tag+suffix})
+    .select('id').single(),'contact')
+  return (await ok(await admin.from('conversations')
+    .insert({user_id:owner.id,account_id:account,contact_id:contact.id})
+    .select('id').single(),'conversation')).id
+}
+function countResponse(r){
+  return {status:r.status, count:r.error?null:(r.data||[]).length, error:r.error?r.error.code:null}
+}
+async function exercise(client,account,conv,mode,label){
+  // HTTP GET should hide rows rather than disclose their fields to forbidden users.
+  const gets = await client.from('conversations').select('id').eq('account_id',account).eq('id',conv)
+  const got = countResponse(gets)
+  const expected = mode === 'allowed' ? 1 : 0
+  if(got.status!==200 || got.error || got.count!==expected) fail(label+' GET',got)
+  results[label+'.get'] = got
+
+  // PATCH is a real HTTP write, with the same RLS UPDATE and SELECT policy interplay.
+  // Mutating only unread_count on synthetic rows; forbidden callers must change zero rows.
+  const patch = await client.from('conversations').update({unread_count:0})
+    .eq('account_id',account).eq('id',conv).select('id')
+  const p = countResponse(patch)
+  if(mode==='allowed'){
+    if(p.status!==200 || p.error || p.count!==1) fail(label+' PATCH allowed',p)
+  }else if(p.error === null && p.count!==0) fail(label+' PATCH forbidden',p)
+  results[label+'.patch'] = p
+}
+async function main(){
+ try {
+  const owner=await makeUser('owner')
+  const supervisor=await makeUser('supervisor')
+  const commercial=await makeUser('commercial')
+  const logistics=await makeUser('logistics')
+  const noArea=await makeUser('noarea')
+  const foreign=await makeUser('foreign')
+  const account=owner.account
+  for(const [user,role] of [[supervisor,'supervisor'],[commercial,'commercial'],[logistics,'logistics'],[noArea,null]]){
+    await ok(await admin.from('profiles').update({account_id:account,account_role:'agent',operational_role:role}).eq('user_id',user.id),'role '+user.label)
+  }
+  await ok(await admin.from('order_integration_settings')
+    .upsert({account_id:account,logistics_mvp_enabled:true,confirm_enabled:true}),'logistics flag')
+  const conv=await makeConversation(owner,account,'main')
+  const deleteTarget=await makeConversation(owner,account,'delete')
+  const forbiddenConv=await makeConversation(foreign,foreign.account,'foreign')
+  const personas=[supervisor,commercial,logistics,noArea,foreign,{label:'anon',client:anon}]
+  const expected={
+    commercial:{supervisor:true,commercial:true,logistics:false,noarea:false,foreign:false,anon:false},
+    logistics:{supervisor:true,commercial:false,logistics:true,noarea:false,foreign:false,anon:false},
+    shared:{supervisor:true,commercial:true,logistics:true,noarea:false,foreign:false,anon:false},
+  }
+  for(const stage of ['commercial','logistics','shared']){
+    if(stage!=='commercial'){
+      await ok(await admin.from('conversation_routing').upsert({
+        account_id:account,conversation_id:conv,stage,version:stage==='logistics'?1:2
+      },{onConflict:'conversation_id'}),'routing '+stage)
+    }
+    for(const person of personas){
+      await exercise(person.client,account,conv,expected[stage][person.label]?'allowed':'denied',stage+'.'+person.label)
+    }
+    await exercise(foreign.client,foreign.account,forbiddenConv,'allowed',stage+'.foreign_own')
+  }
+  // DELETE test: forbidden attempts target a separate disposable conversation;
+  // successful deletion by the supervisor is done last. Any unexpected deletion is caught.
+  for(const user of [commercial,logistics,noArea,foreign,{label:'anon',client:anon}]){
+    const r=await user.client.from('conversations').delete().eq('id',deleteTarget).select('id')
+    const x=countResponse(r)
+    if(x.error===null && x.count!==0) fail('forbidden DELETE '+user.label,x)
+    results['delete.'+user.label]=x
+  }
+  const before=await ok(await admin.from('conversations').select('id').eq('id',deleteTarget),'delete preservation')
+  if(before.length!==1) fail('DELETE protection',before.length)
+  const removed=await supervisor.client.from('conversations').delete().eq('id',deleteTarget).select('id')
+  const x=countResponse(removed)
+  if(x.status!==200 || x.error || x.count!==1) fail('supervisor DELETE',x)
+  results['delete.supervisor']=x
+  const verify=await ok(await admin.from('conversations').select('id').eq('id',deleteTarget),'verify deletion')
+  if(verify.length!==0) fail('supervisor DELETE did not remove',verify.length)
+
+  // Expected cross-account denial under every stage.
+  await exercise(supervisor.client,foreign.account,forbiddenConv,'denied','cross_account.supervisor')
+  const out=path.join(process.env.RUNNER_TEMP, 'cpu02-http-'+process.env.CPU02_HTTP_PHASE+'.json')
+  fs.writeFileSync(out,JSON.stringify(results,null,2))
+  console.log('CPU02_HTTP_'+process.env.CPU02_HTTP_PHASE.toUpperCase()+'_PASS scenarios='+Object.keys(results).length)
+ } finally {
+  // Synthetic records only; remove all accounts before auth users.
+  for(const account of accounts){
+    const r=await admin.from('accounts').delete().eq('id',account)
+    if(r.error) console.error('QA cleanup account failed code='+r.error.code)
+  }
+  for(const id of users){
+    const r=await admin.auth.admin.deleteUser(id)
+    if(r.error) console.error('QA cleanup user failed')
+  }
+ }
+}
+main().catch(e=>{console.error('CPU02_HTTP_FAIL '+e.message);process.exitCode=1})

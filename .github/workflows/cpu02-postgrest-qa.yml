@@ -1,0 +1,61 @@
+name: CPU-02 HTTP PostgREST QA (disposable)
+# True Auth and PostgREST HTTP; baseline-vs-candidate response diff on synthetic local data only.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cpu02-postgrest-qa.yml'
+      - 'scripts/qa/cpu02-http/**'
+      - 'scripts/qa/cpu-baseline/cpu02/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cpu02-postgrest-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Start disposable local Supabase
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy > "$RUNNER_TEMP/supabase-http-start.log" 2>&1 || { echo 'Supabase local start failed'; exit 1; }
+          supabase db reset --local --no-seed > "$RUNNER_TEMP/supabase-http-reset.log" 2>&1 || { echo 'Supabase local migrations failed'; exit 1; }
+          curl -fsS http://127.0.0.1:54321/auth/v1/health > /dev/null
+      - name: Assert HTTP responses with original RLS and CPU-02 candidate
+        env:
+          CPU02_FULLSTACK_QA: 'true'
+        run: |
+          set -euo pipefail
+          supabase status -o env > "$RUNNER_TEMP/cpu02-http-local.env"
+          set -a
+          source "$RUNNER_TEMP/cpu02-http-local.env"
+          set +a
+          rm -f "$RUNNER_TEMP/cpu02-http-local.env"
+          export LOCAL_URL='http://127.0.0.1:54321' LOCAL_ANON="$ANON_KEY" LOCAL_SERVICE="$SERVICE_ROLE_KEY"
+          test -n "$LOCAL_ANON" && test -n "$LOCAL_SERVICE"
+          export CPU02_HTTP_PHASE=baseline
+          node scripts/qa/cpu02-http/postgrest-e2e.cjs
+          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/qa/cpu-baseline/cpu02/context.sql > /dev/null
+          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/qa/cpu-baseline/cpu02/select-variant.sql > /dev/null
+          export CPU02_HTTP_PHASE=variant
+          node scripts/qa/cpu02-http/postgrest-e2e.cjs
+          node scripts/qa/cpu02-http/compare.cjs "$RUNNER_TEMP/cpu02-http-baseline.json" "$RUNNER_TEMP/cpu02-http-variant.json"
+          echo 'CPU02_POSTGREST_HTTP_QA=PASS (baseline == variant)'
+      - name: Stop local services and erase state
+        if: always()
+        run: supabase stop --no-backup > /dev/null 2>&1 || true
