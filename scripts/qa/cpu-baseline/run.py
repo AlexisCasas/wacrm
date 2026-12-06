@@ -402,6 +402,23 @@ def cpu01_experiment():
         for test, ids in samples.get(label or "A", samples["A"]).items():
             original = read_as(person, payload("public", account, ids))
             variant = read_as(person, payload("cpu01_qa", account, ids))
+            if original != variant:
+                # Synthetic data only: report mismatching rows, not just a checksum.
+                diagnostic = (
+                    "with old_rows as (select * from public.inbox_conversation_order_states('"
+                    + account + "'," + ids + ")), new_rows as (select * from cpu01_qa.inbox_conversation_order_states('"
+                    + account + "'," + ids + ")) "
+                    "select coalesce(o.conversation_id,n.conversation_id)::text || '|' || "
+                    "coalesce(o.ui_status,'<NULL>') || '|' || coalesce(n.ui_status,'<NULL>') || '|' || "
+                    "coalesce(o.financial_status,'<NULL>') || '|' || coalesce(n.financial_status,'<NULL>') "
+                    "from old_rows o full join new_rows n using (conversation_id) "
+                    "where o.conversation_id is null or n.conversation_id is null "
+                    "or o.ui_status is distinct from n.ui_status "
+                    "or o.financial_status is distinct from n.financial_status "
+                    "order by coalesce(o.conversation_id,n.conversation_id) limit 12"
+                )
+                sample = read_as(person, diagnostic)
+                print(f"CPU01 DIFF {person} {test}: {sample}")
             check(original == variant, f"cpu01 equality {person} {test}: old={original} new={variant}")
             results[f"{person}.{test}"] = {"match": original == variant}
         # Call against a foreign account as well as foreign IDs.
