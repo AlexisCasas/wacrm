@@ -27,15 +27,45 @@ async function mkUser(label) {
   return { label, id: data.user.id, email, password, client }
 }
 
+// Only repairs missing account/profile for disposable users created by this CI run.
+// Do not modify the production signup trigger or bypass RLS of conversations.
+async function ensureSyntheticAccountProfile(user) {
+  const lookup = await admin.from('profiles').select('account_id').eq('user_id', user.id).maybeSingle()
+  if (lookup.error) throw new Error('QA profile lookup failed: ' + lookup.error.message)
+  if (lookup.data?.account_id) return lookup.data.account_id
+
+  // The signup trigger catches bootstrap exceptions and can leave an auth user orphaned.
+  // This recovery is strictly local to a GitHub-hosted disposable Supabase test.
+  const accountLookup = await admin.from('accounts').select('id').eq('owner_user_id', user.id).maybeSingle()
+  if (accountLookup.error) throw new Error('QA account lookup failed: ' + accountLookup.error.message)
+  let accountId = accountLookup.data?.id
+  if (!accountId) {
+    const createdAccount = await admin.from('accounts')
+      .insert({ name: 'CPU02 synthetic ' + user.label, owner_user_id: user.id })
+      .select('id').single()
+    if (createdAccount.error) throw new Error('QA account creation failed: ' + createdAccount.error.message)
+    accountId = createdAccount.data.id
+  }
+  const profile = await admin.from('profiles').upsert({
+    user_id: user.id, account_id: accountId, account_role: 'owner',
+    full_name: 'CPU02 synthetic ' + user.label, email: user.email,
+  }, { onConflict: 'user_id' }).select('account_id').single()
+  if (profile.error) throw new Error('QA profile creation failed: ' + profile.error.message)
+  console.log('QA_FIXTURE_RECOVERED_MISSING_PROFILE=' + user.label)
+  return profile.data.account_id
+}
+
 async function main() {
   const owner = await mkUser('owner')
   const sup = await mkUser('sup'); const comm = await mkUser('comm'); const logi = await mkUser('logi'); const none = await mkUser('none')
-  const { data: ownerProfile } = await admin.from('profiles').select('account_id').eq('user_id', owner.id).single()
-  const acc = ownerProfile.account_id
+  const ownedAccounts = new Map()
   for (const u of [owner, sup, comm, logi, none]) {
-    const { data: p } = await admin.from('profiles').select('account_id').eq('user_id', u.id).single()
-    created.accounts.add(p.account_id)
+    const accountId = await ensureSyntheticAccountProfile(u)
+    if (!accountId) throw new Error('QA synthetic fixture has no account for ' + u.label)
+    ownedAccounts.set(u.id, accountId)
+    created.accounts.add(accountId)
   }
+  const acc = ownedAccounts.get(owner.id)
   for (const [u, role] of [[sup, 'supervisor'], [comm, 'commercial'], [logi, 'logistics'], [none, null]]) {
     const { error } = await admin.from('profiles').update({ account_id: acc, account_role: 'agent' }).eq('user_id', u.id); if (error) throw error
     const { error: e2 } = await admin.from('profiles').update({ operational_role: role }).eq('user_id', u.id); if (e2) throw e2
