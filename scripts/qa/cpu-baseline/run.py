@@ -522,6 +522,38 @@ def cpu01_experiment():
     return performance
 
 
+
+# ---------------------------------------------------------------- CPU-02 context preflight, no public RLS modifications
+def cpu02_context_preflight():
+    """Verify that caller-constant metadata can be fetched safely once per statement."""
+    psql((HERE / "cpu02/context.sql").read_text(), user="postgres")
+    print("CPU02 QA caller context installed (private QA schema; production policies unchanged)")
+    accounts = {label: scalar(f"select id from qa.accounts where label = '{label}'") for label in "ABC"}
+    results = {}
+    for name, (number, label, role, area) in PERSONAS.items():
+        raw = read_as(name, "select coalesce(cpu02_qa.caller_context()::text, 'null')")
+        if name == "anon":
+            check(raw == "denied", f"cpu02 anon denied: got {raw}")
+            results[name] = {"permission": raw}
+            continue
+        actual = json.loads(raw) if raw not in ("null", "denied") and not raw.startswith("error:") else None
+        if label is None:
+            check(actual is None, f"cpu02 {name} without profile: got {raw}")
+        else:
+            expected = {"account_id": accounts[label], "operational_role": area, "logistics_enabled": FLAG[label]}
+            check(actual == expected, f"cpu02 caller identity {name}: expected {expected} got {actual}")
+        results[name] = {"matched": (actual is None if label is None else actual == expected)}
+    # Profile/flag lookups should be statement-constant with an uncorrelated scalar subquery.
+    baseline = {}
+    for name in ("supervisor", "commercial", "logistics", "b_owner_flag_off"):
+        metric, _ = measure(name, "select (select cpu02_qa.caller_context()) from generate_series(1,1000)", repeats=3)
+        baseline[name] = metric
+        print(f"CPU02 CONTEXT {name}: median_ms={metric['median_ms']} profiles_scans={metric['table_scans'].get('profiles',0)} rows={metric['rows']}")
+        check(metric["rows"] == 1000, f"cpu02 {name} context 1000 rows")
+    (OUT / "cpu02-context.json").write_text(json.dumps(results, indent=1))
+    (OUT / "cpu02-context-metrics.json").write_text(json.dumps(baseline, indent=1))
+    return baseline
+
 def summary(parity_result, settings_result, metric_result, cpu01_result):
     lines = ["## CPU baseline (disposable database, synthetic data)", "",
              f"Checks passed: {passes} · failed: {len(failures)} · PostgreSQL {settings_result.get('server_version', '?')}", "",
@@ -562,6 +594,7 @@ def main():
         metric_result = metrics()
         (OUT / "metrics.json").write_text(json.dumps(metric_result, indent=1))
         cpu01_result.update(cpu01_experiment())
+        cpu02_context_preflight()
     except Exception as error:  # report what was collected, then fail
         failures.append(f"aborted: {str(error)[:1500]}")
         print(f"FAIL aborted: {error}")
