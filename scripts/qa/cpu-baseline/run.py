@@ -696,6 +696,60 @@ def cpu02_dynamic_authorization():
     (OUT / "cpu02-dynamic-authorization.json").write_text(json.dumps(results, indent=1))
     print(f"CPU02 DYNAMIC checks={len(results)} with original-helper oracle; Realtime transport NOT tested")
 
+
+# ---------------------------------------------------------------- CPU-02 concurrent SQL security gate (not HTTP/Realtime transport)
+def cpu02_concurrent_sql_gate():
+    """Concurrent independent JWT-scoped reads; no production connections or writes."""
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    accounts = {label: scalar(f"select id from qa.accounts where label='{label}'") for label in "ABC"}
+    cases = [
+        ("supervisor", "A", 1), ("commercial", "A", 1),
+        ("logistics", "A", 1), ("supervisor", "A", 1661),
+        ("commercial", "A", 1661), ("logistics", "A", 1661),
+        ("no_area", "A", 1), ("viewer_logistics", "A", 1),
+        ("b_owner_flag_off", "B", 1), ("b_agent_flag_off", "B", 1),
+        ("c_commercial", "C", 1), ("authenticated_without_profile", "A", 1),
+        ("anon", "A", 1), ("supervisor", "B", 1),
+        ("logistics", "B", 1), ("b_owner_flag_off", "A", 1)
+    ]
+    ids = {(label, n): scalar(f"select id from qa.conv where acc='{label}' and n={n}")
+           for _, label, n in cases}
+    def task(case):
+        person, label, n = case
+        account, conversation = accounts[label], ids[(label, n)]
+        expected = read_as(person, f"select coalesce(public.is_account_member('{account}') and public.conversation_operational_access('{account}','{conversation}'),false)")
+        got = read_as(person, f"select count(*) from public.conversations where account_id='{account}' and id='{conversation}'")
+        return person, label, n, expected, got
+    completed = []
+    # Eight independent psql sessions at once; repeat to reveal cross-session auth state contamination.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = [pool.submit(task, case) for _ in range(3) for case in cases]
+        for future in as_completed(futures):
+            person, label, n, expected, got = future.result()
+            want = "1" if expected in ("t", "true") else "0"
+            check(expected in ("t","true","f","false") and got == want,
+                  f"cpu02 parallel session {person} {label} {n}: {got} expected={want} helper={expected}")
+            completed.append({"persona":person, "account":label, "conversation":n,
+                              "equivalent":got == want})
+    (OUT / "cpu02-concurrency.json").write_text(json.dumps({"workers":8,"queries":len(completed),"results":completed},indent=1))
+    print(f"CPU02 CONCURRENCY SQL: independent connections=8 cases={len(completed)}; HTTP and Realtime NOT VERIFIED")
+
+def cpu02_transport_metadata():
+    """Inspect publication and policies as prerequisites; does not claim network transport works."""
+    rows = scalar("select coalesce(string_agg(tablename, ',' order by tablename),'') from pg_publication_tables "
+                  "where pubname='supabase_realtime' and schemaname='public'")
+    names = [n for n in rows.split(",") if n]
+    check(len(names) >= 1, "cpu02 realtime publication must contain at least one public relation")
+    (OUT / "cpu02-transport-gates.json").write_text(json.dumps({
+        "realtime_publication_tables":names,
+        "realtime_websocket_authorization":"NOT_VERIFIED",
+        "postgrest_http_authorization":"NOT_VERIFIED",
+        "concurrency_sql":"EXECUTED",
+        "concurrency_http":"NOT_VERIFIED",
+        "release_gate":"NO_GO_UNTIL_TRANSPORT_E2E_AND_SECURITY_REVIEW"
+    },indent=1))
+    print("CPU02 TRANSPORT: catalog/publication checked; WebSocket auth and PostgREST HTTP NOT VERIFIED")
+
 def summary(parity_result, settings_result, metric_result, cpu01_result, cpu02_result=None):
     lines = ["## CPU baseline (disposable database, synthetic data)", "",
              f"Checks passed: {passes} · failed: {len(failures)} · PostgreSQL {settings_result.get('server_version', '?')}", "",
@@ -748,6 +802,8 @@ def main():
         cpu02_result.update(cpu02_select_variant(baseline_reads, baseline_writes))
         cpu01_result.update(cpu01_experiment())
         cpu02_dynamic_authorization()
+        cpu02_concurrent_sql_gate()
+        cpu02_transport_metadata()
     except Exception as error:  # report what was collected, then fail
         failures.append(f"aborted: {str(error)[:1500]}")
         print(f"FAIL aborted: {error}")
