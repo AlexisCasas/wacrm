@@ -87,10 +87,15 @@ async function main() {
   const channels = []
   for (const u of [sup, comm, logi, none]) {
     await new Promise((resolve, reject) => {
+      let joined = false; let pgReady = false
+      const done = () => { if (joined && pgReady) { clearTimeout(timer); resolve() } }
+      const timer = setTimeout(() => reject(new Error(u.label + ' realtime subscription not confirmed (joined=' + joined + ', postgres_changes=' + pgReady + ')')), 20000)
       const ch = u.client.channel('rr-' + u.label)
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => { if (p.new.conversation_id === conv.id) events[u.label].push('msg:' + p.new.content_text) })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'conversation_routing' }, (p) => { if (p.new && p.new.conversation_id === conv.id) events[u.label].push('route:' + p.new.stage) })
-        .subscribe((status) => { if (status === 'SUBSCRIBED') resolve(); if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') reject(new Error(u.label + ' ' + status)) })
+        // SUBSCRIBED only means the socket joined; the server confirms the postgres_changes subscription with a system message.
+        .on('system', {}, (m) => { if (m && m.extension === 'postgres_changes') { if (m.status === 'ok') { pgReady = true; done() } else reject(new Error(u.label + ' postgres_changes ' + m.status)) } })
+        .subscribe((status) => { if (status === 'SUBSCRIBED') { joined = true; done() } if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') reject(new Error(u.label + ' ' + status)) })
       channels.push(ch)
     })
   }
