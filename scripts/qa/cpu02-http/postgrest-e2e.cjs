@@ -69,15 +69,27 @@ async function main(){
   const foreign=await makeUser('foreign')
   const account=owner.account
   for(const [user,role] of [[supervisor,'supervisor'],[commercial,'commercial'],[logistics,'logistics'],[noArea,null]]){
-    const updated = await ok(await admin.from('profiles')
-      .update({account_id:account,account_role:'agent',operational_role:role})
+    // Legitimate order: move the member into the account first. The BEFORE UPDATE OF account_id trigger
+    // clear_operational_role_on_account_change deliberately clears operational_role on any account change,
+    // so the area can only be assigned in a second statement (same sequence as the approved Realtime suite).
+    const moved = await ok(await admin.from('profiles')
+      .update({account_id:account,account_role:'agent'})
       .eq('user_id',user.id)
-      .select('user_id,account_id,account_role,operational_role'),'role '+user.label)
-    if(updated.length!==1 || updated[0].account_id!==account ||
-       updated[0].account_role!=='agent' || updated[0].operational_role!==role)
+      .select('user_id,account_id,account_role,operational_role'),'move '+user.label)
+    if(moved.length!==1 || moved[0].account_id!==account || moved[0].account_role!=='agent' || moved[0].operational_role!==null)
+      fail('account move did not leave a clean membership for '+user.label,{affected:moved.length,accountMatched:moved[0]?.account_id===account,role:moved[0]?.account_role,area:moved[0]?.operational_role})
+    const assigned = await ok(await admin.from('profiles')
+      .update({operational_role:role})
+      .eq('user_id',user.id)
+      .select('user_id,account_id,account_role,operational_role'),'area '+user.label)
+    if(assigned.length!==1) fail('area assignment affected '+assigned.length+' profiles for '+user.label,{affected:assigned.length})
+    // Independent read-back, not the RETURNING of the write.
+    const persisted = await ok(await admin.from('profiles').select('account_id,account_role,operational_role').eq('user_id',user.id),'read back '+user.label)
+    if(persisted.length!==1 || persisted[0].account_id!==account || persisted[0].account_role!=='agent' || persisted[0].operational_role!==role)
       fail('synthetic membership was not persisted for '+user.label,{
-        affected:updated.length,accountMatched:updated[0]?.account_id===account,
-        role:updated[0]?.account_role,area:updated[0]?.operational_role})
+        rows:persisted.length,accountMatched:persisted[0]?.account_id===account,
+        role:persisted[0]?.account_role,area:persisted[0]?.operational_role,expectedArea:role})
+    console.log('FIXTURE_MEMBERSHIP '+user.label+' area='+String(persisted[0].operational_role)+' (cleared by account move, then assigned)')
   }
   for(const user of [supervisor,commercial,logistics,noArea,foreign]){
     const auth = await user.client.auth.signInWithPassword({email:user.email,password:user.password})
