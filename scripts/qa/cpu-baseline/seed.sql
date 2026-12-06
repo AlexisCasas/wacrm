@@ -64,8 +64,9 @@ select qa.id('msg' || c.id || '-' || k), c.id, case when k % 2 = 0 then 'agent' 
        timestamptz '2026-11-01 00:00+00' + make_interval(mins => c.n % 40000 + k)
 from qa.conv c cross join generate_series(1, 5) k where c.acc = 'A' or (c.acc = 'B' and c.n <= 4000) or c.acc = 'C';
 insert into public.message_reactions (message_id, conversation_id, actor_type, emoji)
-select qa.id('msg' || id || '-1'), id, 'customer', '+' from qa.conv where (acc = 'A' and n % 80 = 0) or (acc = 'B' and n % 200 = 0) or (acc = 'C' and n % 10 = 0);
+select qa.id('msg' || id || '-1'), id, 'customer', '+' from qa.conv where (acc = 'A' and n % 80 = 0) or (acc = 'B' and n <= 4000 and n % 200 = 0) or (acc = 'C' and n % 10 = 0);
 
+-- QA B reactions must reference messages actually seeded (B messages exist only for n <= 4000).
 -- Orders. A: 2000 with contact (orders 1901..2000 are second orders of conversations 1..100) + 20 without contact. B: 50. C: 30.
 create table qa.ord as
 select c.acc, c.account_id, c.owner, k, qa.id('order' || c.acc || k) id, c.id conversation_id, c.contact_id
