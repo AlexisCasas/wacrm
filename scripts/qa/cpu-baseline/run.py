@@ -645,6 +645,57 @@ def cpu02_select_variant(baseline_reads, baseline_writes):
     return comparison
 
 
+
+# ---------------------------------------------------------------- CPU-02 dynamic authorization regression, disposable QA only
+def cpu02_dynamic_authorization():
+    """Check subsequent statements respect changed routing, user area, and logistics flag.
+    The expected decision is calculated with the original (unaltered) production helper,
+    never with the candidate policy or its cached helper.
+    """
+    acc_a = scalar("select id from qa.accounts where label = 'A'")
+    acc_b = scalar("select id from qa.accounts where label = 'B'")
+    conv_a = scalar("select id from qa.conv where acc = 'A' and n = 1")
+    conv_b = scalar("select id from qa.conv where acc = 'B' and n = 1")
+    results = []
+    actors = ("supervisor", "commercial", "logistics", "no_area",
+              "viewer_supervisor", "viewer_commercial", "viewer_logistics",
+              "admin_no_area", "b_owner_flag_off", "b_agent_flag_off",
+              "c_commercial", "authenticated_without_profile", "anon")
+
+    def verify(person, acc, conv, case):
+        # Two separate queries/transactions per identity: guard against a cached
+        # authorization result inadvertently surviving a role/routing change.
+        original = read_as(person, f"select coalesce(public.is_account_member('{acc}') and public.conversation_operational_access('{acc}', '{conv}'), false)")
+        candidate = read_as(person, f"select count(*) from public.conversations where id = '{conv}' and account_id = '{acc}'")
+        expected = "1" if original in ("t", "true") else "0"
+        check(original in ("t", "f", "true", "false") and candidate == expected,
+              f"cpu02 dynamic {case} {person}: original={original} candidate={candidate} want={expected}")
+        results.append({"case": case, "persona": person, "matches": candidate == expected})
+
+    # Alter only synthetic QA rows in temporary runner DB. RLS variant already installed.
+    try:
+        for stage in ("logistics", "shared", "commercial"):
+            psql(f"update public.conversation_routing set stage='{stage}' where conversation_id='{conv_a}'", user="postgres")
+            for person in actors:
+                verify(person, acc_a, conv_a, f"routing_{stage}")
+        for area in ("commercial", "logistics", "supervisor", None):
+            value = f"'{area}'::public.operational_role_enum" if area else "null"
+            psql(f"update public.profiles set operational_role={value} where user_id='{uid(2)}'", user="postgres")
+            for person in ("commercial", "supervisor", "logistics", "no_area", "viewer_commercial"):
+                verify(person, acc_a, conv_a, f"user2_area_{area or 'none'}")
+        for enabled in (True, False):
+            psql(f"insert into public.order_integration_settings(account_id,logistics_mvp_enabled) "
+                 f"values ('{acc_b}', {str(enabled).lower()}) on conflict(account_id) do update set logistics_mvp_enabled=excluded.logistics_mvp_enabled", user="postgres")
+            for person in actors:
+                verify(person, acc_b, conv_b, f"account_B_flag_{enabled}")
+    finally:
+        # Restore synthetic state even if a later QA assertion fails.
+        psql(f"update public.profiles set operational_role='commercial'::public.operational_role_enum where user_id='{uid(2)}'; "
+             f"update public.conversation_routing set stage='logistics' where conversation_id='{conv_a}'; "
+             f"delete from public.order_integration_settings where account_id='{acc_b}'", user="postgres")
+    (OUT / "cpu02-dynamic-authorization.json").write_text(json.dumps(results, indent=1))
+    print(f"CPU02 DYNAMIC checks={len(results)} with original-helper oracle; Realtime transport NOT tested")
+
 def summary(parity_result, settings_result, metric_result, cpu01_result, cpu02_result=None):
     lines = ["## CPU baseline (disposable database, synthetic data)", "",
              f"Checks passed: {passes} · failed: {len(failures)} · PostgreSQL {settings_result.get('server_version', '?')}", "",
@@ -696,6 +747,7 @@ def main():
         (OUT / "metrics.json").write_text(json.dumps(metric_result, indent=1))
         cpu02_result.update(cpu02_select_variant(baseline_reads, baseline_writes))
         cpu01_result.update(cpu01_experiment())
+        cpu02_dynamic_authorization()
     except Exception as error:  # report what was collected, then fail
         failures.append(f"aborted: {str(error)[:1500]}")
         print(f"FAIL aborted: {error}")
