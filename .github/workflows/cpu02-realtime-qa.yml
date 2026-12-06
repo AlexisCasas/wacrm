@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/cpu02-realtime-qa.yml'
       - 'scripts/qa/cpu-baseline/cpu02/**'
+      - 'ops/cpu01-cpu02/**'
       - 'scripts/qa/cpu02-realtime/**'
   workflow_dispatch:
 permissions:
@@ -65,8 +66,8 @@ jobs:
           node scripts/qa/cpu02-realtime/conversation-handoff-realtime.cjs
           node scripts/qa/cpu02-realtime/conversation-routing-realtime.cjs
           echo 'VARIANT: apply SELECT-only RLS in disposable local PostgreSQL'
-          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/qa/cpu-baseline/cpu02/context.sql > /dev/null
-          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/qa/cpu-baseline/cpu02/select-variant.sql > /dev/null
+          # Candidate PRODUCTION migration (not the QA-only variant): the same file that would be applied to production.
+          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < ops/cpu01-cpu02/migrations/20261226000002_cpu02_conversations_select_cached_context.sql > /dev/null
           node scripts/qa/cpu02-realtime/conversation-handoff-realtime.cjs
           node scripts/qa/cpu02-realtime/conversation-routing-realtime.cjs
           echo 'CPU02_REALTIME_WEBSOCKET_QA=PASS (baseline + candidate)'

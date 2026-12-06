@@ -6,6 +6,7 @@ on:
       - '.github/workflows/cpu02-postgrest-qa.yml'
       - 'scripts/qa/cpu02-http/**'
       - 'scripts/qa/cpu-baseline/cpu02/**'
+      - 'ops/cpu01-cpu02/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,8 +51,8 @@ jobs:
           test -n "$LOCAL_ANON" && test -n "$LOCAL_SERVICE"
           export CPU02_HTTP_PHASE=baseline
           node scripts/qa/cpu02-http/postgrest-e2e.cjs
-          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/qa/cpu-baseline/cpu02/context.sql > /dev/null
-          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/qa/cpu-baseline/cpu02/select-variant.sql > /dev/null
+          # Candidate PRODUCTION migration (not the QA-only variant): the same file that would be applied to production.
+          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < ops/cpu01-cpu02/migrations/20261226000002_cpu02_conversations_select_cached_context.sql > /dev/null
           export CPU02_HTTP_PHASE=variant
           node scripts/qa/cpu02-http/postgrest-e2e.cjs
           node scripts/qa/cpu02-http/compare.cjs "$RUNNER_TEMP/cpu02-http-baseline.json" "$RUNNER_TEMP/cpu02-http-variant.json"
