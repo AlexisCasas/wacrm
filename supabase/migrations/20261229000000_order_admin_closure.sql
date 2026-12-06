@@ -197,12 +197,21 @@ as $$
            offset 0
         ) c
        where oc.account_id = p_account_id and oc.contact_id is not null
+         /* cpu01+ */
+         and (p_conversation_ids is null or oc.contact_id in (
+           select request_c.contact_id from public.conversations request_c
+            where request_c.account_id = p_account_id and request_c.id = any(p_conversation_ids)
+         ))
+         /* cpu01- */
       union all
       -- Orders without a contact (exceptional): the conversation recorded on the order, when the caller can see it.
       select c.id, oc.id, oc.confirmed_at, oc.account_id, oc.contact_id
         from public.order_confirmations oc
         join public.conversations c on c.id = oc.conversation_id and c.account_id = oc.account_id
        where oc.account_id = p_account_id and oc.contact_id is null
+         /* cpu01+ */
+         and (p_conversation_ids is null or oc.conversation_id = any(p_conversation_ids))
+         /* cpu01- */
     ) x0
     cross join lateral (
       select public.order_ui_status_closed(o.account_id, o.id, public.order_ui_status(public.order_state_logistics(o.account_id, o.id, l.status), s.logistic_status, s.tracking_state, s.last_error_kind, s.last_error_code)) as ui_status,
