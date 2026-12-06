@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "kind": "wacrm-production-reconciliation",
+  "date_utc": "2026-12-06",
+  "verification": "operator-report-plus-github-readonly",
+  "git_reconciled": false,
+  "production_observation": {
+    "application_image": "wacrm-app:release-four-b0599093",
+    "cutover_utc": "2026-12-06T14:26:57Z",
+    "previous_image": "wacrm-app:olva-fix02-a3aab7a1",
+    "cpu01_applied_utc": "2026-12-06T08:21:10Z",
+    "cpu02_applied_utc": "2026-12-06T08:36:43Z",
+    "cpu01_optimized_source_sha": "3382e29a7fe1cef41d4eda08110916847a93d1a0",
+    "release_four_code_sha": "b0599093327a034d98a9f24c9082009a6aafbdf7",
+    "release_four_compat_sha": "fa5a10b49c3c4b6d9ff5679f8ac5d8881047510a",
+    "migration_20261229_sha256": "44f35ab7536660bd6b6531fce8255dd361f176f5e827ef4163ba15aa09d5f0b0",
+    "new_backup_created": false,
+    "preflight_pass": false,
+    "post_cutover_report": "DEPLOY PASS with unverified live role/UI flows"
+  },
+  "refs": {
+    "release_four_pr": 283,
+    "cpu_migrations_pr": 296,
+    "compat_pr": 297
+  },
+  "constraints": {
+    "do_not_merge": true,
+    "do_not_deploy": true,
+    "do_not_rerun_sql": true,
+    "do_not_activate_flags": true
+  },
+  "pending": [
+    "verify-production-code-tree",
+    "verify-sql-catalog-and-ledger",
+    "choose-approved-integration-base",
+    "build-minimal-source-pr",
+    "pass-joint-qa",
+    "record-release-provenance-and-merge-approved-scope"
+  ]
+}
