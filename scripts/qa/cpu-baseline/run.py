@@ -566,22 +566,21 @@ def cpu02_context_checks():
         "pg_get_function_arguments(p.oid), has_function_privilege('public', p.oid, 'EXECUTE'), has_function_privilege('anon', p.oid, 'EXECUTE'), "
         "has_function_privilege('authenticated', p.oid, 'EXECUTE'), has_function_privilege('service_role', p.oid, 'EXECUTE')), E'\\n') "
         "from pg_proc p where p.pronamespace = 'cpu02_qa'::regnamespace").split("\n")}
-    expect_args = {"caller_context": "", "stage_visible": "p_account_id uuid, p_conversation_id uuid"}
+    expect_args = {"caller_account": "", "caller_mode": "", "stage_visible": "p_account_id uuid, p_conversation_id uuid"}
     for name, args in expect_args.items():
         row = shape.get(name)
-        check(row is not None and row[1:6] == ["postgres", "true", "search_path=public, pg_temp", args, "false"], f"cpu02 helper shape {name}: {row}")
-        check(row is not None and row[6:] == ["true", "true", "false"], f"cpu02 helper grants {name} (anon, authenticated, not service_role): {row}")
+        check(row is not None and row[1:6] == ["postgres", "t", "search_path=public, pg_temp", args, "f"], f"cpu02 helper shape {name}: {row}")
+        check(row is not None and row[6:] == ["t", "t", "f"], f"cpu02 helper grants {name} (anon, authenticated, not service_role): {row}")
     check(set(shape) == set(expect_args), f"cpu02 schema contains only the expected helpers: {sorted(shape)}")
     results = {}
     for name, (number, label, role, area) in PERSONAS.items():
-        raw = read_as(name, "select cpu02_qa.caller_context()::text")
+        account, mode = read_as(name, "select cpu02_qa.caller_account()::text"), read_as(name, "select cpu02_qa.caller_mode()")
         if label is None:
-            check(raw == "{}", f"cpu02 caller_context {name} must be empty (never an error, never data): {raw}")
+            check(account == "" and mode == "none", f"cpu02 caller helpers {name} must answer nothing (never an error, never data): account={account!r} mode={mode!r}")
         else:
-            expected = {"account_id": accounts[label], "operational_role": area, "logistics_enabled": FLAG[label]}
-            got = json.loads(raw) if raw.startswith("{") else raw
-            check(got == expected, f"cpu02 caller identity {name}: expected {expected} got {got}")
-        results[name] = raw if label is None else "own context only"
+            want_mode = "all" if (not FLAG[label] or area == "supervisor") else ("stage" if area in ("commercial", "logistics") else "none")
+            check(account == accounts[label] and mode == want_mode, f"cpu02 caller identity {name}: account={account} mode={mode} expected {accounts[label]} {want_mode}")
+        results[name] = {"account": "own" if account else "", "mode": mode}
         # Attempts to use the helpers for somebody else's account: false for non-members, own answer for members.
         for other in "ABC":
             for target in ("a_logistics", "a_shared", "a_commercial_routed", "a_unrouted", "b", "c_logistics"):
@@ -595,9 +594,10 @@ def cpu02_context_checks():
                     # Own account: the answer equals what the ORIGINAL helpers say for that caller (also for a conversation id of another account).
                     original = read_as(name, f"select (public.is_account_member('{accounts[other]}') and public.conversation_operational_access('{accounts[other]}', '{conv}'))")
                     check(direct == original, f"cpu02 stage_visible own account {name} {target}: helper={direct} original={original}")
-        for forged in ("null, null", f"'{accounts['A']}', null", f"null, '{uid(1)}'"):
-            direct = read_as(name, f"select cpu02_qa.stage_visible({forged.split(', ')[0]}::uuid, {forged.split(', ')[1]}::uuid)")
-            check(direct in ("f", "false"), f"cpu02 stage_visible with null arguments {name} ({forged}): {direct}")
+        for first, second in (("null", "null"), (f"'{accounts['A']}'", "null"), ("null", f"'{uid(1)}'")):
+            direct = read_as(name, f"select cpu02_qa.stage_visible({first}::uuid, {second}::uuid)")
+            original = read_as(name, f"select coalesce(public.is_account_member({first}::uuid) and public.conversation_operational_access({first}::uuid, {second}::uuid), false)")
+            check(direct == original, f"cpu02 stage_visible with null arguments {name} ({first}, {second}): helper={direct} original={original}")
     (OUT / "cpu02-context.json").write_text(json.dumps(results, indent=1))
 
 

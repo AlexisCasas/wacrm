@@ -1,5 +1,5 @@
 -- CPU-02 QA ONLY (disposable CI database): helpers for the conversations SELECT experiment. No function here takes a context, role, account or
--- user from the caller: both derive everything from auth.uid(), exactly like public.conversation_operational_access. Owner: postgres.
+-- user from the caller: all three derive everything from auth.uid(), exactly like public.conversation_operational_access. Owner: postgres.
 begin;
 create schema cpu02_qa;
 revoke all on schema cpu02_qa from public;
@@ -7,23 +7,36 @@ revoke all on schema cpu02_qa from public;
 -- (the same reason public.conversation_operational_access is granted to anon). Both functions answer nothing to anon.
 grant usage on schema cpu02_qa to anon, authenticated;
 
--- The caller's own account, operational area and flag, once per statement (used inside uncorrelated sub-selects).
--- {} for anyone who is not a member of an account (signed out, no profile).
-create function cpu02_qa.caller_context()
-returns jsonb
+-- The caller's own account and how the policy must treat them, once per statement (used inside uncorrelated sub-selects).
+-- NULL / 'none' for anyone who is not a member of an account (signed out, no profile), and for an operational area without access.
+create function cpu02_qa.caller_account()
+returns uuid
+language sql stable security definer
+set search_path = public, pg_temp
+as $$
+  select p.account_id from public.profiles p where p.user_id = auth.uid() and p.account_role is not null limit 1
+$$;
+
+-- 'all'   : every conversation of the caller's account (flag OFF, or supervisor);
+-- 'stage' : commercial / logistics, decided per conversation by stage_visible;
+-- 'none'  : no access.
+create function cpu02_qa.caller_mode()
+returns text
 language sql stable security definer
 set search_path = public, pg_temp
 as $$
   select coalesce((
-    select jsonb_build_object(
-      'account_id', p.account_id,
-      'operational_role', p.operational_role,
-      'logistics_enabled', coalesce(s.logistics_mvp_enabled, false))
+    select case
+      when not coalesce(s.logistics_mvp_enabled, false) then 'all'
+      when p.operational_role = 'supervisor' then 'all'
+      when p.operational_role in ('commercial', 'logistics') then 'stage'
+      else 'none'
+    end
     from public.profiles p
     left join public.order_integration_settings s on s.account_id = p.account_id
     where p.user_id = auth.uid() and p.account_role is not null
     limit 1
-  ), '{}'::jsonb)
+  ), 'none')
 $$;
 
 -- Per-row part for operational areas that depend on the routing stage. Same answer as
@@ -50,8 +63,10 @@ as $$
   ), false)
 $$;
 
-revoke all on function cpu02_qa.caller_context() from public;
+revoke all on function cpu02_qa.caller_account() from public;
+revoke all on function cpu02_qa.caller_mode() from public;
 revoke all on function cpu02_qa.stage_visible(uuid, uuid) from public;
-grant execute on function cpu02_qa.caller_context() to anon, authenticated;
+grant execute on function cpu02_qa.caller_account() to anon, authenticated;
+grant execute on function cpu02_qa.caller_mode() to anon, authenticated;
 grant execute on function cpu02_qa.stage_visible(uuid, uuid) to anon, authenticated;
 commit;
