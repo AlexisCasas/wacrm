@@ -8,6 +8,6 @@ select 'rpc_md5|'||md5(btrim(regexp_replace(prosrc,'\s+',' ','g'))) from pg_proc
 select 'helper|'||p.proname||'|'||p.prosecdef||'|'||pg_get_userbyid(p.proowner)||'|'||coalesce(p.proacl::text,'')||'|'||coalesce(array_to_string(p.proconfig,','),'')||'|'||md5(btrim(regexp_replace(p.prosrc,'\s+',' ','g')))
   from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='wacrm_rls_ctx' order by p.proname;
 select 'schema_acl|'||coalesce(nspacl::text,'') from pg_namespace where nspname='wacrm_rls_ctx';
-select 'policy|'||polname||'|'||polcmd||'|'||polroles::text||'|'||coalesce(pg_get_expr(polqual,polrelid),'')||'|'||coalesce(pg_get_expr(polwithcheck,polrelid),'')
+select 'policy|'||polname||'|'||polcmd::text||'|'||polroles::text||'|'||coalesce(pg_get_expr(polqual,polrelid),'')||'|'||coalesce(pg_get_expr(polwithcheck,polrelid),'')
   from pg_policy where polrelid='public.conversations'::regclass order by polname;
 SQL
