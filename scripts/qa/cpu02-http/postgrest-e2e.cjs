@@ -27,9 +27,8 @@ async function makeUser(label) {
   const profile = await ok(await admin.from('profiles').select('account_id').eq('user_id',id).single(),'bootstrap '+label)
   accounts.add(profile.account_id)
   const client = createClient(url,process.env.LOCAL_ANON,{auth:{persistSession:false,autoRefreshToken:false}})
-  const auth = await client.auth.signInWithPassword({email,password})
-  if(auth.error) fail('login '+label,{message:auth.error.message})
-  return {label,id,client,account:profile.account_id}
+  // Sign in only AFTER synthetic membership and role are configured (as in the passing Realtime E2E).
+  return {label,id,email,password,client,account:profile.account_id}
 }
 async function makeConversation(owner, account, suffix){
   const contact = await ok(await admin.from('contacts')
@@ -70,7 +69,22 @@ async function main(){
   const foreign=await makeUser('foreign')
   const account=owner.account
   for(const [user,role] of [[supervisor,'supervisor'],[commercial,'commercial'],[logistics,'logistics'],[noArea,null]]){
-    await ok(await admin.from('profiles').update({account_id:account,account_role:'agent',operational_role:role}).eq('user_id',user.id),'role '+user.label)
+    const updated = await ok(await admin.from('profiles')
+      .update({account_id:account,account_role:'agent',operational_role:role})
+      .eq('user_id',user.id)
+      .select('user_id,account_id,account_role,operational_role'),'role '+user.label)
+    if(updated.length!==1 || updated[0].account_id!==account ||
+       updated[0].account_role!=='agent' || updated[0].operational_role!==role)
+      fail('synthetic membership was not persisted for '+user.label,{
+        affected:updated.length,accountMatched:updated[0]?.account_id===account,
+        role:updated[0]?.account_role,area:updated[0]?.operational_role})
+  }
+  for(const user of [supervisor,commercial,logistics,noArea,foreign]){
+    const auth = await user.client.auth.signInWithPassword({email:user.email,password:user.password})
+    if(auth.error) fail('login '+user.label,{message:auth.error.message})
+    const session = await user.client.auth.getUser()
+    if(session.error || session.data.user?.id!==user.id)
+      fail('JWT user does not match synthetic identity '+user.label,{matched:session.data.user?.id===user.id,code:session.error?.code})
   }
   await ok(await admin.from('order_integration_settings')
     .upsert({account_id:account,logistics_mvp_enabled:true,confirm_enabled:true}),'logistics flag')
@@ -94,8 +108,12 @@ async function main(){
     }
     await exercise(foreign.client,foreign.account,forbiddenConv,'allowed',stage+'.foreign_own')
   }
-  // DELETE test: forbidden attempts target a separate disposable conversation;
-  // successful deletion by the supervisor is done last. Any unexpected deletion is caught.
+  // DELETE test: move the separate synthetic target to logistics so Comercial is
+  // forbidden under the ORIGINAL policies, independently of CPU-02 SELECT.
+  await ok(await admin.from('conversation_routing').upsert({
+    account_id:account,conversation_id:deleteTarget,stage:'logistics',version:1,
+  },{onConflict:'conversation_id'}).select('conversation_id,stage'),'delete target routing')
+  // All denied users must leave the row intact; supervisor deletes it last.
   for(const user of [commercial,logistics,noArea,foreign,{label:'anon',client:anon}]){
     const r=await user.client.from('conversations').delete().eq('id',deleteTarget).select('id')
     const x=countResponse(r)
