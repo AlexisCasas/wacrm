@@ -1,0 +1,75 @@
+name: CPU-02 Realtime WebSocket QA (disposable)
+# Real GoTrue + PostgREST + Realtime postgres_changes over loopback; NEVER production.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/cpu02-realtime-qa.yml'
+      - 'scripts/qa/cpu-baseline/cpu02/**'
+      - 'scripts/qa/cpu02-realtime/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cpu02-realtime-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  websocket:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Install locked JavaScript dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Start isolated local Supabase stack
+        run: |
+          set -euo pipefail
+          # Same setting as every other QA workflow: without it the CLI creates public tables with no API grants (service_role included).
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy > "$RUNNER_TEMP/supabase-start.log" 2>&1 || { tail -n 35 "$RUNNER_TEMP/supabase-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]{20,})/[REDACTED]/g'; exit 1; }
+          supabase db reset --local --no-seed > "$RUNNER_TEMP/supabase-reset.log" 2>&1 || { tail -n 35 "$RUNNER_TEMP/supabase-reset.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]{20,})/[REDACTED]/g'; exit 1; }
+          curl -fsS http://127.0.0.1:54321/auth/v1/health > /dev/null
+      - name: Diagnose service client and grants (read-only, no secrets printed)
+        run: |
+          set -uo pipefail
+          supabase status -o env > "$RUNNER_TEMP/cpu02-diag-keys.env"
+          set -a
+          source "$RUNNER_TEMP/cpu02-diag-keys.env"
+          set +a
+          export LOCAL_URL='http://127.0.0.1:54321' LOCAL_ANON="$ANON_KEY" LOCAL_SERVICE="$SERVICE_ROLE_KEY"
+          bash scripts/qa/cpu02-realtime/diagnose-grants.sh 2>&1 | sed -E 's/eyJ[A-Za-z0-9_.-]{20,}/[REDACTED]/g'
+          rm -f "$RUNNER_TEMP/cpu02-diag-keys.env"
+      - name: Test baseline and CPU-02 variant using real WebSockets
+        env:
+          CPU02_FULLSTACK_QA: 'true'
+        run: |
+          set -euo pipefail
+          # Only loopback endpoints; service key is ephemeral and NEVER printed or uploaded.
+          supabase status -o env > "$RUNNER_TEMP/cpu02-local-keys.env"
+          set -a
+          source "$RUNNER_TEMP/cpu02-local-keys.env"
+          set +a
+          export LOCAL_URL='http://127.0.0.1:54321'
+          export LOCAL_ANON="$ANON_KEY"
+          export LOCAL_SERVICE="$SERVICE_ROLE_KEY"
+          test -n "$LOCAL_ANON" && test -n "$LOCAL_SERVICE"
+          echo 'BASELINE: GoTrue + PostgREST + Realtime WebSocket'
+          node scripts/qa/cpu02-realtime/conversation-handoff-realtime.cjs
+          node scripts/qa/cpu02-realtime/conversation-routing-realtime.cjs
+          echo 'VARIANT: apply SELECT-only RLS in disposable local PostgreSQL'
+          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/qa/cpu-baseline/cpu02/context.sql > /dev/null
+          docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < scripts/qa/cpu-baseline/cpu02/select-variant.sql > /dev/null
+          node scripts/qa/cpu02-realtime/conversation-handoff-realtime.cjs
+          node scripts/qa/cpu02-realtime/conversation-routing-realtime.cjs
+          echo 'CPU02_REALTIME_WEBSOCKET_QA=PASS (baseline + candidate)'
+      - name: Stop disposable services
+        if: always()
+        run: supabase stop --no-backup > /dev/null 2>&1 || true
