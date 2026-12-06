@@ -148,7 +148,57 @@ async function main() {
   check('OFF  Realtime: every member receives (legacy)', eq(ev, { sup: true, comm: true, logi: true, none: true }), JSON.stringify(ev))
   await admin.from('order_integration_settings').update({ logistics_mvp_enabled: true }).eq('account_id', acc)
 
+  // Authentication renewal + WebSocket reconnection gate. The handoff remains in
+  // logistics after re-enabling the flag, so only Supervisor and Logistics may receive.
   for (const ch of channels) await ch.unsubscribe()
+  for (const u of [sup, comm, logi, none]) {
+    const before = await u.client.auth.getSession()
+    if (before.error || !before.data.session?.refresh_token) throw Error('refresh precondition ' + u.label)
+    const previous = before.data.session.access_token
+    const renewed = await u.client.auth.refreshSession()
+    if (renewed.error || !renewed.data.session?.access_token ||
+        renewed.data.session.access_token === previous) throw Error('auth refresh failure ' + u.label)
+    u.client.realtime.setAuth(renewed.data.session.access_token)
+    const who = await u.client.auth.getUser()
+    if (who.error || who.data.user?.id !== u.id) throw Error('auth identity mismatch ' + u.label)
+  }
+
+  // A fresh channel after reconnection: explicitly confirm postgres_changes is
+  // installed, rather than treating a bare SUBSCRIBED event as sufficient.
+  const reconnected = []
+  const reconnectEvents = {sup:[],comm:[],logi:[],none:[]}
+  for (const u of [sup, comm, logi, none]) {
+    await new Promise((resolve,reject) => {
+      let joined=false, pgReady=false
+      const timer=setTimeout(() => reject(Error('reconnect not confirmed for '+u.label)),20000)
+      const channel=u.client.channel('cpu02-reconnect-'+u.label+'-'+tag)
+        .on('postgres_changes',{event:'INSERT',schema:'public',table:'messages'},p => {
+          if (p.new.conversation_id===conv.id) reconnectEvents[u.label].push(p.new.id)
+        })
+        .on('system',{},m => {
+          if(m?.extension==='postgres_changes' && m.status==='ok'){
+            pgReady=true
+            if(joined){clearTimeout(timer);resolve()}
+          }
+        })
+        .subscribe(status=>{
+          if(status==='SUBSCRIBED'){
+            joined=true
+            if(pgReady){clearTimeout(timer);resolve()}
+          }
+          if(status==='CHANNEL_ERROR'||status==='TIMED_OUT'){clearTimeout(timer);reject(Error('reconnect '+u.label+' '+status))}
+        })
+      reconnected.push(channel)
+    })
+  }
+  await sleep(700)
+  await send('customer','cpu02 after jwt refresh + reconnect')
+  await sleep(2700)
+  const reconnectGot=Object.fromEntries(Object.entries(reconnectEvents).map(([k,v])=>[k,v.length>0]))
+  const reconnectWant={sup:true,comm:false,logi:true,none:false}
+  check('JWT refresh and WebSocket reconnect enforce logistics-stage visibility',
+    JSON.stringify(reconnectGot)===JSON.stringify(reconnectWant),JSON.stringify(reconnectGot))
+  for(const ch of reconnected) await ch.unsubscribe()
 }
 
 main()
