@@ -369,6 +369,61 @@ def metrics():
     return results
 
 
+
+# ---------------------------------------------------------------- CPU-01 experiment (QA-only independent function)
+def cpu01_experiment():
+    """Compare variant vs reference with full result payload, RLS, and identical benchmark inputs."""
+    psql((HERE / "cpu01/early-filter.sql").read_text(), user="postgres")
+    print("CPU01 QA variant installed (schema cpu01_qa only)")
+    accounts = {label: scalar(f"select id from qa.accounts where label = '{label}'") for label in "ABC"}
+    # One, 500, all, empty and foreign IDs, plus repeated IDs to check array semantics.
+    samples = {}
+    for label in "ABC":
+        one = scalar(f"select id from qa.conv where acc='{label}' and n=1")
+        ids = scalar(f"select string_agg(quote_literal(id::text), ',' order by n) from (select id,n from qa.conv where acc='{label}' order by n limit 500) q")
+        samples[label] = {
+            "one": f"array['{one}']::uuid[]",
+            "five_hundred": f"array[{ids}]::uuid[]",
+            "all": "null::uuid[]",
+            "empty": "array[]::uuid[]",
+            "duplicate": f"array['{one}','{one}']::uuid[]",
+        }
+    foreign = scalar("select id from qa.conv where acc='B' and n=1")
+    for label in "ABC":
+        samples[label]["foreign"] = f"array['{foreign}']::uuid[]"
+    def payload(schema, account, ids):
+        return ("select count(*)::text || ' ' || coalesce(md5(string_agg("
+                "concat_ws('|',conversation_id::text,ui_status,coalesce(financial_status,'<NULL>')),"
+                "',' order by conversation_id::text)), '-') "
+                f"from {schema}.inbox_conversation_order_states('{account}',{ids})")
+    results = {}
+    for person, (_, label, _, _) in PERSONAS.items():
+        account = accounts.get(label, accounts["A"])
+        for test, ids in samples.get(label or "A", samples["A"]).items():
+            original = read_as(person, payload("public", account, ids))
+            variant = read_as(person, payload("cpu01_qa", account, ids))
+            check(original == variant, f"cpu01 equality {person} {test}: old={original} new={variant}")
+            results[f"{person}.{test}"] = {"match": original == variant}
+        # Call against a foreign account as well as foreign IDs.
+        other = accounts["B"] if label != "B" else accounts["A"]
+        orig = read_as(person, payload("public", other, "null::uuid[]"))
+        new = read_as(person, payload("cpu01_qa", other, "null::uuid[]"))
+        check(orig == new, f"cpu01 foreign account {person}: old={orig} new={new}")
+    performance = {}
+    for person in ("supervisor", "commercial", "logistics", "b_owner_flag_off"):
+        label = PERSONAS[person][1]
+        account = accounts[label]
+        performance[person] = {}
+        for test in ("one", "five_hundred", "all"):
+            ids = samples[label][test]
+            original, _ = measure(person, f"select * from public.inbox_conversation_order_states('{account}',{ids})", repeats=3)
+            variant, _ = measure(person, f"select * from cpu01_qa.inbox_conversation_order_states('{account}',{ids})", repeats=3)
+            performance[person][test] = {"reference": original, "variant": variant}
+            print(f"CPU01 COMPARE {person} {test}: reference_ms={original['median_ms']} variant_ms={variant['median_ms']} "
+                  f"reference_buffers={original['buffers']} variant_buffers={variant['buffers']}")
+    (OUT / "cpu01-equivalence.json").write_text(json.dumps(results, indent=1))
+    (OUT / "cpu01-comparison.json").write_text(json.dumps(performance, indent=1))
+
 def summary(parity_result, settings_result, metric_result):
     lines = ["## CPU baseline (disposable database, synthetic data)", "",
              f"Checks passed: {passes} · failed: {len(failures)} · PostgreSQL {settings_result.get('server_version', '?')}", "",
@@ -400,6 +455,7 @@ def main():
         (OUT / "matrix-reads.json").write_text(json.dumps(matrix_reads(), indent=1))
         (OUT / "matrix-writes.json").write_text(json.dumps(matrix_writes(), indent=1))
         metric_result = metrics()
+        cpu01_experiment()
         (OUT / "metrics.json").write_text(json.dumps(metric_result, indent=1))
     except Exception as error:  # report what was collected, then fail
         failures.append(f"aborted: {str(error)[:1500]}")
