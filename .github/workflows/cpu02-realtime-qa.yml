@@ -35,6 +35,16 @@ jobs:
           supabase start -x studio,imgproxy > "$RUNNER_TEMP/supabase-start.log" 2>&1 || { tail -n 35 "$RUNNER_TEMP/supabase-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]{20,})/[REDACTED]/g'; exit 1; }
           supabase db reset --local --no-seed > "$RUNNER_TEMP/supabase-reset.log" 2>&1 || { tail -n 35 "$RUNNER_TEMP/supabase-reset.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]{20,})/[REDACTED]/g'; exit 1; }
           curl -fsS http://127.0.0.1:54321/auth/v1/health > /dev/null
+      - name: Diagnose service client and grants (read-only, no secrets printed)
+        run: |
+          set -uo pipefail
+          supabase status -o env > "$RUNNER_TEMP/cpu02-diag-keys.env"
+          set -a
+          source "$RUNNER_TEMP/cpu02-diag-keys.env"
+          set +a
+          export LOCAL_URL='http://127.0.0.1:54321' LOCAL_ANON="$ANON_KEY" LOCAL_SERVICE="$SERVICE_ROLE_KEY"
+          bash scripts/qa/cpu02-realtime/diagnose-grants.sh 2>&1 | sed -E 's/eyJ[A-Za-z0-9_.-]{20,}/[REDACTED]/g'
+          rm -f "$RUNNER_TEMP/cpu02-diag-keys.env"
       - name: Test baseline and CPU-02 variant using real WebSockets
         env:
           CPU02_FULLSTACK_QA: 'true'
