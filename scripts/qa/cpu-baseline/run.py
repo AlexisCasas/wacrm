@@ -6,6 +6,7 @@ independent oracle), baseline metrics. No policy, function or query is optimised
 """
 import hashlib
 import json
+import math
 import os
 import re
 import statistics
@@ -348,7 +349,9 @@ def measure(persona, sql, repeats=5):
     rows = top["Actual Rows"]
     if top["Node Type"] == "ModifyTable":
         rows = top["Plans"][0]["Actual Rows"]
+    ordered = sorted(times)
     return {"median_ms": round(statistics.median(times), 2), "min_ms": round(min(times), 2), "max_ms": round(max(times), 2),
+            "p95_ms": round(ordered[max(0, math.ceil(0.95 * len(ordered)) - 1)], 2),
             "buffers": top.get("Shared Hit Blocks", 0) + top.get("Shared Read Blocks", 0), "rows": rows,
             "function_calls": stats["functions"], "table_scans": stats["scans"]}, plan
 
@@ -523,72 +526,126 @@ def cpu01_experiment():
 
 
 
-# ---------------------------------------------------------------- CPU-02 context preflight, no public RLS modifications
-def cpu02_context_preflight():
-    """Verify that caller-constant metadata can be fetched safely once per statement."""
-    psql((HERE / "cpu02/context.sql").read_text(), user="postgres")
-    print("CPU02 QA caller context installed (private QA schema; production policies unchanged)")
+# ---------------------------------------------------------------- CPU-02 SELECT policy experiment (disposable CI database only)
+CPU02_QUERIES = ("cpu01_list_default_1000", "cpu01_search_contact", "cpu01_search_last_message", "cpu01_unread_total", "cpu02_count_conversations",
+                 "cpu02_conversation_by_pk", "cpu02_thread_50_messages", "cpu02_update_by_pk")
+CPU02_PERSONAS = ("supervisor", "commercial", "logistics", "b_owner_flag_off")
+
+
+def plan_rows_examined(node, relation="conversations"):
+    """Rows the plan looked at in the relation (returned + removed by filters), multiplied by loops."""
+    total = 0
+    if node.get("Relation Name") == relation:
+        total += (node.get("Actual Rows", 0) + node.get("Rows Removed by Filter", 0)) * node.get("Actual Loops", 1)
+    for child in node.get("Plans", []):
+        total += plan_rows_examined(child, relation)
+    return total
+
+
+def cpu02_measure_all(repeats=7):
+    out = {}
+    for person in CPU02_PERSONAS:
+        label = PERSONAS[person][1]
+        account = scalar(f"select id from qa.accounts where label = '{label}'")
+        out[person] = {}
+        for key in CPU02_QUERIES:
+            metric, plan = measure(person, queries(label, account)[key], repeats=repeats)
+            examined = plan_rows_examined(plan["Plan"])
+            metric["rows_examined"] = examined
+            metric["profile_reads_per_row"] = round(metric["table_scans"].get("profiles", 0) / examined, 3) if examined else None
+            out[person][key] = metric
+    return out
+
+
+def cpu02_context_checks():
+    """The two helpers: shape, grants, answers per persona and attempts to forge the caller. Nothing here may relax a permission."""
     accounts = {label: scalar(f"select id from qa.accounts where label = '{label}'") for label in "ABC"}
+    # Static properties: security definer owned by postgres with a pinned search_path, no authority parameter, never executable by PUBLIC.
+    shape = {r.split("|")[0]: r.split("|") for r in scalar(
+        "select string_agg(concat_ws('|', p.proname, pg_get_userbyid(p.proowner), p.prosecdef, coalesce(array_to_string(p.proconfig, ','), ''), "
+        "pg_get_function_arguments(p.oid), has_function_privilege('public', p.oid, 'EXECUTE'), has_function_privilege('anon', p.oid, 'EXECUTE'), "
+        "has_function_privilege('authenticated', p.oid, 'EXECUTE'), has_function_privilege('service_role', p.oid, 'EXECUTE')), E'\\n') "
+        "from pg_proc p where p.pronamespace = 'cpu02_qa'::regnamespace").split("\n")}
+    expect_args = {"caller_context": "", "stage_visible": "p_account_id uuid, p_conversation_id uuid"}
+    for name, args in expect_args.items():
+        row = shape.get(name)
+        check(row is not None and row[1:6] == ["postgres", "true", "search_path=public, pg_temp", args, "false"], f"cpu02 helper shape {name}: {row}")
+        check(row is not None and row[6:] == ["true", "true", "false"], f"cpu02 helper grants {name} (anon, authenticated, not service_role): {row}")
+    check(set(shape) == set(expect_args), f"cpu02 schema contains only the expected helpers: {sorted(shape)}")
     results = {}
     for name, (number, label, role, area) in PERSONAS.items():
-        raw = read_as(name, "select coalesce(cpu02_qa.caller_context()::text, 'null')")
-        if name == "anon":
-            check(raw == "denied", f"cpu02 anon denied: got {raw}")
-            results[name] = {"permission": raw}
-            continue
-        actual = json.loads(raw) if raw not in ("null", "denied") and not raw.startswith("error:") else None
+        raw = read_as(name, "select cpu02_qa.caller_context()::text")
         if label is None:
-            check(actual is None, f"cpu02 {name} without profile: got {raw}")
+            check(raw == "{}", f"cpu02 caller_context {name} must be empty (never an error, never data): {raw}")
         else:
             expected = {"account_id": accounts[label], "operational_role": area, "logistics_enabled": FLAG[label]}
-            check(actual == expected, f"cpu02 caller identity {name}: expected {expected} got {actual}")
-        results[name] = {"matched": (actual is None if label is None else actual == expected)}
-    # Profile/flag lookups should be statement-constant with an uncorrelated scalar subquery.
-    baseline = {}
-    for name in ("supervisor", "commercial", "logistics", "b_owner_flag_off"):
-        metric, _ = measure(name, "select (select cpu02_qa.caller_context()) from generate_series(1,1000)", repeats=3)
-        baseline[name] = metric
-        print(f"CPU02 CONTEXT {name}: median_ms={metric['median_ms']} profiles_scans={metric['table_scans'].get('profiles',0)} rows={metric['rows']}")
-        check(metric["rows"] == 1000, f"cpu02 {name} context 1000 rows")
+            got = json.loads(raw) if raw.startswith("{") else raw
+            check(got == expected, f"cpu02 caller identity {name}: expected {expected} got {got}")
+        results[name] = raw if label is None else "own context only"
+        # Attempts to use the helpers for somebody else's account: false for non-members, own answer for members.
+        for other in "ABC":
+            for target in ("a_logistics", "a_shared", "a_commercial_routed", "a_unrouted", "b", "c_logistics"):
+                acc_label, n = {"a_logistics": ("A", 1), "a_shared": ("A", 1601), "a_commercial_routed": ("A", 1661), "a_unrouted": ("A", 30000),
+                                "b": ("B", 1), "c_logistics": ("C", 1)}[target]
+                conv = scalar(f"select id from qa.conv where acc = '{acc_label}' and n = {n}")
+                direct = read_as(name, f"select cpu02_qa.stage_visible('{accounts[other]}', '{conv}')")
+                if other != label:
+                    check(direct in ("f", "false"), f"cpu02 stage_visible forged {name} account {other} target {target}: {direct}")
+                else:
+                    # Own account: the answer equals what the ORIGINAL helpers say for that caller (also for a conversation id of another account).
+                    original = read_as(name, f"select (public.is_account_member('{accounts[other]}') and public.conversation_operational_access('{accounts[other]}', '{conv}'))")
+                    check(direct == original, f"cpu02 stage_visible own account {name} {target}: helper={direct} original={original}")
+        for forged in ("null, null", f"'{accounts['A']}', null", f"null, '{uid(1)}'"):
+            direct = read_as(name, f"select cpu02_qa.stage_visible({forged.split(', ')[0]}::uuid, {forged.split(', ')[1]}::uuid)")
+            check(direct in ("f", "false"), f"cpu02 stage_visible with null arguments {name} ({forged}): {direct}")
     (OUT / "cpu02-context.json").write_text(json.dumps(results, indent=1))
-    (OUT / "cpu02-context-metrics.json").write_text(json.dumps(baseline, indent=1))
-    return baseline
 
 
-# ---------------------------------------------------------------- CPU-02 SELECT-only RLS experiment on disposable CI
+def dict_diff(before, after, depth=2):
+    changes = []
+    for key in sorted(set(before) | set(after)):
+        b, a = before.get(key), after.get(key)
+        if isinstance(b, dict) and isinstance(a, dict):
+            changes += [f"{key}.{c}" for c in dict_diff(b, a)]
+        elif b != a:
+            changes.append(f"{key}: {b} -> {a}")
+    return changes
+
+
 def cpu02_select_variant(baseline_reads, baseline_writes):
-    """Prove effective visibility identical before/after a QA-only SELECT policy edit."""
+    """Same rows and same outcomes before and after a QA-only SELECT policy edit, with before/after measurements in the same run."""
+    psql((HERE / "cpu02/context.sql").read_text(), user="postgres")
+    print("CPU02 QA helpers installed (private QA schema; no caller-supplied authority)")
+    before = cpu02_measure_all()
     psql((HERE / "cpu02/select-variant.sql").read_text(), user="postgres")
     print("CPU02 QA conversations SELECT variant applied; UPDATE/DELETE and other policies unchanged")
-    # The oracle checks all 13 personas against independent seed expectations, and
-    # the before/after digest detects any change even where the oracle has blind spots.
+    cpu02_context_checks()
     after_reads = matrix_reads()
-    changes = []
-    for name in baseline_reads:
-        for table, before in baseline_reads[name].items():
-            after = after_reads[name].get(table)
-            if before != after:
-                changes.append(f"{name}.{table}: {before} -> {after}")
-    check(not changes, f"cpu02 SELECT matrix equality: {changes[:10]}")
-    baseline_metrics = {}
-    for person in ("supervisor", "commercial", "logistics", "b_owner_flag_off"):
-        label = PERSONAS[person][1]
-        account = scalar(f"select id from qa.accounts where label='{label}'")
-        # Covers large scans, ordered Inbox rows, PK reads and lookup by message.
-        q = queries(label, account)
-        for key in ("cpu01_list_default_1000", "cpu02_count_conversations", "cpu02_conversation_by_pk"):
-            metric, _ = measure(person, q[key], repeats=3)
-            print(f"CPU02 SELECT COMPARE {person} {key}: ms={metric['median_ms']} "
-                  f"profiles_scans={metric['table_scans'].get('profiles',0)} buffers={metric['buffers']}")
-            baseline_metrics.setdefault(person,{})[key] = metric
-    # Writes must remain unchanged, including self escalation and cross-tenant targets.
+    read_changes = dict_diff(baseline_reads, after_reads)
+    print(f"CPU02 SELECT matrix changes: {len(read_changes)} {read_changes[:20]}")
+    check(not read_changes, f"cpu02 SELECT matrix equality: {read_changes[:20]}")
     after_writes = matrix_writes()
-    check(after_writes == baseline_writes, "cpu02 write matrix identical after select policy change")
-    (OUT / "cpu02-select-comparison.json").write_text(json.dumps(baseline_metrics, indent=1))
-    (OUT / "cpu02-select-matrix-changes.json").write_text(json.dumps(changes, indent=1))
+    write_changes = dict_diff(baseline_writes, after_writes)
+    print(f"CPU02 write matrix changes: {len(write_changes)} {write_changes[:30]}")
+    check(not write_changes, f"cpu02 write matrix identical after select policy change: {write_changes[:30]}")
+    after = cpu02_measure_all()
+    comparison = {}
+    for person in CPU02_PERSONAS:
+        comparison[person] = {}
+        for key in CPU02_QUERIES:
+            b, a = before[person][key], after[person][key]
+            comparison[person][key] = {"before": b, "after": a}
+            check(b["rows"] == a["rows"], f"cpu02 measured rows {person} {key}: {b['rows']} -> {a['rows']}")
+            print(f"CPU02 COMPARE {person} {key}: p50_ms {b['median_ms']} -> {a['median_ms']} p95_ms {b['p95_ms']} -> {a['p95_ms']} "
+                  f"buffers {b['buffers']} -> {a['buffers']} profiles_scans {b['table_scans'].get('profiles', 0)} -> {a['table_scans'].get('profiles', 0)} "
+                  f"per_row {b['profile_reads_per_row']} -> {a['profile_reads_per_row']} rows_examined {b['rows_examined']} -> {a['rows_examined']} "
+                  f"fn_calls {json.dumps(b['function_calls'], sort_keys=True)} -> {json.dumps(a['function_calls'], sort_keys=True)}")
+    (OUT / "cpu02-select-comparison.json").write_text(json.dumps(comparison, indent=1))
+    (OUT / "cpu02-select-matrix-changes.json").write_text(json.dumps({"reads": read_changes, "writes": write_changes}, indent=1))
+    return comparison
 
 
-def summary(parity_result, settings_result, metric_result, cpu01_result):
+def summary(parity_result, settings_result, metric_result, cpu01_result, cpu02_result=None):
     lines = ["## CPU baseline (disposable database, synthetic data)", "",
              f"Checks passed: {passes} · failed: {len(failures)} · PostgreSQL {settings_result.get('server_version', '?')}", "",
              "| Parity category | Reference | CI | Result |", "|---|---|---|---|"]
@@ -605,6 +662,14 @@ def summary(parity_result, settings_result, metric_result, cpu01_result):
                 old, new = pair["reference"], pair["variant"]
                 lines.append(f"| {persona} | {test} | {old['rows']} | {old['median_ms']} -> {new['median_ms']} | {old['buffers']} -> {new['buffers']} | "
                              f"{sum(old['function_calls'].values())} -> {sum(new['function_calls'].values())} |")
+    if cpu02_result:
+        lines += ["", "### CPU-02: conversations SELECT policy, before -> after (same run, same data)", "",
+                  "| Persona | Query | p50 ms | p95 ms | buffers | profiles scans | profile reads per row |", "|---|---|---|---|---|---|---|"]
+        for persona, items in cpu02_result.items():
+            for key, pair in items.items():
+                b, a = pair["before"], pair["after"]
+                lines.append(f"| {persona} | {key} | {b['median_ms']} -> {a['median_ms']} | {b['p95_ms']} -> {a['p95_ms']} | {b['buffers']} -> {a['buffers']} | "
+                             f"{b['table_scans'].get('profiles', 0)} -> {a['table_scans'].get('profiles', 0)} | {b['profile_reads_per_row']} -> {a['profile_reads_per_row']} |")
     if failures:
         lines += ["", "### Failures", ""] + [f"- {f}" for f in failures[:80]]
     text = "\n".join(lines) + "\n"
@@ -618,7 +683,7 @@ def summary(parity_result, settings_result, metric_result, cpu01_result):
 def main():
     guard()
     OUT.mkdir(parents=True, exist_ok=True)
-    parity_result, settings_result, metric_result, cpu01_result = {}, {}, {}, {}
+    parity_result, settings_result, metric_result, cpu01_result, cpu02_result = {}, {}, {}, {}, {}
     try:
         parity_result = parity()
         settings_result = settings()
@@ -629,13 +694,12 @@ def main():
         (OUT / "matrix-writes.json").write_text(json.dumps(baseline_writes, indent=1))
         metric_result = metrics()
         (OUT / "metrics.json").write_text(json.dumps(metric_result, indent=1))
-        cpu02_context_preflight()
-        cpu02_select_variant(baseline_reads, baseline_writes)
+        cpu02_result.update(cpu02_select_variant(baseline_reads, baseline_writes))
         cpu01_result.update(cpu01_experiment())
     except Exception as error:  # report what was collected, then fail
         failures.append(f"aborted: {str(error)[:1500]}")
         print(f"FAIL aborted: {error}")
-    summary(parity_result, settings_result, metric_result, cpu01_result)
+    summary(parity_result, settings_result, metric_result, cpu01_result, cpu02_result)
     print(f"RESULT passed={passes} failed={len(failures)}")
     sys.exit(1 if failures else 0)
 

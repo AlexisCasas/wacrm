@@ -25,3 +25,11 @@ Not covered: Realtime change authorization, storage policies, HTTP/PostgREST lay
 `early-filter.sql` installs a separate `cpu01_qa` copy of `inbox_conversation_order_states`: the effective public body plus the marked
 early filters. `run.py` checks that equivalence structurally (body and attributes), then by complete payload for every persona, account
 and kind of id list, in batches of 500, and against the hand-written scenarios of `regression.sql`. Timings compare both in one run.
+
+## CPU-02 experiment (`cpu02/`)
+
+Only a QA copy of the `conversations` SELECT policy changes. Its helpers take no context, role or user from the caller: the account, area
+and flag come from `auth.uid()` inside `SECURITY DEFINER` functions pinned to `search_path`, granted to `anon` and `authenticated` only (anon
+gets an empty answer, as with `conversation_operational_access`). `run.py` checks their shape and grants, tries to call them for other
+accounts and with null arguments, repeats the read and write matrices and reports before/after timings, buffers and profile reads per row.
+Not covered: Realtime change authorization (no reproducible harness here).
