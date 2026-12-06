@@ -32,6 +32,8 @@ jobs:
       - name: Start isolated local Supabase stack
         run: |
           set -euo pipefail
+          # Same setting as every other QA workflow: without it the CLI creates public tables with no API grants (service_role included).
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
           supabase start -x studio,imgproxy > "$RUNNER_TEMP/supabase-start.log" 2>&1 || { tail -n 35 "$RUNNER_TEMP/supabase-start.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]{20,})/[REDACTED]/g'; exit 1; }
           supabase db reset --local --no-seed > "$RUNNER_TEMP/supabase-reset.log" 2>&1 || { tail -n 35 "$RUNNER_TEMP/supabase-reset.log" | sed -E 's/(eyJ[A-Za-z0-9_.-]{20,})/[REDACTED]/g'; exit 1; }
           curl -fsS http://127.0.0.1:54321/auth/v1/health > /dev/null

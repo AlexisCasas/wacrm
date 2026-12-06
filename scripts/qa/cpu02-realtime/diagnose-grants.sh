@@ -48,5 +48,5 @@ uid=$(sed -n 's/^DIAG_USER=//p' "$RUNNER_TEMP/diag-user.txt")
 if [ -n "$uid" ]; then
   psql_ -c "select 'profile_rows=' || count(*) from public.profiles where user_id = '$uid'"
   psql_ -c "select 'account_rows=' || count(*) from public.accounts where owner_user_id = '$uid'"
-  psql_ -c "delete from auth.users where id = '$uid'" > /dev/null || true
+  psql_ -c "delete from public.profiles where user_id = '$uid'; delete from public.accounts where owner_user_id = '$uid'; delete from auth.users where id = '$uid'" > /dev/null || echo 'diag user cleanup failed (disposable stack)'
 fi
