@@ -1,6 +1,9 @@
 -- Schema fingerprint of the application schema: one row per object, `category | key | md5(definition)`. Catalog only: it never reads
 -- application rows. The same file runs on the disposable CI database and (read-only) against the reference catalog; only the per-category
 -- digests of the reference are versioned (parity/reference-digests.tsv).
+-- pg_get_constraintdef() and pg_policies deparse names according to search_path, and the CI role (supabase_admin) has `auth` in its
+-- own default while the reference was read as `postgres`. Pin the reference value so both sides spell `auth.` objects the same way.
+set search_path = "$user", public, extensions;
 with
 app_proc as (
   select p.* from pg_proc p

@@ -64,17 +64,22 @@ def parity():
     for name in ("20261224000002_shalom_historical_silent_initial.sql", "20261225000000_customer_template_isolation.sql"):
         psql((HERE / "overlay" / name).read_text(), user="postgres")
         print(f"overlay applied: {name}")
+    # Hardening applied by hand to the reference (SEC-CALL-ACL-01); it is not among the migrations of the base commit.
+    psql((HERE / "overlay/calling-trigger-execute-acl.sql").read_text(), user="postgres")
+    print("overlay applied: calling-trigger-execute-acl.sql")
     psql((ROOT / "scripts/ops/perf03a/index.sql").read_text(), user="postgres")
     print("overlay applied: inbox index (concurrently)")
     psql((HERE / "overlay/verify-customer-template-isolation.sql").read_text())
     check(True, "customer template isolation assertions")
-    extra = HERE / "overlay/ownership.sql"
-    if extra.exists():
-        psql(extra.read_text())
-        print("overlay applied: reference ownership / grants")
+    psql((HERE / "overlay/ownership.sql").read_text())
+    print("overlay applied: reference ownership / grants")
+    psql((HERE / "overlay/verify-customer-template-isolation.sql").read_text())
+    check(True, "customer template isolation assertions after reference ownership")
 
     listing = psql((HERE / "fingerprint.sql").read_text()).stdout
     (OUT / "fingerprint.tsv").write_text(listing)
+    # Full grant lists (every grantee, not only the API roles) for object-by-object review.
+    (OUT / "acl.tsv").write_text(psql((HERE / "acl.sql").read_text()).stdout)
     got = digests(listing.split("\n"))
     ref = {}
     for line in (HERE / "parity/reference-digests.tsv").read_text().split("\n"):

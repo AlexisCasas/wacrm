@@ -9,7 +9,9 @@ anywhere else or meant to be merged.
 
 | File | Purpose |
 |---|---|
-| `overlay/` | schema pieces missing from the base migrations, copied byte for byte (checksums in `SOURCES.sha256`); the Inbox index comes from `scripts/ops/perf03a/index.sql` |
+| `overlay/` | schema pieces missing from the base migrations, copied byte for byte (checksums in `SOURCES.sha256`; `calling-trigger-execute-acl.sql` is `ops/security/` of commit `94f8009e`); the Inbox index comes from `scripts/ops/perf03a/index.sql` |
+| `overlay/ownership.sql` | reproduces the reference object ownership (migrations replay everything as `postgres`) |
+| `acl.sql` | full grant list per function and relation, written to the artifact |
 | `fingerprint.sql`, `digest.py`, `parity/reference-digests.tsv` | schema parity: one digest per category of catalog objects |
 | `run.py` | parity, settings, permission matrix (reads and writes against an independent oracle), isolation, baseline metrics |
 
