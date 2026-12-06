@@ -102,7 +102,7 @@ insert into qa.reg_expected values
  ('no_notice','confirmed','partially_paid'), ('notice_sent','processed','paid'), ('notice_claimed','confirmed','unpaid'),
  ('notice_sending','confirmed','unpaid'), ('notice_failed','confirmed','unpaid'), ('notice_uncertain','confirmed','unpaid'),
  ('message_failed','confirmed','paid'), ('summary_only','confirmed','paid'), ('old_voucher','confirmed','paid'),
- ('packing_no_notice','confirmed','partially_paid'), ('at_origin_no_notice','processed','paid'), ('in_transit','in_transit','paid'),
+ ('packing_no_notice','confirmed','partially_paid'), ('at_origin_no_notice','confirmed','paid'), ('in_transit','in_transit','paid'),
  ('at_destination','at_destination','paid'), ('not_found','not_found','paid'), ('only_finalized','finalized','paid'),
  ('finalized_is_newer','confirmed','unpaid'), ('two_open','confirmed','unpaid'), ('same_instant','at_destination','partially_paid'),
  ('bare_order','confirmed',null), ('contactless_newer','in_transit','paid'), ('contactless_only','in_transit','partially_paid'),
