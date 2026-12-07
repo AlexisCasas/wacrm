@@ -60,7 +60,11 @@ BEGIN
     AND r.physical_unit_id=NEW.physical_unit_id
     AND u.original_order_id=NEW.original_order_id
   FOR UPDATE OF r,u,c;
-  IF NOT FOUND OR v_status <> 'held' OR v_expires IS NULL
+  -- A missing/mismatched relation is rejected by the declarative
+  -- account-scoped foreign keys (23503), keeping that diagnostic precise.
+  -- The guard handles only EXISTING matching records whose state is stale.
+  IF NOT FOUND THEN RETURN NEW; END IF;
+  IF v_status <> 'held' OR v_expires IS NULL
     OR v_expires <= clock_timestamp()
     OR v_custody <> 'at_warehouse' OR v_receipt IS NULL
     OR v_candidate_status <> 'identified' THEN
