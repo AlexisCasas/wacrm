@@ -106,6 +106,7 @@ describe('release migration block', () => {
       '20261229000001_customer_template_isolation.sql',
       '20261230000000_customer_template_voucher_direct_grants.sql',
       '20261230000001_customer_template_reconcile.sql',
+      '20261231000000_manual_packaging_confirm_without_whatsapp.sql',
     ])
     for (const m of carrier.post_release_migrations) {
       expect(m.version).toBe(version(m.file))

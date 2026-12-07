@@ -160,6 +160,12 @@
       "file": "20261230000001_customer_template_reconcile.sql",
       "sha256": "b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8",
       "note": "SHALOM-FIX-01: bounded evidence-based reconciliation function (creating it runs nothing); apply only after approval"
+    },
+    {
+      "version": "20261231000000",
+      "file": "20261231000000_manual_packaging_confirm_without_whatsapp.sql",
+      "sha256": "e9af8d8d0e1667a17ca8b743ebf320997f477e8d6180ef013bb93a37490cb70c",
+      "note": "OLVA-CONFIRM-01 incremental, additive: internal packaging confirmation and immutable audit; manual agencies only, no WhatsApp send; finalize also accepts the current-cycle internal confirmation"
     }
   ]
 }
