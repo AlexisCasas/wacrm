@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { ambiguousMatchEvidence, type AmbiguousMatchEvidence } from '@/lib/orders/incidents/ambiguous-match-evidence'
+import { isCandidateSearchComplete, MAX_MATCH_CANDIDATES } from '@/lib/orders/logistics/candidate-search-capacity'
 
 import { denyUnlessLogisticsInDatabase, type LogisticsCaller } from '@/lib/orders/logistics/access'
 import { CONFIRMED_ORDER_COLUMNS, sanitizeSearch } from '@/lib/orders/confirmed-orders'
@@ -61,22 +62,26 @@ async function alreadyAdvanced(admin: SupabaseClient, accountId: string, ids: st
   return new Set(((data ?? []) as Array<{ order_id: string; status: string }>).filter((r) => r.status !== 'pending_voucher').map((r) => r.order_id))
 }
 
-async function findCandidates(admin: SupabaseClient, accountId: string, usable: Partial<Record<StrongSignal, string>>): Promise<MatchCandidateOrder[]> {
+async function findCandidates(admin: SupabaseClient, accountId: string, usable: Partial<Record<StrongSignal, string>>): Promise<{ candidates: MatchCandidateOrder[]; complete: boolean }> {
   const filters: string[] = []
   if (usable.dni) filters.push(`dni.eq.${usable.dni}`)
   if (usable.phone) filters.push(`phone.eq.${usable.phone}`)
-  if (filters.length === 0) return []
+  if (filters.length === 0) return { candidates: [], complete: true }
   const { data, error } = await admin
     .from('order_confirmations')
     .select('id, dni, phone')
     .eq('account_id', accountId)
     .or(filters.join(','))
     .order('confirmed_at', { ascending: false })
-    .limit(50)
+    .limit(MAX_MATCH_CANDIDATES + 1)
   if (error) throw new Error('candidate_lookup_failed')
   const rows = (data ?? []) as Array<{ id: string; dni: string | null; phone: string }>
+  // Never make an AUTO association when the candidate search truncated.
+  // Another matching order may be beyond the limit, even if the first page
+  // has only one strong match after filtering out advanced orders.
+  if (!isCandidateSearchComplete(rows.length)) return { candidates: [], complete: false }
   const advanced = await alreadyAdvanced(admin, accountId, rows.map((r) => r.id))
-  return rows.filter((r) => !advanced.has(r.id))
+  return { candidates: rows.filter((r) => !advanced.has(r.id)), complete: true }
 }
 
 async function summarize(admin: SupabaseClient, accountId: string, hints: MatchCandidateHint[]): Promise<CandidateSummary[]> {
@@ -125,13 +130,21 @@ export async function processBulkDocument(
   }
 
   const { usable } = extractSignals(fields)
-  let candidates: MatchCandidateOrder[]
+  let search: { candidates: MatchCandidateOrder[]; complete: boolean }
   try {
-    candidates = await findCandidates(admin, ctx.accountId, usable)
+    search = await findCandidates(admin, ctx.accountId, usable)
   } catch {
     return fail(500, 'internal_error')
   }
-  const decision = decideMatch(fields, candidates)
+  if (!search.complete) {
+    // Existing pending reason, no new client contract. No guess, no OCR retry
+    // and absolutely no automatic association from an incomplete result set.
+    return { ok: true, status: 200, body: {
+      outcome: 'pending', reason: 'association_refused',
+      ocr_error_code: null, candidates: [],
+    } }
+  }
+  const decision = decideMatch(fields, search.candidates)
 
   if (decision.kind === 'pending') {
     const evidence = ambiguousMatchEvidence(decision)
