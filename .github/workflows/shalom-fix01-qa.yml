@@ -84,12 +84,29 @@ jobs:
           psql "$DB" -X -c "notify pgrst, 'reload schema'" && sleep 3
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-fix01-grants.sql
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/customer-template-isolation.sql
-      - name: Read-only preview script matches the rules
+      - name: Read-only preview script gives the same counts as the function
         run: |
           set -euo pipefail
           acc="$(node -e "process.stdout.write(require(process.env.FIX01_STATE).acc)")"
-          PGOPTIONS='-c default_transaction_read_only=on' psql "$DB" -X -v ON_ERROR_STOP=1 -v account="$acc" -v since=2000-01-01 -v until=2100-01-01 -f scripts/ops/shalom-fix01/preview.sql | tee preview.txt
-          grep -c confirmed_sent preview.txt
+          PGOPTIONS='-c default_transaction_read_only=on' psql "$DB" -X -At -F'|' -v ON_ERROR_STOP=1 -v account="$acc" -v since=2020-01-01 -v until=2100-01-01 -f scripts/ops/shalom-fix01/preview.sql | tee preview.txt
+          awk -F'|' '$1=="envios"{print $3"|"$4"|"$5"|"$6}' preview.txt | sort > a.txt
+          psql "$DB" -X -At -F'|' -v ON_ERROR_STOP=1 -c "select classification, kind, previous_status, count(*) from reconcile_order_customer_templates('$acc','2020-01-01','2100-01-01',false) group by 1,2,3" | sort > b.txt
+          diff a.txt b.txt
+          test -s a.txt
+      - name: Atomicity (if the audit event cannot be written, nothing of that row is written)
+        run: |
+          set -euo pipefail
+          acc="$(node -e "process.stdout.write(require(process.env.FIX01_STATE).acc)")"
+          q() { psql "$DB" -X -At -q -v ON_ERROR_STOP=1 -c "$1"; }
+          state() { q "select md5(string_agg(d::text, ',' order by d.id)) from order_customer_template_dispatches d where account_id='$acc'"; }
+          before="$(state)"
+          q "create function public.qa_fail_event() returns trigger language plpgsql as \$f\$ begin if new.detail->>'source'='shalom_fix01_reconcile' then raise exception 'qa_forced'; end if; return new; end \$f\$;
+             create trigger zz_qa_fail before insert on order_logistics_events for each row execute function public.qa_fail_event()"
+          result="$(q "set role service_role; select count(*) filter (where applied) || ',' || count(*) filter (where detail = 'error:P0001') from reconcile_order_customer_templates('$acc','2020-01-01','2100-01-01',true)")"
+          echo "$result"; test "$result" = "0,6"
+          test "$(state)" = "$before"
+          test "$(q "select count(*) from order_logistics_events where account_id='$acc' and detail->>'source'='shalom_fix01_reconcile'")" = 0
+          q "drop trigger zz_qa_fail on order_logistics_events; drop function public.qa_fail_event()"
       - name: Automatic recovery
         run: FIX01_PHASE=recovered npx vitest run src/lib/orders/logistics/shalom-fix01.qa.test.ts
       - name: Data rollback restores exactly the recovered rows, and recovery can run again
@@ -98,11 +115,11 @@ jobs:
           acc="$(node -e "process.stdout.write(require(process.env.FIX01_STATE).acc)")"
           q() { psql "$DB" -X -At -v ON_ERROR_STOP=1 -c "$1"; }
           sent() { q "select count(*) from order_customer_template_dispatches where account_id='$acc' and status='sent'"; }
-          test "$(sent)" = 3
+          test "$(sent)" = 6
           psql "$DB" -X -v ON_ERROR_STOP=1 -v account="$acc" -f scripts/ops/shalom-fix01/rollback-recovery.sql
           test "$(sent)" = 0
-          test "$(q "select string_agg(status, ',' order by status) from order_customer_template_dispatches where account_id='$acc'")" = "sending,sending,sending,sending,sending,uncertain"
-          test "$(q "select count(*) from reconcile_order_customer_templates('$acc','2000-01-01','2100-01-01',false) where classification='confirmed_sent'")" = 3
+          test "$(q "select count(*) filter (where status='sending') || ',' || count(*) filter (where status='uncertain') from order_customer_template_dispatches where account_id='$acc'")" = "10,1"
+          test "$(q "select count(*) from reconcile_order_customer_templates('$acc','2020-01-01','2100-01-01',false) where classification='confirmed_sent'")" = 6
       - name: Schema rollback restores the previous privileges, and the repair applies again
         run: |
           set -euo pipefail

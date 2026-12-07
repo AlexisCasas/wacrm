@@ -158,7 +158,7 @@
     {
       "version": "20261230000001",
       "file": "20261230000001_customer_template_reconcile.sql",
-      "sha256": "e5e952858ab553646b358ff2dc6f3b449ed769a3d89487473c5009f6f4ecee4e",
+      "sha256": "b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8",
       "note": "SHALOM-FIX-01: bounded evidence-based reconciliation function (creating it runs nothing); apply only after approval"
     }
   ]

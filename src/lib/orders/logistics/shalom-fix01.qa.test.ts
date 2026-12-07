@@ -41,7 +41,7 @@ interface State {
   acc: string
   accForeign: string
   logi: { id: string; email: string; password: string }
-  orders: Record<'ok' | 'uncertain' | 'deliveryFailed' | 'noEvidence' | 'ambiguous' | 'untouched' | 'olva', string>
+  orders: Record<'ok' | 'uncertain' | 'deliveryFailed' | 'noEvidence' | 'ambiguous' | 'summaryOnly' | 'replaced' | 'cancelled' | 'mismatch' | 'edited' | 'untouched' | 'olva', string>
 }
 
 let w: QaWorld
@@ -81,13 +81,17 @@ async function mk(label: string, o: { manual?: boolean } = {}): Promise<string> 
     const t = await w.admin.from('order_tracking_modes').insert({ account_id: w.acc, order_id: order, tracking_mode: 'manual', manual_agency_name: 'Olva Courier', configured_by: w.owner.id })
     if (t.error) throw t.error
   }
+  await attachVoucher(order, label, o)
+  return order
+}
+
+async function attachVoucher(order: string, label: string, o: { manual?: boolean } = {}) {
   const up = await uploadVoucher(w.ctxOf(w.logi, w.acc), w.admin, { fileName: `${label}.jpg`, bytes: jpeg(), orderId: order, batchId: null, requestKey: `${w.tag}-${label}-up`, allowDuplicate: false })
   if (!up.ok) throw new Error(`voucher upload failed: ${up.error}`)
   w.track(((await w.admin.from('order_documents').select('storage_path').eq('id', up.body.document.id).single()).data as { storage_path: string }).storage_path)
   const reviewedData = o.manual ? { dni: '12345678' } : { dni: '12345678', shalom_number: digits(), shalom_code: 'ABCD', destination: 'Lima' }
   const v = await reviewDocument(w.ctxOf(w.logi, w.acc), w.admin, up.body.document.id, { action: 'validate', reviewedData })
   if (!v.ok) throw new Error(`validate failed: ${v.error}`)
-  return order
 }
 
 const send = (order: string, kind: Kind) => sendOrderCustomerTemplate(w.ctxOf(w.logi, w.acc), w.admin, order, kind)
@@ -122,7 +126,7 @@ describe.skipIf(!QA_ENABLED || PHASE !== 'broken')('SHALOM-FIX-01 · reproductio
   beforeAll(async () => {
     await setup()
     meta.impl = okMeta()
-    for (const k of ['ok', 'uncertain', 'deliveryFailed', 'noEvidence', 'ambiguous', 'untouched'] as const) orders[k] = await mk(k)
+    for (const k of ['ok', 'uncertain', 'deliveryFailed', 'noEvidence', 'ambiguous', 'summaryOnly', 'replaced', 'cancelled', 'mismatch', 'edited', 'untouched'] as const) orders[k] = await mk(k)
     orders.olva = await mk('olva', { manual: true })
     await w.admin.from('order_customer_template_dispatches').select('id').limit(1)
   })
@@ -174,7 +178,32 @@ describe.skipIf(!QA_ENABLED || PHASE !== 'broken')('SHALOM-FIX-01 · reproductio
     const copy = await w.admin.from('messages').insert({ ...(original as Record<string, unknown>), id: undefined, message_id: `wamid.copy${randomBytes(6).toString('hex')}` })
     expect(copy.error).toBeNull()
 
-    for (const k of ['ok', 'deliveryFailed', 'noEvidence', 'ambiguous'] as const) await age(orders[k])
+    await send(orders.summaryOnly, 'summary')
+
+    // the voucher changes after the notice of the previous one went out
+    await send(orders.replaced, 'voucher')
+    await age(orders.replaced)
+    await attachVoucher(orders.replaced, 'replaced-v2')
+
+    await send(orders.cancelled, 'voucher')
+    expect((await w.admin.from('order_cancellations').insert({ account_id: w.acc, order_id: orders.cancelled, reason: 'qa', actor_user_id: w.owner.id, actor_name: 'QA' })).error).toBeNull()
+
+    // the only candidate message does not carry this order's guide
+    await send(orders.mismatch, 'summary')
+    expect((await w.admin.from('messages').update({ content_text: 'texto de otro pedido' }).eq('id', (await messagesOf(w.admin, orders.mismatch))[0].id)).error).toBeNull()
+
+    for (const k of ['ok', 'deliveryFailed', 'noEvidence', 'ambiguous', 'summaryOnly', 'cancelled', 'mismatch'] as const) await age(orders[k])
+
+    // the customer name is corrected after the send, with its history (as happened once in production)
+    await send(orders.edited, 'voucher')
+    await age(orders.edited)
+    const was = (await w.admin.from('order_confirmations').select('customer_name').eq('id', orders.edited).single()).data!.customer_name as string
+    expect((await w.admin.from('order_confirmations').update({ customer_name: 'Nombre Corregido' }).eq('id', orders.edited)).error).toBeNull()
+    expect((await w.admin.from('order_edits').insert({ account_id: w.acc, order_id: orders.edited, actor_user_id: w.logi.id, actor_name: 'QA', reason: 'qa', changes: { customer_name: { old: was, new: 'Nombre Corregido' } } })).error).toBeNull()
+
+    // an old dispatch row retried today: the window must follow the send, not the creation of the row
+    const retried = (await dispatches(w.admin, orders.ok))[0]
+    expect((await w.admin.from('order_customer_template_dispatches').update({ created_at: '2001-01-01T00:00:00Z' }).eq('id', retried.id)).error).toBeNull()
     const state: State = { acc: w.acc, accForeign: w.accForeign, logi: { id: w.logi.id, email: w.logi.email, password: w.logi.password }, orders }
     writeFileSync(STATE, JSON.stringify(state))
   })
@@ -185,7 +214,7 @@ describe.skipIf(!QA_ENABLED || PHASE !== 'recovered')('SHALOM-FIX-01 · automati
   let admin: SupabaseClient
   let logi: SupabaseClient
   let before: unknown
-  const WINDOW = { p_since: '2000-01-01T00:00:00Z', p_until: '2100-01-01T00:00:00Z' }
+  const WINDOW = { p_since: '2020-01-01T00:00:00Z', p_until: '2100-01-01T00:00:00Z' }
   const reconcile = async (apply: boolean, account = s.acc) => {
     const r = await admin.rpc('reconcile_order_customer_templates', { p_account: account, ...WINDOW, p_apply: apply })
     if (r.error) throw r.error
@@ -213,12 +242,19 @@ describe.skipIf(!QA_ENABLED || PHASE !== 'recovered')('SHALOM-FIX-01 · automati
 
   const expected = (applied: boolean) => [
     `ambiguous:voucher:sending:ambiguous:false`,
+    `cancelled:voucher:sending:cancelled_order:false`,
     `deliveryFailed:voucher:sending:delivery_failed:false`,
+    `edited:voucher:sending:confirmed_sent:${applied}`,
+    `mismatch:summary:sending:content_mismatch:false`,
     `noEvidence:voucher:sending:no_evidence:false`,
     `ok:summary:sending:confirmed_sent:${applied}`,
     `ok:voucher:sending:confirmed_sent:${applied}`,
+    `replaced:voucher:sending:confirmed_sent:${applied}`,
+    `summaryOnly:summary:sending:confirmed_sent:${applied}`,
     `uncertain:summary:uncertain:confirmed_sent:${applied}`,
   ]
+  const events = async () =>
+    ((await admin.from('order_logistics_events').select('detail').eq('account_id', s.acc).eq('detail->>source', 'shalom_fix01_reconcile')).data ?? []) as Array<{ detail: { customer_dispatch_id: string } }>
 
   it('preview classifies and writes nothing', async () => {
     const rows = await allDispatches()
@@ -226,9 +262,10 @@ describe.skipIf(!QA_ENABLED || PHASE !== 'recovered')('SHALOM-FIX-01 · automati
     expect(await allDispatches()).toEqual(rows)
   })
 
-  it('apply records only the proven sends, sends nothing, and the orders become Procesado by themselves', async () => {
+  it('two simultaneous runs record each proven send exactly once, send nothing, and orders become Procesado only when it corresponds', async () => {
     meta.calls = 0
-    expect(summarize(await reconcile(true))).toEqual(expected(true))
+    const [one, two] = await Promise.all([reconcile(true), reconcile(true)])
+    expect(summarize([...one, ...two].filter((r) => r.applied))).toEqual(expected(true).filter((x) => x.endsWith(':true')))
     expect(meta.calls).toBe(0)
     for (const d of await dispatches(admin, s.orders.ok)) {
       expect(d.status).toBe('sent')
@@ -238,12 +275,19 @@ describe.skipIf(!QA_ENABLED || PHASE !== 'recovered')('SHALOM-FIX-01 · automati
     expect((await dispatches(admin, s.orders.uncertain))[0]).toMatchObject({ status: 'sent', resolution: 'confirmed_sent' })
     expect((await dispatches(admin, s.orders.uncertain))[0].message_row_id).not.toBeNull()
     expect(await uiState(logi, s.acc, s.orders.ok)).toBe('processed')
+    expect(await uiState(logi, s.acc, s.orders.edited)).toBe('processed')
+    // only the summary went out, or the notice belongs to a voucher that is no longer current: recorded, but NOT Procesado
+    for (const k of ['summaryOnly', 'uncertain', 'replaced'] as const) expect(await uiState(logi, s.acc, s.orders[k])).toBe('confirmed')
+    expect(await uiState(logi, s.acc, s.orders.cancelled)).not.toBe('processed')
+    expect((await dispatches(admin, s.orders.mismatch))[0].status).toBe('sending')
+    expect(await uiState(logi, s.acc, s.orders.mismatch)).toBe('confirmed')
     for (const k of ['deliveryFailed', 'noEvidence', 'ambiguous'] as const) {
       expect((await dispatches(admin, s.orders[k]))[0].status).toBe('sending')
       expect(await uiState(logi, s.acc, s.orders[k])).toBe('confirmed')
     }
-    const events = (await admin.from('order_logistics_events').select('detail').eq('account_id', s.acc).eq('detail->>source', 'shalom_fix01_reconcile')).data ?? []
-    expect(events).toHaveLength(3)
+    const ev = await events()
+    expect(ev).toHaveLength(6)
+    expect(new Set(ev.map((e) => e.detail.customer_dispatch_id)).size).toBe(6)
   })
 
   it('integrity: no order, logistics state, shipment, document or message changed (Olva and untouched orders included)', async () => {
@@ -256,7 +300,7 @@ describe.skipIf(!QA_ENABLED || PHASE !== 'recovered')('SHALOM-FIX-01 · automati
     const rows = await allDispatches()
     expect((await reconcile(true)).filter((r) => r.applied)).toEqual([])
     expect(await allDispatches()).toEqual(rows)
-    expect((await admin.from('order_logistics_events').select('id').eq('account_id', s.acc).eq('detail->>source', 'shalom_fix01_reconcile')).data).toHaveLength(3)
+    expect(await events()).toHaveLength(6)
   })
 
   it('security: only the service role can run it, and another account sees nothing of this one', async () => {
