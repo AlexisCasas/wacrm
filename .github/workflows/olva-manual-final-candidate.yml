@@ -82,6 +82,39 @@ jobs:
             echo 'Server-only env name baked into image'; exit 1
           fi
           echo 'OLVA_CANDIDATE_BUILD=PASS'
+      - name: Smoke-test exact candidate container offline (no external network)
+        shell: bash
+        env:
+          TAG: ${{ steps.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          name=olva-candidate-smoke
+          cleanup() {
+            docker logs "$name" > candidate-smoke.log 2>&1 || true
+            docker rm -f "$name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          # The container has no network, no runtime credentials and no WhatsApp
+          # access. Node inside the container probes ONLY its own loopback HTTP.
+          docker run -d --name "$name" --network none \
+            -e PORT=3000 -e HOSTNAME=127.0.0.1 \
+            -e WACRM_MANUAL_CARRIER_WRITE_ENABLED=false \
+            -e WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=false \
+            -e WACRM_MANUAL_CARRIER_SEND_ENABLED=false \
+            -e WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+            "$TAG" >/dev/null
+          passed=false
+          for i in $(seq 1 35); do
+            if docker exec "$name" node -e '
+              const u="http://127.0.0.1:3000/login";
+              fetch(u,{redirect:"manual",signal:AbortSignal.timeout(2500)})
+                .then(r=>{if(r.status>=200&&r.status<400){console.log("OFFLINE_LOGIN_HTTP="+r.status);process.exit(0)}process.exit(1)})
+                .catch(()=>process.exit(1));
+            '; then passed=true; break; fi
+            sleep 2
+          done
+          [ "$passed" = true ] || { echo 'Container did not serve login on loopback'; exit 1; }
+          echo 'OLVA_CANDIDATE_OFFLINE_SMOKE=PASS'
       - name: Export SHA-256-verified offline artifact, no push
         shell: bash
         env:
@@ -98,10 +131,11 @@ jobs:
             echo "IMAGE_TAG=$TAG"
             echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$TAG")"
             echo 'PLATFORM=linux/amd64'
+            echo 'OFFLINE_SMOKE=loopback login passed; external network disabled'
             echo 'REGISTRY_PUSH=false'
             echo 'DEPLOYED=false'
             echo 'SERVER_FLAGS=not configured; keep OFF pending explicit authorization'
-            echo 'META_TEMPLATE=not verified; sending remains fail-closed until separately configured'
+            echo 'WHATSAPP_SEND=ordinary manual media, subject to Meta customer-service window; no template or automatic tracking'
             echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
           } > release/manifest.txt
           (cd release && sha256sum image.tar.gz manifest.txt > SHA256SUMS && sha256sum --check SHA256SUMS)
@@ -110,6 +144,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: olva-manual-candidate-${{ steps.preflight.outputs.source }}
-          path: release/
+          path: |
+            release/
+            candidate-smoke.log
           if-no-files-found: error
           retention-days: 7
