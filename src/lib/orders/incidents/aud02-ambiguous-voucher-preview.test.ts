@@ -14,6 +14,31 @@ describe('F3-01B AUD-02: conservative read-only ambiguous voucher classification
       candidateCount: 2, requiresManualAssociation: true,
     })
   })
+  it('rejects repeated hints for the same order instead of inventing an ambiguous incident', () => {
+    expect(previewAmbiguousVoucherMatch({
+      kind: 'pending', reason: 'ambiguous',
+      candidates: [
+        {orderId:'order-one',signals:['dni']},
+        {orderId:'order-one',signals:['phone']},
+      ],
+    },true)).toMatchObject({eligible:false,candidateCount:0})
+  })
+  it('counts only unique verified candidate orders even when matching hints repeat', () => {
+    expect(previewAmbiguousVoucherMatch({
+      kind: 'pending', reason: 'ambiguous',
+      candidates: [
+        {orderId:'order-one',signals:['dni']},
+        {orderId:'order-two',signals:['phone']},
+        {orderId:'order-two',signals:['phone']},
+      ],
+    },true)).toMatchObject({eligible:true,candidateCount:2})
+  })
+  it('fails closed when a hint carries no valid strong signal', () => {
+    expect(previewAmbiguousVoucherMatch({
+      kind:'pending',reason:'ambiguous',
+      candidates:[{orderId:'order-one',signals:[]},{orderId:'order-two',signals:['dni']}],
+    },true)).toMatchObject({eligible:false,candidateCount:0})
+  })
   it('does not classify a voucher already associated with an order', () => {
     expect(previewAmbiguousVoucherMatch(decideMatch(ocr, [one,same]), false).eligible).toBe(false)
   })

@@ -3,6 +3,7 @@
 // A voucher with several strong-signal matches must be manually associated.
 // Only count and fixed code are returned: no DNI, phone or OCR values.
 import type { MatchDecision } from '@/lib/orders/logistics/matching'
+import { ambiguousMatchEvidence } from '@/lib/orders/incidents/ambiguous-match-evidence'
 
 export type Aud02Preview =
   | { readonly eligible: true; readonly code: 'AUD-02'; readonly reason: 'ambiguous'; readonly candidateCount: number; readonly requiresManualAssociation: true }
@@ -12,11 +13,13 @@ export function previewAmbiguousVoucherMatch(
   decision: MatchDecision,
   stillPendingAssociation: boolean,
 ): Aud02Preview {
-  if (stillPendingAssociation && decision.kind === 'pending' &&
-      decision.reason === 'ambiguous' && decision.candidates.length > 1) {
+  // Reuse the canonical, deterministic evidence projector: duplicate hints
+  // pointing at ONE order are not multiple candidates, even if array length > 1.
+  const evidence = stillPendingAssociation ? ambiguousMatchEvidence(decision) : null
+  if (evidence) {
     return {
       eligible: true, code: 'AUD-02', reason: 'ambiguous',
-      candidateCount: decision.candidates.length, requiresManualAssociation: true,
+      candidateCount: evidence.candidate_count, requiresManualAssociation: true,
     }
   }
   return {
