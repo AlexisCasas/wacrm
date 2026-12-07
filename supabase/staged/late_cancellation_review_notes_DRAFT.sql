@@ -31,9 +31,20 @@ ALTER TABLE public.late_cancellation_review_notes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.late_cancellation_review_notes FROM PUBLIC,anon,authenticated,service_role;
 -- Deny-by-default. No browser grant, read policy, or application endpoint.
 -- These may only be added after the staged SQL and business gates are certified.
+-- Dedicated trigger: order_shipments_append_only_guard() expects an
+-- order_id column which notes do not have. Never reuse shipment-specific
+-- historical guards on other tables.
+CREATE FUNCTION public.lc_review_note_immutable_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path=public AS $lc_review_note_guard$
+BEGIN
+  RAISE EXCEPTION 'late_cancellation_review_note_immutable' USING ERRCODE='42501';
+END;
+$lc_review_note_guard$;
+REVOKE ALL ON FUNCTION public.lc_review_note_immutable_guard()
+  FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER lc_review_note_immutable
   BEFORE UPDATE OR DELETE ON public.late_cancellation_review_notes
-  FOR EACH ROW EXECUTE FUNCTION public.order_shipments_append_only_guard();
+  FOR EACH ROW EXECUTE FUNCTION public.lc_review_note_immutable_guard();
 
 -- Read-only historical note summary, not a cancellation decision.
 -- Caller RLS is preserved, and no application role receives SELECT.
