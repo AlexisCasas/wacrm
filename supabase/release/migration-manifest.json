@@ -647,6 +647,17 @@
       ],
       "status": "pending",
       "note": "DNI lookup in Inbox: additive tenant+exact-DNI index for confirmed orders. No customer data exposure, schema rewrites or changes to existing queries. Deploy only after isolated regression and separate GO."
+    },
+    {
+      "new_version": "20261224000002",
+      "new_file": "20261224000002_shalom_historical_silent_initial.sql",
+      "sha256": "adffc0cc8b749b1c4560863899a539f953f7250c400f7f5e5cde6fd768c8a43f",
+      "depends_on": [
+        "20261220000000",
+        "20261223000003"
+      ],
+      "status": "pending",
+      "note": "Historical voucher reconciliation: suppress messages for first-known destination episode only; preserve future arrival notifications."
     }
   ]
 }
