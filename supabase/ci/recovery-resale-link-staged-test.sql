@@ -127,6 +127,28 @@ BEGIN
   IF (SELECT count(*) FROM public.recovery_resale_links WHERE account_id=v_account) <> 1 THEN
     RAISE EXCEPTION 'F3-04C first link missing';
   END IF;
+  -- A physical location change after recording must be visible to
+  -- reconciliation while never rewriting the historical sale lineage.
+  UPDATE public.recovered_physical_units
+    SET custody_status='quarantined' WHERE id=v_unit;
+  IF (SELECT review_reason FROM public.f304c_resale_link_reconciliation
+    WHERE account_id=v_account AND link_id=v_link) IS DISTINCT FROM 'custody_unverified' THEN
+    RAISE EXCEPTION 'F3-04C quarantined unit not flagged for custody review';
+  END IF;
+  IF (SELECT count(*) FROM public.recovery_resale_links
+    WHERE account_id=v_account AND id=v_link
+      AND original_order_id=v_original AND new_order_id=v_new
+      AND physical_unit_id=v_unit AND reservation_id=v_reservation) <> 1 THEN
+    RAISE EXCEPTION 'F3-04C physical custody update altered immutable lineage';
+  END IF;
+  UPDATE public.recovered_physical_units
+    SET custody_status='at_warehouse' WHERE id=v_unit;
+  IF (SELECT review_reason FROM public.f304c_resale_link_reconciliation
+    WHERE account_id=v_account AND link_id=v_link)
+    IS DISTINCT FROM 'pending_business_reconciliation' THEN
+    RAISE EXCEPTION 'F3-04C restored custody not reflected for review';
+  END IF;
+
   BEGIN
     INSERT INTO public.recovery_resale_links(
       account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
