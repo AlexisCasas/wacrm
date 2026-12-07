@@ -25,7 +25,7 @@ BEGIN
   END IF;
   -- Deny before acquiring a lock or revealing whether a request exists.
   SELECT * INTO v_actor FROM public.logistics_incidents_actor(p_account,p_actor);
-  IF v_actor.actor_role NOT IN ('logistics','supervisor')
+  IF v_actor.actor_role IS NULL OR v_actor.actor_role NOT IN ('logistics','supervisor')
     OR NOT COALESCE((SELECT requests_enabled FROM public.late_cancellation_settings
                      WHERE account_id = p_account),FALSE) THEN
     RAISE EXCEPTION 'forbidden' USING ERRCODE = '42501';
