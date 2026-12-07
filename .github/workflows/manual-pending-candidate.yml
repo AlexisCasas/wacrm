@@ -1,0 +1,83 @@
+name: Manual pending candidate image
+
+# Builds ONE candidate image on a GitHub runner from the exact SHA validated in PR #299. Never deploys.
+on:
+  push:
+    branches: [build/manual-pending-candidate-20261207]
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      EXPECTED_PUBLIC_CONFIG_SHA256: bbca458092377271bf488db108a0c47f44a93f7c18b1661e797c199f26feb804
+      SRC_SHA: 988d30ad9eaaff9678822c272621d9c1be07d183
+      PROD_SHA: b0599093327a034d98a9f24c9082009a6aafbdf7
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false, ref: 988d30ad9eaaff9678822c272621d9c1be07d183 }
+      - name: Build exactly the validated SHA and inspect
+        run: |
+          set -euo pipefail
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$SRC_SHA" ] || fail "checkout is not the validated SHA"
+          [ "$(git rev-parse HEAD^)" = "$PROD_SHA" ] || fail "the fix is not exactly one commit on top of production"
+          runtime="$(git diff --name-only "$PROD_SHA" "$SRC_SHA" | grep -vE '^(\.github/|scripts/qa/)|\.test\.tsx?$' | LC_ALL=C sort)"
+          expected=$'src/app/api/orders/logistics/manual-pending/route.ts\nsrc/components/orders/logistics/manual-pending-preview.tsx\nsrc/lib/orders/manual-pending-page.ts'
+          [ "$runtime" = "$expected" ] || fail "runtime changes are not exactly the three approved files: $runtime"
+          [ -z "$(git diff --name-only "$PROD_SHA" "$SRC_SHA" -- supabase package.json package-lock.json Dockerfile next.config.ts public)" ] || fail "SQL, dependencies or build inputs changed"
+          cfg="$(printf '%s\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" | sha256sum | cut -d' ' -f1)"
+          [ "$cfg" = "$EXPECTED_PUBLIC_CONFIG_SHA256" ] || fail "public build config differs from production"
+          tag="wacrm-app:manual-pending-${SRC_SHA:0:8}"
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          mkdir -p release
+          for f in ENABLED PACKAGING_ENABLED PACKAGING_RESTART_ENABLED RECEIPT_SEND_ENABLED RECEIPT_UPLOAD_ENABLED RECEIPT_WITHDRAW_ENABLED SELECTOR_ENABLED SEND_ENABLED STATUS_ENABLED; do echo "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_$f=true"; done > release/compiled-public-flags.txt
+          flag_args=(); while read -r l; do flag_args+=(--build-arg "$l"); done < release/compiled-public-flags.txt
+          docker build --platform linux/amd64 --pull "${flag_args[@]}" \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --label "org.opencontainers.image.revision=$SRC_SHA" --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|SECRET|ENCRYPTION|PRIVATE|PASSWORD|TOKEN|WEBHOOK|DATABASE_URL|^WACRM_MANUAL_CARRIER_'; then fail "secret or server flag baked into the image"; fi
+          in_image() { docker run --rm --network none --entrypoint sh "$tag" -c "grep -rl -F '$1' $2 | wc -l"; }
+          [ "$(in_image 'El servidor no respondió a tiempo' /app/.next/static)" -ge 1 ] || fail "client fix missing"
+          [ "$(in_image '[manual-pending] unknown packaging status' /app/.next/server)" -ge 1 ] || fail "server fix missing"
+          for m in 'Disponible cuando el voucher esté validado' 'Resolución de envío incierto (Supervisor)' 'Acciones de la boleta' 'Confirmar retiro'; do
+            [ "$(in_image "$m" /app/.next/static)" -ge 1 ] || fail "existing production feature missing: $m"
+          done
+          # Boot smoke without any network: the image starts and the list route refuses an anonymous caller.
+          docker run -d --name smoke --network none "$tag" >/dev/null
+          sleep 8
+          docker exec smoke node -e "fetch('http://127.0.0.1:3000/api/orders/logistics/manual-pending').then(r=>{console.log('anonymous manual-pending',r.status);process.exit(r.status===401?0:1)})" | tee release/smoke.txt
+          docker rm -f smoke >/dev/null
+          docker run --rm --network none --entrypoint sh "$tag" -c 'node -v; cat /etc/alpine-release; apk list -I poppler-utils 2>/dev/null' > release/runtime-versions.txt
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          docker image inspect "$tag" > release/inspect.json
+          git diff --name-status "$PROD_SHA" "$SRC_SHA" > release/changed-files.txt
+          {
+            echo "SOURCE_SHA=$SRC_SHA"
+            echo "SOURCE_TREE=$tree"
+            echo "BASE_PRODUCTION_SHA=$PROD_SHA"
+            echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "IMAGE_TAR_SHA256=$(sha256sum release/image.tar.gz | cut -d' ' -f1)"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$cfg"
+            echo "NEW_MIGRATIONS=none"
+            echo "DEPLOYED=false"
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          cat release/manifest.txt release/runtime-versions.txt
+          (cd release && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manual-pending-candidate-988d30ad
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
