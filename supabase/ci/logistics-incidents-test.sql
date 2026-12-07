@@ -296,5 +296,55 @@ BEGIN
     + (SELECT count(*) FROM logistics_incident_evidence WHERE incident_id = it))::text), '0');
 END $$;
 
+-- F3-01B AUD-02: existing incident RPC integration on a synthetic voucher.
+-- NO production action: this entire fixture remains inside the outer ROLLBACK.
+-- It tests an explicitly authorized human action, NOT an automatic OCR trigger.
+DO $
+DECLARE
+  v_business text := pg_temp.business();
+  v_doc uuid := pg_temp.uid('v1');
+  v_account uuid := pg_temp.uid('acc');
+  v_evidence jsonb := jsonb_build_array(
+    jsonb_build_object('kind', 'order_document', 'ref_id', v_doc),
+    jsonb_build_object('kind', 'note', 'note', 'ambiguous: two distinct order candidates, manual review required')
+  );
+  v_first jsonb;
+  v_replay jsonb;
+  v_duplicate jsonb;
+  v_incident uuid;
+BEGIN
+  -- The main fixture deliberately turned this account OFF. Re-enable only
+  -- inside its disposable synthetic transaction for this isolated test.
+  UPDATE logistics_incident_settings SET enabled = TRUE WHERE account_id = v_account;
+  v_first := pg_temp.create_inc('sup','acc','aud02-review-1','AUD-02','document','v1','',v_evidence);
+  IF v_first->>'ok' IS DISTINCT FROM 'true' OR v_first->>'created' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'AUD02 incident creation failed: %', v_first;
+  END IF;
+  v_incident := (v_first->>'incident_id')::uuid;
+  PERFORM pg_temp.expect('AUD-02 is a document incident with immutable source', 
+    (SELECT type_code || ':' || subject_kind || ':' || document_id::text FROM logistics_incidents WHERE id = v_incident),
+    'AUD-02:document:' || v_doc::text);
+  PERFORM pg_temp.expect('AUD-02 source reference and human note attached',
+    (SELECT count(*)::text FROM logistics_incident_evidence WHERE incident_id = v_incident), '2');
+  PERFORM pg_temp.expect('AUD-02 has one created history event',
+    (SELECT count(*)::text FROM logistics_incident_events WHERE incident_id = v_incident AND event_type = 'created'), '1');
+
+  v_replay := pg_temp.create_inc('sup','acc','aud02-review-1','AUD-02','document','v1','',v_evidence);
+  PERFORM pg_temp.expect('AUD-02 identical request is idempotent', 
+    (v_replay->>'replayed') || ':' || (v_replay->>'incident_id'), 'true:' || v_incident::text);
+
+  v_duplicate := pg_temp.create_inc('logi','acc','aud02-review-2','AUD-02','document','v1','',v_evidence);
+  PERFORM pg_temp.expect('AUD-02 distinct request does not duplicate active incident',
+    (v_duplicate->>'created') || ':' || (v_duplicate->>'incident_id'), 'false:' || v_incident::text);
+  PERFORM pg_temp.expect('AUD-02 has one active incidence',
+    (SELECT count(*)::text FROM logistics_incidents
+      WHERE account_id = v_account AND type_code = 'AUD-02'
+        AND subject_id = v_doc AND status <> 'resolved'), '1');
+
+  PERFORM pg_temp.expect('AUD-02 never changed voucher, orders, payments, tracking or notifications',
+    pg_temp.business(), v_business);
+  UPDATE logistics_incident_settings SET enabled = FALSE WHERE account_id = v_account;
+END $;
+
 SELECT 'LOGISTICS_INCIDENTS=PASS (' || n || ' checks)' AS result FROM counted;
 ROLLBACK;
