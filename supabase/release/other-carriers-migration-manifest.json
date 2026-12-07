@@ -114,6 +114,12 @@
       "note": "OLVA-FIX-02 incremental, additive: packaging restart; applied once AFTER the withdrawal migration"
     },
     {
+      "version": "20261225000000",
+      "file": "20261225000000_customer_template_isolation.sql",
+      "sha256": "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f",
+      "note": "PR #275, ALREADY APPLIED in production 2026-12-05 (verbatim copy so CI replays the same ownership); never re-apply"
+    },
+    {
       "version": "20261226000000",
       "file": "20261226000000_quick_reply_payment_marker.sql",
       "sha256": "474bd7f955d7ef6d748ef62dff51bf794071c8137a5e215a513e14913d55f2ed",
@@ -142,6 +148,18 @@
       "file": "20261229000000_order_admin_closure.sql",
       "sha256": "80ba26c35e8f87d9b9b4989239dae23fc18f63d67cb45e9ca760916db7f0237e",
       "note": "LOGISTICS-CLOSE-01 incremental, additive: order_admin_closures + close_order_administratively + read models wrapped to show administratively closed orders as Finalizado; applied once AFTER the other post-release migrations"
+    },
+    {
+      "version": "20261230000000",
+      "file": "20261230000000_customer_template_voucher_direct_grants.sql",
+      "sha256": "91d4676b0d02f8524ddec9a127713e470d4d9cb360bf2cada436093c3db6dd7a",
+      "note": "SHALOM-FIX-01: two EXECUTE grants to the template owner role; apply only after approval"
+    },
+    {
+      "version": "20261230000001",
+      "file": "20261230000001_customer_template_reconcile.sql",
+      "sha256": "e5e952858ab553646b358ff2dc6f3b449ed769a3d89487473c5009f6f4ecee4e",
+      "note": "SHALOM-FIX-01: bounded evidence-based reconciliation function (creating it runs nothing); apply only after approval"
     }
   ]
 }

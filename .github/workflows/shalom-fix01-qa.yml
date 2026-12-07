@@ -1,0 +1,128 @@
+name: SHALOM-FIX-01 isolated QA
+
+# Disposable loopback Supabase + synthetic data on a GitHub-hosted runner. WhatsApp/Meta is simulated; no production secret, no deploy.
+# First rebuilds the database as production is today (without 20261230*), reproduces the failure, then repairs and recovers.
+on:
+  pull_request:
+    branches: [feat/release-four-improvements-20261205]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: b0599093327a034d98a9f24c9082009a6aafbdf7
+
+jobs:
+  qa:
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+      FIX01_STATE: /tmp/shalom-fix01-state.json
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Scope guard (database repair only; no application code, no existing migration touched)
+        run: |
+          set -euo pipefail
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
+          git diff --name-status "$BASE_SHA"...HEAD
+          changed="$(git diff --name-only --diff-filter=DMRT "$BASE_SHA"...HEAD -- supabase/migrations/)"
+          [ -z "$changed" ] || fail "existing migrations touched: $changed"
+          code="$(git diff --name-only "$BASE_SHA"...HEAD -- src | grep -vE '\.test\.tsx?$' || true)"
+          [ -z "$code" ] || fail "application code touched: $code"
+          echo "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f  supabase/migrations/20261225000000_customer_template_isolation.sql" | sha256sum -c -
+          node scripts/release/migration-ledger.cjs verify
+          npx vitest run src/lib/orders/release-manifest.test.ts
+      - run: npx tsc --noEmit
+      - name: Disposable Supabase WITHOUT the repair (as production)
+        run: |
+          set -euo pipefail
+          mkdir /tmp/repair && mv supabase/migrations/20261230*.sql /tmp/repair/
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          echo "DB=$(bash scripts/qa/voucher-drafts/db-url.sh)" >> "$GITHUB_ENV"
+      - name: Production parity (same function bodies, owners and missing grants)
+        run: psql "$DB" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-fix01/production-parity.sql
+      - name: The new guard detects the regression
+        run: |
+          set -uo pipefail
+          out="$(psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-fix01-grants.sql 2>&1)" && { echo "guard passed on a broken database"; exit 1; }
+          echo "$out"; echo "$out" | grep -qE 'without EXECUTE'
+      - name: The previous packaging-skip suite fails with the isolated owner role (it passed on 06/12 because the role was missing from the tree)
+        run: |
+          if npx vitest run src/lib/orders/logistics/packaging-skip.qa.test.ts --no-file-parallelism; then echo "expected failures"; exit 1; fi
+      - name: Reproduce the production failure and leave stuck sends
+        run: FIX01_PHASE=broken npx vitest run src/lib/orders/logistics/shalom-fix01.qa.test.ts
+      - name: Apply the repair (twice, idempotent) on the database with stuck rows
+        run: |
+          set -euo pipefail
+          mv /tmp/repair/*.sql supabase/migrations/
+          for pass in 1 2; do
+            for f in supabase/migrations/20261230*.sql; do psql "$DB" -X -v ON_ERROR_STOP=1 -f "$f"; done
+          done
+          psql "$DB" -X -c "notify pgrst, 'reload schema'" && sleep 3
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-fix01-grants.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/customer-template-isolation.sql
+      - name: Read-only preview script matches the rules
+        run: |
+          set -euo pipefail
+          acc="$(node -e "process.stdout.write(require(process.env.FIX01_STATE).acc)")"
+          PGOPTIONS='-c default_transaction_read_only=on' psql "$DB" -X -v ON_ERROR_STOP=1 -v account="$acc" -v since=2000-01-01 -v until=2100-01-01 -f scripts/ops/shalom-fix01/preview.sql | tee preview.txt
+          grep -c confirmed_sent preview.txt
+      - name: Automatic recovery
+        run: FIX01_PHASE=recovered npx vitest run src/lib/orders/logistics/shalom-fix01.qa.test.ts
+      - name: Data rollback restores exactly the recovered rows, and recovery can run again
+        run: |
+          set -euo pipefail
+          acc="$(node -e "process.stdout.write(require(process.env.FIX01_STATE).acc)")"
+          q() { psql "$DB" -X -At -v ON_ERROR_STOP=1 -c "$1"; }
+          sent() { q "select count(*) from order_customer_template_dispatches where account_id='$acc' and status='sent'"; }
+          test "$(sent)" = 3
+          psql "$DB" -X -v ON_ERROR_STOP=1 -v account="$acc" -f scripts/ops/shalom-fix01/rollback-recovery.sql
+          test "$(sent)" = 0
+          test "$(q "select string_agg(status, ',' order by status) from order_customer_template_dispatches where account_id='$acc'")" = "sending,sending,sending,sending,sending,uncertain"
+          test "$(q "select count(*) from reconcile_order_customer_templates('$acc','2000-01-01','2100-01-01',false) where classification='confirmed_sent'")" = 3
+      - name: Schema rollback restores the previous privileges, and the repair applies again
+        run: |
+          set -euo pipefail
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f scripts/ops/shalom-fix01/rollback-schema.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-fix01/production-parity.sql
+          for f in supabase/migrations/20261230*.sql; do psql "$DB" -X -v ON_ERROR_STOP=1 -f "$f"; done
+          psql "$DB" -X -c "notify pgrst, 'reload schema'" && sleep 3
+      - name: Normal flow after the repair
+        run: npx vitest run src/lib/orders/logistics/shalom-fix01.qa.test.ts
+      - name: Existing SQL QA (Olva manual carriers, payment marker, corrections)
+        run: |
+          set -euo pipefail
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test quick-reply-payment-marker-test payment-pending-visibility-test; do
+            psql "$DB" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - name: Regression (Shalom, logistics incl. packaging-skip, payments, Olva, UI)
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/orders/shalom --no-file-parallelism
+          npx vitest run src/lib/orders/logistics --no-file-parallelism
+          npx vitest run src/lib/orders/payments --no-file-parallelism
+          npx vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts src/lib/orders/manual-packaging-evidence.test.ts src/lib/orders/manual-carrier-template-safety.test.ts src/lib/orders/manual-carrier-route-gates.test.ts src/lib/orders/manual-carrier-corrections.test.ts src/lib/orders/manual-carrier-error-messages.test.ts
+          npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics src/components/inbox/inbox-carrier-shipping.test.tsx

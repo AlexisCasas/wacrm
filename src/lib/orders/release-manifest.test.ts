@@ -98,11 +98,14 @@ describe('release migration block', () => {
       '20261223000003_manual_packaging_evidence.sql',
       '20261224000000_manual_receipt_withdrawal.sql',
       '20261224000001_manual_packaging_restart.sql',
+      '20261225000000_customer_template_isolation.sql',
       '20261226000000_quick_reply_payment_marker.sql',
       '20261226000001_payment_pending_owner_admin_visibility.sql',
       '20261227000000_shalom_voucher_direct_ready.sql',
       '20261228000000_manual_receipt_supervisor_resolution.sql',
       '20261229000000_order_admin_closure.sql',
+      '20261230000000_customer_template_voucher_direct_grants.sql',
+      '20261230000001_customer_template_reconcile.sql',
     ])
     for (const m of carrier.post_release_migrations) {
       expect(m.version).toBe(version(m.file))
