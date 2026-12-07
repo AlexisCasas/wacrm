@@ -38,3 +38,49 @@ export function assessShipmentNoticeDelivery(e: NoticeDeliveryEvidence): NoticeD
     default: return 'inconsistent_evidence'
   }
 }
+
+/**
+ * Read-only join contract for ONE known shipment notice. No recipient fields
+ * or status are accepted as proof until the account, conversation and
+ * message identifiers have been cross-checked. Consumers must retrieve these
+ * rows using account-scoped, authorized queries (this helper grants no access).
+ */
+export interface NoticeLedgerLink {
+  readonly accountId: string
+  readonly conversationId: string | null
+  readonly messageRowId: string | null
+  readonly wamid: string | null
+  readonly status: ShipmentNoticeLedgerStatus
+}
+export interface NoticeMessageLink {
+  readonly id: string
+  readonly accountId: string
+  readonly conversationId: string
+  readonly messageId: string | null
+  readonly senderType: string
+  readonly status: ObservedWhatsappStatus | null
+}
+
+/** Fail closed if the status belongs to another message, account, or chat. */
+export function reconcileShipmentNotice(
+  ledger: NoticeLedgerLink,
+  message: NoticeMessageLink | null,
+): NoticeDeliveryReview {
+  if (ledger.status !== 'sent') {
+    return assessShipmentNoticeDelivery({
+      ledgerStatus: ledger.status, whatsappStatus: null, linkedMessageId: null,
+    })
+  }
+  if (!ledger.messageRowId || !ledger.conversationId || !ledger.wamid || !message)
+    return 'needs_delivery_evidence'
+  if (message.id !== ledger.messageRowId ||
+      message.accountId !== ledger.accountId ||
+      message.conversationId !== ledger.conversationId ||
+      message.messageId !== ledger.wamid ||
+      message.senderType === 'customer') return 'inconsistent_evidence'
+  return assessShipmentNoticeDelivery({
+    ledgerStatus: ledger.status,
+    linkedMessageId: message.id,
+    whatsappStatus: message.status,
+  })
+}
