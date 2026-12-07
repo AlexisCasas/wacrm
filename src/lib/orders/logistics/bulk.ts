@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { ambiguousMatchEvidence, type AmbiguousMatchEvidence } from '@/lib/orders/incidents/ambiguous-match-evidence'
-import { isCandidateSearchComplete, MAX_MATCH_CANDIDATES } from '@/lib/orders/logistics/candidate-search-capacity'
+import { advancedOrderIds, isCandidateSearchComplete, MAX_MATCH_CANDIDATES } from '@/lib/orders/logistics/candidate-search-capacity'
 
 import { denyUnlessLogisticsInDatabase, type LogisticsCaller } from '@/lib/orders/logistics/access'
 import { CONFIRMED_ORDER_COLUMNS, sanitizeSearch } from '@/lib/orders/confirmed-orders'
@@ -58,8 +58,10 @@ const toSummary = (row: Record<string, unknown>, signals: StrongSignal[]): Candi
 /** Ids among `ids` whose logistic row exists and is already past `pending_voucher` (they are not candidates any more). */
 async function alreadyAdvanced(admin: SupabaseClient, accountId: string, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set()
-  const { data } = await admin.from('order_logistics').select('order_id, status').eq('account_id', accountId).in('order_id', ids)
-  return new Set(((data ?? []) as Array<{ order_id: string; status: string }>).filter((r) => r.status !== 'pending_voucher').map((r) => r.order_id))
+  const { data, error } = await admin.from('order_logistics').select('order_id, status').eq('account_id', accountId).in('order_id', ids)
+  // A failed lookup is NOT evidence that all orders are still pending.
+  // Fail closed before any automatic association RPC is invoked.
+  return advancedOrderIds(data as Array<{ order_id: string; status: string }> | null, error)
 }
 
 async function findCandidates(admin: SupabaseClient, accountId: string, usable: Partial<Record<StrongSignal, string>>): Promise<{ candidates: MatchCandidateOrder[]; complete: boolean }> {
@@ -213,8 +215,14 @@ export async function searchPendingOrders(ctx: LogisticsCaller, rawQuery: string
     return fail(500, 'internal_error')
   }
   const rows = (data ?? []) as unknown as OrderRow[]
-  const { data: advanced } = await ctx.supabase.from('order_logistics').select('order_id, status').eq('account_id', ctx.accountId).in('order_id', rows.map((r) => r.id))
-  const gone = new Set(((advanced ?? []) as Array<{ order_id: string; status: string }>).filter((r) => r.status !== 'pending_voucher').map((r) => r.order_id))
+  if (rows.length === 0) return { ok: true, status: 200, body: { orders: [] } }
+  const { data: advanced, error: advancedError } = await ctx.supabase.from('order_logistics').select('order_id, status').eq('account_id', ctx.accountId).in('order_id', rows.map((r) => r.id))
+  let gone: Set<string>
+  try {
+    gone = advancedOrderIds(advanced as Array<{ order_id: string; status: string }> | null, advancedError)
+  } catch {
+    return fail(500, 'internal_error')
+  }
   const orders = rows.filter((r) => !gone.has(r.id)).slice(0, 20).map((r) => toSummary(r as unknown as Record<string, unknown>, []))
   return { ok: true, status: 200, body: { orders } }
 }
