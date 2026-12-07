@@ -81,6 +81,9 @@ DECLARE
   v_request JSONB;
   v_note JSONB;
   v_replay JSONB;
+  v_followup JSONB;
+  v_note_created_at TIMESTAMPTZ;
+  v_followup_created_at TIMESTAMPTZ;
   v_request_id UUID;
   v_business_before TEXT;
   v_business_after TEXT;
@@ -168,6 +171,48 @@ BEGIN
     WHERE account_id=v_foreign_account AND request_id=v_request_id) THEN
     RAISE EXCEPTION 'F3-03B summary incorrectly matched a foreign account';
   END IF;
+  -- One follow-up is a second historical observation, not an approval.
+  -- Independent keys append, a replay must not increment the summary.
+  SELECT created_at INTO v_note_created_at FROM public.late_cancellation_review_notes
+    WHERE id=(v_note->>'note_id')::uuid;
+  SELECT public.record_late_cancellation_review_note(
+    v_account,v_user,v_request_id,'F303B-note-03','physical_followup','Pending receipt at warehouse'
+  ) INTO v_followup;
+  IF v_followup->>'created' IS DISTINCT FROM 'true'
+    OR v_followup->>'replayed' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'F3-03B legitimate follow-up not appended: %',v_followup;
+  END IF;
+  SELECT created_at INTO v_followup_created_at FROM public.late_cancellation_review_notes
+    WHERE id=(v_followup->>'note_id')::uuid;
+  SELECT public.record_late_cancellation_review_note(
+    v_account,v_user,v_request_id,'F303B-note-03','physical_followup','Pending receipt at warehouse'
+  ) INTO v_replay;
+  IF v_replay->>'replayed' IS DISTINCT FROM 'true'
+    OR v_replay->>'note_id' IS DISTINCT FROM v_followup->>'note_id' THEN
+    RAISE EXCEPTION 'F3-03B follow-up replay is not idempotent: %',v_replay;
+  END IF;
+  IF (SELECT observation_count FROM public.late_cancellation_review_note_summary
+      WHERE account_id=v_account AND request_id=v_request_id) IS DISTINCT FROM 2
+    OR (SELECT last_observation_at FROM public.late_cancellation_review_note_summary
+      WHERE account_id=v_account AND request_id=v_request_id)
+      IS DISTINCT FROM GREATEST(v_note_created_at,v_followup_created_at)
+    OR (SELECT count(*) FROM public.late_cancellation_review_notes
+      WHERE account_id=v_account AND request_id=v_request_id) <> 2 THEN
+    RAISE EXCEPTION 'F3-03B second observation/replay changed history summary';
+  END IF;
+  BEGIN
+    UPDATE public.late_cancellation_review_notes SET note='Changed without review'
+      WHERE id=(v_followup->>'note_id')::uuid;
+    RAISE EXCEPTION 'F3-03B immutable follow-up unexpectedly updated';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM public.late_cancellation_review_notes
+      WHERE id=(v_followup->>'note_id')::uuid;
+    RAISE EXCEPTION 'F3-03B immutable follow-up unexpectedly deleted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
   SELECT md5(row_to_json(o)::text) INTO v_business_after
     FROM public.order_confirmations o WHERE o.id=v_order;
   IF v_business_before IS DISTINCT FROM v_business_after
