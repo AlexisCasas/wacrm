@@ -60,6 +60,108 @@ BEGIN
   ) THEN RAISE EXCEPTION 'F3-03B immutable trigger absent'; END IF;
 END;
 $$;
+-- Positive synthetic request + note; this whole transaction is rolled back.
+DO $f303b$
+DECLARE
+  v_user UUID := gen_random_uuid();
+  v_foreign UUID := gen_random_uuid();
+  v_account UUID;
+  v_foreign_account UUID;
+  v_order UUID := gen_random_uuid();
+  v_contact UUID := gen_random_uuid();
+  v_conversation UUID := gen_random_uuid();
+  v_doc UUID := gen_random_uuid();
+  v_request JSONB;
+  v_note JSONB;
+  v_replay JSONB;
+  v_request_id UUID;
+  v_business_before TEXT;
+  v_business_after TEXT;
+BEGIN
+  INSERT INTO auth.users(id,email) VALUES
+    (v_user,'f303b-logi@example.invalid'),
+    (v_foreign,'f303b-foreign@example.invalid');
+  SELECT account_id INTO v_account FROM public.profiles WHERE user_id=v_user;
+  SELECT account_id INTO v_foreign_account FROM public.profiles WHERE user_id=v_foreign;
+  IF v_account IS NULL OR v_foreign_account IS NULL OR v_account=v_foreign_account THEN
+    RAISE EXCEPTION 'F3-03B synthetic account fixtures missing';
+  END IF;
+  UPDATE public.profiles SET account_role='agent',operational_role='logistics'
+    WHERE user_id=v_user AND account_id=v_account;
+  UPDATE public.profiles SET operational_role='supervisor'
+    WHERE user_id=v_foreign AND account_id=v_foreign_account;
+  INSERT INTO public.order_integration_settings(account_id,confirm_enabled,logistics_mvp_enabled)
+    VALUES (v_account,TRUE,TRUE),(v_foreign_account,TRUE,TRUE)
+    ON CONFLICT(account_id) DO UPDATE SET logistics_mvp_enabled=TRUE;
+  INSERT INTO public.logistics_incident_settings(account_id,enabled) VALUES(v_account,TRUE);
+  INSERT INTO public.late_cancellation_settings(account_id,requests_enabled) VALUES(v_account,TRUE);
+  INSERT INTO public.contacts(id,user_id,account_id,phone,name)
+    VALUES(v_contact,v_user,v_account,'51901777001','F303B synthetic');
+  INSERT INTO public.conversations(id,user_id,account_id,contact_id)
+    VALUES(v_conversation,v_user,v_account,v_contact);
+  INSERT INTO public.order_confirmations
+    (id,account_id,conversation_id,customer_name,phone,product,quantity,price,destination,
+     seller_name,confirmed_by_name,request_key,delivery_status)
+    VALUES(v_order,v_account,v_conversation,'F303B synthetic','900000001','Synthetic item',1,10,
+           'Lima','Synthetic seller','Synthetic seller','F303B-review','held');
+  INSERT INTO public.order_documents
+    (id,account_id,order_id,kind,status,association,request_key,storage_path,
+     original_filename,mime_type,size_bytes,content_hash,source,uploaded_by)
+    VALUES(v_doc,v_account,v_order,'voucher','pending_review','direct','F303B-voucher',
+      'account-'||v_account||'/orders/x/vouchers/'||v_doc||'/v.pdf',
+      'v.pdf','application/pdf',10,
+      encode(sha256(convert_to('F303B-voucher','UTF8')),'hex'),'upload',v_user);
+  SELECT public.request_late_cancellation(v_account,v_user,'F303B-request-01',v_order,
+    'Synthetic customer requested cancellation') INTO v_request;
+  IF v_request->>'created' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'F3-03B request fixture failed: %',v_request;
+  END IF;
+  v_request_id := (v_request->>'request_id')::uuid;
+  SELECT md5(row_to_json(o)::text) INTO v_business_before
+    FROM public.order_confirmations o WHERE o.id=v_order;
+  SELECT public.record_late_cancellation_review_note(
+    v_account,v_user,v_request_id,'F303B-note-01','observation','Waiting for physical evidence'
+  ) INTO v_note;
+  IF v_note->>'created' IS DISTINCT FROM 'true' OR v_note->>'replayed' IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'F3-03B initial note failed: %',v_note;
+  END IF;
+  SELECT public.record_late_cancellation_review_note(
+    v_account,v_user,v_request_id,'F303B-note-01','observation','Waiting for physical evidence'
+  ) INTO v_replay;
+  IF v_replay->>'created' IS DISTINCT FROM 'false'
+    OR v_replay->>'replayed' IS DISTINCT FROM 'true'
+    OR v_replay->>'note_id' IS DISTINCT FROM v_note->>'note_id' THEN
+    RAISE EXCEPTION 'F3-03B note idempotency failed: %',v_replay;
+  END IF;
+  BEGIN
+    PERFORM public.record_late_cancellation_review_note(
+      v_account,v_user,v_request_id,'F303B-note-01','observation','Changed evidence'
+    );
+    RAISE EXCEPTION 'F3-03B conflicting note key unexpectedly accepted';
+  EXCEPTION WHEN SQLSTATE '22023' THEN NULL;
+  END;
+  BEGIN
+    PERFORM public.record_late_cancellation_review_note(
+      v_account,v_foreign,v_request_id,'F303B-note-02','observation','Cross-account access'
+    );
+    RAISE EXCEPTION 'F3-03B foreign actor unexpectedly accepted';
+  EXCEPTION WHEN SQLSTATE '42501' THEN NULL;
+  END;
+  IF (SELECT count(*) FROM public.late_cancellation_review_notes
+       WHERE account_id=v_account AND request_id=v_request_id) <> 1 THEN
+    RAISE EXCEPTION 'F3-03B duplicate or unauthorized note recorded';
+  END IF;
+  SELECT md5(row_to_json(o)::text) INTO v_business_after
+    FROM public.order_confirmations o WHERE o.id=v_order;
+  IF v_business_before IS DISTINCT FROM v_business_after
+    OR EXISTS(SELECT 1 FROM public.order_cancellations WHERE account_id=v_account AND order_id=v_order)
+    OR EXISTS(SELECT 1 FROM public.order_payments WHERE account_id=v_account AND order_id=v_order) THEN
+    RAISE EXCEPTION 'F3-03B note changed order, cancellation or payment';
+  END IF;
+  RAISE NOTICE 'F3_03B_SYNTHETIC_NOTE_IDEMPOTENCY_AND_ISOLATION_PASS';
+END
+$f303b$;
+
 ROLLBACK;
 DO $$
 BEGIN
