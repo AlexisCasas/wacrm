@@ -69,6 +69,7 @@ export interface OrderEventView {
   error_code: string | null
   actor_name: string
   created_at: string
+  detail?: { mode?: string } | null
 }
 
 export interface CustomerTemplateDispatchView {

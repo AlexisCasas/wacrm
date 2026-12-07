@@ -160,6 +160,12 @@
       "file": "20261230000001_customer_template_reconcile.sql",
       "sha256": "b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8",
       "note": "SHALOM-FIX-01: bounded evidence-based reconciliation function (creating it runs nothing); apply only after approval"
+    },
+    {
+      "version": "20261231000001",
+      "file": "20261231000001_shalom_voucher_direct_hardening.sql",
+      "sha256": "dea6140df89921a2dc98f6191612bc9306e79105ee45b0d5b60d7b833b8883bc",
+      "note": "SHALOM-PACK-SKIP-01: two function bodies (no switch re-check on advance; no traditional packaging for voucher_direct Shalom); apply only after approval"
     }
   ]
 }
