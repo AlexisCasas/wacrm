@@ -15,6 +15,15 @@ export interface ManualPendingPage {
 
 const statuses = new Set(['pending', 'packing', 'processed'])
 
+/**
+ * Stored packaging status -> status of the pending list (same rule as the manual-status endpoint).
+ * 'restarted' is "before packaging" again, so it is listed as pending. `null` = a value this list does not know.
+ */
+export function toManualTrackingStatus(stored: string | null): ManualPendingRow['manual_tracking_status'] | null {
+  if (stored === null || stored === 'restarted') return 'pending'
+  return statuses.has(stored) ? (stored as ManualPendingRow['manual_tracking_status']) : null
+}
+
 export function parseManualPendingPage(value: unknown): ManualPendingPage | null {
   if (typeof value !== 'object' || value === null) return null
   const page = value as Record<string, unknown>
