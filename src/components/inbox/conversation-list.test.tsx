@@ -613,10 +613,15 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
     // Wait for the refreshed catalog to finish and confirm the selected tag
     // remains checked, not just that the pre-refresh conversation still exists.
     await waitFor(() => expect(h.tagsFetchCount).toBe(2));
-    fireEvent.click(screen.getByText("tags"));
+    // Radix may keep the checkbox menu open after selection. Do not click the
+    // trigger unconditionally: that would close an already-open menu.
+    if (!screen.queryByRole("menuitemcheckbox", { name: "Favoritos" })) {
+      fireEvent.click(screen.getByText("tags"));
+    }
     await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "Favoritos" }))
       .toHaveAttribute("aria-checked", "true"));
-    expect(screen.getByRole("menuitemcheckbox", { name: "Reclamo" })).toHaveAttribute("aria-checked", "false");
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "Reclamo" }))
+      .toHaveAttribute("aria-checked", "false"));
     expect(screen.getByText("Has Favoritos")).toBeInTheDocument();
   });
 });
