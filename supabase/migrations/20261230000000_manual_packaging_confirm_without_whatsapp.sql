@@ -23,7 +23,9 @@ CREATE TABLE public.order_manual_packaging_confirmations (
 );
 
 ALTER TABLE public.order_manual_packaging_confirmations ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.order_manual_packaging_confirmations FROM PUBLIC, anon, authenticated;
+-- service_role keeps SELECT only: rows are written exclusively by the SECURITY DEFINER RPC below,
+-- so a confirmation row is proof that every check ran (finalize relies on it).
+REVOKE ALL ON public.order_manual_packaging_confirmations FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.order_manual_packaging_confirmations TO authenticated, service_role;
 CREATE POLICY manual_packaging_confirmations_read ON public.order_manual_packaging_confirmations
   FOR SELECT USING (public.order_logistics_access(account_id));
@@ -134,4 +136,83 @@ REVOKE ALL ON FUNCTION public.confirm_manual_carrier_packaging(uuid,uuid,uuid,uu
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.confirm_manual_carrier_packaging(uuid,uuid,uuid,uuid,text)
   TO service_role;
+-- Finalize accepts the internal confirmation. Same signature as 20261222000016; everything else is unchanged.
+CREATE OR REPLACE FUNCTION public.transition_manual_carrier_status(
+  p_account uuid,p_actor uuid,p_order uuid,p_action text,p_reason text DEFAULT NULL
+) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
+DECLARE
+  v_status text;
+  v_role public.operational_role_enum;
+  v_to text;
+  v_reason text := nullif(btrim(p_reason),'');
+BEGIN
+  PERFORM public.order_logistics_actor(p_account,p_actor);
+  PERFORM public.order_logistics_require_order(p_account,p_order);
+  IF p_action IS NULL OR p_action NOT IN ('finalize','reopen') THEN
+    RETURN jsonb_build_object('ok',false,'reason','invalid_action');
+  END IF;
+  PERFORM public.order_logistics_lock(p_order);
+  IF NOT EXISTS (
+    SELECT 1 FROM public.order_tracking_modes tm
+    WHERE tm.account_id=p_account AND tm.order_id=p_order AND tm.tracking_mode='manual'
+  ) THEN
+    RETURN jsonb_build_object('ok',false,'reason','manual_mode_required');
+  END IF;
+  SELECT p.status INTO v_status FROM public.order_manual_carrier_packaging p
+    WHERE p.account_id=p_account AND p.order_id=p_order FOR UPDATE;
+  IF NOT FOUND THEN RETURN jsonb_build_object('ok',false,'reason','not_found'); END IF;
+
+  IF p_action='reopen' THEN
+    SELECT operational_role INTO v_role FROM public.profiles
+      WHERE account_id=p_account AND user_id=p_actor;
+    IF v_role IS DISTINCT FROM 'supervisor' THEN
+      RAISE EXCEPTION 'supervisor_required' USING ERRCODE='42501';
+    END IF;
+    IF v_status='processed' THEN
+      RETURN jsonb_build_object('ok',true,'changed',false,'status',v_status);
+    END IF;
+    IF v_status<>'finalized' THEN RETURN jsonb_build_object('ok',false,'reason','not_finalized'); END IF;
+    IF v_reason IS NULL OR char_length(v_reason)>500 OR v_reason ~ '[[:cntrl:]]' THEN
+      RETURN jsonb_build_object('ok',false,'reason','reason_required');
+    END IF;
+    v_to := 'processed';
+  ELSE
+    v_to := 'finalized';
+    IF v_status<>'processed' AND v_status<>v_to THEN
+      RETURN jsonb_build_object('ok',false,'reason','not_processed');
+    END IF;
+    IF v_status=v_to THEN
+      RETURN jsonb_build_object('ok',true,'changed',false,'status',v_status);
+    END IF;
+    -- Evidence that packaging was really completed: a confirmed template (as before,
+    -- never inferred from a request/claim) OR the internal confirmation of the
+    -- CURRENT packaging cycle. A confirmation of an earlier cycle does not count.
+    IF NOT EXISTS (
+      SELECT 1 FROM public.order_manual_packaging_dispatches d
+      WHERE d.account_id=p_account AND d.order_id=p_order AND d.status='sent'
+    ) AND NOT EXISTS (
+      SELECT 1 FROM public.order_manual_packaging_confirmations c
+      JOIN public.order_manual_carrier_packaging p
+        ON p.account_id=c.account_id AND p.order_id=c.order_id AND p.started_at=c.cycle_started_at
+      WHERE c.account_id=p_account AND c.order_id=p_order
+    ) THEN
+      RETURN jsonb_build_object('ok',false,'reason','confirmed_template_required');
+    END IF;
+    v_reason := null;
+  END IF;
+
+  UPDATE public.order_manual_carrier_packaging
+    SET status=v_to,updated_at=clock_timestamp()
+    WHERE account_id=p_account AND order_id=p_order;
+  INSERT INTO public.order_manual_carrier_status_events
+    (account_id,order_id,from_status,to_status,actor_user_id,reason)
+  VALUES (p_account,p_order,v_status,v_to,p_actor,v_reason);
+  RETURN jsonb_build_object('ok',true,'changed',true,'status',v_to);
+END;
+$$;
+ALTER FUNCTION public.transition_manual_carrier_status(uuid,uuid,uuid,text,text) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.transition_manual_carrier_status(uuid,uuid,uuid,text,text)
+ FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.transition_manual_carrier_status(uuid,uuid,uuid,text,text)
+ TO service_role;
 COMMIT;

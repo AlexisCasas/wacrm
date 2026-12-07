@@ -20,6 +20,7 @@ setup() {
 confirm() { echo "select public.confirm_manual_carrier_packaging('$A','$L','$O','$E','$1')->>'ok'"; }
 restart() { echo "select public.restart_manual_carrier_packaging('$A','$L','$O','$1','x')->>'ok'"; }
 send() { echo "select public.claim_manual_packaging_dispatch('$A','$L','$O','$1','pedido_embalado_listo','es')->>'ok'"; }
+finalize() { echo "select public.transition_manual_carrier_status('$A','$L','$O','finalize')->>'ok'"; }
 race() { # name, sqlA, sqlB, expected "A B"
   for it in 1 2 3 4 5; do
     setup; a_sql="$(eval "$2")"; b_sql="$(eval "$3")"
@@ -35,5 +36,7 @@ race "confirm vs restart" 'confirm k-a' 'restart r-b' "true false" "processed/1/
 race "restart vs confirm" 'restart r-a' 'confirm k-b' "true false" "restarted/0/0"
 race "confirm vs template send" 'confirm k-a' 'send s-b' "true false" "processed/1/0"
 race "template send vs confirm" 'send s-a' 'confirm k-b' "true false" "packing/0/1"
+race "confirm vs finalize" 'confirm k-a' 'finalize' "true true" "finalized/1/0"
+race "finalize vs confirm" 'finalize' 'confirm k-b' "false true" "processed/1/0"
 q 'drop table public.qa_ids'
 exit $fail

@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test'
 const phase = process.env.FIX01_PHASE
 export default defineConfig({
-  testDir: '.', testMatch: phase === 'A' ? 'a-gates.spec.mjs' : phase === 'C' ? 'c-payment-pending.spec.mjs' : (phase === 'F' || phase === 'G' || phase === 'N') ? 'f-corrections.spec.mjs' : 'b-flow.spec.mjs',
+  testDir: '.', testMatch: phase === 'Z' ? 'z-confirm.spec.mjs' : phase === 'A' ? 'a-gates.spec.mjs' : phase === 'C' ? 'c-payment-pending.spec.mjs' : (phase === 'F' || phase === 'G' || phase === 'N') ? 'f-corrections.spec.mjs' : 'b-flow.spec.mjs',
   timeout: 180_000, retries: 0, workers: 1, fullyParallel: false,
   reporter: [['list'], ['html', { outputFolder: `playwright-report-${phase}`, open: 'never' }]],
   outputDir: `test-results-${phase}`,

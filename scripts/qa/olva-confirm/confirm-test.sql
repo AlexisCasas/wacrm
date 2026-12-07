@@ -84,6 +84,20 @@ BEGIN
   r := public.transition_manual_carrier_status(acc,logi,o[1],'finalize');
   PERFORM pg_temp.eq('procesado','an internally confirmed order can be FINALIZED', COALESCE(r->>'status', r->>'reason'),'finalized');
 
+  PERFORM pg_temp.eq('finalizado','status event recorded', (SELECT count(*)::text FROM public.order_manual_carrier_status_events WHERE order_id=o[1] AND to_status='finalized'),'1');
+  PERFORM pg_temp.eq('finalizado','finalize twice changes nothing', public.transition_manual_carrier_status(acc,logi,o[1],'finalize')->>'changed','false');
+  PERFORM pg_temp.eq('finalizado','supervisor reopens', public.transition_manual_carrier_status(acc,sup,o[1],'reopen','revision')->>'status','processed');
+  PERFORM pg_temp.eq('finalizado','finalizes again after reopen', public.transition_manual_carrier_status(acc,logi,o[1],'finalize')->>'status','finalized');
+  PERFORM pg_temp.eq('finalizado','packing order cannot be finalized', public.transition_manual_carrier_status(acc,logi,o[3],'finalize')->>'reason','not_processed');
+  -- Processed with neither a sent template nor a confirmation stays blocked (validation not weakened).
+  UPDATE public.order_manual_carrier_packaging SET status='processed' WHERE order_id=o[3];
+  PERFORM pg_temp.eq('finalizado','processed without any evidence stays blocked', public.transition_manual_carrier_status(acc,logi,o[3],'finalize')->>'reason','confirmed_template_required');
+  -- A confirmation of another cycle is not evidence.
+  UPDATE public.order_manual_carrier_packaging SET started_at=started_at+interval '1 second' WHERE order_id=o[2];
+  PERFORM pg_temp.eq('finalizado','confirmation of another cycle does not count', public.transition_manual_carrier_status(acc,sup,o[2],'finalize')->>'reason','confirmed_template_required');
+  UPDATE public.order_manual_carrier_packaging SET started_at=started_at-interval '1 second' WHERE order_id=o[2];
+  PERFORM pg_temp.eq('finalizado','current-cycle confirmation counts', public.transition_manual_carrier_status(acc,sup,o[2],'finalize')->>'status','finalized');
+
   -- No WhatsApp
   PERFORM pg_temp.eq('whatsapp','no message rows', (SELECT count(*)::text FROM public.messages), msgs::text);
   PERFORM pg_temp.eq('whatsapp','no packaging dispatch created by confirm', (SELECT count(*)::text FROM public.order_manual_packaging_dispatches), n_disp::text);
@@ -93,6 +107,10 @@ BEGIN
   PERFORM pg_temp.eq('auditoria','update refused', pg_temp.try('update public.order_manual_packaging_confirmations set request_key=''z'''),'ERR:42501');
   PERFORM pg_temp.eq('auditoria','delete refused', pg_temp.try('delete from public.order_manual_packaging_confirmations'),'ERR:42501');
   PERFORM pg_temp.eq('auditoria','service_role has no direct writes (FIX-02 convention)', (has_table_privilege('service_role','public.order_manual_packaging_confirmations','INSERT') OR has_table_privilege('service_role','public.order_manual_packaging_confirmations','TRUNCATE'))::text,'false');
+
+  PERFORM pg_temp.eq('auditoria','service_role keeps no UPDATE/DELETE/REFERENCES/TRIGGER', has_table_privilege('service_role','public.order_manual_packaging_confirmations','UPDATE,DELETE,REFERENCES,TRIGGER')::text,'false');
+  PERFORM pg_temp.eq('auditoria','service_role can still read', has_table_privilege('service_role','public.order_manual_packaging_confirmations','SELECT')::text,'true');
+  PERFORM pg_temp.eq('permisos','finalize RPC closed to browser roles', (has_function_privilege('authenticated','public.transition_manual_carrier_status(uuid,uuid,uuid,text,text)','EXECUTE') OR has_function_privilege('anon','public.transition_manual_carrier_status(uuid,uuid,uuid,text,text)','EXECUTE'))::text,'false');
 
   -- RLS as real browser roles
   FOR i IN 1..4 LOOP
