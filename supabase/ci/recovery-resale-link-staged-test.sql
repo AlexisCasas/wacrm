@@ -23,7 +23,7 @@ BEGIN
     THEN RAISE EXCEPTION 'F3-04C missing scoped relationships'; END IF;
   IF (SELECT count(*) FROM pg_constraint WHERE conrelid='public.recovery_resale_links'::regclass
     AND conname IN ('f304c_one_new_order','f304c_one_reservation_link',
-      'f304c_idempotent') AND contype='u') <> 3
+      'f304c_one_physical_unit_link','f304c_idempotent') AND contype='u') <> 4
     THEN RAISE EXCEPTION 'F3-04C missing exclusive linkage'; END IF;
   IF NOT EXISTS(SELECT 1 FROM pg_trigger
     WHERE tgrelid='public.recovery_resale_links'::regclass
@@ -189,6 +189,24 @@ BEGIN
     DELETE FROM public.recovery_resale_links WHERE id=v_link;
     RAISE EXCEPTION 'F3-04C history unexpectedly deleted';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- Even after a linked hold is released, a fresh valid hold of the SAME
+  -- physical unit must not create a second resale lineage for a new order.
+  UPDATE public.recovery_reservations
+    SET status='released',released_at=clock_timestamp()
+    WHERE id=v_reservation;
+  INSERT INTO public.recovery_reservations(
+    account_id,physical_unit_id,operation_key,status,requested_by,expires_at,reason
+  ) VALUES(v_account,v_unit,'f304c-held-again','held',v_user,
+    clock_timestamp()+INTERVAL '1 hour','synthetic repeat hold');
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) SELECT v_account,v_original,v_third,v_unit,r.id,'f304c-unit-already-linked'
+      FROM public.recovery_reservations r
+      WHERE r.account_id=v_account AND r.operation_key='f304c-held-again';
+    RAISE EXCEPTION 'F3-04C physical unit unexpectedly linked to another resale';
+  EXCEPTION WHEN unique_violation THEN NULL;
   END;
   IF (SELECT md5(string_agg(to_jsonb(o)::text,',' ORDER BY o.id))
       FROM public.order_confirmations o

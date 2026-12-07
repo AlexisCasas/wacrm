@@ -30,6 +30,9 @@ CREATE TABLE public.recovery_resale_links (
     REFERENCES public.recovery_reservations(id,account_id,physical_unit_id),
   CONSTRAINT f304c_one_new_order UNIQUE(account_id,new_order_id),
   CONSTRAINT f304c_one_reservation_link UNIQUE(account_id,reservation_id),
+  -- One physical unit can appear in at most one resale lineage, even if
+  -- the old reservation is subsequently released and a fresh one created.
+  CONSTRAINT f304c_one_physical_unit_link UNIQUE(account_id,physical_unit_id),
   CONSTRAINT f304c_idempotent UNIQUE(account_id,record_key)
 );
 CREATE INDEX f304c_origin_history ON public.recovery_resale_links
