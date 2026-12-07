@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
           url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
-          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence verify-manual-corrections manual-corrections-test; do
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence verify-manual-corrections manual-corrections-test olva-final-manual-receipt-flow; do
             psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
           done
       - name: Unit, UI and Shalom/payments regression
