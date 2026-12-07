@@ -34,6 +34,46 @@ CREATE TABLE public.recovery_resale_links (
 );
 CREATE INDEX f304c_origin_history ON public.recovery_resale_links
   (account_id,original_order_id,recorded_at DESC,id DESC);
+-- Draft-link preflight is not a commercial authorisation. It only refuses
+-- stale/non-held reservations and unverified physical custody, and locks the
+-- evidence rows against competing release/status changes during insertion.
+-- Business approvals and live-state revalidation are still REQUIRED in any
+-- future write RPC; there are NO app privileges to insert links.
+CREATE FUNCTION public.f304c_resale_link_preflight() RETURNS trigger
+LANGUAGE plpgsql SET search_path=public AS $f304c_preflight$
+DECLARE
+  v_status TEXT;
+  v_expires TIMESTAMPTZ;
+  v_custody TEXT;
+  v_receipt UUID;
+  v_candidate_status TEXT;
+BEGIN
+  SELECT r.status,r.expires_at,u.custody_status,u.receipt_reference,c.status
+    INTO v_status,v_expires,v_custody,v_receipt,v_candidate_status
+  FROM public.recovery_reservations r
+    JOIN public.recovered_physical_units u
+      ON u.id=r.physical_unit_id AND u.account_id=r.account_id
+    JOIN public.recovery_candidates c
+      ON c.id=u.original_candidate_id AND c.account_id=u.account_id
+  WHERE r.id=NEW.reservation_id
+    AND r.account_id=NEW.account_id
+    AND r.physical_unit_id=NEW.physical_unit_id
+    AND u.original_order_id=NEW.original_order_id
+  FOR UPDATE OF r,u,c;
+  IF NOT FOUND OR v_status <> 'held' OR v_expires IS NULL
+    OR v_expires <= clock_timestamp()
+    OR v_custody <> 'at_warehouse' OR v_receipt IS NULL
+    OR v_candidate_status <> 'identified' THEN
+    RAISE EXCEPTION 'resale_link_evidence_not_eligible' USING ERRCODE='42501';
+  END IF;
+  RETURN NEW;
+END;
+$f304c_preflight$;
+REVOKE ALL ON FUNCTION public.f304c_resale_link_preflight() FROM PUBLIC,anon,authenticated,service_role;
+CREATE TRIGGER f304c_resale_link_preflight
+  BEFORE INSERT ON public.recovery_resale_links
+  FOR EACH ROW EXECUTE FUNCTION public.f304c_resale_link_preflight();
+
 -- No amendments or silent relinks. Draft remains read/write inaccessible to app roles.
 CREATE FUNCTION public.f304c_resale_link_immutable() RETURNS trigger
 LANGUAGE plpgsql SET search_path=public AS $f304c_immutable$

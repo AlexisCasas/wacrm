@@ -27,6 +27,10 @@ BEGIN
     THEN RAISE EXCEPTION 'F3-04C missing exclusive linkage'; END IF;
   IF NOT EXISTS(SELECT 1 FROM pg_trigger
     WHERE tgrelid='public.recovery_resale_links'::regclass
+      AND tgname='f304c_resale_link_preflight' AND NOT tgisinternal)
+    THEN RAISE EXCEPTION 'F3-04C missing eligibility preflight'; END IF;
+  IF NOT EXISTS(SELECT 1 FROM pg_trigger
+    WHERE tgrelid='public.recovery_resale_links'::regclass
       AND tgname='f304c_resale_link_immutable' AND NOT tgisinternal)
     THEN RAISE EXCEPTION 'F3-04C missing immutable trigger'; END IF;
   IF to_regprocedure('public.create_recovery_resale(uuid,uuid,uuid)') IS NOT NULL
@@ -137,6 +141,44 @@ BEGIN
     ) VALUES(v_account,v_original,v_original,v_other_unit,v_other_reservation,'f304c-link-six');
     RAISE EXCEPTION 'F3-04C self-linked original order unexpectedly accepted';
   EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  -- The unused reservation stays independent of the original valid link.
+  -- Even in superuser-only QA it cannot establish a draft link once released.
+  UPDATE public.recovery_reservations SET status='released',released_at=clock_timestamp()
+    WHERE id=v_other_reservation;
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) VALUES(v_account,v_original,v_third,v_other_unit,v_other_reservation,'f304c-released');
+    RAISE EXCEPTION 'F3-04C released reservation unexpectedly accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- A reservation still proposed has no right to support even a draft link.
+  INSERT INTO public.recovery_reservations(
+    account_id,physical_unit_id,operation_key,status,requested_by,reason
+  ) VALUES(v_account,v_other_unit,'f304c-proposed-one','proposed',v_user,'synthetic proposal');
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) SELECT v_account,v_original,v_third,v_other_unit,r.id,'f304c-proposed'
+      FROM public.recovery_reservations r
+      WHERE r.account_id=v_account AND r.operation_key='f304c-proposed-one';
+    RAISE EXCEPTION 'F3-04C proposed reservation unexpectedly accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  -- The DDL permits an historically expired held row, but linking it is denied.
+  INSERT INTO public.recovery_reservations(
+    account_id,physical_unit_id,operation_key,status,requested_by,requested_at,expires_at,reason
+  ) VALUES(v_account,v_other_unit,'f304c-expired-one','held',v_user,
+    clock_timestamp()-INTERVAL '2 hours',clock_timestamp()-INTERVAL '1 hour','synthetic stale hold');
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) SELECT v_account,v_original,v_third,v_other_unit,r.id,'f304c-expired'
+      FROM public.recovery_reservations r
+      WHERE r.account_id=v_account AND r.operation_key='f304c-expired-one';
+    RAISE EXCEPTION 'F3-04C expired reservation unexpectedly accepted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
     UPDATE public.recovery_resale_links SET new_order_id=v_third WHERE id=v_link;
