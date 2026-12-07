@@ -1,0 +1,54 @@
+name: QA olva confirm 301
+on:
+  push:
+    branches: [qa/olva-confirm-301]
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Start disposable Supabase
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Behaviour (permissions, photo, idempotency, Procesado, no WhatsApp)
+        run: psql "$(bash scripts/qa/voucher-drafts/db-url.sh)" -X -v ON_ERROR_STOP=1 -P pager=off -f scripts/qa/olva-confirm/confirm-test.sql
+      - name: Concurrency
+        if: always()
+        run: bash scripts/qa/olva-confirm/concurrency.sh
+  application:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Confirm route and updated UI expectations
+        run: npx vitest run manual-packaging/confirm/route.qa.test.ts src/components/orders/logistics/manual-operational-qa.test.tsx
+      - name: Inbox test, 20 isolated runs
+        if: always()
+        run: |
+          pass=0; fail=0
+          for i in $(seq 20); do
+            if npx vitest run src/components/inbox/conversation-list.test.tsx > run.log 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); grep -m3 -E "✗|×|FAIL|Unable to find" run.log || true; fi
+          done
+          echo "INBOX isolated: pass=$pass fail=$fail"
+      - name: Inbox test, 10 runs with every CPU busy
+        if: always()
+        run: |
+          for c in $(seq $(( $(nproc) * 3 ))); do timeout 900 sh -c 'while :; do :; done' & done
+          pass=0; fail=0
+          for i in $(seq 10); do
+            if npx vitest run src/components/inbox/conversation-list.test.tsx > run.log 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); grep -m3 -E "✗|×|FAIL|Unable to find" run.log || true; fi
+          done
+          echo "INBOX under load: pass=$pass fail=$fail"
+          pkill -f 'while :; do :; done' || true
