@@ -45,10 +45,27 @@ jobs:
       - name: Verify no draft migration was promoted accidentally
         run: |
           set -euo pipefail
-          test -f supabase/staged/non_pickup_case_management_DRAFT.sql
+          # Pending business decisions must never be bypassed by merging
+          # staged DDL as an active migration. These checks do not approve it.
+          for candidate in \
+            supabase/staged/non_pickup_case_management_DRAFT.sql \
+            supabase/staged/late_cancellation_review_notes_DRAFT.sql \
+            supabase/staged/late_cancellation_review_note_rpc_DRAFT.sql \
+            supabase/staged/recovered_physical_reservations_DRAFT.sql \
+            supabase/staged/recovery_resale_link_DRAFT.sql; do
+            test -f "$candidate" || { echo "MISSING_STAGED_REVIEW: $candidate"; exit 1; }
+          done
           test -f supabase/ci/non-pickup-management-staged-test.sql
-          if find supabase/migrations -maxdepth 1 -iname '*non_pickup_case_management*' | grep -q .; then
-            echo "DRAFT_PROMOTED_WITHOUT_RELEASE_GATE"; exit 1
+          test -f supabase/ci/late-cancellation-review-staged-test.sql
+          test -f supabase/ci/recovered-physical-reservations-staged-test.sql
+          test -f supabase/ci/recovery-resale-link-staged-test.sql
+          if find supabase/migrations -maxdepth 1 -type f \
+              \( -iname '*non_pickup_case_management*' \
+              -o -iname '*late_cancellation_review_notes*' \
+              -o -iname '*late_cancellation_review_note_rpc*' \
+              -o -iname '*recovered_physical_reservations*' \
+              -o -iname '*recovery_resale_link*' \) | grep -q .; then
+            echo "UNAPPROVED_F3_DRAFT_PROMOTED_AS_MIGRATION"; exit 1
           fi
       - name: Boot disposable local database
         run: supabase db start
