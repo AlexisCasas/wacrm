@@ -40,8 +40,13 @@ async function validateVoucher(page, orderId) {
   const v = await page.request.post(`/api/orders/logistics/documents/${docId}/review`, { data: { action: 'validate', reviewed_data: { dni: '12345678', shalom_number: `1234567${seq % 10}`, shalom_code: 'ABCD', destination: 'Lima' } } })
   expect(v.status(), await v.text()).toBe(200)
 }
-async function drawer(page, name) {
+async function drawer(page, name, view) {
   await page.goto('/confirmed-orders')
+  if (view) {
+    // an order that advanced leaves the default «Confirmados» view
+    await page.getByRole('combobox', { name: 'Filtrar por estado' }).click()
+    await page.getByRole('option', { name: view, exact: true }).click()
+  }
   await page.getByRole('button', { name: `Ver el pedido de ${name}` }).click()
   const d = page.getByRole('dialog', { name: /detalle/i })
   await expect(d.getByRole('button', { name: /^(Enviar voucher|Voucher enviado|Reintentar voucher)$/ })).toBeVisible({ timeout: 30_000 })
@@ -113,7 +118,8 @@ test('simplified order: no packaging from the start, endpoint refuses, send make
   await expect(d.getByRole('button', { name: 'Voucher enviado', exact: true })).toBeVisible({ timeout: 30_000 })
   await expect.poll(async () => (await lg(id)).status).toBe('ready_for_dispatch')
   expect(metaCalls().length - before).toBe(2)
-  d = await drawer(page, 'Simplificado Prueba')
+  d = await drawer(page, 'Simplificado Prueba', 'Procesados')
+  await expect(d.getByText('Listo para despacho').first()).toBeVisible()
   await expect(d.getByRole('heading', { name: 'Embalaje', exact: true })).toHaveCount(0)
   await shot(d, '5-listo-para-despacho')
 })
