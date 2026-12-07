@@ -265,7 +265,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         {busy ? "Confirmando…" : "Confirmar embalaje"}
       </Button>}
       {phase === "processed" && <p role="status" className="text-xs">
-        Embalaje confirmado: pedido Procesado. No se envió ninguna plantilla.
+        Pedido Procesado. El seguimiento posterior es manual.
       </p>}
       {QA_RESTART && exactStatus === "packing" && phase !== "loading" && phase !== "blocked" && (
         <div className="space-y-2 rounded-md border border-border p-2">
