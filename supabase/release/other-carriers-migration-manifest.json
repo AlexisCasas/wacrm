@@ -164,8 +164,8 @@
     {
       "version": "20261231000000",
       "file": "20261231000000_manual_packaging_confirm_without_whatsapp.sql",
-      "sha256": "c9e4418cd59345af9269d9c7728aa5efdd1c18d6fafd5d44c5630a4ca606a497",
-      "note": "OLVA-CONFIRM-01 incremental, additive: internal packaging confirmation and immutable audit; manual agencies only, no WhatsApp send; finalize also accepts the current-cycle internal confirmation"
+      "sha256": "794ac0d4bcc89f4169f329984c4998fb6842b09353a021947e219bcc383532c1",
+      "note": "OLVA-MANUAL-TRACKING-01: manual progress from a successfully sent agency receipt, without packaging UI or WhatsApp packaging template; preserves legacy dispatch finalization"
     }
   ]
 }

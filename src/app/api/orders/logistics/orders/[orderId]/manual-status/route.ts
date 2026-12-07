@@ -23,15 +23,18 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     if (orderError) return NextResponse.json({ error: 'internal_error' }, { status: 500 })
     if (!order) return NextResponse.json({ error: 'not_found' }, { status: 404 })
 
-    const [mode, packing, actor] = await Promise.all([
+    const [mode, packing, actor, dispatch] = await Promise.all([
       auth.ctx.supabase.from('order_tracking_modes').select('tracking_mode')
         .eq('account_id', auth.ctx.accountId).eq('order_id', orderId).maybeSingle(),
       auth.ctx.supabase.from('order_manual_carrier_packaging').select('status')
         .eq('account_id', auth.ctx.accountId).eq('order_id', orderId).maybeSingle(),
       auth.ctx.supabase.from('profiles').select('operational_role')
         .eq('account_id', auth.ctx.accountId).eq('user_id', auth.ctx.userId).maybeSingle(),
+      auth.ctx.supabase.from('order_manual_carrier_receipt_dispatches').select('id')
+        .eq('account_id', auth.ctx.accountId).eq('order_id', orderId)
+        .eq('status', 'sent').limit(1),
     ])
-    if (mode.error || packing.error || actor.error) {
+    if (mode.error || packing.error || actor.error || dispatch.error) {
       return NextResponse.json({ error: 'manual_status_unavailable' }, { status: 503 })
     }
     if (mode.data?.tracking_mode !== 'manual') {
@@ -46,6 +49,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     return NextResponse.json({
       status,
       can_reopen: actor.data?.operational_role === 'supervisor',
+      can_process: dispatch.data?.length === 1,
       restarted: stored === 'restarted',
     }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
@@ -68,7 +72,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ ord
     if (!rate.success) return rateLimitResponse(rate) as NextResponse
 
     const body = await readJsonObject(request)
-    if (!body || (body.action !== 'finalize' && body.action !== 'reopen')) {
+    if (!body || !['process', 'finalize', 'reopen'].includes(String(body.action))) {
       return NextResponse.json({ error: 'invalid_action' }, { status: 400 })
     }
     if (body.action === 'reopen' && (typeof body.reason !== 'string' ||
