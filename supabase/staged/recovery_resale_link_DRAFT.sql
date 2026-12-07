@@ -93,4 +93,28 @@ CREATE TRIGGER f304c_resale_link_immutable
   FOR EACH ROW EXECUTE FUNCTION public.f304c_resale_link_immutable();
 ALTER TABLE public.recovery_resale_links ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.recovery_resale_links FROM PUBLIC,anon,authenticated,service_role;
+-- Read-only draft reconciliation signal. Historical links stay immutable;
+-- subsequent release/expiry/custody changes are surfaced for review, not
+-- automatically reversed or charged. No monetary information is inferred.
+-- SECURITY INVOKER (PG15+) preserves underlying RLS for future gated roles.
+CREATE VIEW public.f304c_resale_link_reconciliation
+WITH (security_invoker=true) AS
+SELECT l.account_id,l.id AS link_id,l.original_order_id,l.new_order_id,
+       l.physical_unit_id,l.reservation_id,l.recorded_at,
+       CASE
+         WHEN r.status <> 'held' THEN 'reservation_not_held'
+         WHEN r.expires_at IS NULL OR r.expires_at <= clock_timestamp() THEN 'reservation_expired'
+         WHEN u.custody_status <> 'at_warehouse' OR u.receipt_reference IS NULL THEN 'custody_unverified'
+         WHEN c.status <> 'identified' THEN 'candidate_closed'
+         ELSE 'pending_business_reconciliation'
+       END AS review_reason
+FROM public.recovery_resale_links l
+JOIN public.recovery_reservations r
+  ON r.id=l.reservation_id AND r.account_id=l.account_id
+JOIN public.recovered_physical_units u
+  ON u.id=l.physical_unit_id AND u.account_id=l.account_id
+JOIN public.recovery_candidates c
+  ON c.id=u.original_candidate_id AND c.account_id=u.account_id;
+REVOKE ALL ON public.f304c_resale_link_reconciliation FROM PUBLIC,anon,authenticated,service_role;
+-- No view grants: review-only design is invisible to app accounts until approved.
 -- No policies, GRANTs, write RPCs or API. Production remains unchanged.

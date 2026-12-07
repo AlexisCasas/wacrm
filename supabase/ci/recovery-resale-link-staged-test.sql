@@ -33,6 +33,15 @@ BEGIN
     WHERE tgrelid='public.recovery_resale_links'::regclass
       AND tgname='f304c_resale_link_immutable' AND NOT tgisinternal)
     THEN RAISE EXCEPTION 'F3-04C missing immutable trigger'; END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class v JOIN pg_namespace n ON n.oid=v.relnamespace
+    WHERE n.nspname='public' AND v.relname='f304c_resale_link_reconciliation'
+      AND v.relkind='v' AND COALESCE(v.reloptions,'{}'::text[]) @> ARRAY['security_invoker=true']
+  ) THEN RAISE EXCEPTION 'F3-04C reconciliation view not security invoker'; END IF;
+  FOREACH r IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_table_privilege(r,'public.f304c_resale_link_reconciliation','SELECT')
+      THEN RAISE EXCEPTION 'F3-04C reconciliation view leaked to %',r; END IF;
+  END LOOP;
   IF to_regprocedure('public.create_recovery_resale(uuid,uuid,uuid)') IS NOT NULL
     THEN RAISE EXCEPTION 'F3-04C unexpected live resale function'; END IF;
   RAISE NOTICE 'F3_04C_ACCOUNT_ORDER_RESERVATION_INTEGRITY_PASS';
@@ -111,6 +120,10 @@ BEGIN
     id,account_id,original_order_id,new_order_id,physical_unit_id,
     reservation_id,record_key
   ) VALUES(v_link,v_account,v_original,v_new,v_unit,v_reservation,'f304c-link-one');
+  IF (SELECT review_reason FROM public.f304c_resale_link_reconciliation
+    WHERE account_id=v_account AND link_id=v_link) <> 'pending_business_reconciliation' THEN
+    RAISE EXCEPTION 'F3-04C audit failed to classify valid historical link';
+  END IF;
   IF (SELECT count(*) FROM public.recovery_resale_links WHERE account_id=v_account) <> 1 THEN
     RAISE EXCEPTION 'F3-04C first link missing';
   END IF;
@@ -195,6 +208,10 @@ BEGIN
   UPDATE public.recovery_reservations
     SET status='released',released_at=clock_timestamp()
     WHERE id=v_reservation;
+  IF (SELECT review_reason FROM public.f304c_resale_link_reconciliation
+    WHERE account_id=v_account AND link_id=v_link) <> 'reservation_not_held' THEN
+    RAISE EXCEPTION 'F3-04C released historical link not flagged for review';
+  END IF;
   INSERT INTO public.recovery_reservations(
     account_id,physical_unit_id,operation_key,status,requested_by,expires_at,reason
   ) VALUES(v_account,v_unit,'f304c-held-again','held',v_user,
@@ -224,6 +241,7 @@ $f304c_fixture$;
 ROLLBACK;
 DO $f304c_post$
 BEGIN
+  IF to_regclass('public.f304c_resale_link_reconciliation') IS NOT NULL OR
   IF to_regclass('public.recovery_resale_links') IS NOT NULL OR
      to_regclass('public.recovered_physical_units') IS NOT NULL OR
      to_regclass('public.recovery_reservations') IS NOT NULL THEN
