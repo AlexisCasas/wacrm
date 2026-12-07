@@ -30,11 +30,16 @@ jobs:
         with: { version: 2.113.0 }
       - run: npm ci
       - name: Scope guard (no SQL, no Shalom, payments, Flows or Inbox changes)
+        # Limits what THIS fix may change, measured against the PR's real base. Other PRs on the base are not
+        # this fix: for them only the tests below apply.
+        if: github.head_ref == 'fix/manual-pending-restarted-20261207'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$PROD_SHA" HEAD
-          git diff --name-status "$PROD_SHA"...HEAD | tee diff.txt
-          unexpected="$(git diff --name-only "$PROD_SHA"...HEAD | grep -vxF \
+          git diff --name-status "$BASE_SHA"...HEAD | tee diff.txt
+          unexpected="$(git diff --name-only "$BASE_SHA"...HEAD | grep -vxF \
             -e .github/workflows/manual-pending-qa.yml \
             -e scripts/qa/manual-pending/e2e.spec.mjs \
             -e scripts/qa/manual-pending/playwright.config.mjs \
