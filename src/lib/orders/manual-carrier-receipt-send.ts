@@ -6,6 +6,9 @@ import { ORDER_DOCS_BUCKET, REQUEST_KEY_PATTERN } from '@/lib/orders/logistics/c
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { classifySendError } from '@/lib/orders/logistics/packaging'
+import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
+import { extractVariableIndices } from '@/lib/whatsapp/template-validators'
+import { manualCarrierTemplateHasShalomContent } from '@/lib/orders/manual-carrier-template-safety'
 import { sendMessageToConversation, type SendMessageParams, type SendMessageResult } from '@/lib/whatsapp/send-message'
 
 type SendFn = (db: SupabaseClient, account: string, params: SendMessageParams) => Promise<SendMessageResult>
@@ -40,6 +43,30 @@ export async function sendManualCarrierReceipt(
   const messageType = doc.mime_type === 'application/pdf' ? 'document' : 'image'
   if (messageType === 'image' && !['image/jpeg','image/png','image/webp'].includes(doc.mime_type)) {
     return fail(415, 'invalid_document_type')
+  }
+
+  // Transport receipt templates are opt-in; never re-use a Shalom or payment
+  // template and never fall back to an ordinary media send when unavailable.
+  // Must be the exact, separately approved template configured for this release.
+  const configuredName = process.env.WACRM_MANUAL_CARRIER_RECEIPT_TEMPLATE_NAME?.trim()
+  const configuredLanguage = process.env.WACRM_MANUAL_CARRIER_RECEIPT_TEMPLATE_LANGUAGE?.trim()
+  if (!configuredName || !configuredLanguage) return fail(409, 'transport_template_not_configured')
+  const resolved = await resolveTemplateRow(admin, ctx.accountId, configuredName, configuredLanguage)
+  if (resolved.malformed) return fail(409, 'transport_template_invalid')
+  const template = resolved.row
+  if (!template || String(template.status ?? '').toUpperCase() !== 'APPROVED' ||
+      template.language?.toLowerCase() !== configuredLanguage.toLowerCase()) {
+    return fail(409, 'transport_template_not_approved')
+  }
+  if (String(template.header_type ?? '').toLowerCase() !== messageType ||
+      extractVariableIndices(template.body_text).length !== 0 ||
+      (template.header_content && extractVariableIndices(template.header_content).length > 0) ||
+      (Array.isArray(template.buttons) && template.buttons.length > 0) ||
+      manualCarrierTemplateHasShalomContent({
+        name: template.name, bodyText: template.body_text,
+        headerText: template.header_content, fields: [],
+      })) {
+    return fail(409, 'transport_template_incompatible')
   }
 
   const { data: prior, error: priorError } = await ctx.supabase.from('order_manual_carrier_receipt_dispatches')
@@ -89,9 +116,11 @@ export async function sendManualCarrierReceipt(
   try {
     result = await sendMessage(ctx.supabase, ctx.accountId, {
       conversationId: order.conversation_id,
-      messageType,
-      mediaUrl: signed.signedUrl,
-      ...(messageType === 'document' ? { filename: doc.original_filename } : {}),
+      messageType: 'template',
+      templateName: template.name,
+      templateLanguage: resolved.language,
+      templateParams: [],
+      templateMessageParams: { headerMediaUrl: signed.signedUrl, body: [] },
       origin: 'manual_reply',
       actor: { userId: ctx.userId },
       senderId: ctx.userId,
