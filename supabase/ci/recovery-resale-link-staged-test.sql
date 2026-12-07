@@ -124,7 +124,10 @@ BEGIN
   BEGIN
     INSERT INTO public.recovery_resale_links(
       account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
-    ) VALUES(v_account,v_original,v_third,v_other_unit,v_reservation,'f304c-link-five');
+    ) VALUES(v_account,v_original,v_third,v_unit,v_other_reservation,'f304c-link-five');
+    -- The unused reservation belongs to v_other_unit, not v_unit.
+    -- Avoid reusing the already-linked v_reservation: that would trigger
+    -- f304c_one_reservation_link (23505) before the intended FK (23503).
     RAISE EXCEPTION 'F3-04C mismatched reservation unit unexpectedly accepted';
   EXCEPTION WHEN foreign_key_violation THEN NULL;
   END;
