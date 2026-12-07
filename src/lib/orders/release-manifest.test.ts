@@ -103,6 +103,7 @@ describe('release migration block', () => {
       '20261227000000_shalom_voucher_direct_ready.sql',
       '20261228000000_manual_receipt_supervisor_resolution.sql',
       '20261229000000_order_admin_closure.sql',
+      '20261230000000_manual_packaging_confirm_without_whatsapp.sql',
     ])
     for (const m of carrier.post_release_migrations) {
       expect(m.version).toBe(version(m.file))

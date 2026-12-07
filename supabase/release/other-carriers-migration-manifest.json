@@ -142,6 +142,12 @@
       "file": "20261229000000_order_admin_closure.sql",
       "sha256": "80ba26c35e8f87d9b9b4989239dae23fc18f63d67cb45e9ca760916db7f0237e",
       "note": "LOGISTICS-CLOSE-01 incremental, additive: order_admin_closures + close_order_administratively + read models wrapped to show administratively closed orders as Finalizado; applied once AFTER the other post-release migrations"
+    },
+    {
+      "version": "20261230000000",
+      "file": "20261230000000_manual_packaging_confirm_without_whatsapp.sql",
+      "sha256": "413ef2b00c0417ead4cc344868921aafb9ac7d90a0309648f5dc475b514a40c8",
+      "note": "OLVA-CONFIRM-01 incremental, additive: internal packaging confirmation and immutable audit; manual agencies only, no WhatsApp send"
     }
   ]
 }
