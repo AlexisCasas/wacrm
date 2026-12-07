@@ -1,7 +1,7 @@
 name: SHALOM-FIX-01 isolated QA
 
 # Disposable loopback Supabase + synthetic data on a GitHub-hosted runner. WhatsApp/Meta is simulated; no production secret, no deploy.
-# First rebuilds the database as production is today (without 20261230*), reproduces the failure, then repairs and recovers.
+# First rebuilds the database as production is today (without the two repair migrations or anything newer), reproduces the failure, then repairs and recovers.
 on:
   pull_request:
     branches: [feat/release-four-improvements-20261205]
@@ -11,7 +11,12 @@ permissions:
   contents: read
 
 env:
-  BASE_SHA: b0599093327a034d98a9f24c9082009a6aafbdf7
+  # The PR's real base. The fixed commit is only the fallback for manual runs (base of the original repair).
+  BASE_SHA: ${{ github.event.pull_request.base.sha || 'b0599093327a034d98a9f24c9082009a6aafbdf7' }}
+  # The repair, by exact name: a version-prefix glob could pick up unrelated migrations.
+  REPAIR_MIGRATIONS: >-
+    supabase/migrations/20261230000000_customer_template_voucher_direct_grants.sql
+    supabase/migrations/20261230000001_customer_template_reconcile.sql
 
 jobs:
   qa:
@@ -31,23 +36,37 @@ jobs:
       - uses: supabase/setup-cli@v1
         with: { version: 2.113.0 }
       - run: npm ci
-      - name: Scope guard (database repair only; no application code, no existing migration touched)
+      - name: Scope guard (no existing migration touched; a change to the repair itself carries no application code)
         run: |
           set -euo pipefail
           fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
           git diff --name-status "$BASE_SHA"...HEAD
           changed="$(git diff --name-only --diff-filter=DMRT "$BASE_SHA"...HEAD -- supabase/migrations/)"
           [ -z "$changed" ] || fail "existing migrations touched: $changed"
-          code="$(git diff --name-only "$BASE_SHA"...HEAD -- src | grep -vE '\.test\.tsx?$' || true)"
-          [ -z "$code" ] || fail "application code touched: $code"
-          echo "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f  supabase/migrations/20261229000001_customer_template_isolation.sql" | sha256sum -c -
+          # "Database repair only" binds changes to SHALOM-FIX-01 itself; other PRs on this base may ship application code.
+          repair="$(git diff --name-only "$BASE_SHA"...HEAD -- $REPAIR_MIGRATIONS supabase/migrations/20261229000001_customer_template_isolation.sql scripts/ops/shalom-fix01 scripts/qa/shalom-fix01 supabase/ci/shalom-fix01-grants.sql supabase/ci/customer-template-isolation.sql)"
+          if [ -n "$repair" ]; then
+            code="$(git diff --name-only "$BASE_SHA"...HEAD -- src | grep -vE '\.test\.tsx?$' || true)"
+            [ -z "$code" ] || fail "application code touched: $code"
+          fi
+          # The three SHALOM-FIX-01 migrations are pinned byte for byte on every run.
+          sha256sum -c - <<'SUMS'
+          763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f  supabase/migrations/20261229000001_customer_template_isolation.sql
+          91d4676b0d02f8524ddec9a127713e470d4d9cb360bf2cada436093c3db6dd7a  supabase/migrations/20261230000000_customer_template_voucher_direct_grants.sql
+          b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8  supabase/migrations/20261230000001_customer_template_reconcile.sql
+          SUMS
           node scripts/release/migration-ledger.cjs verify
           npx vitest run src/lib/orders/release-manifest.test.ts
       - run: npx tsc --noEmit
       - name: Disposable Supabase WITHOUT the repair (as production)
         run: |
           set -euo pipefail
-          mkdir /tmp/repair && mv supabase/migrations/20261230*.sql /tmp/repair/
+          mkdir /tmp/repair /tmp/later && mv $REPAIR_MIGRATIONS /tmp/repair/
+          # Migrations newer than the repair belong to other work: kept out until the repair is fully verified.
+          for f in supabase/migrations/*.sql; do
+            v="$(basename "$f")"; v="${v%%_*}"
+            if [[ "$v" > 20261230000001 ]]; then echo "set aside until after the repair: $f"; mv "$f" /tmp/later/; fi
+          done
           printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
           supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
           eval "$(supabase status -o env)"
@@ -79,7 +98,7 @@ jobs:
           set -euo pipefail
           mv /tmp/repair/*.sql supabase/migrations/
           for pass in 1 2; do
-            for f in supabase/migrations/20261230*.sql; do psql "$DB" -X -v ON_ERROR_STOP=1 -f "$f"; done
+            for f in $REPAIR_MIGRATIONS; do psql "$DB" -X -v ON_ERROR_STOP=1 -f "$f"; done
           done
           psql "$DB" -X -c "notify pgrst, 'reload schema'" && sleep 3
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-fix01-grants.sql
@@ -125,10 +144,20 @@ jobs:
           set -euo pipefail
           psql "$DB" -X -v ON_ERROR_STOP=1 -f scripts/ops/shalom-fix01/rollback-schema.sql
           psql "$DB" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-fix01/production-parity.sql
-          for f in supabase/migrations/20261230*.sql; do psql "$DB" -X -v ON_ERROR_STOP=1 -f "$f"; done
+          for f in $REPAIR_MIGRATIONS; do psql "$DB" -X -v ON_ERROR_STOP=1 -f "$f"; done
           psql "$DB" -X -c "notify pgrst, 'reload schema'" && sleep 3
       - name: Normal flow after the repair
         run: npx vitest run src/lib/orders/logistics/shalom-fix01.qa.test.ts
+      - name: Apply later migrations of the branch (not part of SHALOM-FIX-01) and re-verify the Shalom guarantees
+        run: |
+          set -euo pipefail
+          for f in /tmp/later/*.sql; do
+            [ -e "$f" ] || continue
+            echo "applying $(basename "$f")"; psql "$DB" -X -v ON_ERROR_STOP=1 -f "$f"; mv "$f" supabase/migrations/
+          done
+          psql "$DB" -X -c "notify pgrst, 'reload schema'" && sleep 3
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-fix01-grants.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/customer-template-isolation.sql
       - name: Existing SQL QA (Olva manual carriers, payment marker, corrections)
         run: |
           set -euo pipefail
