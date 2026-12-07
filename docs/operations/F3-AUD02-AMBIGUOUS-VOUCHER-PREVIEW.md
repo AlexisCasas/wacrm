@@ -1,0 +1,7 @@
+# F3-01B — AUD-02: clasificación preliminar de asociación ambigua
+
+El matcher actual `decideMatch()` puede determinar `pending/ambiguous` cuando más de un pedido coincide con señales fuertes. El clasificador `previewAmbiguousVoucherMatch()` únicamente transforma ese resultado existente en un **candidato informativo AUD-02** si el voucher todavía espera asociación.
+
+**No altera** el matching, los umbrales de OCR, los documentos, las cuentas, los pagos ni los pedidos. No crea incidencias y no se ejecuta automáticamente. Devuelve solo un conteo y códigos fijos, sin DNI, teléfono ni identificadores de pedidos.
+
+**Pendientes antes de activación:** verificar que la razón y el estado de asociación se conservan en la persistencia, consultar esas evidencias con alcance de cuenta, diseñar idempotencia para las incidencias, resolver cierre/reapertura, permisos y ejecutar pruebas reales de SQL/PostgREST/QA VPS. La prueba unitaria NO constituye el cierre de AUD-02.
