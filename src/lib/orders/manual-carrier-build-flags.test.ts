@@ -19,7 +19,6 @@ describe("manual carrier public flags", () => {
     const missing = [...used].filter(
       (flag) => !dockerfile.includes(`ARG ${flag}=`) || !dockerfile.includes(`${flag}=$${flag}`),
     );
-    expect(used).toContain("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_CONFIRM_ENABLED");
     expect(missing).toEqual([]);
   });
 });

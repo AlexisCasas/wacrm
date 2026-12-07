@@ -30,8 +30,6 @@ beforeAll(async () => {
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW", "true");
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING", "true");
   vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS", "true");
-  vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED", "true");
-  vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_CONFIRM_ENABLED", "true");
   // Keep a single React module instance: resetting module cache after
   // testing-library imports can break hooks with an invalid-hook-call error.
   mockedApi = vi.mocked((await import("@/components/orders/logistics/api")).api);
@@ -79,28 +77,30 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(ManualPackagingQa).toBeTypeOf("function");
     expect(ManualStatusQa).toBeTypeOf("function");
   });
-  it("restores packing without requesting or uploading a duplicate parcel photo", async () => {
+  it("restores packing on remount without starting packaging again", async () => {
     mockPacking("packing");
+    mockedApi.mockResolvedValueOnce(success({ evidence: [{ id: "p1", original_filename: "foto.jpg" }] }) as never);
+    mockedApi.mockResolvedValueOnce(success({ url: "https://signed.example/p1" }) as never);
     render(<ManualPackagingQa orderId={orderId} />);
-    expect(await screen.findByRole("button", { name: "Confirmar embalaje" })).toBeDisabled();
-    expect(screen.queryByLabelText(/Foto del paquete embalado/)).not.toBeInTheDocument();
-    expect(screen.getByText(/No hace falta cargarla nuevamente aquí/)).toBeInTheDocument();
-    expectReadOnlyCalls([documentsUrl, statusUrl]);
+    expect(await screen.findByRole("button", { name: "Enviar plantilla de embalaje" })).toBeEnabled();
+    expect(await screen.findByAltText(/Foto del paquete embalado/)).toHaveAttribute("src", "https://signed.example/p1");
+    expect(screen.getByTestId("selected-photo")).toHaveTextContent("Se enviará esta foto (la más reciente): foto.jpg");
+    expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
+    expectReadOnlyCalls([documentsUrl, statusUrl, `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`, `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence/p1/url`]);
   });
-  it("requires confirmation that the parcel photo was sent via chat", async () => {
+  it("blocks the packaging template until a packed-parcel photo exists", async () => {
     mockPacking("packing");
+    mockedApi.mockResolvedValueOnce(success({ evidence: [] }) as never);
     render(<ManualPackagingQa orderId={orderId} />);
-    const button = await screen.findByRole("button", { name: "Confirmar embalaje" });
-    expect(button).toBeDisabled();
-    screen.getByRole("checkbox", { name: /Confirmo que envié la foto/ }).click();
-    expect(button).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Enviar plantilla de embalaje" })).toBeDisabled();
+    expect(screen.getByText("Falta la foto del paquete.")).toBeInTheDocument();
   });
   it("does not start or resend a processed manual order", async () => {
     mockPacking("processed");
     render(<ManualPackagingQa orderId={orderId} />);
-    expect(await screen.findByText(/Pedido Procesado/)).toBeInTheDocument();
+    expect(await screen.findByText(/pedido Procesado/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Confirmar embalaje" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enviar plantilla de embalaje" })).not.toBeInTheDocument();
     expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
   it.each(["in_transit", "at_destination"])(
@@ -109,25 +109,10 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
       render(<ManualPackagingQa orderId={orderId} />);
       expect(await screen.findByText(/seguimiento posterior es manual/)).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Confirmar embalaje" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Enviar plantilla de embalaje" })).not.toBeInTheDocument();
       expectReadOnlyCalls([documentsUrl, statusUrl]);
     },
   );
-  it("confirms through the internal endpoint only, never the WhatsApp send", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    mockPacking("packing");
-    mockedApi.mockResolvedValue(success({ status: "confirmed", order_status: "processed", confirmation_id: "c1" }) as never);
-    render(<ManualPackagingQa orderId={orderId} />);
-    const button = await screen.findByRole("button", { name: "Confirmar embalaje" });
-    expect(button).toBeDisabled();
-    screen.getByRole("checkbox", { name: /Confirmo que envié la foto/ }).click();
-    await waitFor(() => expect(button).toBeEnabled());
-    button.click();
-    expect(await screen.findByText(/Pedido Procesado/)).toBeInTheDocument();
-    const urls = mockedApi.mock.calls.map((args) => String(args[0]));
-    expect(urls.filter((u) => u.endsWith("/manual-packaging/confirm"))).toHaveLength(1);
-    expect(urls.some((u) => u.endsWith("/send"))).toBe(false);
-  });
   it("blocks operations when the server returns an unexpected status", async () => {
     mockPacking("not-a-status");
     render(<ManualPackagingQa orderId={orderId} />);
@@ -149,7 +134,7 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
       .mockResolvedValueOnce(success({ status: "pending" }) as never);
     render(<ManualPackagingQa orderId={orderId} />);
     expect(await screen.findByRole("button", { name: "Iniciar embalaje manual" })).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Confirmar embalaje" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enviar plantilla de embalaje" })).not.toBeInTheDocument();
     expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
   it("blocks packaging when the state endpoint is unavailable", async () => {
@@ -160,30 +145,6 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Acciones bloqueadas");
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
     expectReadOnlyCalls([documentsUrl, statusUrl]);
-  });
-  it("keeps manual processing disabled until the transport receipt has been sent", async () => {
-    mockStatus("pending", false);
-    render(<ManualStatusQa orderId={orderId} />);
-    expect(await screen.findByRole("button", { name: "Marcar Procesado" })).toBeDisabled();
-    expect(screen.getByText(/Primero registra y envía la boleta/)).toBeInTheDocument();
-    expectReadOnlyCalls([statusUrl]);
-  });
-  it("advances the manual order to Procesado via status, not packaging", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    mockedApi
-      .mockResolvedValueOnce(success({ status: "pending", can_reopen: false, can_process: true }) as never)
-      .mockResolvedValueOnce(success({ status: "processed", changed: true }) as never)
-      .mockResolvedValue(success({ status: "processed", can_reopen: false, can_process: true }) as never);
-    render(<ManualStatusQa orderId={orderId} />);
-    const btn = await screen.findByRole("button", { name: "Marcar Procesado" });
-    expect(btn).toBeEnabled();
-    btn.click();
-    expect(await screen.findByText(/Estado actual:/)).toHaveTextContent("Procesado");
-    const writes = mockedApi.mock.calls.filter((args) => args[1] !== undefined);
-    expect(writes).toHaveLength(1);
-    expect(writes[0][0]).toBe(statusUrl);
-    expect(JSON.parse((writes[0][1] as { body: string }).body)).toMatchObject({ action: "process" });
-    expect(mockedApi.mock.calls.some(([url]) => String(url).includes("manual-packaging/"))).toBe(false);
   });
   it("offers finalization directly from Procesado, without intermediate stages", async () => {
     mockStatus("processed", false);
@@ -219,4 +180,29 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(screen.getByLabelText("Motivo de reapertura (supervisor)")).toBeInTheDocument();
     expectReadOnlyCalls([statusUrl]);
   });
+  it("keeps manual processing disabled until the transport receipt has been sent", async () => {
+    mockStatus("pending", false);
+    render(<ManualStatusQa orderId={orderId} />);
+    expect(await screen.findByRole("button", { name: "Marcar Procesado" })).toBeDisabled();
+    expect(screen.getByText(/Primero registra y envía la boleta/)).toBeInTheDocument();
+    expectReadOnlyCalls([statusUrl]);
+  });
+  it("advances the manual order to Procesado via status, not packaging", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mockedApi
+      .mockResolvedValueOnce(success({ status: "pending", can_reopen: false, can_process: true }) as never)
+      .mockResolvedValueOnce(success({ status: "processed", changed: true }) as never)
+      .mockResolvedValue(success({ status: "processed", can_reopen: false, can_process: true }) as never);
+    render(<ManualStatusQa orderId={orderId} />);
+    const btn = await screen.findByRole("button", { name: "Marcar Procesado" });
+    expect(btn).toBeEnabled();
+    btn.click();
+    expect(await screen.findByText(/Estado actual:/)).toHaveTextContent("Procesado");
+    const writes = mockedApi.mock.calls.filter((args) => args[1] !== undefined);
+    expect(writes).toHaveLength(1);
+    expect(writes[0][0]).toBe(statusUrl);
+    expect(JSON.parse((writes[0][1] as { body: string }).body)).toMatchObject({ action: "process" });
+    expect(mockedApi.mock.calls.some(([url]) => String(url).includes("manual-packaging/"))).toBe(false);
+  });
+
 });
