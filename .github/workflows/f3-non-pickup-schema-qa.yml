@@ -7,6 +7,8 @@ on:
       - 'supabase/staged/recovered_physical_reservations_DRAFT.sql'
       - 'supabase/ci/recovered-physical-reservations-staged-test.sql'
       - 'supabase/ci/recovered-physical-reservations-concurrency.sh'
+      - 'supabase/staged/recovery_resale_link_DRAFT.sql'
+      - 'supabase/ci/recovery-resale-link-staged-test.sql'
       - 'supabase/staged/late_cancellation_review_note_rpc_DRAFT.sql'
       - 'supabase/ci/late-cancellation-review-staged-test.sql'
       - 'supabase/ci/non-pickup-management-staged-test.sql'
@@ -162,6 +164,12 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/recovered-physical-reservations-staged-test.sql
+      - name: F3-04C staged original-to-new-order linkage and rollback
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/recovery-resale-link-staged-test.sql
       # Concurrency uses independent sessions, so it must run last.
       - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
         run: bash supabase/ci/non-pickup-actions-concurrency.sh
