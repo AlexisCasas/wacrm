@@ -194,12 +194,12 @@ describe.skipIf(!QA_ENABLED || PHASE !== 'broken')('SHALOM-FIX-01 · reproductio
 
     for (const k of ['ok', 'deliveryFailed', 'noEvidence', 'ambiguous', 'summaryOnly', 'cancelled', 'mismatch'] as const) await age(orders[k])
 
-    // the customer name is corrected after the send, with its history (as happened once in production)
+    // the customer name is corrected after the send, through the official edit (as happened once in production; a confirmed order is otherwise immutable)
     await send(orders.edited, 'voucher')
     await age(orders.edited)
-    const was = (await w.admin.from('order_confirmations').select('customer_name').eq('id', orders.edited).single()).data!.customer_name as string
-    expect((await w.admin.from('order_confirmations').update({ customer_name: 'Nombre Corregido' }).eq('id', orders.edited)).error).toBeNull()
-    expect((await w.admin.from('order_edits').insert({ account_id: w.acc, order_id: orders.edited, actor_user_id: w.logi.id, actor_name: 'QA', reason: 'qa', changes: { customer_name: { old: was, new: 'Nombre Corregido' } } })).error).toBeNull()
+    const edit = await w.admin.rpc('edit_order_confirmation', { p_account: w.acc, p_actor: w.sup.id, p_order: orders.edited, p_fields: { customer_name: 'Nombre Corregido' }, p_reason: 'corrección QA' })
+    expect(edit.error).toBeNull()
+    expect(edit.data).toMatchObject({ ok: true })
 
     // an old dispatch row retried today: the window must follow the send, not the creation of the row
     const retried = (await dispatches(w.admin, orders.ok))[0]
