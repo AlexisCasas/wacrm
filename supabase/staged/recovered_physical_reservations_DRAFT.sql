@@ -62,6 +62,39 @@ CREATE UNIQUE INDEX f304b_one_held_reservation_per_unit
 CREATE INDEX f304b_reservation_unit_history
   ON public.recovery_reservations(account_id,physical_unit_id,requested_at DESC,id DESC);
 
+-- Draft-only transition fence. No executable service_role or browser write access.
+-- The fields identifying a reservation remain immutable. This guard prevents
+-- changing or deleting historical reservations, and disallows reopening them.
+CREATE FUNCTION public.f304b_reservation_transition_guard()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $f304b_guard$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'reservation_history_immutable' USING ERRCODE = '42501';
+  END IF;
+  IF (to_jsonb(NEW) - ARRAY['status','released_at'])
+     IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['status','released_at']) THEN
+    RAISE EXCEPTION 'reservation_identity_immutable' USING ERRCODE = '42501';
+  END IF;
+  IF NOT (
+    (OLD.status = 'proposed' AND NEW.status IN ('held','voided'))
+    OR (OLD.status = 'held' AND NEW.status IN ('released','expired'))
+  ) OR
+    (NEW.status IN ('released','expired','voided') AND NEW.released_at IS NULL)
+    OR (NEW.status = 'held' AND NEW.released_at IS NOT NULL)
+    OR (NEW.status = 'expired' AND (OLD.expires_at IS NULL OR OLD.expires_at > clock_timestamp()))
+    OR (NEW.status = 'held' AND (NEW.expires_at IS NULL OR NEW.expires_at <= clock_timestamp())) THEN
+    RAISE EXCEPTION 'invalid_reservation_transition' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END
+$f304b_guard$;
+CREATE TRIGGER f304b_reservation_transition_guard
+  BEFORE UPDATE OR DELETE ON public.recovery_reservations
+  FOR EACH ROW EXECUTE FUNCTION public.f304b_reservation_transition_guard();
+
 ALTER TABLE public.recovered_physical_units ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.recovery_reservations ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.recovered_physical_units,public.recovery_reservations

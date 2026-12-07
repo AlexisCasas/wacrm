@@ -37,6 +37,11 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'F3-04B missing exclusive held-reservation index';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_trigger
+      WHERE tgrelid='public.recovery_reservations'::regclass
+        AND tgname='f304b_reservation_transition_guard' AND NOT tgisinternal) THEN
+    RAISE EXCEPTION 'F3-04B missing transition guard';
+  END IF;
   IF to_regprocedure('public.create_recovery_reservation(uuid,uuid,uuid,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'F3-04B unexpected live reservation RPC';
   END IF;
@@ -127,6 +132,32 @@ BEGIN
     requested_at,expires_at,reason
   ) VALUES(v_account,v_unit,'hold-second-0002','held',v_actor,
     v_now,v_now + INTERVAL '1 hour','second synthetic hold');
+  -- Historical rows cannot be reopened, changed, deleted, or expired early.
+  BEGIN
+    UPDATE public.recovery_reservations
+      SET status='held',released_at=NULL WHERE id=v_held;
+    RAISE EXCEPTION 'F3-04B released reservation unexpectedly reopened';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.recovery_reservations
+      SET operation_key='rewritten-00001' WHERE id=v_held;
+    RAISE EXCEPTION 'F3-04B reservation identity unexpectedly changed';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM public.recovery_reservations WHERE id=v_held;
+    RAISE EXCEPTION 'F3-04B reservation history unexpectedly deleted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.recovery_reservations
+      SET status='expired',released_at=clock_timestamp()
+      WHERE account_id=v_account AND operation_key='hold-second-0002';
+    RAISE EXCEPTION 'F3-04B active reservation expired before deadline';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
   BEGIN
     INSERT INTO public.recovery_reservations(
       account_id,physical_unit_id,operation_key,status,requested_by,
