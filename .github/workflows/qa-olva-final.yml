@@ -1,0 +1,139 @@
+name: QA olva final integration
+on:
+  push:
+    branches: [qa/olva-final-20261207]
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Start disposable Supabase
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Behaviour (permissions, photo, idempotency, Procesado, no WhatsApp)
+        run: psql "$(bash scripts/qa/voucher-drafts/db-url.sh)" -X -v ON_ERROR_STOP=1 -P pager=off -f scripts/qa/olva-confirm/confirm-test.sql
+      - name: Concurrency
+        if: always()
+        run: bash scripts/qa/olva-confirm/concurrency.sh
+      - name: Optional function rollback and re-apply (data kept)
+        if: always()
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          q() { psql "$url" -X -At -v ON_ERROR_STOP=1 -c "$1"; }
+          body() { q "select md5(prosrc) from pg_proc where proname='transition_manual_carrier_status'"; }
+          new="$(body)"; rows="$(q 'select count(*) from order_manual_packaging_confirmations')"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f scripts/qa/olva-confirm/rollback-function.sql
+          echo "after rollback: $(body) (production today: a56afa4fd1dc250ceeba53dad4ecf6fd)"
+          test "$(body)" = a56afa4fd1dc250ceeba53dad4ecf6fd
+          test "$(q 'select count(*) from order_manual_packaging_confirmations')" = "$rows"
+          awk '/^-- Finalize accepts the internal confirmation/{p=1} p' supabase/migrations/20261231000000_manual_packaging_confirm_without_whatsapp.sql | sed '1i BEGIN;' > reapply.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -f reapply.sql
+          test "$(body)" = "$new" && echo "ROLLBACK PASS"
+      - name: Existing manual-carrier SQL regressions
+        if: always()
+        run: |
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"; failed=0
+          for s in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence manual-corrections-test commercial-payment-pending-test; do
+            if psql "$url" -X -q -v ON_ERROR_STOP=1 -f "supabase/ci/$s.sql" > sql.log 2>&1; then echo "REGRESSION PASS $s"; else echo "REGRESSION FAIL $s"; grep -m3 ERROR sql.log; failed=1; fi
+          done
+          exit $failed
+  application:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Confirm route and updated UI expectations
+        run: npx vitest run manual-packaging/confirm/route.qa.test.ts src/components/orders/logistics/manual-operational-qa.test.tsx
+      - name: Typecheck and lint
+        if: always()
+        run: |
+          npx tsc --noEmit
+          npx eslint src/lib/orders src/components/orders src/app/api/orders/logistics
+      - name: Full unit suite
+        if: always()
+        run: npx vitest run
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: npm ci
+      - name: Disposable Supabase
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) exit 1;; esac
+          { echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"; echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"; echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"; } >> "$GITHUB_ENV"
+      - name: Build with the release public flags plus CONFIRM
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_CONFIRM_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED: 'true'
+        run: npm run build
+      - run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - run: node scripts/qa/olva-fix01/seed.mjs
+      - name: E2E confirm -> Procesado -> Finalizado
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-z.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-z.json
+          FIX01_PHASE: Z
+        run: |
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_CONFIRM_ENABLED=true \
+          WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true \
+          nohup npx next start -p 3100 > app-z.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - name: E2E server CONFIRM flag off
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-y.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-y.json
+          FIX01_PHASE: Y
+        run: |
+          bash scripts/qa/olva-fix01/stop-server.sh
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          nohup npx next start -p 3100 > app-y.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/olva-fix01/playwright.config.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: confirm-e2e
+          path: |
+            app-z.log
+            scripts/qa/olva-fix01/test-results-Z
+          retention-days: 3

@@ -130,6 +130,16 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(urls.filter((u) => u.endsWith("/manual-packaging/confirm"))).toHaveLength(1);
     expect(urls.some((u) => u.endsWith("/send"))).toBe(false);
   });
+  it("offers no confirmation while the public CONFIRM flag is off", async () => {
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_CONFIRM_ENABLED", "false");
+    mockPacking("packing");
+    mockedApi.mockResolvedValueOnce(success({ evidence: [{ id: "p1", original_filename: "foto.jpg" }] }) as never);
+    mockedApi.mockResolvedValue(success({ url: "https://signed.example/p1" }) as never);
+    render(<ManualPackagingQa orderId={orderId} />);
+    expect(await screen.findByTestId("selected-photo")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirmar embalaje" })).not.toBeInTheDocument();
+    vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_CONFIRM_ENABLED", "true");
+  });
   it("blocks operations when the server returns an unexpected status", async () => {
     mockPacking("not-a-status");
     render(<ManualPackagingQa orderId={orderId} />);
