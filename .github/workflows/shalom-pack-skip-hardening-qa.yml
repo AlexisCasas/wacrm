@@ -1,0 +1,121 @@
+name: SHALOM-PACK-SKIP-01 hardening QA
+
+# Disposable loopback Supabase + synthetic data on a GitHub-hosted runner. WhatsApp/Meta is simulated; no production secret, no deploy, nothing is
+# activated. Stacked on the release branch as deployed (6b31dc92, includes SHALOM-FIX-01) through a pointer branch.
+on:
+  pull_request:
+    branches: [base/shalom-pack-skip-hardening-20261207]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BASE_SHA: 6b31dc92
+  EXPECTED_NEW_MIGRATIONS: supabase/migrations/20261231000000_shalom_voucher_direct_hardening.sql
+
+jobs:
+  qa:
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Diff is scoped (no Shalom integration, no tracking UI, no Olva, no FIX-01, no send code)
+        run: |
+          set -euo pipefail
+          fail() { echo "GUARD FAILED: $1" >&2; exit 1; }
+          git merge-base --is-ancestor "$BASE_SHA" HEAD || fail "branch is not stacked on 6b31dc92"
+          git diff --name-status "$BASE_SHA"...HEAD
+          changed="$(git diff --name-only --diff-filter=DMRT "$BASE_SHA"...HEAD -- supabase/migrations/)"
+          [ -z "$changed" ] || fail "existing migrations touched: $changed"
+          actual="$(git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- supabase/migrations/)"
+          [ "$actual" = "$EXPECTED_NEW_MIGRATIONS" ] || fail "unexpected added migrations: $actual"
+          allowed='^(supabase/migrations/20261231000000_shalom_voucher_direct_hardening\.sql|supabase/ci/shalom-pack-skip-hardening\.sql|supabase/release/other-carriers-migration-manifest\.json|src/lib/orders/release-manifest\.test\.ts|src/lib/orders/logistics/(panel|packaging-skip\.qa\.test|packaging-skip-hardening\.qa\.test)\.ts|messages/(es|en)\.json|scripts/qa/pack-skip/[a-z.-]+|\.github/workflows/shalom-pack-skip-hardening-qa\.yml)$'
+          extra="$(git diff --name-only "$BASE_SHA"...HEAD | grep -Ev "$allowed" || true)"
+          [ -z "$extra" ] || fail "files outside the scope: $extra"
+          ! grep -nEi '^[[:space:]]*(delete|update|insert|truncate|drop|alter|grant|revoke)[[:space:]]+(from|into|table|function|execute|all|public\.)' "$EXPECTED_NEW_MIGRATIONS" | grep -v 'UPDATE public.order_logistics$' || fail "the migration must only replace the two functions"
+          [ "$(grep -c '^CREATE OR REPLACE FUNCTION' "$EXPECTED_NEW_MIGRATIONS")" = 2 ] || fail "expected exactly two functions"
+          node scripts/release/migration-ledger.cjs verify
+      - name: Typecheck and lint
+        run: |
+          npx tsc --noEmit
+          npx eslint src/lib/orders src/components/orders "src/app/api/orders/logistics"
+      - name: Disposable Supabase with all migrations (incl. the new one)
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: SQL guards (owner/body/EXECUTE of the two functions, SHALOM-FIX-01 grants, Olva)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in shalom-pack-skip-hardening shalom-fix01-grants verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test quick-reply-payment-marker-test payment-pending-visibility-test; do
+            echo "== $script"
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - name: SHALOM-PACK-SKIP-01 QA (real stack, simulated WhatsApp)
+        run: npx vitest run src/lib/orders/logistics/packaging-skip.qa.test.ts src/lib/orders/logistics/packaging-skip-hardening.qa.test.ts --no-file-parallelism
+      - name: Regression (SHALOM-FIX-01, logistics, Shalom, payments, Olva, UI)
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/orders/shalom --no-file-parallelism
+          npx vitest run src/lib/orders/logistics --no-file-parallelism
+          npx vitest run src/lib/orders/payments --no-file-parallelism
+          npx vitest run src/lib/orders/release-manifest.test.ts
+          npx vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts src/lib/orders/manual-packaging-evidence.test.ts src/lib/orders/manual-carrier-template-safety.test.ts src/lib/orders/manual-carrier-route-gates.test.ts src/lib/orders/manual-carrier-corrections.test.ts src/lib/orders/manual-carrier-error-messages.test.ts
+          npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics src/components/inbox/inbox-carrier-shipping.test.tsx
+      - name: Production build
+        run: npm run build
+      - name: Install Chromium
+        run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - name: Seed synthetic accounts
+        run: node scripts/qa/olva-fix01/seed.mjs
+      - name: Browser QA with screenshots (simulated WhatsApp)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta-ps.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-ps.json
+          SHOTS: ${{ github.workspace }}/qa-screenshots
+        run: |
+          set -euo pipefail
+          echo '{"mode":"ok"}' > "$META_MOCK_CONTROL"
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          nohup npx next start -p 3100 > app-ps.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/pack-skip/playwright.config.mjs
+      - name: Stop server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pack-skip-hardening-evidence
+          path: |
+            qa-screenshots
+            scripts/qa/pack-skip/test-results
+            app-ps.log
+          if-no-files-found: ignore

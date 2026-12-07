@@ -3113,6 +3113,7 @@
       "voucher_render_too_large": "La imagen generada del voucher supera el tamaño permitido.",
       "template_header_mismatch": "La plantilla configurada no tiene el encabezado esperado.",
       "evidence_required": "Elige la evidencia antes de enviar la plantilla.",
+      "packaging_not_required": "Este pedido usa el flujo simplificado: no requiere embalaje. Envía el voucher para dejarlo listo para despacho.",
       "already_ready": "Este pedido ya está listo para despacho.",
       "order_without_conversation": "Este pedido no tiene conversación vinculada.",
       "message_not_found": "No se encontró ese mensaje en la conversación del pedido.",
