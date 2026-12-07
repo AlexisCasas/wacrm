@@ -8,6 +8,7 @@ on:
       - supabase/**
       - src/lib/orders/**
       - scripts/qa/shalom-historical/**
+      - scripts/ops/shalom-historical/**
       - .github/workflows/shalom-historical-qa.yml
   workflow_dispatch:
 

@@ -3,6 +3,8 @@
  * Recovery of historical Shalom guides in supervised batches, with the real poller and the FAKE provider on a disposable local stack.
  * Synthetic data only: no Shalom, no WhatsApp, no production. Skipped unless LOCAL_URL is set.
  */
+import { execFileSync } from 'node:child_process'
+
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { uploadVoucher } from '@/lib/orders/logistics/documents'
@@ -160,6 +162,22 @@ describe.skipIf(!QA_ENABLED)('Shalom historical recovery: batches of five, silen
     expect(r.data).toMatchObject({ ok: true })
     await settings({ shalom_auto_register_from_voucher: true })
     expect(await outcomes([closed.order], false)).toEqual(['eligible_register'])
+    expect(await shipment(closed.order)).toBeNull()
+  })
+
+  it.skipIf(!process.env.DB)('the operator script registers a whole batch or nothing', async () => {
+    const apply = (orders: string[]) => execFileSync('psql', [process.env.DB!, '-X', '-v', `account=${w.acc}`, '-v', `actor=${w.sup.id}`, '-v', `orders=${orders.join(',')}`, '-f', 'scripts/ops/shalom-historical/apply-batch.sql'], { stdio: 'pipe' }).toString()
+    await settings({ shalom_auto_register_from_voucher: false })
+    const good = await validated('script-good')
+    const closed = await validated('script-closed', mkNum(), await conversation('script-closed'))
+    const other = await validated('script-other')
+    expect((await w.admin.rpc('close_order_administratively', { p_account: w.acc, p_actor: w.logi.id, p_order: closed.order })).data).toMatchObject({ ok: true })
+    await settings({ shalom_auto_register_from_voucher: true })
+    expect(() => apply([good.order, closed.order])).toThrow(/administratively closed/)
+    expect(() => apply([good.order, batch[0].order])).toThrow(/batch_aborted_before_writing/)
+    expect(await shipment(good.order)).toBeNull()
+    apply([good.order, other.order])
+    for (const x of [good, other]) expect(await shipment(x.order)).toMatchObject({ historical_first_status_pending: true })
     expect(await shipment(closed.order)).toBeNull()
   })
 
