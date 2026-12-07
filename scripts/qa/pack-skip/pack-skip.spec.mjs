@@ -44,7 +44,7 @@ async function drawer(page, name) {
   await page.goto('/confirmed-orders')
   await page.getByRole('button', { name: `Ver el pedido de ${name}` }).click()
   const d = page.getByRole('dialog', { name: /detalle/i })
-  await expect(d.getByRole('button', { name: /Enviar voucher|Voucher enviado|Reintentar voucher/ })).toBeVisible({ timeout: 30_000 })
+  await expect(d.getByRole('button', { name: /^(Enviar voucher|Voucher enviado|Reintentar voucher)$/ })).toBeVisible({ timeout: 30_000 })
   return d
 }
 const shot = async (d, file) => d.screenshot({ path: `${SHOTS}/${file}.png`, animations: 'disabled' })
@@ -82,7 +82,7 @@ test('simplified order: no packaging from the start, endpoint refuses, send make
   expect(await lg(id)).toBeNull()
   await expect(d.getByText('Embalaje en proceso')).toHaveCount(0)
   await expect(d.getByRole('heading', { name: 'Embalaje', exact: true })).toHaveCount(0)
-  await expect(d.getByRole('button', { name: 'Enviar voucher' })).toBeDisabled()
+  await expect(d.getByRole('button', { name: 'Enviar voucher', exact: true })).toBeDisabled()
   await shot(d, '2-simplificado-pendiente-voucher')
 
   await validateVoucher(page, id)
@@ -102,15 +102,15 @@ test('simplified order: no packaging from the start, endpoint refuses, send make
   await setSwitch(null)
   setMode('reject')
   const before = metaCalls().length
-  await d.getByRole('button', { name: 'Enviar voucher' }).click()
-  await expect(d.getByRole('button', { name: 'Reintentar voucher' })).toBeVisible({ timeout: 30_000 })
+  await d.getByRole('button', { name: 'Enviar voucher', exact: true }).click()
+  await expect(d.getByRole('button', { name: 'Reintentar voucher', exact: true })).toBeVisible({ timeout: 30_000 })
   expect(await lg(id)).toMatchObject({ status: 'voucher_validated' })
   await shot(d, '4-envio-fallido-no-avanza')
 
   // retry succeeds -> ready for dispatch, one message
   setMode('ok')
-  await d.getByRole('button', { name: 'Reintentar voucher' }).click()
-  await expect(d.getByRole('button', { name: 'Voucher enviado' })).toBeVisible({ timeout: 30_000 })
+  await d.getByRole('button', { name: 'Reintentar voucher', exact: true }).click()
+  await expect(d.getByRole('button', { name: 'Voucher enviado', exact: true })).toBeVisible({ timeout: 30_000 })
   await expect.poll(async () => (await lg(id)).status).toBe('ready_for_dispatch')
   expect(metaCalls().length - before).toBe(2)
   d = await drawer(page, 'Simplificado Prueba')
@@ -125,7 +125,7 @@ test('uncertain send: the order does not advance and a person must resolve it', 
   await validateVoucher(page, id)
   const d = await drawer(page, 'Incierto Prueba')
   setMode('timeout')
-  await d.getByRole('button', { name: 'Enviar voucher' }).click()
+  await d.getByRole('button', { name: 'Enviar voucher', exact: true }).click()
   await expect(d.getByRole('button', { name: 'Sí se envió' })).toBeVisible({ timeout: 30_000 })
   expect(await lg(id)).toMatchObject({ status: 'voucher_validated' })
   await shot(d, '6-envio-incierto-no-avanza')
