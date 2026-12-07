@@ -11,7 +11,6 @@ import { api, LOGISTICS_CHANGED_EVENT, newRequestKey, notifyLogisticsChanged } f
 // Both corresponding server endpoints must be independently enabled on isolated QA.
 
 type Receipt = { id: string; original_filename: string };
-type Evidence = { id: string; original_filename: string; created_at?: string };
 type Phase = "loading" | "ready" | "packing" | "processed" | "blocked";
 type RestartEntry = { id: string; reason: string; actor_name: string | null; historical_photo_count: number; created_at: string };
 const REASON_MAX = 500;
@@ -31,8 +30,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [evidence, setEvidence] = useState<Evidence[]>([]);
-  const [historicalPhotos, setHistoricalPhotos] = useState(0);
+  const [chatPhotoSent, setChatPhotoSent] = useState(false);
   const [exactStatus, setExactStatus] = useState("pending");
   const [restartOpen, setRestartOpen] = useState(false);
   const [restartReason, setRestartReason] = useState("");
@@ -41,9 +39,6 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const [restarts, setRestarts] = useState<RestartEntry[]>([]);
   const restartKeyRef = useRef(newRequestKey());
   const confirmKeyRef = useRef(newRequestKey());
-  const uploadKeyRef = useRef(newRequestKey());
-  const [previewUrl, setPreviewUrl] = useState<{ id: string; url: string } | null>(null);
-  const selected = evidence[0];
 
   useEffect(() => {
     if (!qaPackaging) return;
@@ -67,17 +62,6 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         setError("No se pudieron verificar boletas y estado. Acciones bloqueadas.");
         setPhase("blocked");
         return;
-      }
-      if (state.body.status === "packing") {
-        const photos = await api<{ evidence: Evidence[]; historical_evidence?: Evidence[] }>(
-          `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`,
-        );
-        if (cancelled) return;
-        // Only photos of the CURRENT cycle are ever offered; earlier ones are history.
-        setEvidence(photos.ok && Array.isArray(photos.body.evidence) ? photos.body.evidence : []);
-        setHistoricalPhotos(photos.ok && Array.isArray(photos.body.historical_evidence) ? photos.body.historical_evidence.length : 0);
-      } else {
-        setEvidence([]);
       }
       setExactStatus(state.body.status);
       if (QA_RESTART) {
@@ -104,14 +88,6 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     };
   }, [orderId, qaPackaging]);
 
-  useEffect(() => {
-    if (!selected) return;
-    let cancelled = false;
-    void api<{ url?: string }>(`/api/orders/logistics/orders/${orderId}/manual-packaging/evidence/${selected.id}/url`)
-      .then((r) => { if (!cancelled && r.ok && r.body.url) setPreviewUrl({ id: selected.id, url: r.body.url }); });
-    return () => { cancelled = true; };
-  }, [orderId, selected]);
-
   const start = async () => {
     if (phase !== "ready" || !receiptId || busy) return;
     if (!window.confirm("¿Iniciar embalaje manual usando esta boleta de transporte? No valida el pago.")) return;
@@ -137,37 +113,15 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     notifyLogisticsChanged(orderId);
   };
 
-  const uploadPhoto = async (file: File | undefined) => {
-    if (!file || phase !== "packing" || busy) return;
-    setBusy(true);
-    setError("");
-    const form = new FormData();
-    form.append("file", file);
-    form.append("request_key", uploadKeyRef.current);
-    const response = await api<{ evidence: Evidence }>(
-      `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`,
-      { method: "POST", body: form },
-    );
-    setBusy(false);
-    if (!response.ok) {
-      setError("No se pudo guardar la foto (solo JPG o PNG). Inténtalo de nuevo.");
-      // A rejected key may be bound to different content: use a fresh one next time.
-      uploadKeyRef.current = newRequestKey();
-      return;
-    }
-    uploadKeyRef.current = newRequestKey();
-    notifyLogisticsChanged(orderId);
-  };
-
   const confirmPackaging = async () => {
-    if (!confirmEnabled || phase !== "packing" || busy || !selected) return;
-    if (!window.confirm(`¿Confirmar internamente el embalaje con la foto "${selected.original_filename}"? No se enviará ningún WhatsApp ni plantilla.`)) return;
+    if (!confirmEnabled || phase !== "packing" || busy || !chatPhotoSent) return;
+    if (!window.confirm("¿Confirmar que el paquete está embalado y que enviaste su foto directamente por el chat? La confirmación no envía WhatsApp ni plantillas.")) return;
     setBusy(true);
     setError("");
     const response = await api<{ status: string; order_status: string; confirmation_id: string }>(
       `/api/orders/logistics/orders/${orderId}/manual-packaging/confirm`,
       { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ request_key: confirmKeyRef.current, evidence_id: selected.id }) },
+        body: JSON.stringify({ request_key: confirmKeyRef.current, chat_photo_attested: true }) },
     );
     setBusy(false);
     if (!response.ok || response.body.status !== "confirmed" ||
@@ -207,12 +161,10 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     // New cycle: nothing from the previous one may be reused by accident (keys, photo, receipt choice).
     restartKeyRef.current = newRequestKey();
     confirmKeyRef.current = newRequestKey();
-    uploadKeyRef.current = newRequestKey();
     setRestartOpen(false);
     setRestartReason("");
     setReceiptId("");
-    setEvidence([]);
-    setPreviewUrl(null);
+    setChatPhotoSent(false);
     setError("");
     setRestartNotice("Embalaje reiniciado. Las fotos anteriores quedan solo como historial. Elige una boleta vigente para empezar de nuevo.");
     notifyLogisticsChanged(orderId);
@@ -243,25 +195,15 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
           onClick={() => void start()}>Iniciar embalaje manual</Button>
       </>}
       {phase === "packing" && <>
-        <label htmlFor={`manual-packing-photo-${orderId}`} className="block text-xs">
-          Foto del paquete embalado (JPG o PNG)
+        <p className="text-[11px] text-muted-foreground">Envía la foto del paquete directamente por el chat. No hace falta cargarla nuevamente aquí.</p>
+        <label className="flex items-start gap-2 text-xs">
+          <input type="checkbox" checked={chatPhotoSent} disabled={busy}
+            onChange={(e) => setChatPhotoSent(e.target.checked)} />
+          Confirmo que envié la foto del paquete por el chat.
         </label>
-        <input id={`manual-packing-photo-${orderId}`} type="file" accept="image/jpeg,image/png"
-          capture="environment" disabled={busy} className="block w-full text-xs"
-          onChange={(e) => { void uploadPhoto(e.target.files?.[0]); e.target.value = ""; }} />
-        {selected ? <div className="space-y-1" data-testid="selected-photo">
-          <p className="text-[11px] text-muted-foreground">
-            {`Se confirmará el embalaje con esta foto (la más reciente${evidence.length > 1 ? `, de ${evidence.length} subidas` : ""}): ${selected.original_filename}`}
-            {selected.created_at ? ` · ${new Date(selected.created_at).toLocaleString("es-PE")}` : ""}
-          </p>
-          {previewUrl?.id === selected.id && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={previewUrl.url} alt="Foto del paquete embalado" className="max-h-40 rounded border border-border" />
-          )}
-        </div> : <p className="text-[11px] text-muted-foreground">Falta la foto del paquete.</p>}
       </>}
       {phase === "packing" && confirmEnabled && <Button type="button" variant="outline" size="sm"
-        disabled={busy || !selected} onClick={() => void confirmPackaging()}>
+        disabled={busy || !chatPhotoSent} onClick={() => void confirmPackaging()}>
         {busy ? "Confirmando…" : "Confirmar embalaje"}
       </Button>}
       {phase === "processed" && <p role="status" className="text-xs">
@@ -278,7 +220,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
           {restartOpen && (
             <div role="dialog" aria-label="Reiniciar embalaje" className="space-y-2">
               <p className="text-[11px] text-muted-foreground">
-                El pedido vuelve a «antes del embalaje». No cambia el pago. Las fotos y envíos anteriores quedan en el historial y no se reutilizan.
+                El pedido vuelve a «antes del embalaje». No cambia el pago. Los registros y envíos anteriores permanecen en el historial.
               </p>
               <label htmlFor={`restart-reason-${orderId}`} className="block text-xs font-medium">Motivo de corrección</label>
               <textarea id={`restart-reason-${orderId}`} value={restartReason} maxLength={REASON_MAX} rows={2}
@@ -296,12 +238,9 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
         </div>
       )}
       {restartNotice && <p role="status" className="text-xs">{restartNotice}</p>}
-      {QA_RESTART && (restarts.length > 0 || historicalPhotos > 0) && (
+      {QA_RESTART && restarts.length > 0 && (
         <div className="space-y-1" aria-label="Historial de reinicios de embalaje">
           <p className="text-xs font-semibold">Correcciones de embalaje</p>
-          {historicalPhotos > 0 && phase === "packing" && (
-            <p className="text-[11px] text-muted-foreground">{historicalPhotos} foto(s) de un embalaje anterior se conservan como historial y no se pueden enviar.</p>
-          )}
           {restarts.map((r) => (
             <p key={r.id} className="rounded-md border border-border p-2 text-[11px] text-muted-foreground">
               Reiniciado {new Date(r.created_at).toLocaleString("es-PE")}{r.actor_name ? ` por ${r.actor_name}` : ""}

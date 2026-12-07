@@ -79,23 +79,21 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(ManualPackagingQa).toBeTypeOf("function");
     expect(ManualStatusQa).toBeTypeOf("function");
   });
-  it("restores packing on remount without starting packaging again", async () => {
+  it("restores packing without requesting or uploading a duplicate parcel photo", async () => {
     mockPacking("packing");
-    mockedApi.mockResolvedValueOnce(success({ evidence: [{ id: "p1", original_filename: "foto.jpg" }] }) as never);
-    mockedApi.mockResolvedValueOnce(success({ url: "https://signed.example/p1" }) as never);
-    render(<ManualPackagingQa orderId={orderId} />);
-    expect(await screen.findByRole("button", { name: "Confirmar embalaje" })).toBeEnabled();
-    expect(await screen.findByAltText(/Foto del paquete embalado/)).toHaveAttribute("src", "https://signed.example/p1");
-    expect(screen.getByTestId("selected-photo")).toHaveTextContent("Se confirmará el embalaje con esta foto (la más reciente): foto.jpg");
-    expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
-    expectReadOnlyCalls([documentsUrl, statusUrl, `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence`, `/api/orders/logistics/orders/${orderId}/manual-packaging/evidence/p1/url`]);
-  });
-  it("blocks the confirmation until a packed-parcel photo exists", async () => {
-    mockPacking("packing");
-    mockedApi.mockResolvedValueOnce(success({ evidence: [] }) as never);
     render(<ManualPackagingQa orderId={orderId} />);
     expect(await screen.findByRole("button", { name: "Confirmar embalaje" })).toBeDisabled();
-    expect(screen.getByText("Falta la foto del paquete.")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Foto del paquete embalado/)).not.toBeInTheDocument();
+    expect(screen.getByText(/No hace falta cargarla nuevamente aquí/)).toBeInTheDocument();
+    expectReadOnlyCalls([documentsUrl, statusUrl]);
+  });
+  it("requires confirmation that the parcel photo was sent via chat", async () => {
+    mockPacking("packing");
+    render(<ManualPackagingQa orderId={orderId} />);
+    const button = await screen.findByRole("button", { name: "Confirmar embalaje" });
+    expect(button).toBeDisabled();
+    screen.getByRole("checkbox", { name: /Confirmo que envié la foto/ }).click();
+    expect(button).toBeEnabled();
   });
   it("does not start or resend a processed manual order", async () => {
     mockPacking("processed");
@@ -118,11 +116,11 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
   it("confirms through the internal endpoint only, never the WhatsApp send", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     mockPacking("packing");
-    mockedApi.mockResolvedValueOnce(success({ evidence: [{ id: "p1", original_filename: "foto.jpg" }] }) as never);
-    mockedApi.mockResolvedValueOnce(success({ url: "https://signed.example/p1" }) as never);
     mockedApi.mockResolvedValue(success({ status: "confirmed", order_status: "processed", confirmation_id: "c1" }) as never);
     render(<ManualPackagingQa orderId={orderId} />);
     const button = await screen.findByRole("button", { name: "Confirmar embalaje" });
+    expect(button).toBeDisabled();
+    screen.getByRole("checkbox", { name: /Confirmo que envié la foto/ }).click();
     await waitFor(() => expect(button).toBeEnabled());
     button.click();
     expect(await screen.findByText(/Pedido Procesado/)).toBeInTheDocument();

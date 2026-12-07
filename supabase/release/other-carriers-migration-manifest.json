@@ -164,7 +164,7 @@
     {
       "version": "20261231000000",
       "file": "20261231000000_manual_packaging_confirm_without_whatsapp.sql",
-      "sha256": "e9af8d8d0e1667a17ca8b743ebf320997f477e8d6180ef013bb93a37490cb70c",
+      "sha256": "5a6d10bd5fda9c3493fe65ea02a101875525cafbd52740beda932d4ad65c0144",
       "note": "OLVA-CONFIRM-01 incremental, additive: internal packaging confirmation and immutable audit; manual agencies only, no WhatsApp send; finalize also accepts the current-cycle internal confirmation"
     }
   ]

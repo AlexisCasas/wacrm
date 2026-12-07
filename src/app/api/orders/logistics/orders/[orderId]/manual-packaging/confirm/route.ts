@@ -25,18 +25,18 @@ export async function POST(request: Request, { params }: { params: Promise<{ ord
     if (!rate.success) return rateLimitResponse(rate) as NextResponse
     const body = await readJsonObject(request)
     const key = body?.request_key
-    const evidenceId = body?.evidence_id
+    const chatPhotoAttested = body?.chat_photo_attested === true
     if (typeof key !== 'string' || !REQUEST_KEY_PATTERN.test(key)) {
       return NextResponse.json({ error: 'invalid_request_key' }, { status: 400 })
     }
-    if (!isUuid(evidenceId)) return NextResponse.json({ error: 'invalid_evidence_id' }, { status: 400 })
-    // Order, actor, account, current-cycle photo, and concurrency are validated
-    // again atomically by the database under the per-order advisory lock.
+    if (!chatPhotoAttested) return NextResponse.json({ error: 'chat_photo_attestation_required' }, { status: 400 })
+    // The worker attests to sending a photo in chat; WhatsApp delivery is not verified here.
+    // Order, actor, receipt, status and concurrency are validated by the database.
     const { data, error } = await supabaseAdmin().rpc('confirm_manual_carrier_packaging', {
       p_account: auth.ctx.accountId,
       p_actor: auth.ctx.userId,
       p_order: orderId,
-      p_evidence: evidenceId,
+      p_evidence: null,
       p_request_key: key,
     })
     if (error) {
