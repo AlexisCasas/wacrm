@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { uploadVoucher } from '@/lib/orders/logistics/documents'
 import { reviewDocument } from '@/lib/orders/logistics/review'
+import { enablePayments } from '@/lib/orders/payments/test-support/payments-ops'
 import { createWorld, pdfBytes, QA_ENABLED, type QaWorld } from '@/lib/orders/logistics/test-support/qa-env'
 import { readShalomConfig } from '@/lib/orders/shalom/config'
 import { runShalomTick } from '@/lib/orders/shalom/poller'
@@ -148,6 +149,7 @@ describe.skipIf(!QA_ENABLED)('Shalom historical recovery: batches of five, silen
     const a = await validated('dup-a', numero)
     const b = await validated('dup-b', numero)
     const cancelled = await validated('cancelled')
+    await enablePayments(w, w.acc) // cancelling goes through the payments actor check
     const c = await w.admin.rpc('cancel_order_confirmation', { p_account: w.acc, p_actor: w.sup.id, p_order: cancelled.order, p_reason: 'cliente desistio', p_ack_paid: true, p_now: now().toISOString() })
     expect(c.error).toBeNull()
     await settings({ shalom_auto_register_from_voucher: true })
