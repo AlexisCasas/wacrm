@@ -30,9 +30,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
         .eq('account_id', auth.ctx.accountId).eq('order_id', orderId).maybeSingle(),
       auth.ctx.supabase.from('profiles').select('operational_role')
         .eq('account_id', auth.ctx.accountId).eq('user_id', auth.ctx.userId).maybeSingle(),
-      auth.ctx.supabase.from('order_manual_carrier_receipt_dispatches').select('id')
+      // The UI should not enable Procesado for a subsequently withdrawn boleta.
+      // The transition RPC independently re-checks the same rule under lock.
+      auth.ctx.supabase.from('order_manual_carrier_receipt_dispatches').select('document_id')
         .eq('account_id', auth.ctx.accountId).eq('order_id', orderId)
-        .eq('status', 'sent').limit(1),
+        .eq('status', 'sent').limit(30),
     ])
     if (mode.error || packing.error || actor.error || dispatch.error) {
       return NextResponse.json({ error: 'manual_status_unavailable' }, { status: 503 })
@@ -46,10 +48,21 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     if (!['pending', 'packing', 'processed', 'finalized'].includes(status)) {
       return NextResponse.json({ error: 'manual_status_inconsistent' }, { status: 503 })
     }
+    const sentIds = [...new Set((dispatch.data ?? []).map((d) => d.document_id))]
+    let canProcess = false
+    if (sentIds.length > 0 && ['pending', 'packing'].includes(status)) {
+      const withdrawals = await auth.ctx.supabase.from('order_manual_carrier_document_withdrawals')
+        .select('document_id').eq('account_id', auth.ctx.accountId).in('document_id', sentIds)
+      if (withdrawals.error) {
+        return NextResponse.json({ error: 'manual_status_unavailable' }, { status: 503 })
+      }
+      const withdrawnIds = new Set((withdrawals.data ?? []).map((d) => d.document_id))
+      canProcess = sentIds.some((id) => !withdrawnIds.has(id))
+    }
     return NextResponse.json({
       status,
       can_reopen: actor.data?.operational_role === 'supervisor',
-      can_process: dispatch.data?.length === 1,
+      can_process: canProcess,
       restarted: stored === 'restarted',
     }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
