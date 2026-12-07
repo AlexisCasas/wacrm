@@ -242,7 +242,7 @@ ROLLBACK;
 DO $f304c_post$
 BEGIN
   IF to_regclass('public.f304c_resale_link_reconciliation') IS NOT NULL OR
-  IF to_regclass('public.recovery_resale_links') IS NOT NULL OR
+     to_regclass('public.recovery_resale_links') IS NOT NULL OR
      to_regclass('public.recovered_physical_units') IS NOT NULL OR
      to_regclass('public.recovery_reservations') IS NOT NULL THEN
     RAISE EXCEPTION 'F3-04C staged tables survived rollback';
