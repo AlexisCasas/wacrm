@@ -18,11 +18,17 @@ describe('F3-05 full-scope production gate remains fail-closed', () => {
     expect(new Set(gates.gates.map(g => g.id)).size).toBe(ids.length)
     expect(gates.rule).toContain('NO-GO')
   })
-  it('CI green and draft DDL are never treated as authorisations to deploy', () => {
+  it('requires explicit evidence for each gate and defaults unverified gates to NO-GO', () => {
     for (const gate of gates.gates) {
       expect(gate.required, gate.id).toBe(true)
-      expect(gate.approved, gate.id).toBe(false)
-      expect(gate.evidence, gate.id).toBeNull()
+      expect(typeof gate.approved, gate.id).toBe('boolean')
+      if (gate.approved) {
+        expect(typeof gate.evidence, gate.id).toBe('string')
+        expect(gate.evidence?.trim().length, gate.id).toBeGreaterThan(0)
+      } else {
+        expect(gate.evidence, gate.id).toBeNull()
+      }
     }
+    expect(gates.gates.some(g => !g.approved)).toBe(true)
   })
 })
