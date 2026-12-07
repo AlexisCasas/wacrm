@@ -140,7 +140,7 @@
     {
       "version": "20261229000000",
       "file": "20261229000000_order_admin_closure.sql",
-      "sha256": "80ba26c35e8f87d9b9b4989239dae23fc18f63d67cb45e9ca760916db7f0237e",
+      "sha256": "44f35ab7536660bd6b6531fce8255dd361f176f5e827ef4163ba15aa09d5f0b0",
       "note": "LOGISTICS-CLOSE-01 incremental, additive: order_admin_closures + close_order_administratively + read models wrapped to show administratively closed orders as Finalizado; applied once AFTER the other post-release migrations"
     },
     {

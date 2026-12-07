@@ -59,7 +59,7 @@ jobs:
           # files added/changed on top of #276 must be EXACTLY the union of the three approved PRs (+ this workflow and its compat script)
           union="$(for pr in dde74de9e644e89bb0e59f9bb302e6be17771d3f 96c5ea28ab9233c5455e9c57675867a0f6c9ffa6 88921b81ed2771f6e292999dc11a06afaafecffe; do git diff --name-only "$BASE_SHA" "$pr"; done | sort -u)"
           mine="$(git diff --name-only "$BASE_SHA" HEAD | sort)"
-          extra="$(comm -13 <(printf '%s\n' "$union") <(printf '%s\n' "$mine") | grep -Ev '^(\.github/workflows/release-four-(qa|image)\.yml|scripts/qa/release-four/[a-z.-]+|docs/release-four/.*)$' || true)"
+          extra="$(comm -13 <(printf '%s\n' "$union") <(printf '%s\n' "$mine") | grep -Ev '^(\.github/workflows/release-four-(qa|image|cpu-joint-qa)\.yml|scripts/qa/release-four/[a-z.-]+|docs/release-four/.*)$' || true)"
           [ -z "$extra" ] || fail "files outside the four approved improvements: $extra"
           missing="$(comm -23 <(printf '%s\n' "$union") <(printf '%s\n' "$mine"))"
           [ -z "$missing" ] || fail "approved files missing from the integration: $missing"

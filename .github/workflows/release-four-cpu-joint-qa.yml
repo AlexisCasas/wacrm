@@ -1,0 +1,226 @@
+name: RELEASE-FOUR + CPU-01/02 joint compatibility QA
+
+# QA only. GitHub-hosted runner, disposable loopback Supabase, synthetic data, no secrets, no production access, no deploy.
+# Replays the PRODUCTION lineage exactly: base migrations (without the five) -> CPU-01 + CPU-02 production migrations (PR #296 @3382e29a, verified by sha256)
+# -> the five post-release migrations. Then proves CPU-01/02 survive and that the four improvements and CPU-02 (HTTP + Realtime) work together.
+on:
+  pull_request:
+    branches: [feat/release-four-improvements-20261205]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CPU_PR_SHA: 3382e29a7fe1cef41d4eda08110916847a93d1a0
+  CPU01_SHA256: 4750235fe6176ec05bbb660dcea00ce9fea0357afa594de6ec16a248c71f9aeb
+  CPU02_SHA256: c5b1f3c6d7931508b19142cd45a0ecadd9d5574758e3d4de84b1c85ae7cd74ac
+  PROD_SHA: a3aab7a1c9723e4876fa3e560871e3336774f3d3
+
+jobs:
+  joint:
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      WACRM_MANUAL_CARRIER_SEND_ENABLED: 'false'
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Fetch the CPU-01/02 production migrations and QA scripts (PR #296 commit, verified by sha256)
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$CPU_PR_SHA"
+          git archive "$CPU_PR_SHA" ops/cpu01-cpu02 scripts/qa/cpu02-http scripts/qa/cpu02-realtime scripts/qa/cpu-baseline/cpu02 | tar -x
+          echo "$CPU01_SHA256  ops/cpu01-cpu02/migrations/20261226000001_cpu01_inbox_order_states_early_filter.sql" | sha256sum -c -
+          echo "$CPU02_SHA256  ops/cpu01-cpu02/migrations/20261226000002_cpu02_conversations_select_cached_context.sql" | sha256sum -c -
+      - name: Static check - the package rollback SQL must not be usable as-is over CPU-01/02
+        run: |
+          echo '--- docs/release-four/release-four-rollback.sql references to CPU objects:'
+          grep -n -i -E 'inbox_conversation_order_states|conversations_select|wacrm_rls_ctx' docs/release-four/release-four-rollback.sql || echo '(none)'
+      - name: Disposable Supabase with the BASE migrations only (the five are applied later, in order, by psql)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/five"
+          for v in 20261226000000 20261226000001 20261227000000 20261228000000 20261229000000; do mv supabase/migrations/${v}_*.sql "$RUNNER_TEMP/five/"; done
+          ls "$RUNNER_TEMP/five"
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy > "$RUNNER_TEMP/start.log" 2>&1 || { tail -n 35 "$RUNNER_TEMP/start.log" | sed -E 's/eyJ[A-Za-z0-9_.-]{20,}/[REDACTED]/g'; exit 1; }
+          supabase db reset --local --no-seed > "$RUNNER_TEMP/reset.log" 2>&1 || { tail -n 35 "$RUNNER_TEMP/reset.log"; exit 1; }
+          curl -fsS http://127.0.0.1:54321/auth/v1/health > /dev/null
+          supabase status -o env > "$RUNNER_TEMP/keys.env"
+      - name: Baseline (original RLS, pre CPU) - HTTP and Realtime
+        env: { CPU02_FULLSTACK_QA: 'true' }
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/keys.env"; set +a
+          export LOCAL_URL='http://127.0.0.1:54321' LOCAL_ANON="$ANON_KEY" LOCAL_SERVICE="$SERVICE_ROLE_KEY"
+          CPU02_HTTP_PHASE=baseline node scripts/qa/cpu02-http/postgrest-e2e.cjs
+          node scripts/qa/cpu02-realtime/conversation-handoff-realtime.cjs
+          node scripts/qa/cpu02-realtime/conversation-routing-realtime.cjs
+      - name: Apply the CPU-01 and CPU-02 production migrations (their own guards check the installed state)
+        run: |
+          set -euo pipefail
+          for f in ops/cpu01-cpu02/migrations/20261226000001_*.sql ops/cpu01-cpu02/migrations/20261226000002_*.sql; do
+            docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < "$f" > /dev/null
+          done
+          bash scripts/qa/release-four/cpu-joint-fingerprint.sh | tee "$RUNNER_TEMP/fp-after-cpu.txt" | sed -E 's/\|[0-9a-f]{32}$/|<md5>/'
+      - name: Apply the five post-release migrations in order (exact files of this branch)
+        run: |
+          set -euo pipefail
+          for f in $(ls "$RUNNER_TEMP"/five/*.sql | sort); do
+            echo "applying $(basename "$f") sha256=$(sha256sum "$f" | cut -c1-16)"
+            docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < "$f" > /dev/null
+          done
+          bash scripts/qa/release-four/cpu-joint-fingerprint.sh > "$RUNNER_TEMP/fp-after-five.txt"
+      - name: CPU-01/02 intact after the five migrations (fingerprint comparison)
+        run: bash scripts/qa/release-four/cpu-joint-assert.sh "$RUNNER_TEMP/fp-after-cpu.txt" "$RUNNER_TEMP/fp-after-five.txt"
+      - name: Four-improvements SQL QA on top of CPU-01/02
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test manual-receipt-resolution-test quick-reply-payment-marker-test payment-pending-visibility-test; do
+            echo "== $script"; psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql" > /dev/null
+          done
+      - name: CPU-02 after everything - HTTP (baseline == variant) and Realtime
+        env: { CPU02_FULLSTACK_QA: 'true' }
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/keys.env"; set +a
+          export LOCAL_URL='http://127.0.0.1:54321' LOCAL_ANON="$ANON_KEY" LOCAL_SERVICE="$SERVICE_ROLE_KEY"
+          CPU02_HTTP_PHASE=variant node scripts/qa/cpu02-http/postgrest-e2e.cjs
+          node scripts/qa/cpu02-http/compare.cjs "$RUNNER_TEMP/cpu02-http-baseline.json" "$RUNNER_TEMP/cpu02-http-variant.json"
+          node scripts/qa/cpu02-realtime/conversation-handoff-realtime.cjs
+          node scripts/qa/cpu02-realtime/conversation-routing-realtime.cjs
+      - name: Four improvements on the real local stack (Finalizar pedido, Shalom packaging, Olva resolution) + Inbox/order-state regression
+        run: |
+          set -euo pipefail
+          set -a; source "$RUNNER_TEMP/keys.env"; set +a
+          # The real-stack suites only accept the loopback ports 55321/57321: forward 55321 to the local API (loopback only).
+          sudo apt-get install -y -qq socat
+          nohup socat TCP-LISTEN:55321,bind=127.0.0.1,fork,reuseaddr TCP:127.0.0.1:54321 > /dev/null 2>&1 &
+          sleep 1
+          export API_URL='http://127.0.0.1:55321'
+          export LOCAL_URL="$API_URL" LOCAL_ANON="$ANON_KEY" LOCAL_SERVICE="$SERVICE_ROLE_KEY"
+          export NEXT_PUBLIC_SUPABASE_URL="$API_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$ANON_KEY" SUPABASE_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
+          npx vitest run src/lib/orders/logistics/packaging-skip.qa.test.ts --no-file-parallelism
+          npx vitest run src/lib/orders/manual-receipt-resolution.qa.test.ts --no-file-parallelism
+          npx vitest run src/lib/orders/admin-close.qa.test.ts --no-file-parallelism
+          npx vitest run src/components/inbox src/lib/orders/order-state.test.ts src/app/api/orders/confirmed src/lib/inbox
+      - name: Final fingerprint (unchanged after all the tests)
+        run: |
+          bash scripts/qa/release-four/cpu-joint-fingerprint.sh > "$RUNNER_TEMP/fp-final.txt"
+          bash scripts/qa/release-four/cpu-joint-assert.sh "$RUNNER_TEMP/fp-after-cpu.txt" "$RUNNER_TEMP/fp-final.txt"
+          echo 'RELEASE_FOUR_CPU_JOINT_QA=PASS'
+      - name: Stop disposable services
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/keys.env"
+          supabase stop --no-backup > /dev/null 2>&1 || true
+
+  images-on-joint-schema:
+    # Previous (production a3aab7a1) image AND candidate image (twin of this source) run as containers on the joint schema:
+    # base migrations -> CPU-01/02 production migrations -> the five migrations. Proves both the new release and a return to the previous image.
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [old, new]
+    env:
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Fetch the CPU-01/02 production migrations (PR #296 commit, verified by sha256)
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$CPU_PR_SHA"
+          git archive "$CPU_PR_SHA" ops/cpu01-cpu02 | tar -x
+          echo "$CPU01_SHA256  ops/cpu01-cpu02/migrations/20261226000001_cpu01_inbox_order_states_early_filter.sql" | sha256sum -c -
+          echo "$CPU02_SHA256  ops/cpu01-cpu02/migrations/20261226000002_cpu02_conversations_select_cached_context.sql" | sha256sum -c -
+      - name: Disposable Supabase on the joint schema (base -> CPU-01/02 -> five migrations)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/five"
+          for v in 20261226000000 20261226000001 20261227000000 20261228000000 20261229000000; do mv supabase/migrations/${v}_*.sql "$RUNNER_TEMP/five/"; done
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          supabase db reset --local --no-seed > "$RUNNER_TEMP/reset.log" 2>&1 || { tail -n 30 "$RUNNER_TEMP/reset.log"; exit 1; }
+          for f in ops/cpu01-cpu02/migrations/20261226000001_*.sql ops/cpu01-cpu02/migrations/20261226000002_*.sql; do
+            docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < "$f" > /dev/null
+          done
+          bash scripts/qa/release-four/cpu-joint-fingerprint.sh > "$RUNNER_TEMP/fp-after-cpu.txt"
+          for f in $(ls "$RUNNER_TEMP"/five/*.sql | sort); do docker exec -i supabase_db_wacrm psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 < "$f" > /dev/null; done
+          bash scripts/qa/release-four/cpu-joint-assert.sh "$RUNNER_TEMP/fp-after-cpu.txt" <(bash scripts/qa/release-four/cpu-joint-fingerprint.sh)
+          docker exec supabase_db_wacrm psql -X -U postgres -d postgres -c "notify pgrst, 'reload schema'" > /dev/null
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          { echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"; echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"; echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"; } >> "$GITHUB_ENV"
+      - name: Build the image under test (old = production source a3aab7a1; new = this source)
+        run: |
+          set -euo pipefail
+          ctx=.
+          if [ "${{ matrix.which }}" = old ]; then
+            git worktree add --detach "$RUNNER_TEMP/prod" "$PROD_SHA"
+            test "$(git -C "$RUNNER_TEMP/prod" rev-parse HEAD)" = "$PROD_SHA"
+            test ! -e "$RUNNER_TEMP/prod/supabase/migrations/20261229000000_order_admin_closure.sql"
+            ctx="$RUNNER_TEMP/prod"
+          fi
+          args=(); for f in ENABLED PACKAGING_ENABLED PACKAGING_RESTART_ENABLED RECEIPT_SEND_ENABLED RECEIPT_UPLOAD_ENABLED RECEIPT_WITHDRAW_ENABLED SELECTOR_ENABLED SEND_ENABLED STATUS_ENABLED; do args+=(--build-arg "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_$f=true"); done
+          docker build --platform linux/amd64 "${args[@]}" \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+            --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100 --build-arg NEXT_PUBLIC_APP_LOCALE=en -t rf4-img "$ctx"
+          for m in 'Disponible cuando el voucher esté validado' 'Resolución de envío incierto (Supervisor)'; do
+            n="$(docker run --rm --entrypoint sh rf4-img -c "grep -rl -F '$m' /app/.next/static | wc -l")"
+            echo "${{ matrix.which }} image marker '$m' client chunks: $n"
+            if [ "${{ matrix.which }}" = old ]; then [ "$n" = 0 ] || { echo 'old image contains new markers' >&2; exit 1; }; else [ "$n" -ge 1 ] || { echo 'new markers missing' >&2; exit 1; }; fi
+          done
+      - name: Install Chromium and seed synthetic data
+        run: |
+          set -euo pipefail
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          node scripts/qa/olva-fix01/seed.mjs
+      - name: Phases A, B and INT04 (both images)
+        run: |
+          set -euo pipefail
+          bash scripts/qa/release-four/image-run.sh rf4-img A base
+          bash scripts/qa/release-four/image-run.sh rf4-img B bc
+          bash scripts/qa/release-four/image-run.sh rf4-img INT04 off
+      - name: Phases C, G, F and Finalizar pedido (candidate only)
+        if: matrix.which == 'new'
+        run: |
+          set -euo pipefail
+          bash scripts/qa/release-four/image-run.sh rf4-img C bc
+          bash scripts/qa/release-four/image-run.sh rf4-img G off
+          bash scripts/qa/release-four/image-run.sh rf4-img F on
+          bash scripts/qa/release-four/image-run.sh rf4-img AC off
+      - name: CPU-01/02 still intact after the image phases
+        run: bash scripts/qa/release-four/cpu-joint-assert.sh "$RUNNER_TEMP/fp-after-cpu.txt" <(bash scripts/qa/release-four/cpu-joint-fingerprint.sh)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: joint-image-${{ matrix.which }}
+          path: |
+            app-img-*.log
+            scripts/qa/olva-fix01/test-results-*
+            scripts/qa/admin-close/test-results
+          if-no-files-found: warn
+          retention-days: 7
