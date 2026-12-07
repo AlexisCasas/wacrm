@@ -16,7 +16,14 @@ BEGIN
       AND tablename='late_cancellation_review_notes') THEN
     RAISE EXCEPTION 'F3-03B draft exposed a RLS policy';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relname='late_cancellation_review_note_summary'
+      AND c.relkind='v' AND COALESCE(c.reloptions,'{}'::text[]) @> ARRAY['security_invoker=true']
+  ) THEN RAISE EXCEPTION 'F3-03B summary must honor caller RLS'; END IF;
   FOREACH v_role IN ARRAY ARRAY['anon','authenticated','service_role'] LOOP
+    IF has_table_privilege(v_role,'public.late_cancellation_review_note_summary','SELECT')
+      THEN RAISE EXCEPTION 'F3-03B summary leaked to %',v_role; END IF;
     FOREACH v_action IN ARRAY ARRAY['SELECT','INSERT','UPDATE','DELETE'] LOOP
       IF has_table_privilege(v_role,'public.late_cancellation_review_notes',v_action) THEN
         RAISE EXCEPTION 'F3-03B unexpectedly grants % to %',v_action,v_role;
@@ -151,6 +158,16 @@ BEGIN
        WHERE account_id=v_account AND request_id=v_request_id) <> 1 THEN
     RAISE EXCEPTION 'F3-03B duplicate or unauthorized note recorded';
   END IF;
+  IF (SELECT observation_count FROM public.late_cancellation_review_note_summary
+      WHERE account_id=v_account AND request_id=v_request_id) IS DISTINCT FROM 1
+    OR (SELECT last_observation_at FROM public.late_cancellation_review_note_summary
+      WHERE account_id=v_account AND request_id=v_request_id) IS NULL THEN
+    RAISE EXCEPTION 'F3-03B summary failed to show one immutable observation';
+  END IF;
+  IF EXISTS(SELECT 1 FROM public.late_cancellation_review_note_summary
+    WHERE account_id=v_foreign_account AND request_id=v_request_id) THEN
+    RAISE EXCEPTION 'F3-03B summary incorrectly matched a foreign account';
+  END IF;
   SELECT md5(row_to_json(o)::text) INTO v_business_after
     FROM public.order_confirmations o WHERE o.id=v_order;
   IF v_business_before IS DISTINCT FROM v_business_after
@@ -167,6 +184,9 @@ DO $$
 BEGIN
   IF to_regprocedure('public.record_late_cancellation_review_note(uuid,uuid,uuid,text,text,text)') IS NOT NULL THEN
     RAISE EXCEPTION 'F3-03B RPC survived rollback';
+  END IF;
+  IF to_regclass('public.late_cancellation_review_note_summary') IS NOT NULL THEN
+    RAISE EXCEPTION 'F3-03B summary survived rollback';
   END IF;
   IF to_regclass('public.late_cancellation_review_notes') IS NOT NULL THEN
     RAISE EXCEPTION 'F3-03B notes survived rollback';

@@ -34,3 +34,17 @@ REVOKE ALL ON public.late_cancellation_review_notes FROM PUBLIC,anon,authenticat
 CREATE TRIGGER lc_review_note_immutable
   BEFORE UPDATE OR DELETE ON public.late_cancellation_review_notes
   FOR EACH ROW EXECUTE FUNCTION public.order_shipments_append_only_guard();
+
+-- Read-only historical note summary, not a cancellation decision.
+-- Caller RLS is preserved, and no application role receives SELECT.
+CREATE VIEW public.late_cancellation_review_note_summary
+WITH (security_invoker=true) AS
+SELECT r.account_id, r.id AS request_id,
+       COUNT(n.id)::integer AS observation_count,
+       MAX(n.created_at) AS last_observation_at
+FROM public.late_cancellation_requests r
+LEFT JOIN public.late_cancellation_review_notes n
+  ON n.account_id=r.account_id AND n.request_id=r.id
+GROUP BY r.account_id,r.id;
+REVOKE ALL ON public.late_cancellation_review_note_summary
+ FROM PUBLIC,anon,authenticated,service_role;
