@@ -165,11 +165,22 @@ jobs:
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/recovered-physical-reservations-staged-test.sql
       - name: F3-04C staged original-to-new-order linkage and rollback
+        id: f304c_link
         run: |
           set -euo pipefail
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/recovery-resale-link-staged-test.sql
+          log="$RUNNER_TEMP/f3-04c-link.log"
+          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/recovery-resale-link-staged-test.sql >"$log" 2>&1; then
+            hint="$(grep -m1 -E 'ERROR:|psql:.*error:' "$log" | sed -E 's/[^a-zA-Z0-9 _:.()=-]/ /g' | cut -c1-140 || true)"
+            echo "failure_hint=${hint:-SQL_ERROR_UNAVAILABLE}" >> "$GITHUB_OUTPUT"
+            grep -E 'ERROR:|CONTEXT:|psql:|FATAL:' "$log" | tail -n 16 | sed -E 's@(postgres(ql)?://[^[:space:]]+|eyJ[A-Za-z0-9_.-]+|sb_secret_[A-Za-z0-9_-]+)@[REDACTED]@g' || true
+            exit 1
+          fi
+          echo "F3_04C_LINK=PASS"
+      - name: F3-04C SQL error · ${{ steps.f304c_link.outputs.failure_hint }}
+        if: ${{ failure() && steps.f304c_link.outcome == 'failure' }}
+        run: echo "F3_04C_LINK_DIAGNOSTIC_CAPTURED"
       # Concurrency uses independent sessions, so it must run last.
       - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
         run: bash supabase/ci/non-pickup-actions-concurrency.sh
