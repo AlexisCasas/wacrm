@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { describe, expect, it, vi } from 'vitest'
-import { processBulkDocument, searchPendingOrders } from './bulk'
+import { processBulkDocument } from './bulk'
 import { MAX_MATCH_CANDIDATES } from './candidate-search-capacity'
 
 const ACCOUNT = '11111111-1111-4111-8111-111111111111'
