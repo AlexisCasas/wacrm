@@ -6,6 +6,7 @@ on:
       - 'supabase/staged/late_cancellation_review_notes_DRAFT.sql'
       - 'supabase/staged/recovered_physical_reservations_DRAFT.sql'
       - 'supabase/ci/recovered-physical-reservations-staged-test.sql'
+      - 'supabase/ci/recovered-physical-reservations-concurrency.sh'
       - 'supabase/staged/late_cancellation_review_note_rpc_DRAFT.sql'
       - 'supabase/ci/late-cancellation-review-staged-test.sql'
       - 'supabase/ci/non-pickup-management-staged-test.sql'
@@ -164,6 +165,8 @@ jobs:
       # Concurrency uses independent sessions, so it must run last.
       - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
         run: bash supabase/ci/non-pickup-actions-concurrency.sh
+      - name: F3-04B two-session exclusive reservation race (disposable PostgreSQL)
+        run: bash supabase/ci/recovered-physical-reservations-concurrency.sh
       - name: Stop disposable database without backup
         if: always()
         run: supabase stop --no-backup >/dev/null 2>&1 || true
