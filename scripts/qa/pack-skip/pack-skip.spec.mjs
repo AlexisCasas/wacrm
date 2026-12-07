@@ -28,7 +28,6 @@ async function order(name) {
     account_id: seed.account, conversation_id: cv.id, contact_id: c.id, customer_name: name, phone: String(phone), product: 'Producto sintético',
     quantity: 1, price: 99, destination: 'Lima', seller_name: 'QA', confirmed_by_name: 'QA', request_key: `ps-${seq}`, delivery_status: 'held',
   }).select('id').single())
-  must(await admin.from('order_financials').insert({ order_id: o.id, account_id: seed.account }))
   return o.id
 }
 async function validateVoucher(page, orderId) {
