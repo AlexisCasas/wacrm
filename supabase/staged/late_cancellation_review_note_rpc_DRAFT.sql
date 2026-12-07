@@ -25,7 +25,7 @@ BEGIN
   END IF;
   -- Deny before acquiring a lock or revealing whether a request exists.
   SELECT * INTO v_actor FROM public.logistics_incidents_actor(p_account,p_actor);
-  IF v_actor.actor_area NOT IN ('logistics','supervisor')
+  IF v_actor.actor_role NOT IN ('logistics','supervisor')
     OR NOT COALESCE((SELECT requests_enabled FROM public.late_cancellation_settings
                      WHERE account_id = p_account),FALSE) THEN
     RAISE EXCEPTION 'forbidden' USING ERRCODE = '42501';
@@ -51,7 +51,7 @@ BEGIN
   END IF;
   INSERT INTO public.late_cancellation_review_notes (
     account_id,request_id,actor_user_id,actor_area,note_kind,note,request_key
-  ) VALUES (p_account,p_request,p_actor,v_actor.actor_area,v_kind,v_note,p_request_key)
+  ) VALUES (p_account,p_request,p_actor,v_actor.actor_role,v_kind,v_note,p_request_key)
   RETURNING id INTO v_id;
   RETURN jsonb_build_object('ok',true,'created',true,'replayed',false,'note_id',v_id);
 END;
