@@ -114,12 +114,6 @@
       "note": "OLVA-FIX-02 incremental, additive: packaging restart; applied once AFTER the withdrawal migration"
     },
     {
-      "version": "20261225000000",
-      "file": "20261225000000_customer_template_isolation.sql",
-      "sha256": "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f",
-      "note": "PR #275, ALREADY APPLIED in production 2026-12-05 (verbatim copy so CI replays the same ownership); never re-apply"
-    },
-    {
       "version": "20261226000000",
       "file": "20261226000000_quick_reply_payment_marker.sql",
       "sha256": "474bd7f955d7ef6d748ef62dff51bf794071c8137a5e215a513e14913d55f2ed",
@@ -148,6 +142,12 @@
       "file": "20261229000000_order_admin_closure.sql",
       "sha256": "80ba26c35e8f87d9b9b4989239dae23fc18f63d67cb45e9ca760916db7f0237e",
       "note": "LOGISTICS-CLOSE-01 incremental, additive: order_admin_closures + close_order_administratively + read models wrapped to show administratively closed orders as Finalizado; applied once AFTER the other post-release migrations"
+    },
+    {
+      "version": "20261229000001",
+      "file": "20261229000001_customer_template_isolation.sql",
+      "sha256": "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f",
+      "note": "SHALOM-FIX-01 history copy: byte-identical to the file production applied and recorded as 20261225000000 (PR #275). NEVER apply to production. Sorted after 20261227000000 because that file cannot replace the isolated functions as a non-superuser (production ran it as supabase_admin)"
     },
     {
       "version": "20261230000000",

@@ -40,7 +40,7 @@ jobs:
           [ -z "$changed" ] || fail "existing migrations touched: $changed"
           code="$(git diff --name-only "$BASE_SHA"...HEAD -- src | grep -vE '\.test\.tsx?$' || true)"
           [ -z "$code" ] || fail "application code touched: $code"
-          echo "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f  supabase/migrations/20261225000000_customer_template_isolation.sql" | sha256sum -c -
+          echo "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f  supabase/migrations/20261229000001_customer_template_isolation.sql" | sha256sum -c -
           node scripts/release/migration-ledger.cjs verify
           npx vitest run src/lib/orders/release-manifest.test.ts
       - run: npx tsc --noEmit
