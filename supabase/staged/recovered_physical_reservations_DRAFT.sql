@@ -3,7 +3,7 @@
 -- Business gates D03/D04/D05/D13/D14/D15 remain unapproved.
 -- A candidate is never automatically a physically recovered or available unit.
 CREATE UNIQUE INDEX f304b_candidate_account_draft
-  ON public.recovery_candidates(id,account_id);
+  ON public.recovery_candidates(id,account_id,order_id);
 CREATE TABLE public.recovered_physical_units (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   account_id UUID NOT NULL REFERENCES public.accounts(id),
@@ -15,8 +15,8 @@ CREATE TABLE public.recovered_physical_units (
   receipt_reference UUID,
   inspection_note TEXT,
   observed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-  CONSTRAINT f304b_unit_candidate FOREIGN KEY(original_candidate_id,account_id)
-    REFERENCES public.recovery_candidates(id,account_id),
+  CONSTRAINT f304b_unit_candidate FOREIGN KEY(original_candidate_id,account_id,original_order_id)
+    REFERENCES public.recovery_candidates(id,account_id,order_id),
   CONSTRAINT f304b_unit_order FOREIGN KEY(original_order_id,account_id)
     REFERENCES public.order_confirmations(id,account_id),
   CONSTRAINT f304b_unit_key CHECK (char_length(btrim(external_unit_key)) BETWEEN 8 AND 100),
