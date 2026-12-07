@@ -16,6 +16,7 @@ const featureFlags = new Map<string, string>([
   ['orders/[orderId]/manual-packaging/restart/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED'],
   ['orders/[orderId]/manual-packaging/start/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_ENABLED'],
   ['orders/[orderId]/manual-packaging/evidence/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_ENABLED'],
+  ['orders/[orderId]/manual-packaging/confirm/route.ts', 'WACRM_MANUAL_CARRIER_CONFIRM_ENABLED'],
   ['orders/[orderId]/manual-packaging/send/route.ts', 'WACRM_MANUAL_CARRIER_SEND_ENABLED'],
   ['orders/[orderId]/manual-status/route.ts', 'WACRM_MANUAL_CARRIER_STATUS_ENABLED'],
 ])
