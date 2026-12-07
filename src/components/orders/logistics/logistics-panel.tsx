@@ -76,7 +76,7 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
         {state === "ready" && data ? (
           <div className="space-y-5">
             <StatusStepper status={data.logistics.status} hidePackaging={simplified} />
-            <VoucherSection orderId={orderId} status={data.logistics.status} vouchers={data.vouchers} onChanged={() => void load()} />
+            <VoucherSection orderId={orderId} status={data.logistics.status} vouchers={data.vouchers} onChanged={() => void load()} simplified={simplified} />
             <CustomerTemplateActions
               orderId={orderId}
               voucherDocumentId={data.logistics.voucher_document_id ?? null}
@@ -95,6 +95,9 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
   );
 }
 
+/** SHALOM-PACK-SKIP-01: the direct step is logged as packaging_completed, but that order had no packaging. */
+const eventKey = (e: OrderEventView) => (e.event_type === "packaging_completed" && e.detail?.mode === "voucher_direct" ? "ready_via_voucher" : e.event_type);
+
 function Trace({ events }: { events: OrderEventView[] }) {
   const t = useTranslations("OrderLogistics");
   const locale = useLocale();
@@ -111,7 +114,7 @@ function Trace({ events }: { events: OrderEventView[] }) {
         {shown.map((e) => (
           <li key={e.id} className="flex items-start justify-between gap-3 text-[11px] leading-snug">
             <span className={e.outcome === "error" ? "text-amber-300" : "text-foreground"}>
-              {t.has(`event.${e.event_type}`) ? t(`event.${e.event_type}`) : e.event_type}
+              {t.has(`event.${eventKey(e)}`) ? t(`event.${eventKey(e)}`) : e.event_type}
               <span className="text-muted-foreground"> · {e.actor_name}</span>
             </span>
             <span className="shrink-0 text-muted-foreground">{limaDateTime(e.created_at, locale)}</span>

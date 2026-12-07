@@ -1,5 +1,5 @@
 -- ============================================================
--- 20261231000000_shalom_voucher_direct_hardening  (SHALOM-PACK-SKIP-01, corrections after the audit)
+-- 20261231000001_shalom_voucher_direct_hardening  (SHALOM-PACK-SKIP-01, corrections after the audit)
 --
 -- Two function bodies, nothing else: no table, column, constraint, trigger, grant, owner or row is touched (CREATE OR REPLACE keeps owner and ACL, so
 -- the EXECUTE of wacrm_customer_template_owner granted by 20261230000000 stays).

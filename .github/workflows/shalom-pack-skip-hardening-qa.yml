@@ -12,7 +12,7 @@ permissions:
 
 env:
   BASE_SHA: 6b31dc92
-  EXPECTED_NEW_MIGRATIONS: supabase/migrations/20261231000000_shalom_voucher_direct_hardening.sql
+  EXPECTED_NEW_MIGRATIONS: supabase/migrations/20261231000001_shalom_voucher_direct_hardening.sql
 
 jobs:
   qa:
@@ -41,7 +41,7 @@ jobs:
           [ -z "$changed" ] || fail "existing migrations touched: $changed"
           actual="$(git diff --name-only --diff-filter=A "$BASE_SHA"...HEAD -- supabase/migrations/)"
           [ "$actual" = "$EXPECTED_NEW_MIGRATIONS" ] || fail "unexpected added migrations: $actual"
-          allowed='^(supabase/migrations/20261231000000_shalom_voucher_direct_hardening\.sql|supabase/ci/shalom-pack-skip-hardening\.sql|supabase/release/other-carriers-migration-manifest\.json|src/lib/orders/release-manifest\.test\.ts|src/lib/orders/logistics/(panel|packaging-skip\.qa\.test|packaging-skip-hardening\.qa\.test)\.ts|messages/(es|en)\.json|scripts/qa/pack-skip/[a-z.-]+|\.github/workflows/shalom-pack-skip-hardening-qa\.yml)$'
+          allowed='^(supabase/migrations/20261231000001_shalom_voucher_direct_hardening\.sql|supabase/ci/shalom-pack-skip-hardening\.sql|supabase/release/other-carriers-migration-manifest\.json|src/lib/orders/release-manifest\.test\.ts|src/components/orders/logistics/(api\.ts|logistics-panel\.tsx|voucher-section\.tsx)|src/lib/orders/logistics/(panel|packaging-skip\.qa\.test|packaging-skip-hardening\.qa\.test)\.ts|messages/(es|en)\.json|scripts/qa/pack-skip/[a-z.-]+|\.github/workflows/shalom-pack-skip-hardening-qa\.yml)$'
           extra="$(git diff --name-only "$BASE_SHA"...HEAD | grep -Ev "$allowed" || true)"
           [ -z "$extra" ] || fail "files outside the scope: $extra"
           ! grep -nEi '^[[:space:]]*(delete|update|insert|truncate|drop|alter|grant|revoke)[[:space:]]+(from|into|table|function|execute|all|public\.)' "$EXPECTED_NEW_MIGRATIONS" | grep -v 'UPDATE public.order_logistics$' || fail "the migration must only replace the two functions"

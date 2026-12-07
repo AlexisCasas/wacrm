@@ -121,6 +121,9 @@ test('simplified order: no packaging from the start, endpoint refuses, send make
   d = await drawer(page, 'Simplificado Prueba', 'Procesados')
   await expect(d.getByText('Listo para despacho').first()).toBeVisible()
   await expect(d.getByRole('heading', { name: 'Embalaje', exact: true })).toHaveCount(0)
+  await expect(d.getByText('El pedido ya está listo para despacho: no se pueden subir ni validar más vouchers.')).toBeVisible()
+  await expect(d.getByText('Listo para despacho (voucher enviado)').first()).toBeVisible()
+  await expect(d.getByText(/El embalaje ya empezó|Embalaje completado/)).toHaveCount(0)
   await shot(d, '5-listo-para-despacho')
 })
 

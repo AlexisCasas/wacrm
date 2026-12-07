@@ -2925,6 +2925,7 @@
     "dropOneFile": "Suelta un solo archivo a la vez.",
     "noVouchers": "Aún no hay vouchers para este pedido.",
     "vouchersClosed": "El embalaje ya empezó: no se pueden subir ni validar más vouchers.",
+    "vouchersClosedSimplified": "El pedido ya está listo para despacho: no se pueden subir ni validar más vouchers.",
     "uploadedToast": "Voucher subido. Revísalo y valídalo.",
     "duplicateConfirm": "Este archivo ya fue subido antes. ¿Subirlo de todos modos?",
     "review": "Revisar",
@@ -3038,7 +3039,8 @@
       "template_failed": "El envío de la plantilla falló",
       "template_uncertain": "Envío de plantilla por confirmar",
       "template_resolved": "Envío confirmado por una persona",
-      "packaging_completed": "Embalaje completado"
+      "packaging_completed": "Embalaje completado",
+      "ready_via_voucher": "Listo para despacho (voucher enviado)"
     },
     "indicator": {
       "validated": "Voucher validado",

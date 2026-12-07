@@ -2925,6 +2925,7 @@
     "dropOneFile": "Drop a single file at a time.",
     "noVouchers": "There are no vouchers for this order yet.",
     "vouchersClosed": "Packing has started: vouchers can no longer be uploaded or validated.",
+    "vouchersClosedSimplified": "The order is already ready for dispatch: vouchers can no longer be uploaded or validated.",
     "uploadedToast": "Voucher uploaded. Review and validate it.",
     "duplicateConfirm": "This file was already uploaded. Upload it anyway?",
     "review": "Review",
@@ -3038,7 +3039,8 @@
       "template_failed": "Template send failed",
       "template_uncertain": "Template send to be confirmed",
       "template_resolved": "Send confirmed by a person",
-      "packaging_completed": "Packing completed"
+      "packaging_completed": "Packing completed",
+      "ready_via_voucher": "Ready for dispatch (voucher sent)"
     },
     "indicator": {
       "validated": "Voucher validated",
