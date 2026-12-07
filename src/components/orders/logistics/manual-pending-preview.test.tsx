@@ -49,4 +49,23 @@ describe('pendientes de otras agencias', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('No tienes autorización')
     expect(screen.queryByText('Cliente de prueba')).not.toBeInTheDocument()
   })
+
+  it.each([
+    [500, 'No se pudo consultar el seguimiento manual.'],
+    [503, 'No se pudo consultar el seguimiento manual.'],
+    [504, 'El servidor no respondió a tiempo'],
+    [0, 'El servidor no respondió a tiempo'],
+  ])('explains a %i failure and recovers with Reintentar', async (status, message) => {
+    vi.mocked(api)
+      .mockResolvedValueOnce({ ok: false, status, body: { error: 'x' } } as never)
+      .mockResolvedValue({ ok: true, status: 200, body: { orders: [order], next_cursor: null } } as never)
+    render(<ManualPendingPreview />)
+    fireEvent.click(screen.getByRole('button', { name: 'Ver pendientes' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(api).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByText('Cliente de prueba')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(api).toHaveBeenCalledTimes(2)
+  })
 })
