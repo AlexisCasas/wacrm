@@ -35,9 +35,10 @@ jobs:
       - run: node scripts/release/migration-ledger.cjs verify
       - run: npx vitest run src/lib/orders/release-manifest.test.ts src/lib/orders/migration-alias.test.ts
       - run: npx tsc --noEmit
-      - name: Disposable Supabase from the repository
+      - name: Disposable Supabase WITHOUT the new eligibility fix (as production)
         run: |
           set -euo pipefail
+          mkdir /tmp/pending && mv supabase/migrations/20261231000010_*.sql /tmp/pending/
           printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
           supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
           eval "$(supabase status -o env)"
@@ -54,6 +55,15 @@ jobs:
           echo "DB=$(bash scripts/qa/voucher-drafts/db-url.sh)" >> "$GITHUB_ENV"
       - name: Production parity (function bodies, owners, grants, columns, triggers)
         run: psql "$DB" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-historical/production-parity.sql
+      - name: Apply the eligibility fix (twice), roll it back to production parity, apply again
+        run: |
+          set -euo pipefail
+          mv /tmp/pending/*.sql supabase/migrations/
+          fix="$(ls supabase/migrations/20261231000010_*.sql)"
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f "$fix" -f "$fix"
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f scripts/ops/shalom-historical/rollback-exclude-admin-closed.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f scripts/qa/shalom-historical/production-parity.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f "$fix"
       - name: Recovery in batches, notices and rollback
         run: npx vitest run src/lib/orders/shalom/historical-recovery.qa.test.ts src/lib/orders/shalom/voucher-auto-register.qa.test.ts --no-file-parallelism
       - name: Existing SQL matrix for voucher registration

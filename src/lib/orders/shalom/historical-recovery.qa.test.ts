@@ -155,14 +155,17 @@ describe.skipIf(!QA_ENABLED)('Shalom historical recovery: batches of five, silen
     for (const x of [a, b, cancelled]) expect(await shipment(x.order)).toBeNull()
   })
 
-  it('KNOWN GAP: an administratively closed order is still reported as eligible, so the operator list must exclude it', async () => {
+  it('does not recover an administratively closed order, alone or mixed into a batch', async () => {
     await settings({ shalom_auto_register_from_voucher: false })
     const closed = await validated('closed', mkNum(), await conversation('closed'))
+    const open = await validated('open')
     const r = await w.admin.rpc('close_order_administratively', { p_account: w.acc, p_actor: w.logi.id, p_order: closed.order })
     expect(r.data).toMatchObject({ ok: true })
     await settings({ shalom_auto_register_from_voucher: true })
-    expect(await outcomes([closed.order], false)).toEqual(['eligible_register'])
+    expect(await outcomes([closed.order, open.order], false)).toEqual(['admin_closed', 'eligible_register'])
+    expect(await outcomes([closed.order, open.order], true)).toEqual(['admin_closed', 'registered'])
     expect(await shipment(closed.order)).toBeNull()
+    expect(((await w.admin.from('order_shipment_events').select('id').eq('order_id', closed.order)).data ?? [])).toEqual([])
   })
 
   it.skipIf(!process.env.DB)('the operator script registers a whole batch or nothing', async () => {
@@ -173,7 +176,7 @@ describe.skipIf(!QA_ENABLED)('Shalom historical recovery: batches of five, silen
     const other = await validated('script-other')
     expect((await w.admin.rpc('close_order_administratively', { p_account: w.acc, p_actor: w.logi.id, p_order: closed.order })).data).toMatchObject({ ok: true })
     await settings({ shalom_auto_register_from_voucher: true })
-    expect(() => apply([good.order, closed.order])).toThrow(/administratively closed/)
+    expect(() => apply([good.order, closed.order])).toThrow(/batch_aborted_before_writing.*admin_closed/)
     expect(() => apply([good.order, batch[0].order])).toThrow(/batch_aborted_before_writing/)
     expect(await shipment(good.order)).toBeNull()
     apply([good.order, other.order])

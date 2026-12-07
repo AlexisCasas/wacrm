@@ -658,6 +658,17 @@
       ],
       "status": "pending",
       "note": "Historical voucher reconciliation: suppress messages for first-known destination episode only; preserve future arrival notifications."
+    },
+    {
+      "new_version": "20261231000010",
+      "new_file": "20261231000010_shalom_historical_exclude_admin_closed.sql",
+      "sha256": "eac9b015d0020ebbfad771eb5fed0d0a933553fcb29aaabc31703bb220bd3bd5",
+      "depends_on": [
+        "20261222000017",
+        "20261229000000"
+      ],
+      "status": "pending",
+      "note": "Historical Shalom recovery excludes administratively closed orders. Live voucher path unchanged. Production approval required."
     }
   ]
 }
