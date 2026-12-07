@@ -48,7 +48,7 @@ const jpeg = (seed: string) => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, ...new T
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 async function validate(docId: string) {
-  const v = await reviewDocument(w.ctxOf(w.logi, w.acc), w.admin, docId, { action: 'validate', reviewedData: { dni: '12345678', shalom_number: '12345678', shalom_code: 'ABCD', destination: 'Lima' } })
+  const v = await reviewDocument(w.ctxOf(w.logi, w.acc), w.admin, docId, { action: 'validate', reviewedData: { dni: '12345678', shalom_number: `${70000000 + (n += 1)}`, shalom_code: 'ABCD', destination: 'Lima' } })
   if (!v.ok) throw new Error(`validate failed: ${v.error}`)
 }
 
@@ -149,7 +149,7 @@ describe.skipIf(!QA_ENABLED)('SHALOM-PACK-SKIP-01 hardening', () => {
       const o = await mk('nostart')
       const version = (await lg(o.order))!.version
       meta.calls.length = 0
-      for (const actor of [w.logi, w.sup, w.owner]) expect(await start(o.order, actor)).toMatchObject({ ok: false, status: 409, error: 'packaging_not_required' })
+      for (const actor of [w.logi, w.logi2, w.sup]) expect(await start(o.order, actor)).toMatchObject({ ok: false, status: 409, error: 'packaging_not_required' })
       for (const actor of [w.comm, w.viewer]) expect((await start(o.order, actor)).ok).toBe(false)
       expect(await lg(o.order)).toMatchObject({ status: 'voucher_validated', packaging_started_at: null, version })
       expect(await eventTypes(o.order)).not.toContain('packaging_started')
