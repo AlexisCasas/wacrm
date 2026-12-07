@@ -34,6 +34,130 @@ BEGIN
   RAISE NOTICE 'F3_04C_ACCOUNT_ORDER_RESERVATION_INTEGRITY_PASS';
 END
 $f304c$;
+-- Functional synthetic link contract (DDL-only, not a resale workflow).
+DO $f304c_fixture$
+DECLARE
+  v_user UUID := gen_random_uuid();
+  v_account UUID;
+  v_contact UUID := gen_random_uuid();
+  v_conversation UUID := gen_random_uuid();
+  v_original UUID := gen_random_uuid();
+  v_new UUID := gen_random_uuid();
+  v_third UUID := gen_random_uuid();
+  v_candidate UUID := gen_random_uuid();
+  v_unit UUID := gen_random_uuid();
+  v_other_unit UUID := gen_random_uuid();
+  v_reservation UUID := gen_random_uuid();
+  v_other_reservation UUID := gen_random_uuid();
+  v_link UUID := gen_random_uuid();
+  v_order_snapshot TEXT;
+BEGIN
+  INSERT INTO auth.users(id,email) VALUES(v_user,'f304c-link@example.invalid');
+  SELECT account_id INTO v_account FROM public.profiles WHERE user_id=v_user;
+  IF v_account IS NULL THEN RAISE EXCEPTION 'F3-04C missing synthetic account'; END IF;
+  INSERT INTO public.contacts(id,user_id,account_id,phone,name)
+    VALUES(v_contact,v_user,v_account,'51901777901','F304C synthetic');
+  INSERT INTO public.conversations(id,user_id,account_id,contact_id)
+    VALUES(v_conversation,v_user,v_account,v_contact);
+  INSERT INTO public.order_confirmations(
+    id,account_id,conversation_id,customer_name,phone,product,quantity,price,destination,
+    seller_name,confirmed_by_name,request_key,delivery_status
+  ) VALUES
+    (v_original,v_account,v_conversation,'F304C original','900007901','Synthetic product',1,10,
+      'Lima','Synthetic seller','Synthetic seller','F304C-original','held'),
+    (v_new,v_account,v_conversation,'F304C new','900007902','Synthetic product',1,11,
+      'Lima','Synthetic seller','Synthetic seller','F304C-new','held'),
+    (v_third,v_account,v_conversation,'F304C third','900007903','Synthetic product',1,12,
+      'Lima','Synthetic seller','Synthetic seller','F304C-third','held');
+  INSERT INTO public.recovery_candidates(
+    id,account_id,order_id,shipment_id,identifier_version,destination_episode,
+    guide_hash,guide_masked,reason,location,rules_version,evidence,blockers,
+    status,identified_by,identified_by_name,identified_by_role,identified_at
+  ) VALUES(
+    v_candidate,v_account,v_original,gen_random_uuid(),1,1,
+    repeat('a',64),'***21','no_pickup','at_destination',1,'{}'::jsonb,
+    ARRAY['business_rules_pending']::text[],'identified',v_user,'Synthetic','logistics',clock_timestamp()
+  );
+  INSERT INTO public.recovered_physical_units(
+    id,account_id,original_candidate_id,original_order_id,external_unit_key,
+    physically_verified_quantity,custody_status,receipt_reference
+  ) VALUES
+    (v_unit,v_account,v_candidate,v_original,'f304c-unit-one',1,'at_warehouse',gen_random_uuid()),
+    (v_other_unit,v_account,v_candidate,v_original,'f304c-unit-two',1,'at_warehouse',gen_random_uuid());
+  INSERT INTO public.recovery_reservations(
+    id,account_id,physical_unit_id,operation_key,status,requested_by,expires_at,reason
+  ) VALUES
+    (v_reservation,v_account,v_unit,'f304c-held-one','held',v_user,clock_timestamp()+INTERVAL '1 hour','synthetic linkage'),
+    (v_other_reservation,v_account,v_other_unit,'f304c-held-two','held',v_user,clock_timestamp()+INTERVAL '1 hour','synthetic linkage');
+  SELECT md5(string_agg(to_jsonb(o)::text,',' ORDER BY o.id))
+    INTO v_order_snapshot
+    FROM public.order_confirmations o
+    WHERE o.account_id=v_account AND o.id IN(v_original,v_new,v_third);
+  INSERT INTO public.recovery_resale_links(
+    id,account_id,original_order_id,new_order_id,physical_unit_id,
+    reservation_id,record_key
+  ) VALUES(v_link,v_account,v_original,v_new,v_unit,v_reservation,'f304c-link-one');
+  IF (SELECT count(*) FROM public.recovery_resale_links WHERE account_id=v_account) <> 1 THEN
+    RAISE EXCEPTION 'F3-04C first link missing';
+  END IF;
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) VALUES(v_account,v_original,v_third,v_unit,v_reservation,'f304c-link-two');
+    RAISE EXCEPTION 'F3-04C duplicate reservation unexpectedly linked';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) VALUES(v_account,v_original,v_new,v_other_unit,v_other_reservation,'f304c-link-three');
+    RAISE EXCEPTION 'F3-04C new order linked twice';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) VALUES(v_account,v_new,v_third,v_other_unit,v_other_reservation,'f304c-link-four');
+    RAISE EXCEPTION 'F3-04C mismatched original order unexpectedly accepted';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) VALUES(v_account,v_original,v_third,v_other_unit,v_reservation,'f304c-link-five');
+    RAISE EXCEPTION 'F3-04C mismatched reservation unit unexpectedly accepted';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO public.recovery_resale_links(
+      account_id,original_order_id,new_order_id,physical_unit_id,reservation_id,record_key
+    ) VALUES(v_account,v_original,v_original,v_other_unit,v_other_reservation,'f304c-link-six');
+    RAISE EXCEPTION 'F3-04C self-linked original order unexpectedly accepted';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE public.recovery_resale_links SET new_order_id=v_third WHERE id=v_link;
+    RAISE EXCEPTION 'F3-04C history unexpectedly updated';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM public.recovery_resale_links WHERE id=v_link;
+    RAISE EXCEPTION 'F3-04C history unexpectedly deleted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  IF (SELECT md5(string_agg(to_jsonb(o)::text,',' ORDER BY o.id))
+      FROM public.order_confirmations o
+      WHERE o.account_id=v_account AND o.id IN(v_original,v_new,v_third))
+      IS DISTINCT FROM v_order_snapshot
+    OR EXISTS(SELECT 1 FROM public.order_cancellations WHERE account_id=v_account AND order_id=v_original)
+    OR EXISTS(SELECT 1 FROM public.order_payments WHERE account_id=v_account AND order_id=v_original)
+    OR (SELECT count(*) FROM public.recovery_resale_links WHERE account_id=v_account) <> 1 THEN
+    RAISE EXCEPTION 'F3-04C link changed existing business state or duplicated records';
+  END IF;
+  RAISE NOTICE 'F3_04C_SYNTHETIC_LINK_INTEGRITY_AND_NO_BUSINESS_EFFECTS_PASS';
+END
+$f304c_fixture$;
+
 ROLLBACK;
 DO $f304c_post$
 BEGIN
