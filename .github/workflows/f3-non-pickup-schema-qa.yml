@@ -4,6 +4,8 @@ on:
     paths:
       - 'supabase/staged/non_pickup_case_management_DRAFT.sql'
       - 'supabase/staged/late_cancellation_review_notes_DRAFT.sql'
+      - 'supabase/staged/recovered_physical_reservations_DRAFT.sql'
+      - 'supabase/ci/recovered-physical-reservations-staged-test.sql'
       - 'supabase/staged/late_cancellation_review_note_rpc_DRAFT.sql'
       - 'supabase/ci/late-cancellation-review-staged-test.sql'
       - 'supabase/ci/non-pickup-management-staged-test.sql'
@@ -153,6 +155,12 @@ jobs:
       - name: F3-03B SQL error · ${{ steps.f303b_notes.outputs.failure_hint }}
         if: ${{ failure() && steps.f303b_notes.outcome == 'failure' }}
         run: echo "F3_03B_NOTES_DIAGNOSTIC_CAPTURED"
+      - name: F3-04B staged exclusive-reservation schema, account isolation and rollback
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/recovered-physical-reservations-staged-test.sql
       # Concurrency uses independent sessions, so it must run last.
       - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
         run: bash supabase/ci/non-pickup-actions-concurrency.sh
