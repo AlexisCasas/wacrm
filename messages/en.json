@@ -3113,6 +3113,7 @@
       "voucher_render_too_large": "The generated voucher image exceeds the allowed size.",
       "template_header_mismatch": "The configured template does not have the expected header.",
       "evidence_required": "Choose the evidence before sending the template.",
+      "packaging_not_required": "This order uses the simplified flow: it needs no packaging. Send the voucher to make it ready for dispatch.",
       "already_ready": "This order is already ready for dispatch.",
       "order_without_conversation": "This order has no linked conversation.",
       "message_not_found": "That message was not found in the order's conversation.",
