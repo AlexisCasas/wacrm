@@ -23,10 +23,9 @@ const QA_RESTART = (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "tr
 
 export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const qaPackaging = isManualPackagingQaVisible();
-  const sendEnabled = (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "true" &&
-    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED === "true") ||
-    (process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW === "true" &&
-     process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING === "true");
+  // Independent confirmation: no WhatsApp template permission and no Meta send.
+  const confirmEnabled = process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED === "true" &&
+    process.env.NEXT_PUBLIC_WACRM_MANUAL_CARRIER_CONFIRM_ENABLED === "true";
   const [documents, setDocuments] = useState<Receipt[]>([]);
   const [receiptId, setReceiptId] = useState("");
   const [phase, setPhase] = useState<Phase>("loading");
@@ -41,7 +40,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
   const [restartNotice, setRestartNotice] = useState("");
   const [restarts, setRestarts] = useState<RestartEntry[]>([]);
   const restartKeyRef = useRef(newRequestKey());
-  const sendKeyRef = useRef(newRequestKey());
+  const confirmKeyRef = useRef(newRequestKey());
   const uploadKeyRef = useRef(newRequestKey());
   const [previewUrl, setPreviewUrl] = useState<{ id: string; url: string } | null>(null);
   const selected = evidence[0];
@@ -160,22 +159,22 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     notifyLogisticsChanged(orderId);
   };
 
-  const send = async () => {
-    if (!sendEnabled || phase !== "packing" || busy || !selected) return;
-    if (!window.confirm(`¿Enviar la plantilla de embalaje al cliente con la foto "${selected.original_filename}"? Solo un envío confirmado pasará el pedido a Procesado.`)) return;
+  const confirmPackaging = async () => {
+    if (!confirmEnabled || phase !== "packing" || busy || !selected) return;
+    if (!window.confirm(`¿Confirmar internamente el embalaje con la foto "${selected.original_filename}"? No se enviará ningún WhatsApp ni plantilla.`)) return;
     setBusy(true);
     setError("");
-    const response = await api<{ status: string; order_status: string; dispatch_id: string }>(
-      `/api/orders/logistics/orders/${orderId}/manual-packaging/send`,
+    const response = await api<{ status: string; order_status: string; confirmation_id: string }>(
+      `/api/orders/logistics/orders/${orderId}/manual-packaging/confirm`,
       { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ request_key: sendKeyRef.current, evidence_id: selected.id }) },
+        body: JSON.stringify({ request_key: confirmKeyRef.current, evidence_id: selected.id }) },
     );
     setBusy(false);
-    if (!response.ok || response.body.status !== "sent" ||
-        response.body.order_status !== "processed" || !response.body.dispatch_id) {
-      // Never resend automatically: Meta may have accepted the first message.
+    if (!response.ok || response.body.status !== "confirmed" ||
+        response.body.order_status !== "processed" || !response.body.confirmation_id) {
+      // Keep the same request key in case the response was lost after DB commit.
       setPhase("blocked");
-      setError("Envío no confirmado. Revisa el registro de envíos antes de continuar; no se reintentará automáticamente.");
+      setError("No se pudo verificar la confirmación. Consulta el estado del pedido antes de intentar nuevamente.");
       return;
     }
     setPhase("processed");
@@ -207,7 +206,7 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
     }
     // New cycle: nothing from the previous one may be reused by accident (keys, photo, receipt choice).
     restartKeyRef.current = newRequestKey();
-    sendKeyRef.current = newRequestKey();
+    confirmKeyRef.current = newRequestKey();
     uploadKeyRef.current = newRequestKey();
     setRestartOpen(false);
     setRestartReason("");
@@ -252,21 +251,21 @@ export function ManualPackagingQa({ orderId }: { orderId: string }) {
           onChange={(e) => { void uploadPhoto(e.target.files?.[0]); e.target.value = ""; }} />
         {selected ? <div className="space-y-1" data-testid="selected-photo">
           <p className="text-[11px] text-muted-foreground">
-            {`Se enviará esta foto (la más reciente${evidence.length > 1 ? `, de ${evidence.length} subidas` : ""}): ${selected.original_filename}`}
+            {`Se confirmará el embalaje con esta foto (la más reciente${evidence.length > 1 ? `, de ${evidence.length} subidas` : ""}): ${selected.original_filename}`}
             {selected.created_at ? ` · ${new Date(selected.created_at).toLocaleString("es-PE")}` : ""}
           </p>
           {previewUrl?.id === selected.id && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={previewUrl.url} alt="Foto del paquete embalado que se enviará" className="max-h-40 rounded border border-border" />
+            <img src={previewUrl.url} alt="Foto del paquete embalado" className="max-h-40 rounded border border-border" />
           )}
         </div> : <p className="text-[11px] text-muted-foreground">Falta la foto del paquete.</p>}
       </>}
-      {phase === "packing" && sendEnabled && <Button type="button" variant="outline" size="sm"
-        disabled={busy || !selected} onClick={() => void send()}>
-        {busy ? "Procesando…" : "Enviar plantilla de embalaje"}
+      {phase === "packing" && confirmEnabled && <Button type="button" variant="outline" size="sm"
+        disabled={busy || !selected} onClick={() => void confirmPackaging()}>
+        {busy ? "Confirmando…" : "Confirmar embalaje"}
       </Button>}
       {phase === "processed" && <p role="status" className="text-xs">
-        Envío confirmado: pedido Procesado. El seguimiento posterior es manual.
+        Embalaje confirmado: pedido Procesado. No se envió ninguna plantilla.
       </p>}
       {QA_RESTART && exactStatus === "packing" && phase !== "loading" && phase !== "blocked" && (
         <div className="space-y-2 rounded-md border border-border p-2">
