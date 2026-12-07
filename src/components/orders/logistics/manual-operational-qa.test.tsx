@@ -161,6 +161,30 @@ describe("manual carrier operations (synthetic UI, no DB/WhatsApp)", () => {
     expect(screen.queryByRole("button", { name: "Iniciar embalaje manual" })).not.toBeInTheDocument();
     expectReadOnlyCalls([documentsUrl, statusUrl]);
   });
+  it("keeps manual processing disabled until the transport receipt has been sent", async () => {
+    mockStatus("pending", false);
+    render(<ManualStatusQa orderId={orderId} />);
+    expect(await screen.findByRole("button", { name: "Marcar Procesado" })).toBeDisabled();
+    expect(screen.getByText(/Primero registra y envía la boleta/)).toBeInTheDocument();
+    expectReadOnlyCalls([statusUrl]);
+  });
+  it("advances the manual order to Procesado via status, not packaging", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    mockedApi
+      .mockResolvedValueOnce(success({ status: "pending", can_reopen: false, can_process: true }) as never)
+      .mockResolvedValueOnce(success({ status: "processed", changed: true }) as never)
+      .mockResolvedValue(success({ status: "processed", can_reopen: false, can_process: true }) as never);
+    render(<ManualStatusQa orderId={orderId} />);
+    const btn = await screen.findByRole("button", { name: "Marcar Procesado" });
+    expect(btn).toBeEnabled();
+    btn.click();
+    expect(await screen.findByText(/Estado actual:/)).toHaveTextContent("Procesado");
+    const writes = mockedApi.mock.calls.filter((args) => args[1] !== undefined);
+    expect(writes).toHaveLength(1);
+    expect(writes[0][0]).toBe(statusUrl);
+    expect(JSON.parse((writes[0][1] as { body: string }).body)).toMatchObject({ action: "process" });
+    expect(mockedApi.mock.calls.some(([url]) => String(url).includes("manual-packaging/"))).toBe(false);
+  });
   it("offers finalization directly from Procesado, without intermediate stages", async () => {
     mockStatus("processed", false);
     render(<ManualStatusQa orderId={orderId} />);
