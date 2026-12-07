@@ -7,6 +7,7 @@ import {
   CONFIRMED_ITEM_COLUMNS, CONFIRMED_ORDER_COLUMNS,
   decodeCursor, encodeCursor, parseLimit, toOrder,
 } from '@/lib/orders/confirmed-orders'
+import { toManualTrackingStatus } from '@/lib/orders/manual-pending-page'
 
 // GET /api/orders/logistics/manual-pending?limit=25&cursor=...
 // Separate read model for explicitly manual, non-finalized orders only.
@@ -65,6 +66,14 @@ export async function GET(request: Request) {
     }
     // Fail closed on a missing RLS row instead of silently losing a pending order.
     if (page.some((r) => !byOrder.has(r.order_id))) {
+      console.error('[manual-pending] listed order not readable')
+      return NextResponse.json({ error: 'manual_pending_inconsistent' }, { status: 503 })
+    }
+
+    // The browser rejects the whole page on an unknown status, so translate here and never answer 200 with one.
+    const statusById = new Map(page.map((r) => [r.order_id, toManualTrackingStatus(r.manual_packaging_status)]))
+    if ([...statusById.values()].includes(null)) {
+      console.error('[manual-pending] unknown packaging status')
       return NextResponse.json({ error: 'manual_pending_inconsistent' }, { status: 503 })
     }
 
@@ -76,7 +85,7 @@ export async function GET(request: Request) {
         manual_agency_name: r.manual_agency_name,
         // This state is specifically for the manual list; it does NOT call
         // the Shalom order_ui_status read model or rewrite its values.
-        manual_tracking_status: r.manual_packaging_status ?? 'pending',
+        manual_tracking_status: statusById.get(r.order_id),
       })),
       next_cursor: hasMore && last ? encodeCursor({ t: last.confirmed_at, id: last.order_id }) : null,
     }, { headers: { 'Cache-Control': 'no-store' } })
