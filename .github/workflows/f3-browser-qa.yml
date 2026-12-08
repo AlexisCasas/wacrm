@@ -1,4 +1,4 @@
-name: F3 non-pickup and refunds browser QA (Playwright)
+name: F3 non-pickup, refunds, late cancellations and candidates browser QA (Playwright)
 
 # Disposable Supabase + the real app built on the runner, synthetic data only, no secrets, nothing outside the runner.
 on:
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   e2e:
-    name: F3 tray and refunds in a browser
+    name: F3 screens in a browser
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
