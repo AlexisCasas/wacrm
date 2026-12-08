@@ -33,11 +33,26 @@ BEGIN
   SELECT * INTO ctl FROM pg_temp.vr_fixture('control','plain');
   DELETE FROM public.accounts WHERE id=ctl.acc;
   RAISE NOTICE 'PASS CASCADE-4: control account without VR data is deletable';
-  SELECT * INTO act FROM pg_temp.vr_fixture('full','activated');
+  SELECT * INTO act FROM pg_temp.vr_fixture('full','activated_same');
+  IF (SELECT reviewed_data->>'dni' FROM public.order_documents WHERE id=act.cand) IS DISTINCT FROM '12345678'
+     THEN RAISE EXCEPTION 'the corrected voucher lost the reviewed DNI'; END IF;
+  RAISE NOTICE 'PASS VR-08: the corrected voucher keeps the reviewed DNI';
   DELETE FROM public.accounts WHERE id=act.acc;
-  IF EXISTS(SELECT 1 FROM public.order_voucher_destination_authorizations WHERE account_id=act.acc)
-     OR EXISTS(SELECT 1 FROM public.order_voucher_replacement_activations WHERE account_id=act.acc) THEN RAISE EXCEPTION 'orphans left'; END IF;
-  RAISE NOTICE 'PASS CASCADE-5: deleting an account with an activated, authorized replacement works';
+  IF EXISTS(SELECT 1 FROM public.order_voucher_replacement_activations WHERE account_id=act.acc) THEN RAISE EXCEPTION 'orphans left'; END IF;
+  RAISE NOTICE 'PASS CASCADE-5: deleting an account with an activated replacement works';
+
+  -- Pre-existing and out of VR scope: ANY audited order edit (no VR involved) already blocks account deletion.
+  SELECT * INTO ctl FROM pg_temp.vr_fixture('edit-control','plain');
+  IF public.edit_order_confirmation(ctl.acc,ctl.sup,ctl.ord,jsonb_build_object('destination','Cusco'),'control sin reemplazo de voucher')->>'ok'
+     IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'control edit refused'; END IF;
+  FOR act IN SELECT ctl.acc AS acc UNION ALL SELECT x.acc FROM pg_temp.vr_fixture('full-dest','activated') x LOOP
+    BEGIN DELETE FROM public.accounts WHERE id=act.acc; RAISE EXCEPTION 'unexpected: account with an order edit was deleted';
+    EXCEPTION WHEN insufficient_privilege THEN
+      GET STACKED DIAGNOSTICS v_err = MESSAGE_TEXT;
+      IF v_err <> 'order edit audit is append-only' THEN RAISE EXCEPTION 'blocked by something else: %', v_err; END IF;
+    END;
+  END LOOP;
+  RAISE NOTICE 'PASS CASCADE-6: an account with a VR destination change is blocked only by the pre-existing order_edits guard, same as the control';
 
   SELECT * INTO f FROM pg_temp.vr_fixture('limit','reviewed');
   IF public.review_shalom_voucher_replacement(f.acc,f.sup,f.ord,f.cand,'11223344','LIM1',repeat('D',151),2)->>'reason' IS DISTINCT FROM 'invalid_identifiers'

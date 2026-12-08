@@ -29,7 +29,7 @@ BEGIN
     v_out := public.stage_shalom_voucher_replacement(v_acc,v_sup,v_order,v_cand,'s-'||v_cand,'customer_change',
       format('account-%s/orders/%s/vouchers/%s/v2.pdf',v_acc,v_order,v_cand),'v2.pdf','application/pdf',1000,encode(sha256(convert_to(v_cand::text,'UTF8')),'hex'));
     IF v_out->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'fixture stage %', v_out; END IF;
-    v_out := public.review_shalom_voucher_replacement(v_acc,v_sup,v_order,v_cand,reverse(v_number),'FIX2',CASE WHEN p_state='reviewed' THEN 'Lima' ELSE 'Piura' END,1);
+    v_out := public.review_shalom_voucher_replacement(v_acc,v_sup,v_order,v_cand,reverse(v_number),'FIX2',CASE WHEN p_state IN ('reviewed','activated_same') THEN 'Lima' ELSE 'Piura' END,1);
     IF v_out->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'fixture review %', v_out; END IF;
   END IF;
   IF p_state IN ('authorized','activated') THEN
@@ -37,7 +37,7 @@ BEGIN
       (SELECT identifier_version FROM public.order_shipments s WHERE s.order_id=v_order),'cliente pidio otra agencia',true);
     IF v_out->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'fixture authorize %', v_out; END IF;
   END IF;
-  IF p_state='activated' THEN
+  IF p_state IN ('activated','activated_same') THEN
     v_out := public.activate_shalom_voucher_replacement(v_acc,v_sup,v_order,v_cand,2,(SELECT version FROM public.order_logistics l WHERE l.order_id=v_order),
       (SELECT identifier_version FROM public.order_shipments s WHERE s.order_id=v_order));
     IF v_out->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'fixture activate %', v_out; END IF;

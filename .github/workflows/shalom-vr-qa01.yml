@@ -102,15 +102,17 @@ jobs:
           echo '{"mode":"ok"}' > "$META_MOCK_CONTROL"
           rc=0
           pw() { bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/shalom-vr/playwright.config.mjs "$1" || rc=1; }
+          echo "--- packaging / voucher-send browser regression with VR gates and account flags ON (first: it creates its own template)"
+          psql "$QA_DB_URL" -X -v ON_ERROR_STOP=1 -c "update public.order_logistics_settings set shalom_voucher_replacement_enabled=true, shalom_voucher_destination_change_enabled=true"
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION
+          if bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/pack-skip/playwright.config.mjs; then
+            echo "Regresion navegador pack-skip con VR encendido|PASS" >> qa-results/steps.txt
+          else echo "Regresion navegador pack-skip con VR encendido|FAIL" >> qa-results/steps.txt; rc=1; fi
           bash scripts/qa/shalom-vr/start-app.sh && VR_RUN=off pw off.spec.mjs
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW && VR_GATES=preview VR_RUN=gate-preview pw gates.spec.mjs
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE && VR_GATES=preview-write VR_RUN=gate-write pw gates.spec.mjs
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE && VR_GATES=preview-write-activate VR_RUN=gate-activate pw gates.spec.mjs
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=matrix pw matrix.spec.mjs
-          echo "--- packaging / voucher-send browser regression with VR gates ON"
-          if bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/pack-skip/playwright.config.mjs; then
-            echo "Regresion navegador pack-skip con VR encendido|PASS" >> qa-results/steps.txt
-          else echo "Regresion navegador pack-skip con VR encendido|FAIL" >> qa-results/steps.txt; rc=1; fi
           bash scripts/qa/olva-fix01/stop-server.sh
           cp "$META_MOCK_LOG" qa-results/meta-mock.jsonl || true
           exit $rc
@@ -165,6 +167,11 @@ jobs:
           } >> "$GITHUB_ENV"
           sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
           mkdir -p out
+      - name: Production build (next/font needs the network, so it runs before the lock; no test runs here)
+        run: |
+          set -uo pipefail
+          if NEXT_PUBLIC_SUPABASE_URL="$LOCAL_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$LOCAL_ANON" NEXT_TELEMETRY_DISABLED=1 npm run build > out/build.log 2>&1
+          then echo "build|PASS" >> out/static.txt; else echo "build|FAIL" >> out/static.txt; tail -40 out/build.log; fi
       - name: Close the network and PROVE it
         id: egress
         run: |
@@ -177,14 +184,13 @@ jobs:
       - name: Whole test suite, unit and real-stack
         if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
         run: bash "$RUNNER_TEMP/tools/egress.sh" run npx vitest run --no-file-parallelism --reporter=default --reporter=json --outputFile.json=out/vitest.json || true
-      - name: Typecheck, lint and build
+      - name: Typecheck and lint
         if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
         run: |
           set -uo pipefail
-          step() { local n="$1"; shift; if bash "$RUNNER_TEMP/tools/egress.sh" run "$@" > "out/$n.log" 2>&1; then echo "$n|PASS"; else echo "$n|FAIL"; tail -40 "out/$n.log"; fi >> out/static.txt; }
+          step() { local n="$1"; shift; if bash "$RUNNER_TEMP/tools/egress.sh" run "$@" > "out/$n.log" 2>&1; then echo "$n|PASS" >> out/static.txt; else echo "$n|FAIL" >> out/static.txt; tail -40 "out/$n.log"; fi; }
           step typecheck npx tsc --noEmit
           step lint npx eslint
-          step build env NEXT_PUBLIC_SUPABASE_URL="$LOCAL_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$LOCAL_ANON" NEXT_TELEMETRY_DISABLED=1 npm run build
           cat out/static.txt
       - uses: actions/upload-artifact@v4
         if: always()
