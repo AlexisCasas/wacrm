@@ -30,16 +30,52 @@ describe('F3-01B: rules that wait for a business decision stay off', () => {
     expect(sql).not.toMatch(/FUNCTION public\.(run_logistics_detection|logistics_detection_candidates)\b/)
   })
 
-  it('runs only as service_role and nothing in the application calls it', () => {
+  it('runs only as service_role and the application never calls the engine directly', () => {
     expect(sql).toMatch(/GRANT EXECUTE ON FUNCTION public\.run_logistics_policy_detection\(UUID, TEXT, INTEGER, TIMESTAMPTZ\) TO service_role/)
     expect(sql).toMatch(/REVOKE ALL ON FUNCTION public\.run_logistics_policy_detection\(UUID, TEXT, INTEGER, TIMESTAMPTZ\) FROM PUBLIC, anon, authenticated/)
     const reasons = [...new Set([...sql.matchAll(/'reason', '([a-z_]+)'/g)].map((m) => m[1]))]
     expect(reasons.sort()).toEqual([...POLICY_DETECTION_REFUSALS].sort())
-    const callers = (['src', 'scripts'] as const).flatMap((dir) =>
-      (readdirSync(dir, { recursive: true }) as string[])
-        .filter((f) => /\.(ts|tsx|js|mjs|cjs)$/.test(f) && !f.includes('.test.'))
-        .filter((f) => /run_logistics_policy_detection|logistics_policy_rules/.test(readFileSync(resolve(dir, f), 'utf8'))),
-    )
-    expect(callers).toEqual([])
+    expect(applicationFiles(/run_logistics_policy_detection/)).toEqual([])
+  })
+})
+
+const applicationFiles = (pattern: RegExp) =>
+  (['src', 'scripts'] as const).flatMap((dir) =>
+    (readdirSync(dir, { recursive: true }) as string[])
+      .filter((f) => /\.(ts|tsx|js|mjs|cjs)$/.test(f) && !f.includes('.test.') && !f.startsWith('qa/'))
+      .filter((f) => pattern.test(readFileSync(resolve(dir, f), 'utf8')))
+      .map((f) => `${dir}/${f}`),
+  )
+
+describe('F3-01B: configuration, simulation and periodic runner stay off', () => {
+  const runner = readFileSync(resolve(process.cwd(), 'supabase/migrations/20270106000000_logistics_policy_runner.sql'), 'utf8').replace(/--.*$/gm, '')
+
+  it('switches nothing on and schedules nothing', () => {
+    expect(runner).toMatch(/enabled BOOLEAN NOT NULL DEFAULT FALSE/)
+    expect(runner).not.toMatch(/INSERT INTO public\.logistics_(policy_runner_accounts|incident_settings)/)
+    expect(runner).not.toMatch(/cron\.schedule|pg_cron|http_post|net\.http|public\.notifications/i)
+    const schedules = ['vercel.json', 'docker-compose.yml'].filter((f) => {
+      try {
+        return /policy-runner|LOGISTICS_POLICY_RUNNER/.test(readFileSync(resolve(process.cwd(), f), 'utf8'))
+      } catch {
+        return false
+      }
+    })
+    expect(schedules).toEqual([])
+  })
+
+  it('writes only its own tables and the criteria', () => {
+    const targets = [...runner.matchAll(/\b(?:INSERT INTO|UPDATE|DELETE FROM|TRUNCATE)\s+public\.([a-z_]+)/g)].map((m) => m[1])
+    expect(targets.length).toBeGreaterThan(0)
+    expect(targets.filter((t) => !t.startsWith('logistics_policy_'))).toEqual([])
+    expect(runner).toMatch(/simulate_logistics_policy_detection\([\s\S]*?LANGUAGE plpgsql\s+STABLE/)
+  })
+
+  it('is reachable only through the policy modules', () => {
+    expect(applicationFiles(/logistics_policy_/).sort()).toEqual(['src/lib/orders/incidents/policy-rules.ts', 'src/lib/orders/incidents/policy-runner.ts'])
+    // no route or screen can switch the periodic runner on
+    for (const file of applicationFiles(/logistics_policy_runner_accounts/)) {
+      expect(readFileSync(resolve(process.cwd(), file), 'utf8')).not.toMatch(/logistics_policy_runner_accounts'\)\s*\.(insert|update|upsert|delete)/)
+    }
   })
 })
