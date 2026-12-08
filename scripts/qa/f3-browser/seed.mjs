@@ -26,15 +26,23 @@ const sql = (text) => execFileSync('psql', [db, '-X', '-q', '-t', '-A', '-v', 'O
 const accountA = sql(`select account_id from public.profiles where user_id = '${users.sup.id}'`)
 const accountB = sql(`select account_id from public.profiles where user_id = '${users.supB.id}'`)
 
+// Two statements on purpose: moving a profile to another account clears its operational role (20261121000000), so the area is set after.
 const profile = (u, account, accountRole, area) =>
-  `update public.profiles set account_id = '${account}', account_role = '${accountRole}', operational_role = '${area}', full_name = '${u.fullName}' where user_id = '${u.id}';`
-sql([
-  profile(users.sup, accountA, 'owner', 'supervisor'),
-  profile(users.logi, accountA, 'agent', 'logistics'),
-  profile(users.logi2, accountA, 'agent', 'logistics'),
-  profile(users.comm, accountA, 'agent', 'commercial'),
-  profile(users.supB, accountB, 'owner', 'supervisor'),
-].join('\n'))
+  `update public.profiles set account_id = '${account}', account_role = '${accountRole}', full_name = '${u.fullName}' where user_id = '${u.id}';
+   update public.profiles set operational_role = '${area}' where user_id = '${u.id}';`
+const people = [
+  [users.sup, accountA, 'owner', 'supervisor'],
+  [users.logi, accountA, 'agent', 'logistics'],
+  [users.logi2, accountA, 'agent', 'logistics'],
+  [users.comm, accountA, 'agent', 'commercial'],
+  [users.supB, accountB, 'owner', 'supervisor'],
+]
+sql(people.map((p) => profile(...p)).join('\n'))
+// A fixture without its role would make every denial check pass for the wrong reason.
+for (const [u, account, accountRole, area] of people) {
+  const got = sql(`select account_id::text || ' ' || account_role || ' ' || coalesce(operational_role::text, 'none') from public.profiles where user_id = '${u.id}'`)
+  if (got !== `${account} ${accountRole} ${area}`) throw new Error(`fixture role not applied for ${u.email}: ${got}`)
+}
 
 // Switches first: orders created afterwards are tracked for payments.
 for (const account of [accountA, accountB]) {
