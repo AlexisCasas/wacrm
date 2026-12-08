@@ -103,11 +103,11 @@ test('late cancellation: commercial, another account and another origin are refu
 })
 
 test('recovery candidates: read-only for Logistics, dismissal locked, invisible to the others', async ({ browser }) => {
-  const id = sql(`select id from public.recovery_candidates where order_id = '${seed.orders.candidate}'`)
-  const state = () => sql(`select status || '|' || coalesce(closed_by::text, '-') from public.recovery_candidates where id = '${id}'`)
-
   const page = await as(browser, 'logi')
   await page.goto(CANDIDATES)
+  const listed = await get(page, '/api/orders/recovery-candidates')
+  expect(listed.status, JSON.stringify(listed.body)).toBe(200)
+  const { id } = listed.body.candidates.find((c) => c.order_id === seed.orders.candidate)
   const candidate = page.getByRole('row').filter({ hasText: 'Cliente Candidato' })
   await expect(candidate).toContainText('No recojo en la agencia', { timeout: 30_000 })
   await expect(candidate).toContainText('Pendiente de revisión')
@@ -120,7 +120,8 @@ test('recovery candidates: read-only for Logistics, dismissal locked, invisible 
   const dismissal = await post(page, `/api/orders/recovery-candidates/${id}/dismiss`, { reason: 'no permitido' })
   expect(dismissal.status).toBe(403)
   expect(dismissal.body.error).toBe('dismiss_not_authorized')
-  expect(state()).toBe('identified|-')
+  const after = await get(page, '/api/orders/recovery-candidates')
+  expect(after.body.candidates.map((c) => [c.id, c.status])).toEqual([[id, 'identified']])
   await page.context().close()
 
   const commercial = await as(browser, 'comm')
