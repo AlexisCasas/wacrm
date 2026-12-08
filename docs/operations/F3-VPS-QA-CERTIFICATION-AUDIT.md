@@ -2,6 +2,17 @@
 
 **Estado: kit preparado y probado con Docker simulado en CI. NO se ha ejecutado en la VPS. No se ejecuta sin autorización específica de acceso de solo lectura.** Hasta que este documento esté completo y firmado, la VPS **no** se usa para QA de Fase 3 (todo el QA corre en CI desechable de GitHub Actions).
 
+## Resultado del 2026-12-08: **NO-GO** (la VPS no se usa para QA)
+
+Comprobado en solo lectura (`f3-vps-preflight-readonly.sh`, que concluye `CONCLUSION=NO-GO`, más `docker ps`, `uptime`, `free`, `df`):
+
+- No hay ninguna pila de QA en ejecución. Las que existen están detenidas (`parity-qa`, `call03b2-qa`, `qa115`, otras ajenas a WACRM).
+- `parity-qa` contiene datos reales de clientes y publica el puerto 55321: queda descartada, no se arranca ni se prueba contra ella.
+- Producción: `ffaa1379`, sana. Carga 6,2 en 4 núcleos, sin swap, disco al 83 %: sin margen seguro para levantar otra pila.
+- No se ejecutaron los scripts 2 y 3 (no hay pila de QA que comparar; el 3 lee entornos y exige autorización aparte).
+
+Todo el QA de Fase 3 sigue en GitHub Actions. Para cambiar este resultado hace falta una pila nueva, creada desde migraciones y datos sintéticos, fuera de este servidor o con capacidad reservada, y completar la sección 3.
+
 ## 1. Qué se quiere demostrar
 
 Que existe una pila de QA (app, base de datos, Auth, Storage) **sin ningún recurso compartido con producción** y con **solo datos sintéticos**, y que hay margen de recursos para no degradar producción. Ninguna comprobación de este documento prueba por sí sola el aislamiento; se necesitan todas, más la revisión humana.
