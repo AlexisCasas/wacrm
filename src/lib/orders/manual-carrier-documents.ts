@@ -99,6 +99,8 @@ export interface ManualCarrierDocumentState {
   open: boolean
   /** Meta rejected this transport receipt; retry requires a new request key. */
   failed: boolean
+  /** Meta confirmed delivery (or a supervised confirmed_sent audit). */
+  delivered: boolean
 }
 export interface ManualCarrierDocumentListItem extends ManualCarrierDocumentView, ManualCarrierDocumentState {}
 export interface WithdrawnManualCarrierDocument extends ManualCarrierDocumentView {
@@ -107,7 +109,7 @@ export interface WithdrawnManualCarrierDocument extends ManualCarrierDocumentVie
 }
 
 export async function listManualCarrierDocuments(
-  ctx: LogisticsCaller, orderId: string,
+  ctx: LogisticsCaller, orderId: string, admin: SupabaseClient = ctx.supabase,
 ): Promise<ServiceResult<{ documents: ManualCarrierDocumentListItem[]; withdrawn_documents: WithdrawnManualCarrierDocument[] }>> {
   if (!isUuid(orderId)) return fail(400, 'invalid_order_id')
   const { data: order, error: orderError } = await ctx.supabase.from('order_confirmations')
@@ -122,9 +124,20 @@ export async function listManualCarrierDocuments(
     ctx.supabase.from('order_manual_carrier_document_withdrawals')
       .select('document_id, reason, created_at').eq('account_id', ctx.accountId).eq('order_id', orderId),
     ctx.supabase.from('order_manual_carrier_receipt_dispatches')
-      .select('document_id, status').eq('account_id', ctx.accountId).eq('order_id', orderId),
+      .select('document_id, status, message_row_id, resolution').eq('account_id', ctx.accountId).eq('order_id', orderId),
   ])
   if (withdrawals.error || dispatches.error) return fail(503, 'document_store_unavailable')
+  // A successful HTTP send is NOT evidence of delivery. Only Meta delivered/read
+  // or a supervised, audited confirmation can mark a receipt delivered.
+  const messageIds = [...new Set((dispatches.data ?? [])
+    .map((d) => d.message_row_id).filter((v): v is string => typeof v === 'string'))]
+  let deliveredMessageIds = new Set<string>()
+  if (messageIds.length > 0) {
+    const messages = await admin.from('messages').select('id').eq('account_id', ctx.accountId)
+      .in('id', messageIds).in('status', ['delivered', 'read'])
+    if (messages.error) return fail(503, 'document_store_unavailable')
+    deliveredMessageIds = new Set((messages.data ?? []).map((m) => m.id))
+  }
   const withdrawn = new Map((withdrawals.data ?? []).map((w) => [w.document_id as string, w]))
   const state = (id: string): ManualCarrierDocumentState => {
     const rows = (dispatches.data ?? []).filter((d) => d.document_id === id)
@@ -132,6 +145,9 @@ export async function listManualCarrierDocuments(
       sent: rows.some((d) => d.status === 'sent'),
       open: rows.some((d) => ['claimed', 'sending', 'uncertain'].includes(d.status as string)),
       failed: rows.some((d) => d.status === 'failed'),
+      delivered: rows.some((d) => d.status === 'sent' &&
+        (d.resolution === 'confirmed_sent' ||
+         (typeof d.message_row_id === 'string' && deliveredMessageIds.has(d.message_row_id)))),
     }
   }
   const all = (data ?? []) as ManualCarrierDocumentView[]

@@ -8,7 +8,7 @@ BEGIN
   UPDATE public.order_manual_carrier_receipt_dispatches d
      SET status='failed', error_code='meta_delivery_failed'
    WHERE d.account_id=NEW.account_id
-     AND d.message_row_id=NEW.id
+     AND (d.message_row_id=NEW.id OR d.wamid=NEW.message_id)
      AND d.status='sent';
   RETURN NEW;
 END;
@@ -43,6 +43,16 @@ CREATE TRIGGER olva_receipt_prevent_false_sent
 BEFORE INSERT OR UPDATE OF status ON public.order_manual_carrier_receipt_dispatches
 FOR EACH ROW WHEN (NEW.status='sent')
 EXECUTE FUNCTION public.olva_receipt_prevent_false_sent();
+
+-- Repair the already-rejected receipts on installation, without changing
+-- order statuses or deleting the original audit/WAMID. An affected order that
+-- was already Processed requires separate supervised review.
+UPDATE public.order_manual_carrier_receipt_dispatches d
+   SET status='failed', error_code='meta_delivery_failed'
+  FROM public.messages m
+ WHERE d.account_id=m.account_id
+   AND (d.message_row_id=m.id OR d.wamid=m.message_id)
+   AND d.status='sent' AND m.status='failed';
 
 -- Preserve the historic manual status RPC and existing Shalom guards, but
 -- require a delivered/read receipt (or audited supervised confirmation).

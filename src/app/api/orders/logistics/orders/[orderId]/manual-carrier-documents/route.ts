@@ -13,7 +13,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     const auth = await authorize()
     if (!auth.ok) return auth.response
     const { orderId } = await params
-    return respond(await listManualCarrierDocuments(auth.ctx, orderId))
+    return respond(await listManualCarrierDocuments(auth.ctx, orderId, supabaseAdmin()))
   } catch (error) { return toErrorResponse(error) }
 }
 
