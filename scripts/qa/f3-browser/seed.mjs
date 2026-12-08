@@ -12,7 +12,7 @@ if (!url || !key || !db || !loopback.test(url) || !loopback.test(db)) throw new 
 const admin = createClient(url, key, { auth: { persistSession: false } })
 const PASSWORD = 'Qa-synthetic-Passw0rd!'
 const PEOPLE = {
-  sup: 'Sara Supervisora', logi: 'Lucia Logistica', logi2: 'Mario Logistica', comm: 'Carla Comercial', supB: 'Beto Otra Cuenta',
+  sup: 'Sara Supervisora', logi: 'Lucia Logistica', logi2: 'Mario Logistica', comm: 'Carla Comercial', supB: 'Beto Otra Cuenta', cob: 'Celia Cobranza',
 }
 const users = {}
 for (const [name, fullName] of Object.entries(PEOPLE)) {
@@ -29,13 +29,15 @@ const accountB = sql(`select account_id from public.profiles where user_id = '${
 // Two statements on purpose: moving a profile to another account clears its operational role (20261121000000), so the area is set after.
 const profile = (u, account, accountRole, area) =>
   `update public.profiles set account_id = '${account}', account_role = '${accountRole}', full_name = '${u.fullName}' where user_id = '${u.id}';
-   update public.profiles set operational_role = '${area}' where user_id = '${u.id}';`
+   update public.profiles set operational_role = ${area === 'none' ? 'null' : `'${area}'`} where user_id = '${u.id}';`
 const people = [
   [users.sup, accountA, 'owner', 'supervisor'],
   [users.logi, accountA, 'agent', 'logistics'],
   [users.logi2, accountA, 'agent', 'logistics'],
   [users.comm, accountA, 'agent', 'commercial'],
   [users.supB, accountB, 'owner', 'supervisor'],
+  // D05: Collections is not a role. A plain agent with no operational area, who gets the limited permission below.
+  [users.cob, accountA, 'agent', 'none'],
 ]
 sql(people.map((p) => profile(...p)).join('\n'))
 // A fixture without its role would make every denial check pass for the wrong reason.
@@ -61,10 +63,18 @@ for (const account of [accountA, accountB]) {
       on conflict (account_id) do update set enabled = true;
     insert into public.late_cancellation_settings (account_id, requests_enabled) values ('${account}', true)
       on conflict (account_id) do update set requests_enabled = true;
+    insert into public.order_advance_settings (account_id, enabled) values ('${account}', true)
+      on conflict (account_id) do update set enabled = true;
+    insert into public.non_pickup_unit_settings (account_id, enabled) values ('${account}', true)
+      on conflict (account_id) do update set enabled = true;
     insert into public.recovery_candidate_settings (account_id, identification_enabled) values ('${account}', true)
       on conflict (account_id) do update set identification_enabled = true;
   `)
 }
+
+// Granted through the real function (account owner), not by writing the table. The logistics module must already be on.
+const granted = await admin.rpc('set_advance_collections_member', { p_account: accountA, p_actor: users.sup.id, p_member: users.cob.id, p_allowed: true })
+if (granted.error) throw granted.error
 
 let n = 0
 const order = (customer, price) => {
