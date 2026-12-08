@@ -48,6 +48,51 @@ are untouched. Enabling needs the rule's criterion (`threshold_hours`, `required
 - Before applying: confirm that the function owner can read every source table, including `shalom_provider_circuit` (not checked).
 - Read cost is not measured. Each run reads every current situation of the account; AUD-05 and AUD-04 grow with order history.
 
+## Configuring, simulating and running the six rules (`20270106000000`)
+
+**Screen** `/logistics-audit/rules` and `/api/orders/incidents/policy-rules`: owner or admin of the account who is also in a logistics or
+supervisor area, with the audit switched on. `set_logistics_policy_rule` re-validates that inside the database, refuses activation without
+criterion, approver and reference, and refuses a stale version. Every change is kept in `logistics_policy_rule_history`.
+
+**Simulation** `simulate_logistics_policy_detection` (STABLE: it cannot write) answers what a run would create, reopen, link and clear with
+a proposed criterion, plus up to 20 example orders and what would stop a real run today. The SQL test compares it with a real run.
+
+**Periodic runner** `GET /api/orders/incidents/policy-runner` with header `x-cron-secret`. Nothing schedules it. Three switches, all off:
+
+1. server variable `LOGISTICS_POLICY_RUNNER_ENABLED=true`;
+2. a row in `logistics_policy_runner_accounts` with `enabled` (no screen or route writes it);
+3. the rule itself, with its approved criterion (plus the account gates above: audit on and `detect_from`).
+
+Limits per tick: 20 rule runs, 40 s to start them. Per run: `per_rule_limit` (100, max 500) and a minimum interval (60 min). One
+transaction per rule and account; a run that is already going is skipped, not queued. A failure undoes its writes and is retried after
+5, 10, 20… minutes up to 24 h. `logistics_policy_runs` keeps only runs that changed something or failed, for 90 days.
+These numbers are technical limits, not business deadlines.
+
+**Timeouts.** The functions declare `statement_timeout = '20s'` and `lock_timeout = '3s'`; the application also aborts the request after
+25 s. PostgreSQL does not apply a function's `statement_timeout` to the statement already running: it takes effect only if PostgREST
+hoists it (v12+). **Not verified against the production PostgREST version.**
+
+## Measured cost (disposable database, GitHub runner, 8 December 2026)
+
+20 000 orders in the account and 20 000 in another one (workflow `f3-policy-performance`).
+
+| Rule | Simulation | First run (opens 500) | Run with nothing new |
+|---|---|---|---|
+| AUD-04 | 354 ms | 789 ms | 457 ms |
+| AUD-05 | 274 ms | 795 ms | 385 ms |
+| AUD-06 | 321 ms | 1325 ms | 579 ms |
+| AUD-09 | 276 ms | 1028 ms | 416 ms |
+| AUD-11 | 106 ms | 679 ms | 146 ms |
+| AUD-13 | 291 ms | 487 ms | 293 ms |
+
+- No missing index was found at this volume: the large tables are reached by their account indexes.
+- The time goes mostly into `logistics_policy_order_out`, a function called once per candidate order.
+- AUD-04/05 read the whole order history of the account on every run: cost grows with it.
+- Growth: one incident, one event and one evidence row per situation (here 32 158 of each: ledger 45 MB before the daily-refresh change,
+  events 14 MB, evidence 8.5 MB). **A first activation with a long backlog opens all of it**: choose `detect_from` carefully.
+- AUD-09 can reopen repeatedly for a guide that alternates between fresh and stale if the deadline is close to the real polling interval.
+- Figures come from synthetic data on a different machine: they are an order of magnitude, not a production prediction.
+
 ## Resolution and recurrence
 
 - The engine never resolves. `logistics_incident_detections.present = false` records that the condition is gone. (AUD-02 is not an engine rule: the person's own association resolves it.)

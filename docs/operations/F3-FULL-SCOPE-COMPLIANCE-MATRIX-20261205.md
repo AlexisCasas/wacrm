@@ -68,7 +68,7 @@ Regla: las declaraciones «implementado en motor» no equivalen a «automático 
 
 ### Reglas preparadas y apagadas: criterio pendiente (08/12/2026)
 
-`20270105000000_logistics_policy_detection.sql`, con su propio ejecutor (`run_logistics_policy_detection`, solo `service_role`, sin cron ni ruta).
+`20270105000000_logistics_policy_detection.sql`, con su propio ejecutor (`run_logistics_policy_detection`, solo `service_role`). Desde `20270106000000`: pantalla de criterios, simulación sin escritura y ejecutor periódico (ruta con secreto, **sin cron programado** y apagado por servidor, cuenta y regla).
 No hay plazo, campo ni señal por defecto; una regla no se puede encender sin su criterio **y** la referencia de quién lo aprobó.
 **Ninguna se da por terminada.** El motor de AUD-01/03/07/08/14 no cambió.
 
