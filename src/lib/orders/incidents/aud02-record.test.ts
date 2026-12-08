@@ -25,7 +25,7 @@ function mock(options: {enabled?: boolean; document?: object | null; lookupError
     }
     return chain
   })
-  const rpc = vi.fn(async () => ({data:{ok:true},error:options.rpcError ? {code:'42501'} : null}))
+  const rpc = vi.fn(async (_name: string, _args: Record<string, unknown>) => ({data:{ok:true},error:options.rpcError ? {code:'42501'} : null}))
   return {db:{from,rpc} as unknown as SupabaseClient,calls,rpc}
 }
 const context = {accountId:ACCOUNT,userId:ACTOR}
