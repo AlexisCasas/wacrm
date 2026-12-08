@@ -334,6 +334,15 @@ SELECT pg_temp.expect('history says system and carries the approval reference',
     WHERE i.order_id = pg_temp.uid('o05_idle') AND e.event_type = 'created' AND e.actor_role = 'system' AND e.detail ->> 'approval_reference' = 'TEST-ONLY'
       AND e.detail ->> 'threshold_hours' = '48'), '1');
 
+-- the ledger is not rewritten on every run: only after a day
+CREATE FUNCTION pg_temp.seen() RETURNS text LANGUAGE sql AS $$
+  SELECT to_char(max(last_seen_at) AT TIME ZONE 'UTC', 'DD HH24') FROM logistics_incident_detections WHERE account_id = pg_temp.uid('acc') AND type_code = 'AUD-11'
+$$;
+SELECT pg_temp.detect('AUD-11', '2026-07-10T01:00:00Z') \g /dev/null
+SELECT pg_temp.expect('an unchanged run an hour later rewrites nothing', pg_temp.seen(), '10 00');
+SELECT pg_temp.detect('AUD-11', '2026-07-11T00:00:00Z') \g /dev/null
+SELECT pg_temp.expect('a day later the ledger says it is still there', pg_temp.seen(), '11 00');
+
 -- RLS: the inbox reads these tables directly
 SELECT pg_temp.expect('Logistics sees the incidents', (pg_temp.run('logi', 'SELECT (count(*) > 0)::text FROM logistics_incidents WHERE type_code = ''AUD-11''')), 'true');
 SELECT pg_temp.expect('another account sees none', pg_temp.run('foreign', 'SELECT count(*)::text FROM logistics_incidents'), '0');

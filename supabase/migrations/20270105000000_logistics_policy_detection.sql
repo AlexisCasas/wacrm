@@ -379,10 +379,10 @@ BEGIN
           incident_id = EXCLUDED.incident_id, occurrences = d.occurrences + 1;
   END LOOP;
 
-  -- 3. unchanged conditions: just seen again
+  -- 3. unchanged conditions: just seen again. Refreshed at most once a day: rewriting the whole ledger on every run only bloats it.
   UPDATE public.logistics_incident_detections x
      SET last_seen_at = p_now
-   WHERE x.account_id = p_account AND x.type_code = p_type AND x.present
+   WHERE x.account_id = p_account AND x.type_code = p_type AND x.present AND x.last_seen_at <= p_now - interval '24 hours'
      AND (x.subject_id, x.cause_key, x.fingerprint) IN
          (SELECT k.subject_id, k.cause_key, k.fingerprint
             FROM jsonb_to_recordset(v_current) AS k(subject_id UUID, cause_key TEXT, fingerprint TEXT));
