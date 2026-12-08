@@ -719,6 +719,17 @@
       ],
       "status": "QA only; not applied to production",
       "note": "SHALOM-VR-07 (QA-01): destination-authorization audit allows the cascade of its removed account/order only; reviewed destination limited to 150 like the order editor and the authorization."
+    },
+    {
+      "new_version": "20270115000006",
+      "new_file": "20270115000006_shalom_voucher_vr_keep_reviewed_dni.sql",
+      "sha256": "200abfcc4940acabba39a518f4cd07c67a448ffe7c4e93e6b55bdd724cd35768",
+      "depends_on": [
+        "20270115000003",
+        "20270115000005"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-08 (QA-01): activation keeps the DNI reviewed on the replaced voucher, so V2/V3 can be sent. Otherwise identical to the VR-05 function."
     }
   ]
 }
