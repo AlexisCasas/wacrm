@@ -40,7 +40,10 @@ export function VoucherReplacementRequest({ orderId }: { orderId: string }) {
     const result = await api<Preview>(path)
     setPreview(result.ok ? result.body : null)
   }, [path])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    const id = window.setTimeout(() => void load(), 0)
+    return () => window.clearTimeout(id)
+  }, [load])
 
   const reset = () => {
     setOpen(false)
