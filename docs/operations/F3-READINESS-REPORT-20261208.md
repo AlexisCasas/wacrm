@@ -134,3 +134,14 @@ Adelantos, no en su pantalla propia.
 Todo está apagado por cuenta: incidencias, solicitudes tardías, candidatos, `non_pickup_case_settings.enabled`,
 `order_cancellation_refund_settings.recording_enabled`, `order_advance_settings.enabled`, `non_pickup_unit_settings.enabled`.
 Ninguno tiene pantalla de activación.
+
+## 11. Actualización: configuración, simulación y ejecutor de AUD-04/05/06/09/11/13
+
+- Migración `20270106000000` (Fase 3 pasa a 19 migraciones). Todo apagado; ninguna cuenta tiene fila de ejecutor.
+- Pantalla `/logistics-audit/rules`, simulación y ruta del ejecutor sin cron programado. Detalle y coste medido en
+  `LOGISTICS-DETECTION-F3-01B.md`.
+- Las cinco reglas del motor anterior (AUD-01/03/07/08/14) siguen sin ejecutor ni pantalla.
+- Sin verificar: tiempo máximo de consulta a través del PostgREST de producción, coste con datos reales, UAT con roles reales.
+- Decisiones necesarias para activar: D09 (horas de AUD-05/06/09), D10 (AUD-04), «pago incierto» (AUD-11), señales de AUD-13, fecha de
+  inicio de detección por cuenta, quién enciende el ejecutor y con qué frecuencia se programa.
+- **NO-GO** se mantiene.
