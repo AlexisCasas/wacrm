@@ -143,7 +143,8 @@ CREATE FUNCTION pg_temp.rule(p_type text, p_hours int, p_required jsonb, p_signa
     'INSERT INTO logistics_policy_rules (account_id, type_code, enabled, threshold_hours, required_from, signals, approved_by_name, approval_reference)
      VALUES (%L, %L, %L, %L, %L, %L, ''synthetic'', ''TEST-ONLY'')
      ON CONFLICT (account_id, type_code) DO UPDATE SET enabled = EXCLUDED.enabled, threshold_hours = EXCLUDED.threshold_hours,
-       required_from = EXCLUDED.required_from, signals = EXCLUDED.signals',
+       required_from = EXCLUDED.required_from, signals = EXCLUDED.signals, approved_by_name = EXCLUDED.approved_by_name,
+       approval_reference = EXCLUDED.approval_reference',
     pg_temp.uid('acc'), p_type, p_enabled, p_hours, p_required, p_signals))
 $$;
 
@@ -171,12 +172,12 @@ SELECT pg_temp.expect('prepared and off still refuses', pg_temp.detect('AUD-09')
 DO $$
 DECLARE k text;
 BEGIN
-  -- AUD-05
-  FOREACH k IN ARRAY ARRAY['o05_idle','o05_young','o05_voucher','o05_ship','o05_manual','o05_paid','o05_cancel','o05_hidden'] LOOP
+  -- AUD-05 (a confirmed order is immutable: dates are set when it is created)
+  PERFORM pg_temp.mk_order('o05_young', '12345678', '2026-07-09T23:00:00Z');
+  FOREACH k IN ARRAY ARRAY['o05_idle','o05_voucher','o05_ship','o05_manual','o05_paid','o05_cancel','o05_hidden'] LOOP
     PERFORM pg_temp.mk_order(k);
   END LOOP;
   PERFORM pg_temp.mk_order('o05_history', '12345678', '2025-01-01T00:00:00Z');
-  UPDATE order_confirmations SET confirmed_at = '2026-07-09T23:00:00Z' WHERE id = pg_temp.uid('o05_young');
   INSERT INTO order_documents (account_id, order_id, kind, status, association, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source, uploaded_by)
     VALUES (pg_temp.uid('acc'), pg_temp.uid('o05_voucher'), 'voucher', 'pending_review', 'direct', 'POL-o05', 'account-' || pg_temp.uid('acc') || '/orders/x/vouchers/a/v.pdf',
             'v.pdf', 'application/pdf', 10, repeat('a', 64), 'upload', pg_temp.uid('sup'));
@@ -359,9 +360,12 @@ SELECT pg_temp.expect('AUD-11 confirmed payment is recorded as gone', pg_temp.de
 UPDATE order_shipments SET suspended_at = NULL, suspended_reason = NULL, suspended_document_id = NULL WHERE order_id = pg_temp.uid('o13_contra');
 SELECT pg_temp.expect('AUD-13 released suspension is recorded as gone', pg_temp.detect('AUD-13') ->> 'cleared', '1');
 
--- AUD-04: the DNI is completed
-UPDATE order_confirmations SET dni = '87654321' WHERE id = pg_temp.uid('o04_validated');
-SELECT pg_temp.expect('AUD-04 completed field is recorded as gone', pg_temp.detect('AUD-04') ->> 'cleared', '1');
+-- AUD-04: the guide gets registered. The order's own fields (DNI, department, description) can never be completed: a confirmed order is
+-- immutable, so those incidents are closed by a person.
+SELECT pg_temp.mk_shipment('o06_dup', 'at_origin', 'active', '2026-07-09T23:30:00Z');
+SELECT pg_temp.expect('AUD-04 completed data is recorded as gone', pg_temp.detect('AUD-04') ->> 'cleared', '1');
+SELECT pg_temp.expect('a confirmed order cannot be completed after the fact',
+  pg_temp.own(format('UPDATE order_confirmations SET dni = ''87654321'' WHERE id = %L', pg_temp.uid('o04_validated'))), 'ERR:P0001');
 
 -- bounded runs
 DELETE FROM logistics_policy_rules WHERE type_code = 'AUD-05';
