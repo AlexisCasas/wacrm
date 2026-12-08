@@ -17,6 +17,7 @@ DECLARE
   v_shipment_version integer;
   v_order_destination text;
   v_dispatch uuid := gen_random_uuid();
+  v_manual_dispatch uuid;
   v_log_version integer;
   v_hash_old text := encode(sha256(convert_to('ready-original-synthetic','UTF8')),'hex');
   v_hash_new text := encode(sha256(convert_to('ready-corrected-synthetic','UTF8')),'hex');
@@ -236,6 +237,44 @@ BEGIN
     RAISE EXCEPTION 'VR05 fake V3 send created';
   END IF;
   RAISE NOTICE 'PASS SHALOM-VR-05 DESTINATION: supervisor approval, stale rejection, rollback, audited atomic edit, Procesado and guide preserved';
+
+  -- VRQ-14: V1 sent and current V3 has NO sent event. The existing manual-send
+  -- claim MUST select the currently validated V3, never reuse the historical V1.
+  -- No Meta call and no fake status=sent for V3 (this whole QA is ROLLBACK).
+  UPDATE public.order_logistics_settings SET
+    voucher_customer_template_name='synthetic_voucher',
+    voucher_customer_template_language='es'
+    WHERE account_id=v_acc;
+  v_out:=public.begin_order_customer_template(v_acc,v_sup,v_order,'voucher');
+  IF (v_out->>'ok') IS DISTINCT FROM 'true' OR
+     (v_out->>'voucher_document_id') IS DISTINCT FROM v_destination_candidate::text THEN
+    RAISE EXCEPTION 'VRQ14 manual claim did not target current V3: %',v_out;
+  END IF;
+  v_manual_dispatch:=(v_out->>'dispatch_id')::uuid;
+  IF v_manual_dispatch IS NULL OR v_manual_dispatch=v_dispatch OR
+     NOT EXISTS (SELECT 1 FROM public.order_customer_template_dispatches
+       WHERE id=v_manual_dispatch AND account_id=v_acc AND order_id=v_order
+         AND voucher_document_id=v_destination_candidate AND kind='voucher' AND status='claimed') THEN
+    RAISE EXCEPTION 'VRQ14 new manual claim not isolated from historical notice';
+  END IF;
+  v_out:=public.begin_order_customer_template(v_acc,v_sup,v_order,'voucher');
+  IF (v_out->>'reason') IS DISTINCT FROM 'in_progress' OR
+     (v_out->>'dispatch_id') IS DISTINCT FROM v_manual_dispatch::text THEN
+    RAISE EXCEPTION 'VRQ14 duplicate manual click created or allowed another send: %',v_out;
+  END IF;
+  IF (SELECT count(*) FROM public.order_customer_template_dispatches
+      WHERE account_id=v_acc AND order_id=v_order AND voucher_document_id=v_destination_candidate) <> 1 OR
+     EXISTS (SELECT 1 FROM public.order_customer_template_dispatches
+      WHERE account_id=v_acc AND order_id=v_order AND voucher_document_id=v_destination_candidate
+        AND status IN ('sent','sending','uncertain')) OR
+     NOT EXISTS (SELECT 1 FROM public.order_customer_template_dispatches
+      WHERE id=v_dispatch AND voucher_document_id=v_old_doc AND status='sent') OR
+     (SELECT status FROM public.order_logistics WHERE order_id=v_order) <> 'ready_for_dispatch' OR
+     (SELECT ready_via_voucher_dispatch_id FROM public.order_logistics WHERE order_id=v_order) IS DISTINCT FROM v_dispatch THEN
+    RAISE EXCEPTION 'VRQ14 history, single current claim or Processado state damaged';
+  END IF;
+  RAISE NOTICE 'PASS SHALOM-VRQ-14: manually claim CURRENT voucher, V1 sent proof preserved, no auto Meta send, double click blocked';
+
 
 END $$;
 ROLLBACK;
