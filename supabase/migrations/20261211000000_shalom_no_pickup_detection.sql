@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS public.order_shipment_arrivals (
   CONSTRAINT order_shipment_arrivals_once UNIQUE (order_id, identifier_version, destination_episode),
   CONSTRAINT order_shipment_arrivals_source CHECK (entered_source IN ('shalom', 'observed')),
   CONSTRAINT order_shipment_arrivals_captured CHECK (captured_by IN ('trigger', 'backfill', 'repair')),
-  CONSTRAINT order_shipment_arrivals_basis CHECK (date_basis IN ('zoned_timestamp', 'calendar_date', 'first_observation', 'unrecognized')),
+  CONSTRAINT order_shipment_arrivals_basis CHECK (date_basis IN ('zoned_timestamp', 'calendar_date', 'local_timestamp', 'first_observation', 'unrecognized')),
   CONSTRAINT order_shipment_arrivals_date CHECK ((arrival_date IS NULL) = (date_basis = 'unrecognized'))
 );
 CREATE INDEX IF NOT EXISTS order_shipment_arrivals_guide_idx ON public.order_shipment_arrivals (account_id, order_id, guide_hash, arrival_date);
@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS public.shalom_no_pickup_detections (
   detected_at TIMESTAMPTZ NOT NULL,
   cleared_at TIMESTAMPTZ,
   cleared_reason TEXT,
-  CONSTRAINT shalom_no_pickup_detections_basis CHECK (date_basis IN ('zoned_timestamp', 'calendar_date')),
+  CONSTRAINT shalom_no_pickup_detections_basis CHECK (date_basis IN ('zoned_timestamp', 'calendar_date', 'local_timestamp')),
   CONSTRAINT shalom_no_pickup_detections_order_fk FOREIGN KEY (order_id, account_id)
     REFERENCES public.order_confirmations (id, account_id) ON DELETE CASCADE,
   CONSTRAINT shalom_no_pickup_detections_incident_fk FOREIGN KEY (incident_id, account_id)
@@ -119,9 +119,11 @@ CREATE TRIGGER order_shipment_arrivals_guard BEFORE UPDATE OR DELETE ON public.o
 -- Dates. The application parses status.destino.fecha with Date.parse, which also accepts ambiguous and local forms, so the stored instant is
 -- only trusted when the text received is unambiguous AND agrees with it:
 --   zoned_timestamp    ISO 8601 date-time with Z or a numeric offset; the day is the Lima day of that instant
---   calendar_date      ISO date YYYY-MM-DD; the day is the one written, no time zone is applied
+--   calendar_date      ISO date YYYY-MM-DD; the day is the one written
+--   local_timestamp    date and time without zone, the form Shalom actually sends. Production reads it as Peru time (SHALOM-FIX-A, deduced from real
+--                      answers, provider confirmation pending); the day is the one written. Rows stored before that fix hold the same text read as UTC.
 --   first_observation  no date received; the day WACRM first saw it at destination. Kept for audit only, never eligible
---   unrecognized       anything else (05/07/2026, local time without zone, impossible or future date): no day, never eligible
+--   unrecognized       anything else (05/07/2026, impossible or future date, instant that does not match the text): no day, never eligible
 -- No error can escape: this runs inside the transaction that applies the Shalom answer.
 -- ---------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.shalom_arrival_basis(p_entered TIMESTAMPTZ, p_source TEXT, p_raw TEXT)
@@ -140,9 +142,16 @@ BEGIN
       date_basis := 'first_observation';
       arrival_date := (p_entered AT TIME ZONE 'America/Lima')::date;
     ELSIF p_source = 'shalom' AND v_raw ~ '^\d{4}-\d{2}-\d{2}$' THEN
-      IF ((v_raw::date)::timestamp AT TIME ZONE 'UTC') = p_entered THEN
+      -- midnight in Lima (current parser) or midnight UTC (rows stored before SHALOM-FIX-A)
+      IF p_entered IN ((v_raw::date)::timestamp AT TIME ZONE 'America/Lima', (v_raw::date)::timestamp AT TIME ZONE 'UTC') THEN
         date_basis := 'calendar_date';
         arrival_date := v_raw::date;
+      END IF;
+    ELSIF p_source = 'shalom' AND v_raw ~ '^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?$' THEN
+      IF p_entered IN (date_trunc('milliseconds', v_raw::timestamp AT TIME ZONE 'America/Lima'),
+                       date_trunc('milliseconds', v_raw::timestamp AT TIME ZONE 'UTC')) THEN
+        date_basis := 'local_timestamp';
+        arrival_date := (v_raw::timestamp)::date;
       END IF;
     ELSIF p_source = 'shalom' AND v_raw ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})$' THEN
       IF date_trunc('milliseconds', v_raw::timestamptz) = p_entered THEN
@@ -276,7 +285,7 @@ AS $$
                      AND ev.to_status = 'at_destination' AND ev.identifier_version < s.identifier_version) THEN 'guide_change_ambiguous'
            WHEN s.logistic_status IS DISTINCT FROM 'at_destination' THEN 'not_at_destination'
            -- only a date Shalom gave in an unambiguous form can start the term
-           WHEN a.date_basis IS NULL OR a.date_basis NOT IN ('zoned_timestamp', 'calendar_date') THEN 'no_reliable_date'
+           WHEN a.date_basis IS NULL OR a.date_basis NOT IN ('zoned_timestamp', 'calendar_date', 'local_timestamp') THEN 'no_reliable_date'
            -- Shalom sometimes dates a delivery without flagging the order as delivered (pending confirmation with Shalom): not claimed either way.
            WHEN s.last_raw ->> 'entregado' = '[obj]' THEN 'delivery_ambiguous'
            WHEN s.tracking_state <> 'active' THEN 'tracking_attention'

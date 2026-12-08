@@ -171,7 +171,7 @@ BEGIN
   PERFORM pg_temp.poll('o_offset', '2026-07-03T15:00:00Z', 'at_destination', '2026-07-03T03:00:00Z', '{"destino_fecha":"2026-07-02T22:00:00-05:00"}');
   -- what Date.parse makes of texts that are not unambiguous (the application stores the instant, the database refuses to trust it)
   PERFORM pg_temp.poll('o_slash', '2026-07-02T15:00:00Z', 'at_destination', '2026-05-07T00:00:00Z', '{"destino_fecha":"05/07/2026"}');
-  PERFORM pg_temp.poll('o_local', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T10:00:00Z', '{"destino_fecha":"2026-07-02 10:00:00"}');
+  PERFORM pg_temp.poll('o_local', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T12:00:00Z', '{"destino_fecha":"2026-07-02 10:00:00"}');
   PERFORM pg_temp.poll('o_bad', '2026-07-02T15:00:00Z', 'at_destination', NULL, '{"destino_fecha":"13/07/2026"}');
   -- a text with the right shape and an impossible date: the cast fails inside the trigger and the Shalom answer is still applied
   PERFORM pg_temp.poll('o_impossible', '2026-07-02T15:00:00Z', 'at_destination', '2026-03-02T00:00:00Z', '{"destino_fecha":"2026-02-30"}');
@@ -185,7 +185,12 @@ BEGIN
   PERFORM pg_temp.expect('calendar date: the written day', pg_temp.arrivals('o_dateonly'), '1:2026-07-02:calendar_date:trigger');
   PERFORM pg_temp.expect('no Shalom date: the observation is kept for audit', pg_temp.arrivals('o_late'), '1:2026-07-02:first_observation:trigger');
   PERFORM pg_temp.expect('05/07/2026 gives no day', pg_temp.arrivals('o_slash'), '1:-:unrecognized:trigger');
-  PERFORM pg_temp.expect('local time without zone gives no day', pg_temp.arrivals('o_local'), '1:-:unrecognized:trigger');
+  PERFORM pg_temp.expect('local text that does not match the stored instant', pg_temp.arrivals('o_local'), '1:-:unrecognized:trigger');
+  -- the instant must match the text, as Lima time (current parser) or UTC (rows stored before SHALOM-FIX-A)
+  PERFORM pg_temp.expect('the form Shalom sends, read as Peru time', (SELECT date_basis || ':' || arrival_date FROM shalom_arrival_basis('2026-07-02T09:00:09-05:00', 'shalom', '2026-07-02 09:00:09')), 'local_timestamp:2026-07-02');
+  PERFORM pg_temp.expect('a late hour keeps the written day', (SELECT date_basis || ':' || arrival_date FROM shalom_arrival_basis('2026-07-02T23:30:00-05:00', 'shalom', '2026-07-02 23:30:00')), 'local_timestamp:2026-07-02');
+  PERFORM pg_temp.expect('date only, Lima midnight', (SELECT date_basis FROM shalom_arrival_basis('2026-07-02T05:00:00Z', 'shalom', '2026-07-02')), 'calendar_date');
+  PERFORM pg_temp.expect('an instant that does not match the text', (SELECT date_basis FROM shalom_arrival_basis('2026-07-02T12:00:00Z', 'shalom', '2026-07-02 09:00:09')), 'unrecognized');
   PERFORM pg_temp.expect('an unreadable text is not turned into an observation', pg_temp.arrivals('o_bad'), '1:-:unrecognized:trigger');
   PERFORM pg_temp.expect('an impossible date gives no day', pg_temp.arrivals('o_impossible'), '1:-:unrecognized:trigger');
   PERFORM pg_temp.expect('and does not break the Shalom answer', (SELECT logistic_status FROM order_shipments WHERE order_id = pg_temp.uid('o_impossible')), 'at_destination');
@@ -272,7 +277,7 @@ BEGIN
   PERFORM pg_temp.expect('guide corrected before any arrival: normal term', pg_temp.outcome('o_fix', '2026-07-18T14:00:00Z'), 'eligible');
   PERFORM pg_temp.expect('offset date: eligible', pg_temp.outcome('o_offset', '2026-07-18T14:00:00Z'), 'eligible');
   PERFORM pg_temp.expect('05/07/2026: never eligible', pg_temp.outcome('o_slash', '2026-09-30T14:00:00Z'), 'no_reliable_date');
-  PERFORM pg_temp.expect('local time: never eligible', pg_temp.outcome('o_local', '2026-07-18T14:00:00Z'), 'no_reliable_date');
+  PERFORM pg_temp.expect('mismatched local text: never eligible', pg_temp.outcome('o_local', '2026-07-18T14:00:00Z'), 'no_reliable_date');
   PERFORM pg_temp.expect('unreadable text: never eligible', pg_temp.outcome('o_bad', '2026-07-18T14:00:00Z'), 'no_reliable_date');
   PERFORM pg_temp.expect('impossible date: never eligible', pg_temp.outcome('o_impossible', '2026-07-18T14:00:00Z'), 'no_reliable_date');
   PERFORM pg_temp.expect('dated delivery without the flag: not claimed', pg_temp.outcome('o_amb', '2026-07-18T14:00:00Z'), 'delivery_ambiguous');

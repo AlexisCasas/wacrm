@@ -623,7 +623,7 @@
     {
       "new_version": "20261211000000",
       "new_file": "20261211000000_shalom_no_pickup_detection.sql",
-      "sha256": "e4eba5c6a5d11e00d2a24de434871d71f80f1c465a3727ecb81a461024fd169d",
+      "sha256": "6095f19f028808f19a3b01d9ad5636c1f124b4205ee0b1f7a95dc910257c6dc5",
       "depends_on": [
         "20261204000011",
         "20261204000013",

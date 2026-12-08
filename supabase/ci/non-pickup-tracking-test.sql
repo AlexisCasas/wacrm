@@ -55,7 +55,11 @@ BEGIN
       VALUES (v_order, pg_temp.id('acc'), '1234567' || n, 'AB12', pg_temp.id('sup'));
     v_poll := public.apply_shipment_poll(
       pg_temp.id('acc'), v_order, NULL, 1, now() - interval '2 seconds', now() - interval '2 seconds', 'cron', 'ok', 200, 10,
-      'at_destination', jsonb_build_object('destino_fecha', v_arrival::text), 'h', v_arrival::timestamp AT TIME ZONE 'UTC', NULL, FALSE, NULL, now());
+      'at_destination',
+      -- d20 and d29 arrive in the form Shalom really sends (local date and time, read as Peru time); the others as a bare date
+      jsonb_build_object('destino_fecha', CASE WHEN v_kind IN ('d20', 'd29') THEN v_arrival::text || ' 09:00:09' ELSE v_arrival::text END), 'h',
+      CASE WHEN v_kind IN ('d20', 'd29') THEN (v_arrival::text || ' 09:00:09')::timestamp AT TIME ZONE 'America/Lima' ELSE v_arrival::timestamp AT TIME ZONE 'UTC' END,
+      NULL, FALSE, NULL, now());
     PERFORM pg_temp.expect(v_poll ->> 'applied' = 'true', 'arrival ' || v_kind);
     IF v_kind = 'picked' THEN
       v_poll := public.apply_shipment_poll(pg_temp.id('acc'), v_order, NULL, 1, now(), now(), 'cron', 'ok', 200, 10,
