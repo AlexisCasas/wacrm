@@ -108,14 +108,8 @@ sql(`
          'account-${accountA}/orders/${orders.lateVoucher}/vouchers/' || d.id || '/v.pdf', 'v.pdf', 'application/pdf', 10,
          encode(sha256(convert_to('f3-e2e-late', 'UTF8')), 'hex'), 'upload', '${users.logi.id}' from d`)
 
-// A candidate in the shape the identification records. Inserted directly: no script may call the identification (recovery-candidates contract).
-sql(`
-  insert into public.recovery_candidates (account_id, order_id, shipment_id, identifier_version, destination_episode, guide_hash, guide_masked, reason, location,
-    rules_version, evidence, blockers, identified_by, identified_by_name, identified_by_role, identified_at)
-  select account_id, order_id, id, identifier_version, destination_episode, left(md5(tracking_number || '|' || tracking_code), 12), '****' || right(tracking_number, 4),
-    'no_pickup', 'at_destination', 1, jsonb_build_object('tracking_state', tracking_state, 'pickup_state', pickup_state, 'shipment_status', 'at_destination'),
-    array['business_rules_pending'], '${users.logi.id}', '${users.logi.fullName}', 'logistics', now()
-  from public.order_shipments where order_id = '${orders.candidate}'`)
+execFileSync('psql', [db, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-v', `order_id=${orders.candidate}`, '-v', `actor_id=${users.logi.id}`,
+  '-v', `actor_name=${users.logi.fullName}`, '-f', 'supabase/ci/f3-browser-candidate.sql'], { encoding: 'utf8' })
 
 fs.writeFileSync('scripts/qa/f3-browser/seed.json', JSON.stringify({ password: PASSWORD, accountA, accountB, users, orders }))
 console.log('seeded', { accountA, accountB, orders })
