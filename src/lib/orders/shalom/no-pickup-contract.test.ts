@@ -83,11 +83,10 @@ describe('what the database rules rely on from the Shalom adapter', () => {
     expect(summarizeRaw({ status: { entregado: false }, order: {} }).entregado).toBe(false)
   })
 
-  it('a date without time is parsed as midnight UTC, which in Lima is the previous day', () => {
-    const parsed = extractDestinationDate({ status: { destino: { completo: true, fecha: '2026-07-02' } }, order: {} })
-    expect(parsed).toBe('2026-07-02T00:00:00.000Z')
-    expect(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date(parsed!))).toBe('2026-07-01')
-  })
+  it.each([['2026-07-02', '2026-07-02T05:00:00.000Z'], ['2026-07-02 09:00:09', '2026-07-02T14:00:09.000Z']])(
+    'a date without zone is Peru time, the instant the database accepts for that text: %s',
+    (fecha, instant) => expect(extractDestinationDate({ status: { destino: { completo: true, fecha } }, order: {} })).toBe(instant),
+  )
 
   it('an offset is applied by the parser', () => {
     expect(extractDestinationDate({ status: { destino: { fecha: '2026-07-02T22:00:00-05:00' } }, order: {} })).toBe('2026-07-03T03:00:00.000Z')
