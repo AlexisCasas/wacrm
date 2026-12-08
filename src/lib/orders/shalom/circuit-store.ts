@@ -38,10 +38,15 @@ export async function saveCircuit(admin: SupabaseClient, lease: CircuitLease, st
   return !error && data === true
 }
 
-// The route has a 130s HTTP timeout. Reserve at least 20s for DB-only work and reporting,
-// and 5s per admitted query for its writes. Incompatible production config fails closed.
+// The route has a 130s HTTP timeout. Queries get 110s of it; 20s stay for DB-only work and reporting.
+// The poller checks that deadline before EVERY query (timeout + 5s for its writes) and releases the claims it
+// does not reach, so a batch need not reserve the worst case for each one. That only holds while the shipment
+// lease outlives the whole window; a shorter lease keeps the worst-case limit. Incompatible config fails closed.
+const QUERY_WINDOW_MS = 110000
 export function protectedBatchLimit(batchSize: number, timeoutMs: number, leaseSeconds: number): number {
   if (![batchSize, timeoutMs, leaseSeconds].every(Number.isSafeInteger) || batchSize < 1 || timeoutMs < 1 || leaseSeconds < 30) return 0
-  const budget = Math.min(110000, (leaseSeconds - 15) * 1000)
-  return Math.max(0, Math.min(50, batchSize, Math.floor(budget / (timeoutMs + 5000))))
+  const budget = Math.min(QUERY_WINDOW_MS, (leaseSeconds - 15) * 1000)
+  const worstCase = Math.floor(budget / (timeoutMs + 5000))
+  if (worstCase < 1) return 0
+  return Math.min(50, batchSize, budget === QUERY_WINDOW_MS ? batchSize : worstCase)
 }
