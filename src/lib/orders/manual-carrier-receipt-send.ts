@@ -6,6 +6,7 @@ import { ORDER_DOCS_BUCKET, REQUEST_KEY_PATTERN } from '@/lib/orders/logistics/c
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { classifySendError } from '@/lib/orders/logistics/packaging'
+import { manualReceiptWindowIsOpen } from '@/lib/orders/manual-carrier-window'
 import { sendMessageToConversation, type SendMessageParams, type SendMessageResult } from '@/lib/whatsapp/send-message'
 
 type SendFn = (db: SupabaseClient, account: string, params: SendMessageParams) => Promise<SendMessageResult>
@@ -65,6 +66,19 @@ export async function sendManualCarrierReceipt(
     await assertConversationOperationalAccess(ctx.supabase, ctx.accountId, order.conversation_id)
   } catch (err) {
     return err instanceof ForbiddenError ? fail(403, 'conversation_forbidden') : fail(500, 'access_check_failed')
+  }
+
+  // Olva-only fail-closed check. An ordinary media send requires a live
+  // customer-service window; never substitute a paid WhatsApp template.
+  // Allow 5 minutes of margin for webhook and provider clock differences.
+  const { data: inbound, error: inboundError } = await ctx.supabase.from('messages')
+    .select('created_at')
+    .eq('conversation_id', order.conversation_id)
+    .eq('sender_type', 'customer')
+    .order('created_at', { ascending: false }).limit(1)
+  if (inboundError) return fail(503, 'customer_service_window_unavailable')
+  if (!manualReceiptWindowIsOpen(inbound?.[0]?.created_at ?? null, Date.now())) {
+    return fail(409, 'customer_service_window_closed')
   }
 
   // Preflight Storage while the dispatch is not claimed: no provider call and
