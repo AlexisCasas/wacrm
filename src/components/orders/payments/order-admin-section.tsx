@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { postJson } from "@/components/orders/logistics/api";
 import { limaDateTime } from "@/components/orders/logistics/shared";
 import { soles, type PaymentsPanelData } from "@/components/orders/payments/api";
-import { CancellationRefunds } from "@/components/orders/payments/cancellation-refunds";
+import { AdvanceDecisionPanel } from "@/components/orders/advances/advance-decision-panel";
 
 // Autonomous operation of a confirmed order: EDIT (buyer / recipient data, destination, agency, products, quantities, prices). The CANCEL control was
 // removed from this screen (ORD-CANCEL-UI-01); the API and the database function are unchanged and an existing cancellation is still shown.
@@ -99,7 +99,7 @@ export function OrderAdminSection({ orderId, panel, onChanged }: { orderId: stri
           <p className="text-foreground">{cancelled.reason}</p>
           {cancelled.refund_required ? <p className="font-medium text-amber-300">{t("refundRequired", { amount: soles(Number(cancelled.paid_confirmed)) })}</p> : null}
           {cancelled.shipment_stopped ? <p className="text-muted-foreground">{t("shipmentStopped")}</p> : null}
-          {cancelled.refund_required ? <CancellationRefunds orderId={orderId} /> : null}
+          {cancelled.refund_required ? <AdvanceDecisionPanel orderId={orderId} /> : null}
         </div>
       ) : closed ? (
         <p className="text-[11px] text-muted-foreground">{t("closedHint")}</p>

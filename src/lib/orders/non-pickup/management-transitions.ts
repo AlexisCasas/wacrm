@@ -5,7 +5,7 @@ import type { NonPickupManagementStatus } from './list-model'
 // external actions. apply_non_pickup_case_action enforces these conditions
 // independently with session identity, RLS, version fencing and idempotency.
 // Business authorization for any financial adjustment or resale is separate.
-export type NonPickupOperatorArea = 'logistics' | 'supervisor'
+export type NonPickupOperatorArea = 'logistics' | 'supervisor' | 'collections'
 export type NonPickupAction =
   | 'mark_offered'
   | 'refer'
@@ -50,7 +50,7 @@ export function evaluateNonPickupTransition(request: NonPickupTransitionRequest)
   // Missing cases must be opened only by a separately authorized, idempotent create RPC.
   // A transition cannot create an invisible case or resolve an unknown order.
   if (current === null || !STATES.includes(current)) return { ok: false, reason: 'invalid_state' }
-  if (!ACTIONS.includes(action) || !['logistics', 'supervisor'].includes(area)) {
+  if (!ACTIONS.includes(action) || !['logistics', 'supervisor', 'collections'].includes(area)) {
     return { ok: false, reason: 'invalid_action' }
   }
   if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500) {

@@ -11,7 +11,7 @@ vi.mock('next-intl', () => {
 import { CancellationRefunds } from './cancellation-refunds'
 
 const ORDER = '11111111-1111-4111-8111-111111111111'
-const summary = { can_record: true, required: 100, recorded: 0, remaining: 100, refunds: [] }
+const summary = { can_record: true, can_void: false, blocked: null, paid: 100, planned: 100, recorded: 0, remaining: 100, refunds: [] }
 const stub = (status: number, body: unknown) => {
   const f = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify(body), { status }))
   vi.stubGlobal('fetch', f)
@@ -27,11 +27,12 @@ describe('CancellationRefunds', () => {
     expect(view.container.innerHTML).toBe('')
   })
 
-  it('a reader without the Supervisor area gets no form', async () => {
-    stub(200, { ...summary, can_record: false })
+  it('gives no form while the decision is not yes, and says why', async () => {
+    stub(200, { ...summary, can_record: false, blocked: 'decision_required', planned: 0, remaining: 0 })
     render(<CancellationRefunds orderId={ORDER} />)
     await screen.findByText('title')
     expect(screen.queryByRole('button', { name: 'record' })).toBeNull()
+    expect(screen.getByText('blocked.decision_required')).toBeTruthy()
   })
 
   it('needs every field and a file, then sends them as multipart', async () => {

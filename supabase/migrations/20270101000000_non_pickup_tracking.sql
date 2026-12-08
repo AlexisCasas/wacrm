@@ -326,6 +326,17 @@ ALTER FUNCTION public.open_non_pickup_case(UUID, UUID, UUID, TEXT) OWNER TO post
 REVOKE ALL ON FUNCTION public.open_non_pickup_case(UUID, UUID, UUID, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.open_non_pickup_case(UUID, UUID, UUID, TEXT) TO service_role;
 
+-- Who a case may be referred to. 20270103000000 widens it to the limited collections permission.
+CREATE OR REPLACE FUNCTION public.non_pickup_member_area(p_account UUID, p_user UUID)
+RETURNS TEXT LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT p.operational_role::text FROM public.profiles p
+   WHERE p.account_id = p_account AND p.user_id = p_user
+     AND p.operational_role IN ('logistics', 'supervisor') AND p.account_role IN ('owner', 'admin', 'agent')
+$$;
+ALTER FUNCTION public.non_pickup_member_area(UUID, UUID) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.non_pickup_member_area(UUID, UUID) FROM PUBLIC, anon, authenticated, service_role;
+
 -- ---------------------------------------------------------------
 -- Management actions (all but confirm_return, which needs a file). Version fenced and idempotent by request key.
 --   resolve of a return still in transit is a Supervisor exception; reopen is Supervisor only.
@@ -394,8 +405,7 @@ BEGIN
   END IF;
   IF p_action = 'refer' THEN
     SELECT COALESCE(NULLIF(btrim(p.full_name), ''), left(p.user_id::text, 8)) INTO v_assignee_name FROM public.profiles p
-     WHERE p.account_id = p_account AND p.user_id = p_assignee
-       AND p.operational_role IN ('logistics', 'supervisor') AND p.account_role IN ('owner', 'admin', 'agent');
+     WHERE p.account_id = p_account AND p.user_id = p_assignee AND public.non_pickup_member_area(p_account, p.user_id) IS NOT NULL;
     IF NOT FOUND THEN
       RETURN jsonb_build_object('ok', FALSE, 'reason', 'invalid_assignee', 'row_version', v_case.row_version);
     END IF;

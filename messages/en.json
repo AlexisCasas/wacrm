@@ -139,7 +139,8 @@
     "menuSignOut": "Sign out",
     "confirmedOrders": "Confirmed orders",
     "audioGuide": "Audios by product",
-    "logisticsAudit": "Logistics audit"
+    "logisticsAudit": "Logistics audit",
+    "advances": "Advances"
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -161,7 +162,9 @@
     "menuSignOut": "Sign out",
     "logisticsAudit": "Logistics audit",
     "lateCancellations": "Late cancellations",
-    "recoveryCandidates": "Recovery candidates"
+    "recoveryCandidates": "Recovery candidates",
+    "advances": "Advances",
+    "recoveredUnits": "Returned products"
   },
   "ModeToggle": {
     "switchMode": "Switch to {mode} mode"
@@ -3843,8 +3846,11 @@
       "resolution_required": "An explanation is required.",
       "reason_required": "A reason is required.",
       "network": "No answer. You can press again: it will not be applied twice.",
-      "generic": "The action could not be completed."
-    }
+      "generic": "The action could not be completed.",
+      "advance_decision_pending": "The case stays open: record the advance decision under “Advances” first."
+    },
+    "advancesLink": "Advances",
+    "recoveredUnitsLink": "Returned products"
   },
   "LateCancellations": {
     "title": "Late cancellations",
@@ -4149,7 +4155,7 @@
   "CancellationRefunds": {
     "title": "Recorded refund",
     "hint": "Record a refund already made outside WACRM. WACRM does not transfer money or change payments.",
-    "summary": "To refund: {required} · Recorded: {recorded} · Remaining: {remaining}",
+    "summary": "Planned: {planned} · Returned: {recorded} · Pending: {remaining}",
     "record": "Record refund",
     "recordedToast": "Refund recorded",
     "proof": "View proof",
@@ -4172,6 +4178,151 @@
       "file_too_large": "The file is too large",
       "unsupported_file_type": "File type not allowed",
       "supervisor_required": "Only a Supervisor can do this",
+      "request_conflict": "Check the data and try again",
+      "exceeds_planned": "The amount exceeds the plan: correct the decision first",
+      "decision_required": "The advance decision must be “Yes”",
+      "unreconciled_payments": "There are unreconciled payments"
+    },
+    "blocked": {
+      "decision_required": "To record a refund the decision must be “Yes”.",
+      "unreconciled_payments": "Reconcile the pending payments before recording a refund."
+    }
+  },
+  "Advances": {
+    "title": "Customer advance",
+    "hint": "Records what was decided and, separately, what was actually returned. WACRM neither transfers nor keeps money.",
+    "money": "Confirmed paid: {paid} · Returned: {refunded}",
+    "unconfirmed": "{count} payment(s) are unconfirmed: reconcile them before recording a refund.",
+    "retentionPending": "“No refund” does not authorise keeping the money: the contractual and financial validation is still pending.",
+    "pendingKeepsOpen": "The case stays open: nothing is returned or kept.",
+    "save": "Save decision",
+    "savedToast": "Decision saved",
+    "history": "History ({count})",
+    "choice": {
+      "yes": "Yes, the advance will be returned",
+      "no": "No, it will not be returned",
+      "pending": "Pending decision"
+    },
+    "decision": {
+      "none": "No decision recorded",
+      "yesAmount": "{amount} will be returned",
+      "no": "Will not be returned",
+      "pending": "Pending decision",
+      "yes": "Will be returned"
+    },
+    "field": {
+      "amount": "Planned refund amount (S/)",
+      "reason": "Reason",
+      "correctionReason": "Reason for the change",
+      "support": "Support (optional)",
+      "supportRequired": "Support"
+    },
+    "area": {
+      "logistics": "Logistics",
+      "supervisor": "Supervisor",
+      "collections": "Collections"
+    },
+    "context": {
+      "cancellation": "Cancellation",
+      "late_cancellation": "Late cancellation",
+      "non_pickup": "Not picked up"
+    },
+    "err": {
+      "generic": "Could not save",
+      "stale_version": "Someone else changed the decision: review and save again",
+      "exceeds_paid": "The amount exceeds the confirmed payments",
+      "no_confirmed_payment": "There are no confirmed payments to return",
+      "below_refunded": "The planned amount cannot be below what was already returned",
+      "refund_already_recorded": "A refund is already recorded",
+      "no_advance_case": "This order has no open case",
+      "request_conflict": "Check the data and try again"
+    },
+    "trayTitle": "Advances",
+    "trayHint": "Cancelled, late-cancellation or not-picked-up orders.",
+    "filterLabel": "Filter",
+    "filter": {
+      "open": "To resolve",
+      "yes": "Refund",
+      "no": "No refund",
+      "all": "All"
+    },
+    "loading": "Loading…",
+    "empty": "No orders in this list",
+    "unavailable": "This feature is not available for your user or account",
+    "manage": "Manage",
+    "close": "Close",
+    "more": "Show more"
+  },
+  "RecoveredUnits": {
+    "title": "Returned products",
+    "hint": "Verify the received product, hold it for one buyer and prepare the sale proposal.",
+    "noSale": "Real sales are disabled: who authorises them is not defined yet.",
+    "loading": "Loading…",
+    "unavailable": "This feature is not available for your user or account",
+    "ready": "",
+    "empty": "There are no confirmed physical returns",
+    "manage": "Manage",
+    "close": "Close",
+    "more": "Show more",
+    "originalPrice": "Original price: {price}",
+    "blockersTitle": "Blocks the sale",
+    "heldFor": "Held for {who} until {until}",
+    "verify": "Verify product",
+    "reserve": "Hold",
+    "release": "Release hold",
+    "proposal": "Sale proposal",
+    "saveProposal": "Save proposal",
+    "addExpense": "Add expense",
+    "remove": "Remove",
+    "search": "Search",
+    "savedToast": "Saved",
+    "linked": "New order linked: {id}",
+    "notLinked": "No new order linked. Create it in Sales with the usual flow and link it here.",
+    "yes": "Yes",
+    "no": "No",
+    "stage": {
+      "returned": "Returned, to verify",
+      "available": "Available",
+      "not_available": "Not available",
+      "reserved": "Held",
+      "resold": "Resold"
+    },
+    "condition": {
+      "intact": "Intact",
+      "damaged": "Damaged",
+      "incomplete": "Incomplete"
+    },
+    "field": {
+      "reason": "Reason or note",
+      "matches": "Does it match the order?",
+      "condition": "Condition",
+      "heldFor": "Held for",
+      "hours": "Hours",
+      "price": "Negotiated price (S/)",
+      "concept": "Expense",
+      "amount": "Amount (S/)",
+      "search": "Find the new order by customer"
+    },
+    "blocker": {
+      "original_pickup": "The original customer picked the order up",
+      "ambiguous_payment": "There are unconfirmed payments",
+      "not_available": "The product is not available",
+      "case_not_returned": "The return is not confirmed",
+      "advance_decision_open": "The advance is not decided",
+      "authorization_pending": "Sale authorisation is not defined",
+      "not_verified": "The product is not verified"
+    },
+    "err": {
+      "generic": "Could not complete the operation",
+      "stale_version": "Someone else changed the record: review and try again",
+      "return_not_confirmed": "The physical return is not confirmed",
+      "unit_reserved": "Release the hold before verifying again",
+      "already_reserved": "Already held",
+      "not_reserved": "The hold is not active",
+      "invalid_new_order": "That order cannot be linked",
+      "blocked": "Cannot hold it: check the blockers",
+      "logistics_verifier_required": "Only Logistics verifies the product",
+      "logistics_or_supervisor_required": "Only Logistics or Supervisor hold units",
       "request_conflict": "Check the data and try again"
     }
   }

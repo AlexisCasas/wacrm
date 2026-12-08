@@ -139,7 +139,8 @@
     "menuSignOut": "Cerrar sesión",
     "confirmedOrders": "Pedidos confirmados",
     "audioGuide": "Audios por producto",
-    "logisticsAudit": "Auditoría logística"
+    "logisticsAudit": "Auditoría logística",
+    "advances": "Adelantos"
   },
   "Header": {
     "dashboard": "Panel",
@@ -161,7 +162,9 @@
     "menuSignOut": "Cerrar sesión",
     "logisticsAudit": "Auditoría logística",
     "lateCancellations": "Cancelaciones tardías",
-    "recoveryCandidates": "Candidatos de recuperación"
+    "recoveryCandidates": "Candidatos de recuperación",
+    "advances": "Adelantos",
+    "recoveredUnits": "Productos retornados"
   },
   "ModeToggle": {
     "switchMode": "Cambiar a modo {mode}"
@@ -3843,8 +3846,11 @@
       "resolution_required": "Falta la explicación.",
       "reason_required": "Falta el motivo.",
       "network": "No hubo respuesta. Puedes volver a pulsar: no se aplicará dos veces.",
-      "generic": "No se pudo completar la acción."
-    }
+      "generic": "No se pudo completar la acción.",
+      "advance_decision_pending": "El caso sigue abierto: registre primero la decisión sobre el adelanto en «Adelantos»."
+    },
+    "advancesLink": "Adelantos",
+    "recoveredUnitsLink": "Productos retornados"
   },
   "LateCancellations": {
     "title": "Cancelaciones tardías",
@@ -4149,7 +4155,7 @@
   "CancellationRefunds": {
     "title": "Devolución registrada",
     "hint": "Registra una devolución ya realizada fuera de WACRM. WACRM no transfiere dinero ni cambia los pagos.",
-    "summary": "A devolver: {required} · Registrado: {recorded} · Pendiente: {remaining}",
+    "summary": "Previsto: {planned} · Devuelto: {recorded} · Pendiente: {remaining}",
     "record": "Registrar devolución",
     "recordedToast": "Devolución registrada",
     "proof": "Ver comprobante",
@@ -4172,7 +4178,152 @@
       "file_too_large": "El archivo es demasiado grande",
       "unsupported_file_type": "Formato de archivo no permitido",
       "supervisor_required": "Solo Supervisor puede hacerlo",
-      "request_conflict": "Revisa los datos e inténtalo de nuevo"
+      "request_conflict": "Revisa los datos e inténtalo de nuevo",
+      "exceeds_planned": "El monto supera lo previsto: corrija primero la decisión",
+      "decision_required": "La decisión sobre el adelanto debe ser «Sí»",
+      "unreconciled_payments": "Hay pagos sin conciliar"
+    },
+    "blocked": {
+      "decision_required": "Para registrar una devolución, la decisión debe ser «Sí».",
+      "unreconciled_payments": "Concilie los pagos pendientes antes de registrar una devolución."
+    }
+  },
+  "Advances": {
+    "title": "Adelanto del cliente",
+    "hint": "Registra lo que se decidió y, aparte, lo que realmente se devolvió. WACRM no transfiere ni retiene dinero.",
+    "money": "Pagado confirmado: {paid} · Devuelto: {refunded}",
+    "unconfirmed": "Hay {count} pago(s) sin confirmar: concílielos antes de registrar una devolución.",
+    "retentionPending": "«No devolver» no autoriza retener el dinero: la validación contractual y financiera sigue pendiente.",
+    "pendingKeepsOpen": "El caso se mantiene abierto: no se devuelve ni se retiene nada.",
+    "save": "Guardar decisión",
+    "savedToast": "Decisión guardada",
+    "history": "Historial ({count})",
+    "choice": {
+      "yes": "Sí, se devolverá el adelanto",
+      "no": "No, no se devolverá",
+      "pending": "Pendiente de decisión"
+    },
+    "decision": {
+      "none": "Sin decisión registrada",
+      "yesAmount": "Se devolverá {amount}",
+      "no": "No se devolverá",
+      "pending": "Pendiente de decisión",
+      "yes": "Se devolverá"
+    },
+    "field": {
+      "amount": "Monto previsto a devolver (S/)",
+      "reason": "Motivo",
+      "correctionReason": "Motivo del cambio",
+      "support": "Sustento (opcional)",
+      "supportRequired": "Sustento"
+    },
+    "area": {
+      "logistics": "Logística",
+      "supervisor": "Supervisor",
+      "collections": "Cobranza"
+    },
+    "context": {
+      "cancellation": "Cancelación",
+      "late_cancellation": "Cancelación tardía",
+      "non_pickup": "No recogido"
+    },
+    "err": {
+      "generic": "No se pudo guardar",
+      "stale_version": "Otra persona cambió la decisión: revise y vuelva a guardar",
+      "exceeds_paid": "El monto supera lo pagado y confirmado",
+      "no_confirmed_payment": "No hay pagos confirmados que devolver",
+      "below_refunded": "El monto previsto no puede ser menor a lo ya devuelto",
+      "refund_already_recorded": "Ya hay una devolución registrada",
+      "no_advance_case": "Este pedido no tiene un caso abierto",
+      "request_conflict": "Revise los datos e inténtelo de nuevo"
+    },
+    "trayTitle": "Adelantos",
+    "trayHint": "Pedidos cancelados, con cancelación tardía o no recogidos.",
+    "filterLabel": "Filtrar",
+    "filter": {
+      "open": "Por resolver",
+      "yes": "Se devuelve",
+      "no": "No se devuelve",
+      "all": "Todos"
+    },
+    "loading": "Cargando…",
+    "empty": "No hay pedidos en esta lista",
+    "unavailable": "Esta función no está disponible para su usuario o cuenta",
+    "manage": "Gestionar",
+    "close": "Cerrar",
+    "more": "Ver más"
+  },
+  "RecoveredUnits": {
+    "title": "Productos retornados",
+    "hint": "Verifique el producto recibido, resérvelo para un solo comprador y prepare la propuesta de venta.",
+    "noSale": "La venta real está desactivada: falta definir quién la autoriza.",
+    "loading": "Cargando…",
+    "unavailable": "Esta función no está disponible para su usuario o cuenta",
+    "ready": "",
+    "empty": "No hay retornos físicos confirmados",
+    "manage": "Gestionar",
+    "close": "Cerrar",
+    "more": "Ver más",
+    "originalPrice": "Precio original: {price}",
+    "blockersTitle": "Impide la venta",
+    "heldFor": "Reservado para {who} hasta {until}",
+    "verify": "Verificar producto",
+    "reserve": "Reservar",
+    "release": "Liberar reserva",
+    "proposal": "Propuesta de venta",
+    "saveProposal": "Guardar propuesta",
+    "addExpense": "Agregar gasto",
+    "remove": "Quitar",
+    "search": "Buscar",
+    "savedToast": "Guardado",
+    "linked": "Pedido nuevo vinculado: {id}",
+    "notLinked": "Sin pedido nuevo vinculado. Créelo en Comercial con el flujo habitual y vincúlelo aquí.",
+    "yes": "Sí",
+    "no": "No",
+    "stage": {
+      "returned": "Retornado, por verificar",
+      "available": "Disponible",
+      "not_available": "No disponible",
+      "reserved": "Reservado",
+      "resold": "Revendido"
+    },
+    "condition": {
+      "intact": "Íntegro",
+      "damaged": "Dañado",
+      "incomplete": "Incompleto"
+    },
+    "field": {
+      "reason": "Motivo u observación",
+      "matches": "¿Corresponde al pedido?",
+      "condition": "Estado",
+      "heldFor": "Reservado para",
+      "hours": "Horas",
+      "price": "Precio negociado (S/)",
+      "concept": "Concepto del gasto",
+      "amount": "Monto (S/)",
+      "search": "Buscar pedido nuevo por cliente"
+    },
+    "blocker": {
+      "original_pickup": "El cliente original recogió el pedido",
+      "ambiguous_payment": "Hay pagos sin confirmar",
+      "not_available": "El producto no está disponible",
+      "case_not_returned": "El retorno no está confirmado",
+      "advance_decision_open": "Falta decidir sobre el adelanto",
+      "authorization_pending": "Autorización de venta no definida",
+      "not_verified": "Falta verificar el producto"
+    },
+    "err": {
+      "generic": "No se pudo completar la operación",
+      "stale_version": "Otra persona cambió el registro: revise y vuelva a intentarlo",
+      "return_not_confirmed": "El retorno físico no está confirmado",
+      "unit_reserved": "Libere la reserva antes de volver a verificar",
+      "already_reserved": "Ya está reservado",
+      "not_reserved": "La reserva no está vigente",
+      "invalid_new_order": "Ese pedido no se puede vincular",
+      "blocked": "No se puede reservar: revise los bloqueos",
+      "logistics_verifier_required": "Solo Logística verifica el producto",
+      "logistics_or_supervisor_required": "Solo Logística o Supervisor reservan",
+      "request_conflict": "Revise los datos e inténtelo de nuevo"
     }
   }
 }

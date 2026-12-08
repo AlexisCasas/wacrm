@@ -64,17 +64,22 @@ BEGIN
            (pg_temp.id('acc'), pg_temp.id('free'), 'sintetica', pg_temp.id('sup'), 'Sup', 0, FALSE);
 END $$;
 
--- Off by default; then only the Supervisor of the same account.
+-- Off by default. 20270103000000 (D03): the three areas record, only after a 'yes' decision; only the Supervisor voids.
 SELECT pg_temp.expect(pg_temp.rec('sup', 'paid', 'rf-key-off', 10, 'op-0', '0') ->> 'denied' = '42501', 'off by default');
 INSERT INTO public.order_cancellation_refund_settings (account_id, recording_enabled) VALUES (pg_temp.id('acc'), TRUE), (pg_temp.id('other'), TRUE);
-SELECT pg_temp.expect(pg_temp.rec('logi', 'paid', 'rf-key-log', 10, 'op-0', '0') ->> 'denied' = '42501', 'logistics cannot record');
+SELECT pg_temp.expect(pg_temp.rec('logi', 'paid', 'rf-key-log', 10, 'op-0', '0') ->> 'reason' = 'decision_required', 'no refund before a decision');
 SELECT pg_temp.expect(pg_temp.rec('commercial', 'paid', 'rf-key-com', 10, 'op-0', '0') ->> 'denied' = '42501', 'commercial cannot record');
 SELECT pg_temp.expect(pg_temp.rec('foreign', 'paid', 'rf-key-for', 10, 'op-0', '0') ->> 'denied' = '42501', 'foreign actor');
-SELECT pg_temp.expect(pg_temp.rec('foreign', 'paid', 'rf-key-fo2', 10, 'op-0', '0', 'other') ->> 'reason' = 'order_not_cancelled', 'foreign account sees nothing');
-SELECT pg_temp.expect(pg_temp.rec('sup', 'live', 'rf-key-live', 10, 'op-0', '0') ->> 'reason' = 'order_not_cancelled', 'not cancelled');
+SELECT pg_temp.expect(pg_temp.rec('foreign', 'paid', 'rf-key-fo2', 10, 'op-0', '0', 'other') ->> 'reason' = 'no_advance_case', 'foreign account sees nothing');
+SELECT pg_temp.expect(pg_temp.rec('sup', 'live', 'rf-key-live', 10, 'op-0', '0') ->> 'reason' = 'no_advance_case', 'no case');
 SELECT pg_temp.expect(pg_temp.rec('sup', 'free', 'rf-key-free', 10, 'op-0', '0') ->> 'reason' = 'refund_not_required', 'nothing was paid');
 SELECT pg_temp.expect(pg_temp.rec('sup', 'paid', 'rf-key-fut', 10, 'op-0', '0', 'acc', (now() AT TIME ZONE 'America/Lima')::date + 1) ->> 'denied' = '22023', 'future date');
 SELECT pg_temp.expect(pg_temp.rec('sup', 'paid', 'rf-key-neg', -1, 'op-0', '0') ->> 'denied' = '22023', 'negative amount');
+
+-- The decision: the whole confirmed amount is to be returned.
+INSERT INTO public.order_advance_settings (account_id, enabled) VALUES (pg_temp.id('acc'), TRUE);
+SELECT pg_temp.expect((public.record_order_advance_decision(pg_temp.id('acc'), pg_temp.id('logi'), pg_temp.id('paid'), 'rf-dec-0001', 0,
+  'yes', 100, 'devolver adelanto', NULL) ->> 'ok') = 'true', 'decision yes');
 
 -- Partial refunds, replay, duplicates and the cap.
 SELECT pg_temp.expect(pg_temp.rec('sup', 'paid', 'rf-key-0001', 60, 'op-1', 'a') ->> 'remaining' = '40.00', 'first partial');

@@ -17,7 +17,7 @@ import type { RefundSummary } from "@/lib/orders/payments/refunds";
 const EMPTY = { amount: "", method: "", operation_number: "", refunded_on: "", note: "" };
 const FIELDS = ["amount", "method", "operation_number", "refunded_on", "note"] as const;
 
-export function CancellationRefunds({ orderId }: { orderId: string }) {
+export function CancellationRefunds({ orderId, onChange }: { orderId: string; onChange?: () => void }) {
   const t = useTranslations("CancellationRefunds");
   const locale = useLocale();
   const base = `/api/orders/payments/orders/${orderId}/refunds`;
@@ -33,7 +33,8 @@ export function CancellationRefunds({ orderId }: { orderId: string }) {
   const load = useCallback(async () => {
     const r = await api<RefundSummary>(base);
     setData(r.ok && Array.isArray(r.body.refunds) ? r.body : null);
-  }, [base]);
+    onChange?.();
+  }, [base, onChange]);
   useEffect(() => {
     let alive = true;
     void api<RefundSummary>(base).then((r) => {
@@ -86,7 +87,8 @@ export function CancellationRefunds({ orderId }: { orderId: string }) {
     <div className="space-y-2 border-t border-border pt-2" aria-label={t("title")} role="group">
       <p className="font-semibold text-foreground">{t("title")}</p>
       <p className="text-muted-foreground">{t("hint")}</p>
-      <p className="text-foreground">{t("summary", { required: soles(data.required), recorded: soles(data.recorded), remaining: soles(data.remaining) })}</p>
+      <p className="text-foreground">{t("summary", { planned: soles(data.planned), recorded: soles(data.recorded), remaining: soles(data.remaining) })}</p>
+      {data.blocked ? <p className="text-amber-300">{t(`blocked.${data.blocked}`)}</p> : null}
       <ul className="space-y-1.5">
         {data.refunds.map((refund) => (
           <li key={refund.id} className="rounded-md border border-border p-2">
@@ -97,7 +99,7 @@ export function CancellationRefunds({ orderId }: { orderId: string }) {
             {refund.voided ? <p className="text-amber-300">{t("voided", { who: refund.voided.actor_name, reason: refund.voided.reason })}</p> : null}
             <div className="flex flex-wrap gap-2 pt-1">
               <Button type="button" size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => void openProof(refund.id)}>{t("proof")}</Button>
-              {data.can_record && !refund.voided && voiding !== refund.id ? (
+              {data.can_void && !refund.voided && voiding !== refund.id ? (
                 <Button type="button" size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => { setVoiding(refund.id); setVoidReason(""); }}>{t("void")}</Button>
               ) : null}
             </div>

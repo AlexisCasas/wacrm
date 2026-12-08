@@ -6,12 +6,22 @@
     {
       "version": "20270101000000",
       "file": "20270101000000_non_pickup_tracking.sql",
-      "sha256": "24f017c8fc2521b32e0307fa10dcb8ac25b50c4eda29c13374e6ff34ced97416"
+      "sha256": "a47aaa05f8ca61f58cd365cb5e5d6b8459315e263700d78efd11cec66b542693"
     },
     {
       "version": "20270102000000",
       "file": "20270102000000_order_cancellation_refunds.sql",
       "sha256": "e8a57bd9a33d9f3df3f90d63764a05742b0dd8e62f86741ed1d92008bc3a5106"
+    },
+    {
+      "version": "20270103000000",
+      "file": "20270103000000_advance_refund_decisions.sql",
+      "sha256": "45b0737d2664ab2666eb052468822d7c9c77b6c49d3509b296dd25c6ba32c828"
+    },
+    {
+      "version": "20270104000000",
+      "file": "20270104000000_non_pickup_recovered_units.sql",
+      "sha256": "e063314e3c982cda6638dfedf20d7e0fed4da990d09763b59967fa54360b5e3c"
     }
   ]
 }
