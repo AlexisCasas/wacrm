@@ -74,6 +74,10 @@ jobs:
           set +e
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-voucher-replacement-staging.sql > /tmp/vr02-sql.log 2>&1
           rc=$?
+          if [ "$rc" -eq 0 ]; then
+            PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-voucher-replacement-direct-ready.sql >> /tmp/vr02-sql.log 2>&1
+            rc=$?
+          fi
           cat /tmp/vr02-sql.log
           first="$(grep -im1 -E '(error|fail|exception|invalid|refused|permission)' /tmp/vr02-sql.log | head -c 145 | tr -cd 'a-zA-Z0-9_./:()\[\] -' || true)"
           if [ -z "$first" ]; then
