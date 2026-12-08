@@ -647,6 +647,19 @@
       ],
       "status": "pending",
       "note": "DNI lookup in Inbox: additive tenant+exact-DNI index for confirmed orders. No customer data exposure, schema rewrites or changes to existing queries. Deploy only after isolated regression and separate GO."
+    },
+    {
+      "new_version": "20270105000000",
+      "new_file": "20270105000000_shalom_voucher_replacement_staging.sql",
+      "sha256": "6a7b47fb5ac1a135ba7eb3266d3675fb4d21c9131af05c9c9956faea19e57f39",
+      "depends_on": [
+        "20261204000003",
+        "20261204000004",
+        "20261220000000",
+        "20261231000002"
+      ],
+      "status": "pending; QA only; not applied in production",
+      "note": "SHALOM-VR-02: independent table for replacement candidates and a service-role-only staging RPC, per-account flag OFF by default; no active voucher, logistics state, tracking, payments or messages altered. Requires new explicit production GO."
     }
   ]
 }
