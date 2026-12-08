@@ -159,8 +159,12 @@ RETURNS text LANGUAGE sql AS $$
 $$;
 CREATE FUNCTION pg_temp.resolve_case(p_order text) RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
-  UPDATE logistics_incidents i SET status = 'resolved', resolved_at = now(), resolved_by = pg_temp.uid('sup'), resolved_by_name = 'sup',
-         action = 'revisado', resolution = 'prueba', assignee_user_id = pg_temp.uid('sup'), assignee_name = 'sup', started_at = now()
+  -- the incident goes detected -> in_progress -> resolved, one version at a time; a refusal undoes both steps
+  UPDATE logistics_incidents i SET status = 'in_progress', row_version = i.row_version + 1,
+         assignee_user_id = pg_temp.uid('sup'), assignee_name = 'sup', started_at = now()
+    FROM late_cancellation_requests r WHERE r.id = pg_temp.req(p_order) AND i.id = r.incident_id AND i.status = 'detected';
+  UPDATE logistics_incidents i SET status = 'resolved', row_version = i.row_version + 1, resolved_at = now(), resolved_by = pg_temp.uid('sup'),
+         resolved_by_name = 'sup', action = 'revisado', resolution = 'prueba'
     FROM late_cancellation_requests r WHERE r.id = pg_temp.req(p_order) AND i.id = r.incident_id;
   RETURN 'resolved';
 EXCEPTION WHEN OTHERS THEN RETURN SQLERRM;

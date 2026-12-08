@@ -113,7 +113,7 @@ BEGIN
   PERFORM pg_temp.mk_order('o14');
   PERFORM pg_temp.mk_voucher('d1', NULL, 'done');
   PERFORM pg_temp.mk_voucher('d3', 'o3', 'failed');
-  PERFORM pg_temp.mk_shipment('o7', 'registered', 'active', '2026-07-02T00:00:00Z');
+  PERFORM pg_temp.mk_shipment('o7', 'at_origin', 'active', '2026-07-02T00:00:00Z');
   INSERT INTO order_shipment_voucher_messages (account_id, order_id, identifier_version, status) VALUES (pg_temp.uid('acc'), pg_temp.uid('o7'), 1, 'failed');
   PERFORM pg_temp.mk_shipment('o8', NULL, 'requires_attention', NULL, NULL, 'order', 'not_found');
   INSERT INTO order_manual_deliveries (order_id, account_id, delivered_at, delivered_by_name) VALUES (pg_temp.uid('o14'), pg_temp.uid('acc'), '2026-07-03T00:00:00Z', 'synthetic');
