@@ -1,0 +1,94 @@
+-- SHALOM-VR-02 smoke/regression test. Disposable DB only; all writes rolled back.
+BEGIN;
+DO $$
+DECLARE
+  v_owner uuid := gen_random_uuid();
+  v_log uuid := gen_random_uuid();
+  v_sup uuid := gen_random_uuid();
+  v_comm uuid := gen_random_uuid();
+  v_acc uuid;
+  v_order uuid := gen_random_uuid();
+  v_doc uuid := gen_random_uuid();
+  v_cand uuid := gen_random_uuid();
+  v_new uuid := gen_random_uuid();
+  v_hash text := encode(sha256(convert_to('different corrected voucher', 'UTF8')), 'hex');
+  v_old_hash text := encode(sha256(convert_to('original voucher', 'UTF8')), 'hex');
+  v_r jsonb;
+  v_count int;
+  v_doc_status text;
+  v_pointer uuid;
+BEGIN
+  INSERT INTO auth.users (id,email) VALUES
+    (v_owner,'vr02-owner@example.invalid'),(v_log,'vr02-log@example.invalid'),
+    (v_sup,'vr02-sup@example.invalid'),(v_comm,'vr02-comm@example.invalid');
+  SELECT account_id INTO v_acc FROM public.profiles WHERE user_id = v_owner;
+  IF v_acc IS NULL THEN RAISE EXCEPTION 'No synthetic account'; END IF;
+  UPDATE public.profiles SET account_id = v_acc, account_role = 'agent'
+    WHERE user_id IN (v_log,v_sup,v_comm);
+  UPDATE public.profiles SET operational_role = 'logistics' WHERE user_id = v_log;
+  UPDATE public.profiles SET operational_role = 'supervisor' WHERE user_id = v_sup;
+  UPDATE public.profiles SET operational_role = 'commercial' WHERE user_id = v_comm;
+  INSERT INTO public.order_integration_settings(account_id,confirm_enabled,logistics_mvp_enabled,multiproduct_enabled)
+    VALUES(v_acc,true,true,true)
+    ON CONFLICT (account_id) DO UPDATE SET confirm_enabled=true,logistics_mvp_enabled=true;
+  INSERT INTO public.order_confirmations
+    (id,account_id,customer_name,phone,product,quantity,price,destination,seller_name,confirmed_by_name,request_key,delivery_status)
+  VALUES (v_order,v_acc,'synthetic','900000001','product',1,10,'Lima','seller','seller','vr02-test-order','held');
+
+  v_r := public.register_order_document(
+     v_acc,v_log,v_doc,v_order,NULL,'vr02-original',
+     format('account-%s/orders/%s/vouchers/%s/old.pdf',v_acc,v_order,v_doc),
+     'old.pdf','application/pdf',1000,v_old_hash,false);
+  IF (v_r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'fixture upload %', v_r; END IF;
+  v_r := public.review_order_document(v_acc,v_log,v_doc,'validate',NULL,
+    '{"shalom_number":"12345678","shalom_code":"ABC123"}'::jsonb);
+  IF (v_r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'fixture validate %', v_r; END IF;
+
+  -- OFF means no staging whatsoever.
+  v_r := public.stage_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,'vr02-1','not_found',
+     format('account-%s/orders/%s/vouchers/%s/new.pdf',v_acc,v_order,v_cand),
+     'new.pdf','application/pdf',1000,v_hash);
+  IF (v_r->>'reason') IS DISTINCT FROM 'feature_disabled' THEN RAISE EXCEPTION 'default OFF failed: %',v_r; END IF;
+
+  INSERT INTO public.order_logistics_settings(account_id,shalom_voucher_replacement_enabled)
+     VALUES(v_acc,true) ON CONFLICT(account_id) DO UPDATE SET shalom_voucher_replacement_enabled=true;
+
+  -- Commercial is not allowed, including a synthetic actor of the same account.
+  BEGIN
+    PERFORM public.stage_shalom_voucher_replacement(v_acc,v_comm,v_order,v_cand,'vr02-1','not_found',
+       format('account-%s/orders/%s/vouchers/%s/new.pdf',v_acc,v_order,v_cand),
+       'new.pdf','application/pdf',1000,v_hash);
+    RAISE EXCEPTION 'Commercial was permitted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  v_r := public.stage_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,'vr02-1','not_found',
+     format('account-%s/orders/%s/vouchers/%s/new.pdf',v_acc,v_order,v_cand),
+     'new.pdf','application/pdf',1000,v_hash);
+  IF (v_r->>'ok') IS DISTINCT FROM 'true' OR (v_r->>'created') IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'expected staging success: %',v_r;
+  END IF;
+
+  SELECT count(*) INTO v_count FROM public.order_voucher_replacement_candidates WHERE order_id=v_order;
+  IF v_count <> 1 THEN RAISE EXCEPTION 'candidate count: %',v_count; END IF;
+  v_r := public.stage_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'vr02-1','not_found',
+     format('account-%s/orders/%s/vouchers/%s/new.pdf',v_acc,v_order,v_new),
+     'new.pdf','application/pdf',1000,v_hash);
+  IF (v_r->>'created') IS DISTINCT FROM 'false' OR (v_r->>'candidate_id') IS DISTINCT FROM v_cand::text THEN
+    RAISE EXCEPTION 'idempotency failed: %',v_r;
+  END IF;
+  v_r := public.stage_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'vr02-2','wrong_destination',
+     format('account-%s/orders/%s/vouchers/%s/new.pdf',v_acc,v_order,v_new),
+     'new.pdf','application/pdf',1000,v_hash);
+  IF (v_r->>'reason') IS DISTINCT FROM 'pending_exists' THEN RAISE EXCEPTION 'missing single pending gate: %',v_r; END IF;
+
+  SELECT status INTO v_doc_status FROM public.order_documents WHERE id=v_doc;
+  SELECT voucher_document_id INTO v_pointer FROM public.order_logistics WHERE order_id=v_order;
+  IF v_doc_status <> 'validated' OR v_pointer IS DISTINCT FROM v_doc THEN
+    RAISE EXCEPTION 'original voucher changed % %',v_doc_status,v_pointer;
+  END IF;
+  SELECT count(*) INTO v_count FROM public.order_shipments WHERE order_id=v_order;
+  IF v_count <> 0 THEN RAISE EXCEPTION 'shipment was created'; END IF;
+  RAISE NOTICE 'PASS SHALOM-VR-02: flag, authorization, staging, idempotency, original voucher preserved';
+END $$;
+ROLLBACK;

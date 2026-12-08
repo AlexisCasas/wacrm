@@ -94,6 +94,9 @@ jobs:
       - name: Verify the resulting schema
         run: supabase db query --local --file supabase/ci/verify-schema.sql
 
+      - name: Verify voucher replacement staging (synthetic, ROLLBACK)
+        run: supabase db query --local --file supabase/ci/shalom-voucher-replacement-staging.sql
+
       - name: Verify customer-template ownership boundaries
         run: supabase db query --local --file supabase/ci/customer-template-isolation.sql
 

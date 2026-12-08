@@ -2888,6 +2888,27 @@
     }
   },
   "OrderLogistics": {
+    "voucherReplacement": {
+        "title": "Corrección de voucher Shalom",
+        "action": "Solicitar reemplazo",
+        "explanation": "El voucher y la guía vigentes no se modifican al subir un candidato.",
+        "pending": "Voucher candidato pendiente de revisión",
+        "reason": "Motivo",
+        "file": "Nuevo voucher (PDF o imagen)",
+        "notApplied": "Esta carga NO reemplaza todavía el voucher validado ni envía mensajes al cliente.",
+        "view": "Ver archivo",
+        "submit": "Guardar candidato",
+        "cancel": "Cancelar",
+        "error": "No se pudo registrar el candidato",
+        "success": "Voucher candidato guardado. Pendiente de validación.",
+        "previewError": "No se pudo abrir el documento.",
+        "reasons": {
+            "not_found": "Envío no encontrado en Shalom",
+            "wrong_destination": "Destino incorrecto",
+            "customer_change": "Cambio solicitado por el cliente",
+            "other": "Otro motivo"
+        }
+    },
     "title": "Logística",
     "loading": "Cargando…",
     "loadError": "No se pudo cargar la información logística.",

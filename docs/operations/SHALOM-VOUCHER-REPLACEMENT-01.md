@@ -1,6 +1,6 @@
 # SHALOM-VR-01 — Reemplazo supervisado de vouchers Shalom
 
-**Estado: INCREMENTO 1 / NO-GO para despliegue.** Solo rama aislada desde `bd9a6069`. Sin merge, despliegue, migración, cambio de variable ni contacto con Shalom, Supabase productivo o Meta.
+**Estado: INCREMENTO 2 (carga de candidato en QA) / NO-GO para despliegue.** Solo rama aislada desde `bd9a6069`. Sin merge, despliegue, migración, cambio de variable ni contacto con Shalom, Supabase productivo o Meta.
 
 ## Caso de negocio (audio 08/12/2026)
 Después de confirmar/procesar un pedido, Shalom a veces presenta «envío no encontrado», se corrige un destino equivocado o el cliente pide cambiar agencia. El operador registra un nuevo voucher y necesita adjuntarlo al pedido sin perder el anterior. Se mostrará el **último voucher VALIDADO Y VIGENTE** (no el más recientemente subido). El historial de V1, V2, etc. permanece.
@@ -35,3 +35,18 @@ Después de confirmar/procesar un pedido, Shalom a veces presenta «envío no en
 5. **Autorización separada y explícita del operador** para cualquier migración, cambio de entorno, merge, envío o despliegue.
 
 **Ni un preflight PASS ni CI verde equivale a GO productivo.**
+
+## Incremento 2 — implementado en PR #309 (sin GO)
+
+- Migración aditiva `20270105000000_shalom_voucher_replacement_staging.sql`: tabla independiente `order_voucher_replacement_candidates`, RLS por cuenta, un candidato pendiente por pedido, RPC transaccional `stage_shalom_voucher_replacement`, switch `order_logistics_settings.shalom_voucher_replacement_enabled` **FALSE** por defecto. Solo `service_role` ejecuta la RPC; la sesión y su rol se validan en servidor y DB.
+- `POST /api/orders/logistics/orders/[orderId]/voucher-replacement`: carga un PDF/imagen al bucket privado, comprueba el tipo REAL del archivo, hash, límite 8 MB, motivo obligatorio, clave idempotente, cuenta/estado/rol/tracking, y deshace la carga privada ante rechazo de la RPC.
+- `GET` preflight y `GET .../[candidateId]/url` de solo lectura y URL firmada con expiración. Nunca retornan rutas privadas ni contenido del voucher sin validación de cuenta.
+- UI de QA en el detalle de Pedidos Confirmados, solo montada cuando `WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW=true`; la API de carga requiere ADEMÁS `WACRM_SHALOM_VOUCHER_REPLACEMENT_WRITE_ENABLED=true` y el flag de la cuenta. No se cambiaron variables de ningún entorno.
+- Contratos: el voucher V1 sigue validado y activo; el candidato V2 **no entra en `order_documents`**, no cambia `order_logistics`, `order_shipments`, pagos, mensajes, etiquetas ni el estado Procesado; **no hay aprobación ni activación de V2**. El archivo no puede usarse en plantillas antes de aprobarse.
+
+### Controles adicionales pendientes
+- CI de nueva migración, prueba SQL con ROLLBACK, prueba HTTP de subida idempotente y comprobación visual.
+- Aprobación de reemplazo transaccional, tratamiento formal de la condición Procesado y vínculo de envío `ready_via_voucher_dispatch_id`, recomprobación de la guía y pruebas de concurrencia. No liberar aún al equipo operativo.
+
+### Seguridad
+El switch por cuenta y las dos variables de entorno no se deben activar en producción durante estos incrementos. Nada de despliegue, migraciones productivas ni cambios en procesos de WhatsApp.

@@ -2888,6 +2888,27 @@
     }
   },
   "OrderLogistics": {
+    "voucherReplacement": {
+        "title": "Shalom voucher correction",
+        "action": "Request replacement",
+        "explanation": "Staging a candidate does not change the current voucher or tracking guide.",
+        "pending": "Replacement candidate awaiting review",
+        "reason": "Reason",
+        "file": "New voucher (PDF or image)",
+        "notApplied": "This upload does NOT replace the validated voucher or send a customer message.",
+        "view": "View file",
+        "submit": "Save candidate",
+        "cancel": "Cancel",
+        "error": "Could not save the candidate",
+        "success": "Candidate saved. Approval is still pending.",
+        "previewError": "Could not open the document.",
+        "reasons": {
+            "not_found": "Shipment not found in Shalom",
+            "wrong_destination": "Wrong destination",
+            "customer_change": "Customer requested a change",
+            "other": "Other reason"
+        }
+    },
     "title": "Logistics",
     "loading": "Loading…",
     "loadError": "Logistics information could not be loaded.",
