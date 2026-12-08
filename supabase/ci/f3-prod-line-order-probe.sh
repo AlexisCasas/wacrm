@@ -18,7 +18,7 @@ command -v psql >/dev/null 2>&1 || fail "psql missing"
 repo="$PWD"
 mig=supabase/migrations
 work="$(mktemp -d)"
-mkdir -p "$work/base/supabase/migrations" "$work/prod" "$work/pending" "$work/f3" "$work/out"
+mkdir -p "$work/base/supabase/migrations" "$work/full/supabase/migrations" "$work/prod" "$work/pending" "$work/f3" "$work/out"
 
 CPU=3382e29a7fe1cef41d4eda08110916847a93d1a0
 ADAPT=fa5a10b49c3c4b6d9ff5679f8ac5d8881047510a
@@ -65,7 +65,12 @@ f3_files="$(ls "$mig" | awk -F_ '($1 >= "20261208000000" && $1 <= "2026121899999
 for f in $f3_files; do cp "$mig/$f" "$work/f3/$f"; done
 
 # The common base (everything up to the Olva line, without Phase 3) as its own Supabase project directory.
-cp supabase/config.toml "$work/base/supabase/config.toml"
+# auto_expose_new_tables: default table grants, as in production and in every other release QA of this repository.
+for p in base full; do
+  cp supabase/config.toml "$work/$p/supabase/config.toml"
+  printf '\n[api]\nauto_expose_new_tables = true\n' >>"$work/$p/supabase/config.toml"
+done
+cp "$mig"/*.sql "$work/full/supabase/migrations/"
 for f in $(ls "$mig"); do
   v="${f%%_*}"
   if [[ "$v" > "20261222999999" ]] || grep -qxF "$f" <<<"$f3_files"; then continue; fi
@@ -137,7 +142,16 @@ fingerprint() {
 
 f3_tests="logistics-incidents-test logistics-detection-base-test logistics-detection-hardening-test shalom-no-pickup-test shalom-pickup-advisor-test late-cancellation-test recovery-candidates-test manual-delivery-cancelled-test cancelled-dispatch-voucher-test record-sent-after-cancel-test associate-voucher-cancelled-test non-pickup-tracking-test order-cancellation-refunds-test non-pickup-prod-line-coexistence-test"
 line_tests="order-logistics-test commercial-payment-pending-test payment-pending-visibility-test manual-receipt-resolution-test quick-reply-payment-marker-test other-carriers-manual-flow-test manual-corrections-test"
-run_test() { psql "$(url_for)" -X -v ON_ERROR_STOP=1 -f "$repo/supabase/ci/$1.sql" >"$work/out/$2-$1.log" 2>&1; }
+# Some suites build fixtures by disabling a trigger, which only the table owner may do. Production tables are owned by supabase_admin, so
+# exactly that refusal is retried as supabase_admin (same file, same assertions) and listed.
+ran_as_admin=""
+run_test() {
+  local log="$work/out/$2-$1.log"
+  if psql "$(url_for)" -X -v ON_ERROR_STOP=1 -f "$repo/supabase/ci/$1.sql" >"$log" 2>&1; then return 0; fi
+  grep -q 'must be owner of table' "$log" || return 1
+  ran_as_admin="$ran_as_admin $2:$1"
+  psql "$(url_for supabase_admin)" -X -v ON_ERROR_STOP=1 -f "$repo/supabase/ci/$1.sql" >"$log" 2>&1
+}
 
 supabase db start --workdir "$work/base" >"$work/out/start.log" 2>&1 || { tail -20 "$work/out/start.log" >&2; fail "db start failed"; }
 
@@ -159,6 +173,7 @@ for t in $line_ok; do
   if run_test "$t" PF; then echo "LINE_SUITE_PASS_AFTER_F3 $t"; else echo "LINE_SUITE_REGRESSED $t"; grep -m3 -E 'ERROR:|CONTEXT:' "$work/out/PF-$t.log" || true; failed="$failed $t"; fi
 done
 echo "LINE_SUITES_ALREADY_FAILING_BEFORE_F3=[${line_baseline_fail# }]"
+echo "SUITES_RUN_AS_TABLE_OWNER=[${ran_as_admin# }]"
 for t in $line_baseline_fail; do echo "  baseline reason $t: $(grep -m1 -E 'ERROR:|FATAL:' "$work/out/P-$t.log" | cut -c1-200)"; done
 
 # ---- Phase 3, then production (what a rebuild in version order does) ---------------------------------------------------------------------
@@ -169,7 +184,7 @@ reset_db "$work/base"; apply_prod; own; apply_pending; apply_f3; fingerprint "$w
 reset_db "$work/base"; apply_prod; own; apply_f3; apply_pending; fingerprint "$work/PFX.tsv"
 
 # ---- clean replay of the repository ------------------------------------------------------------------------------------------------------
-reset_db "$repo"; fingerprint "$work/C.tsv"
+reset_db "$work/full"; fingerprint "$work/C.tsv"
 
 python3 - "$work" <<'PY'
 import sys

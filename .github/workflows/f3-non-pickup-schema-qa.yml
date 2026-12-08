@@ -76,20 +76,18 @@ jobs:
       - name: Non-pickup SQL error · ${{ steps.nr_tracking.outputs.failure_hint }}
         if: ${{ failure() && steps.nr_tracking.outcome == 'failure' }}
         run: echo "NR_TRACKING_DIAGNOSTIC_CAPTURED"
-<<<<<<< HEAD
       - name: F3-02 tray next to the Shalom day-20 state and the administrative closure (ROLLBACK)
-=======
-      - name: F3-01A incidents and AUD-02 - roles, history, evidence, no side effects (ROLLBACK)
->>>>>>> planning/f3-full-scope-20261205
         run: |
           set -euo pipefail
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-<<<<<<< HEAD
           psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-prod-line-coexistence-test.sql
-=======
+      - name: F3-01A incidents and AUD-02 - roles, history, evidence, no side effects (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/logistics-incidents-test.sql
->>>>>>> planning/f3-full-scope-20261205
       - name: F3-03 recorded refunds - roles, accounts, cap, duplicates, immutability, no side effects (ROLLBACK)
         run: |
           set -euo pipefail
