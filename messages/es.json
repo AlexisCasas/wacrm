@@ -4137,5 +4137,34 @@
       "network": "No hubo respuesta. Puedes volver a pulsar: no se aplicará dos veces.",
       "generic": "No se pudo completar la acción."
     }
+  },
+  "CancellationRefunds": {
+    "title": "Devolución registrada",
+    "hint": "Registra una devolución ya realizada fuera de WACRM. WACRM no transfiere dinero ni cambia los pagos.",
+    "summary": "A devolver: {required} · Registrado: {recorded} · Pendiente: {remaining}",
+    "record": "Registrar devolución",
+    "recordedToast": "Devolución registrada",
+    "proof": "Ver comprobante",
+    "void": "Anular registro",
+    "voidReason": "Motivo de la anulación",
+    "confirmVoid": "Anular",
+    "voided": "Anulado por {who}: {reason}",
+    "field": {
+      "amount": "Monto (S/)",
+      "method": "Medio",
+      "operation_number": "N.º de operación",
+      "refunded_on": "Fecha de devolución",
+      "note": "Detalle",
+      "file": "Comprobante (PDF o imagen, máx. 8 MB)"
+    },
+    "err": {
+      "generic": "No se pudo completar la operación",
+      "duplicate_refund": "Esa operación o ese comprobante ya está registrado",
+      "exceeds_paid": "El monto supera lo pendiente de devolver",
+      "file_too_large": "El archivo es demasiado grande",
+      "unsupported_file_type": "Formato de archivo no permitido",
+      "supervisor_required": "Solo Supervisor puede hacerlo",
+      "request_conflict": "Revisa los datos e inténtalo de nuevo"
+    }
   }
 }

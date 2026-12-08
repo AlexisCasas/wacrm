@@ -4137,5 +4137,34 @@
       "network": "No answer. You can press again: it will not be applied twice.",
       "generic": "The action could not be completed."
     }
+  },
+  "CancellationRefunds": {
+    "title": "Recorded refund",
+    "hint": "Record a refund already made outside WACRM. WACRM does not transfer money or change payments.",
+    "summary": "To refund: {required} · Recorded: {recorded} · Remaining: {remaining}",
+    "record": "Record refund",
+    "recordedToast": "Refund recorded",
+    "proof": "View proof",
+    "void": "Void record",
+    "voidReason": "Reason for voiding",
+    "confirmVoid": "Void",
+    "voided": "Voided by {who}: {reason}",
+    "field": {
+      "amount": "Amount (S/)",
+      "method": "Method",
+      "operation_number": "Operation number",
+      "refunded_on": "Refund date",
+      "note": "Details",
+      "file": "Proof (PDF or image, max 8 MB)"
+    },
+    "err": {
+      "generic": "The operation could not be completed",
+      "duplicate_refund": "That operation or proof is already recorded",
+      "exceeds_paid": "The amount exceeds what remains to be refunded",
+      "file_too_large": "The file is too large",
+      "unsupported_file_type": "File type not allowed",
+      "supervisor_required": "Only a Supervisor can do this",
+      "request_conflict": "Check the data and try again"
+    }
   }
 }

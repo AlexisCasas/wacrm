@@ -7,6 +7,11 @@
       "version": "20270101000000",
       "file": "20270101000000_non_pickup_tracking.sql",
       "sha256": "c89790668e7213a314e361882235e9858e2997d137ae111ee15e73601b059910"
+    },
+    {
+      "version": "20270102000000",
+      "file": "20270102000000_order_cancellation_refunds.sql",
+      "sha256": "e8a57bd9a33d9f3df3f90d63764a05742b0dd8e62f86741ed1d92008bc3a5106"
     }
   ]
 }
