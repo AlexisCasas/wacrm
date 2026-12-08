@@ -3,7 +3,7 @@ import { isManualPackagingQaVisible, isManualStatusQaVisible } from "./manual-qa
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe("manual carrier QA view flags are OFF unless both variables are explicitly enabled", () => {
+describe("manual carrier UI: packaging hidden, manual status gated", () => {
   it("is OFF with missing flags", () => {
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED", undefined);
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED", undefined);
@@ -21,21 +21,21 @@ describe("manual carrier QA view flags are OFF unless both variables are explici
     expect(isManualPackagingQaVisible()).toBe(false);
     expect(isManualStatusQaVisible()).toBe(false);
   });
-  it("each view is enabled independently only with explicit true flags", () => {
+  it("does not show packaging even when legacy preview flags are enabled", () => {
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW", "true");
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_PACKAGING", "true");
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS", "false");
-    expect(isManualPackagingQaVisible()).toBe(true);
+    expect(isManualPackagingQaVisible()).toBe(false);
     expect(isManualStatusQaVisible()).toBe(false);
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_QA_STATUS", "true");
     expect(isManualStatusQaVisible()).toBe(true);
   });
-  it("enables operational controls independently under the main flag", () => {
+  it("keeps packaging hidden and enables status only with the correct operational flags", () => {
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_UI_PREVIEW", "false");
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED", "true");
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED", "true");
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED", "false");
-    expect(isManualPackagingQaVisible()).toBe(true);
+    expect(isManualPackagingQaVisible()).toBe(false);
     expect(isManualStatusQaVisible()).toBe(false);
     vi.stubEnv("NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED", "true");
     expect(isManualStatusQaVisible()).toBe(true);

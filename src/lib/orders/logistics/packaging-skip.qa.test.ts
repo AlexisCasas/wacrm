@@ -174,12 +174,12 @@ describe.skipIf(!QA_ENABLED)('SHALOM-PACK-SKIP-01: voucher send -> ready_for_dis
   })
 
   describe('NEW eligible order', () => {
-    it('pending voucher: no row, previous panel shape (not simplified), the customer send refuses', async () => {
+    it('pending voucher: no row yet, the panel is already simplified, the customer send refuses', async () => {
       const o = await mk('new-pending', { validate: false })
       expect(await lg(o.order)).toBeNull()
       const p = await panel(o.order)
       expect(p.ok && p.body.logistics.status).toBe('pending_voucher')
-      expect(p.ok && p.body.packaging_simplified).toBe(false)
+      expect(p.ok && p.body.packaging_simplified).toBe(true)
       meta.calls.length = 0
       expect(await sendVoucher(o.order)).toMatchObject({ ok: false, status: 409, error: 'voucher_required' })
       expect(meta.calls).toHaveLength(0)
@@ -354,20 +354,17 @@ describe.skipIf(!QA_ENABLED)('SHALOM-PACK-SKIP-01: voucher send -> ready_for_dis
   })
 
   describe('kill switch and database guards', () => {
-    it('switch turned OFF after the row was created: the send does not advance and the panel returns to the previous UI; turning it ON again resumes', async () => {
+    it('switch turned OFF after the row was created: the order stays simplified and the confirmed send still makes it ready', async () => {
       const o = await mk('kill')
       expect(await lg(o.order)).toMatchObject({ packaging_mode: 'voucher_direct' })
       const keep = (await w.admin.from('order_logistics_settings').select('shalom_voucher_direct_from').eq('account_id', w.acc).single()).data!.shalom_voucher_direct_from as string
       await setSwitch(null)
-      let p = await panel(o.order)
-      expect(p.ok && p.body.packaging_simplified).toBe(false)
+      const p = await panel(o.order)
+      expect(p.ok && p.body.packaging_simplified).toBe(true)
+      expect(await startPackaging(w.ctxOf(w.logi, w.acc), w.admin, o.order)).toMatchObject({ ok: false, status: 409, error: 'packaging_not_required' })
       meta.impl = okMeta()
       expect(await sendVoucher(o.order)).toMatchObject({ ok: true })
-      expect(await lg(o.order)).toMatchObject({ status: 'voucher_validated', ready_via_voucher_dispatch_id: null })
-      p = await panel(o.order)
-      expect(p.ok && p.body.logistics.status).toBe('voucher_validated')
-      // the previous control works for it
-      expect(await startPackaging(w.ctxOf(w.logi, w.acc), w.admin, o.order)).toMatchObject({ ok: true, body: { status: 'packing' } })
+      expect(await lg(o.order)).toMatchObject({ status: 'ready_for_dispatch', packaging_started_at: null })
       await setSwitch(keep)
     })
 

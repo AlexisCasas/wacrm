@@ -2929,6 +2929,7 @@
     "dropOneFile": "Suelta un solo archivo a la vez.",
     "noVouchers": "Aún no hay vouchers para este pedido.",
     "vouchersClosed": "El embalaje ya empezó: no se pueden subir ni validar más vouchers.",
+    "vouchersClosedSimplified": "El pedido ya está listo para despacho: no se pueden subir ni validar más vouchers.",
     "uploadedToast": "Voucher subido. Revísalo y valídalo.",
     "duplicateConfirm": "Este archivo ya fue subido antes. ¿Subirlo de todos modos?",
     "review": "Revisar",
@@ -3042,7 +3043,8 @@
       "template_failed": "El envío de la plantilla falló",
       "template_uncertain": "Envío de plantilla por confirmar",
       "template_resolved": "Envío confirmado por una persona",
-      "packaging_completed": "Embalaje completado"
+      "packaging_completed": "Embalaje completado",
+      "ready_via_voucher": "Listo para despacho (voucher enviado)"
     },
     "indicator": {
       "validated": "Voucher validado",
@@ -3117,6 +3119,7 @@
       "voucher_render_too_large": "La imagen generada del voucher supera el tamaño permitido.",
       "template_header_mismatch": "La plantilla configurada no tiene el encabezado esperado.",
       "evidence_required": "Elige la evidencia antes de enviar la plantilla.",
+      "packaging_not_required": "Este pedido usa el flujo simplificado: no requiere embalaje. Envía el voucher para dejarlo listo para despacho.",
       "already_ready": "Este pedido ya está listo para despacho.",
       "order_without_conversation": "Este pedido no tiene conversación vinculada.",
       "message_not_found": "No se encontró ese mensaje en la conversación del pedido.",

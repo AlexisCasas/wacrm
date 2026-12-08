@@ -8,6 +8,8 @@ import { api, LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api"
 import { CarrierOrderSections } from "@/components/orders/logistics/carrier-order-sections";
 import { mergeManualPendingRows, parseManualPendingPage, type ManualPendingRow } from "@/lib/orders/manual-pending-page";
 
+const REQUEST_TIMEOUT_MS = 20_000
+
 // Read-only QA preview. Never modifies Confirmados state/financial filters,
 // Shalom APIs or logistics status. Fetches only when the panel is opened.
 export function ManualPendingPreview() {
@@ -32,7 +34,9 @@ export function ManualPendingPreview() {
     setError(null);
     const params = new URLSearchParams({ limit: "20" });
     if (cursor) params.set("cursor", cursor);
-    const result = await api<unknown>(`/api/orders/logistics/manual-pending?${params.toString()}`);
+    // Without a limit a hung request would leave the spinner (and the in-flight guard) on forever.
+    const result = await api<unknown>(`/api/orders/logistics/manual-pending?${params.toString()}`,
+      { signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS) });
     if (ticket !== generation.current) return;
     inFlight.current = false;
     setBusy(false);
@@ -41,7 +45,9 @@ export function ManualPendingPreview() {
       setFailedCursor(cursor);
       setError(result.status === 401 || result.status === 403
         ? "No tienes autorización para consultar estos pedidos."
-        : "No se pudo consultar el seguimiento manual.");
+        : result.status === 0 || result.status === 502 || result.status === 504
+          ? "El servidor no respondió a tiempo o no hay conexión. Reintenta en unos segundos."
+          : "No se pudo consultar el seguimiento manual.");
       return;
     }
     setOrders((prev) => reset ? page.orders : mergeManualPendingRows(prev, page.orders));
@@ -123,7 +129,7 @@ export function ManualPendingPreview() {
                 <div className="flex items-center gap-2">
                   <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-muted-foreground">
                     {order.manual_tracking_status === "processed" ? "Procesado" :
-                      order.manual_tracking_status === "packing" ? "Embalaje" : "Pendiente"}
+                      order.manual_tracking_status === "packing" ? "Pendiente" : "Pendiente"}
                   </span>
                   <Button type="button" size="sm" variant="outline"
                     aria-expanded={openedId === order.id}
