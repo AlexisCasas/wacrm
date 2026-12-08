@@ -108,9 +108,14 @@ sql(`
          'account-${accountA}/orders/${orders.lateVoucher}/vouchers/' || d.id || '/v.pdf', 'v.pdf', 'application/pdf', 10,
          encode(sha256(convert_to('f3-e2e-late', 'UTF8')), 'hex'), 'upload', '${users.logi.id}' from d`)
 
-// identified through the real function (nothing in the application calls it yet)
-const identified = JSON.parse(sql(`select public.identify_recovery_candidates('${accountA}', '${users.logi.id}', '${orders.candidate}')`))
-if (identified.ok !== true || identified.candidates.length !== 1) throw new Error(`candidate fixture not identified: ${JSON.stringify(identified)}`)
+// A candidate in the shape the identification records. Inserted directly: no script may call the identification (recovery-candidates contract).
+sql(`
+  insert into public.recovery_candidates (account_id, order_id, shipment_id, identifier_version, destination_episode, guide_hash, guide_masked, reason, location,
+    rules_version, evidence, blockers, identified_by, identified_by_name, identified_by_role, identified_at)
+  select account_id, order_id, id, identifier_version, destination_episode, left(md5(tracking_number || '|' || tracking_code), 12), '****' || right(tracking_number, 4),
+    'no_pickup', 'at_destination', 1, jsonb_build_object('tracking_state', tracking_state, 'pickup_state', pickup_state, 'shipment_status', 'at_destination'),
+    array['business_rules_pending'], '${users.logi.id}', '${users.logi.fullName}', 'logistics', now()
+  from public.order_shipments where order_id = '${orders.candidate}'`)
 
 fs.writeFileSync('scripts/qa/f3-browser/seed.json', JSON.stringify({ password: PASSWORD, accountA, accountB, users, orders }))
 console.log('seeded', { accountA, accountB, orders })
