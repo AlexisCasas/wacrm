@@ -12,6 +12,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 const previewOn = () => process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW === 'true'
 const stagingOn = () => previewOn() && process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_WRITE_ENABLED === 'true'
 const activationOn = () => stagingOn() && process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_ACTIVATE_ENABLED === 'true'
+const destinationOn = () => activationOn() && process.env.WACRM_SHALOM_VOUCHER_DESTINATION_CHANGE_ENABLED === 'true'
 const disabled = () => NextResponse.json({ error: 'feature_disabled' }, { status: 404 })
 
 // GET is a READ ONLY preflight; it is not proof of authority for a future
@@ -28,7 +29,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     const accountId = auth.ctx.accountId
     const [order, logistics, mode, shipment, cancellations, finalizations, manualDeliveries, templateDispatches, customerDispatches, voucherDispatches, settings, candidates, profile] =
       await Promise.all([
-        db.from('order_confirmations').select('id').eq('id', orderId).eq('account_id', accountId).maybeSingle(),
+        db.from('order_confirmations').select('id, destination').eq('id', orderId).eq('account_id', accountId).maybeSingle(),
         db.from('order_logistics').select('status, packaging_mode, voucher_document_id, version').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
         db.from('order_tracking_modes').select('tracking_mode').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
         db.from('order_shipments').select('tracking_state, logistic_status, identifier_version').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
@@ -38,7 +39,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
         db.from('order_template_dispatches').select('id').eq('order_id', orderId).eq('account_id', accountId).in('status', ['claimed', 'sending', 'uncertain']).limit(1),
         db.from('order_customer_template_dispatches').select('id').eq('order_id', orderId).eq('account_id', accountId).in('status', ['claimed', 'sending', 'uncertain']).limit(1),
         db.from('order_shipment_voucher_messages').select('id').eq('order_id', orderId).eq('account_id', accountId).in('status', ['claimed', 'sending', 'uncertain']).limit(1),
-        db.from('order_logistics_settings').select('shalom_voucher_replacement_enabled').eq('account_id', accountId).maybeSingle(),
+        db.from('order_logistics_settings').select('shalom_voucher_replacement_enabled, shalom_voucher_destination_change_enabled').eq('account_id', accountId).maybeSingle(),
         db.from('order_voucher_replacement_candidates').select(REPLACEMENT_CANDIDATE_COLUMNS)
           .eq('order_id', orderId).eq('account_id', accountId).order('created_at', { ascending: false }).limit(5),
         db.from('profiles').select('operational_role').eq('account_id', accountId).eq('user_id', auth.ctx.userId).maybeSingle(),
@@ -73,9 +74,46 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       (!decision.requiresSupervisor || profile.data?.operational_role === 'supervisor')
     const canStage = decision.eligible && canManage && !pending
     const canReview = decision.eligible && canManage && pending
-    const canActivate = canReview && activationOn() && (candidates.data ?? []).some(
-      (item) => item.status === 'pending_review' && item.reviewed_at !== null,
+    const pendingCandidate = (candidates.data ?? []).find((item) => item.status === 'pending_review')
+    const pendingReviewed = pendingCandidate?.reviewed_at != null
+    const currentDestination = order.data.destination?.trim() ?? ''
+    const proposedDestination = pendingCandidate?.reviewed_destination?.trim() ?? ''
+    const destinationChangeRequired = pendingReviewed && proposedDestination !== currentDestination
+    const supervisor = profile.data?.operational_role === 'supervisor'
+    const destinationFlag = settings.data?.shalom_voucher_destination_change_enabled === true
+    const destinationAllowed = destinationOn() && destinationFlag && supervisor &&
+      pendingCandidate?.reason !== 'not_found' && pendingCandidate?.reason !== 'other' &&
+      proposedDestination.length > 0 && proposedDestination.length <= 150
+
+    const authorization = destinationChangeRequired && pendingCandidate
+      ? await db.from('order_voucher_destination_authorizations').select('id')
+          .eq('account_id', accountId).eq('order_id', orderId)
+          .eq('candidate_id', pendingCandidate.id).eq('candidate_version', pendingCandidate.row_version)
+          .eq('logistics_version', l?.version ?? -1)
+          .eq('previous_destination', currentDestination)
+          .eq('new_destination', proposedDestination)
+          .is('shipment_version', null).limit(1)
+      : null
+    // For orders with tracking, the authorization version must match the guide.
+    const authorizedForShipment = destinationChangeRequired && pendingCandidate && s
+      ? await db.from('order_voucher_destination_authorizations').select('id')
+          .eq('account_id', accountId).eq('order_id', orderId)
+          .eq('candidate_id', pendingCandidate.id).eq('candidate_version', pendingCandidate.row_version)
+          .eq('logistics_version', l?.version ?? -1)
+          .eq('previous_destination', currentDestination)
+          .eq('new_destination', proposedDestination)
+          .eq('shipment_version', s.identifier_version).limit(1)
+      : null
+    if (authorization?.error || authorizedForShipment?.error) {
+      return NextResponse.json({ error: 'internal_error' }, { status: 500 })
+    }
+    const destinationAuthorized = Boolean(
+      s ? authorizedForShipment?.data?.length : authorization?.data?.length,
     )
+    const canAuthorizeDestination = decision.eligible && canReview && destinationChangeRequired &&
+      destinationAllowed && !destinationAuthorized
+    const canActivate = canReview && activationOn() && pendingReviewed &&
+      (!destinationChangeRequired || (destinationAllowed && destinationAuthorized))
     const approved = (candidates.data ?? []).find(
       (item) => item.status === 'approved' && item.id === l?.voucher_document_id,
     )
@@ -93,6 +131,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       staging_enabled: canStage, review_enabled: canReview,
       withdraw_enabled: stagingOn() && enabled && pending,
       activation_enabled: canActivate,
+      destination_change_required: Boolean(destinationChangeRequired),
+      destination_authorized: destinationAuthorized,
+      destination_authorization_enabled: Boolean(canAuthorizeDestination),
+      confirmed_destination: currentDestination,
       approved_notice_pending: approvedNoticePending,
       logistics_version: l?.version ?? null,
       shipment_version: s?.identifier_version ?? null,
