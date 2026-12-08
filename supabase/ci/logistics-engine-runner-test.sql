@@ -128,15 +128,16 @@ $$;
 CREATE FUNCTION pg_temp.due(p_now timestamptz) RETURNS text LANGUAGE sql AS $$
   SELECT COALESCE(string_agg(type_code, ',' ORDER BY type_code), '') FROM logistics_policy_due_runs(100, p_now) WHERE account_id = pg_temp.uid('acc')
 $$;
+-- other suites of the same CI job leave committed rows of their own: every count here is about this test's two accounts
 CREATE FUNCTION pg_temp.traces() RETURNS text LANGUAGE sql AS $$
-  SELECT concat_ws(',', (SELECT count(*) FROM logistics_incidents), (SELECT count(*) FROM logistics_incident_detections),
-                        (SELECT count(*) FROM logistics_incident_events), (SELECT count(*) FROM logistics_policy_runs),
-                        (SELECT count(*) FROM logistics_policy_runner_state))
+  SELECT concat_ws(',', (SELECT count(*) FROM logistics_incidents WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb'))), (SELECT count(*) FROM logistics_incident_detections WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb'))),
+                        (SELECT count(*) FROM logistics_incident_events WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb'))), (SELECT count(*) FROM logistics_policy_runs WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb'))),
+                        (SELECT count(*) FROM logistics_policy_runner_state WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb'))))
 $$;
 
 -- ---------------- 1. everything is off, and the simulation still answers without writing ----------------
 SELECT pg_temp.expect('nothing is switched on by the migration',
-  concat_ws(',', (SELECT count(*) FROM logistics_incident_rules WHERE enabled), (SELECT count(*) FROM logistics_policy_runner_accounts)), '0,0');
+  concat_ws(',', (SELECT count(*) FROM logistics_incident_rules WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb')) AND enabled), (SELECT count(*) FROM logistics_policy_runner_accounts WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb')))), '0,0');
 SELECT pg_temp.expect('without settings nothing is eligible and the simulation says why: ' || t,
   concat_ws(',', pg_temp.sim(t) ->> 'would_create', pg_temp.sim(t) -> 'blockers' ? 'disabled', pg_temp.sim(t) -> 'blockers' ? 'detect_from_required',
             (pg_temp.sim(t) ->> 'before_detect_from')::int > 0), '0,t,t,t')
@@ -167,14 +168,14 @@ SELECT pg_temp.expect('with the engine switch the five are due', pg_temp.due('20
 SELECT pg_temp.expect('the run opens exactly what the simulation said: ' || t, pg_temp.tick(t, '2026-08-01T00:00:00Z') ->> 'created', '1')
   FROM unnest(ARRAY['AUD-01','AUD-03','AUD-07','AUD-08','AUD-14']) t;
 SELECT pg_temp.expect('five incidents, all in this account',
-  (SELECT concat_ws(',', count(*), count(*) FILTER (WHERE account_id = pg_temp.uid('acc'))) FROM logistics_incidents), '5,5');
+  (SELECT concat_ws(',', count(*), count(*) FILTER (WHERE account_id = pg_temp.uid('acc'))) FROM logistics_incidents WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb'))), '5,5');
 SELECT pg_temp.expect('the same moment again is not due', pg_temp.tick('AUD-14', '2026-08-01T00:00:00Z') ->> 'reason', 'not_due');
 SELECT pg_temp.expect('a later run creates nothing more: ' || t, pg_temp.tick(t, '2026-08-02T00:00:00Z') ->> 'created', '0')
   FROM unnest(ARRAY['AUD-01','AUD-03','AUD-07','AUD-08','AUD-14']) t;
 SELECT pg_temp.expect('the simulation now says they are tracked: ' || t,
   concat_ws(',', pg_temp.sim(t) ->> 'would_create', pg_temp.sim(t) ->> 'already_tracked'), '0,1')
   FROM unnest(ARRAY['AUD-01','AUD-03','AUD-07','AUD-08','AUD-14']) t;
-SELECT pg_temp.expect('only the runs that changed something are logged', (SELECT count(*)::text FROM logistics_policy_runs), '5');
+SELECT pg_temp.expect('only the runs that changed something are logged', (SELECT count(*)::text FROM logistics_policy_runs WHERE account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb'))), '5');
 
 -- ---------------- 4. a condition that goes away: simulation and run agree ----------------
 UPDATE order_shipments SET tracking_state = 'active', last_error_kind = NULL, last_error_code = NULL WHERE order_id = pg_temp.uid('o8');
