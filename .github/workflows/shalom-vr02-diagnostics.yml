@@ -68,8 +68,11 @@ jobs:
           supabase db query --local --file supabase/ci/shalom-voucher-replacement-staging.sql > /tmp/vr02-sql.log 2>&1
           rc=$?
           cat /tmp/vr02-sql.log
-          first="$(grep -m1 -E '(ERROR|Error|FAIL|exception)' /tmp/vr02-sql.log | head -c 175 | tr -cd 'a-zA-Z0-9_./:()\[\] -' || true)"
-          [ -n "$first" ] || first="none"
+          first="$(grep -im1 -E '(error|fail|exception|invalid|refused|permission)' /tmp/vr02-sql.log | head -c 145 | tr -cd 'a-zA-Z0-9_./:()\[\] -' || true)"
+          if [ -z "$first" ]; then
+            first="$(tail -n 5 /tmp/vr02-sql.log | tr '\n' ' ' | head -c 145 | tr -cd 'a-zA-Z0-9_./:()\[\] -' || true)"
+          fi
+          [ -n "$first" ] || first="empty-log"
           printf 'first_error=%s\n' "$first" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
