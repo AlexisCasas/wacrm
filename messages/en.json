@@ -282,6 +282,7 @@
       "filterOpen": "Open",
       "filterPending": "Pending",
       "filterClosed": "Closed",
+      "filterPaymentPending": "Payment pending",
       "tags": "Tags",
       "company": "Company",
       "allCompanies": "All companies",
