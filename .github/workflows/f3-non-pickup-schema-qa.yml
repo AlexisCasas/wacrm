@@ -6,6 +6,7 @@ on:
       - 'supabase/ci/non-pickup-*'
       - 'supabase/ci/order-cancellation-refunds-test.sql'
       - 'supabase/ci/logistics-incidents-test.sql'
+      - 'supabase/ci/non-pickup-day-boundaries-test.sql'
       - 'supabase/ci/late-cancellation-review-*'
       - 'supabase/ci/recovered-physical-reservations-*'
       - 'supabase/ci/recovery-resale-link-staged-test.sql'
@@ -82,6 +83,7 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-prod-line-coexistence-test.sql
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-day-boundaries-test.sql
       - name: F3-01A incidents and AUD-02 - roles, history, evidence, no side effects (ROLLBACK)
         run: |
           set -euo pipefail

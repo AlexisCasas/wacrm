@@ -5,7 +5,7 @@
 # it was applied), then adds the 15 Phase 3 files and verifies:
 #   1. they apply on top of production (as `postgres`; a file needing `supabase_admin` is reported);
 #   2. they change nothing the production line changed after the Olva line, and drop no production object;
-#   3. production-then-F3 and F3-then-production give the same schema (order independence), with and without the three pending PR migrations;
+#   3. production-then-F3 and F3-then-production give the same schema (order independence), with and without the pending PR migration;
 #   4. each function F3 redefines ends up as in a clean replay of the repository;
 #   5. F3 and production-line SQL suites pass on the result.
 # The repository is only read: the common base is replayed from a temporary Supabase project directory. Nothing is deleted
@@ -23,8 +23,6 @@ mkdir -p "$work/base/supabase/migrations" "$work/full/supabase/migrations" "$wor
 CPU=3382e29a7fe1cef41d4eda08110916847a93d1a0
 ADAPT=fa5a10b49c3c4b6d9ff5679f8ac5d8881047510a
 PARITY=b928b20b3c9b93c7f68786ae6370bc9ad7b28e46
-OLVA=882f5ec0bfd3258045ecbf3e38fb7f3717a1a2b6
-SKIP=c993c023b99d0251dbe2ba4ec45ada123b35e8bb
 
 # ---- production line after the Olva migrations, in the order it was applied: "sha256 revision path" (revision "-" = this checkout) --------
 overlay="79dc281fc0969cfa7020e531e186813db20cda058f3d45ac6b084244d4b26cdc - $mig/20261223000000_shalom_prioritize_due_tracking.sql
@@ -43,7 +41,9 @@ e74526a2e7cdb8d1493898837375233168ea2459b7f8d22218c4081b6d8416ae - $mig/20261226
 4b4e0903f4dd4f317c6565a142a0261e8348ae5b03ccc1bae334f78f99c39927 - $mig/20261228000000_manual_receipt_supervisor_resolution.sql
 44f35ab7536660bd6b6531fce8255dd361f176f5e827ef4163ba15aa09d5f0b0 $ADAPT $mig/20261229000000_order_admin_closure.sql
 91d4676b0d02f8524ddec9a127713e470d4d9cb360bf2cada436093c3db6dd7a - $mig/20261230000000_customer_template_voucher_direct_grants.sql
-b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8 - $mig/20261230000001_customer_template_reconcile.sql"
+b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8 - $mig/20261230000001_customer_template_reconcile.sql
+dea6140df89921a2dc98f6191612bc9306e79105ee45b0d5b60d7b833b8883bc - $mig/20261231000001_shalom_voucher_direct_hardening.sql
+34fe0890f2b663d5ffc85f63b5d2180da32ad525c692c9d91763203abb2366a9 - $mig/20261231000000_manual_packaging_confirm_without_whatsapp.sql"
 
 n=0
 while read -r sum rev path; do
@@ -54,9 +54,7 @@ while read -r sum rev path; do
 done <<<"$overlay"
 echo "PRODUCTION_OVERLAY=$n files, checksums match the applied records"
 
-# Not in production yet (other draft PRs).
-git show "$OLVA:$mig/20261231000000_manual_packaging_confirm_without_whatsapp.sql" >"$work/pending/20261231000000_olva_303.sql"
-git show "$SKIP:$mig/20261231000001_shalom_voucher_direct_hardening.sql" >"$work/pending/20261231000001_pack_skip_306.sql"
+# Not in production yet (another draft PR).
 git show "$PARITY:$mig/20261231000010_shalom_historical_exclude_admin_closed.sql" >"$work/pending/20261231000010_parity_305.sql"
 git show "$CPU:scripts/qa/cpu-baseline/overlay/ownership.sql" >"$work/ownership.sql"
 
@@ -140,7 +138,7 @@ fingerprint() {
   [[ -s "$1" ]] || fail "empty fingerprint"
 }
 
-f3_tests="logistics-incidents-test logistics-detection-base-test logistics-detection-hardening-test shalom-no-pickup-test shalom-pickup-advisor-test late-cancellation-test recovery-candidates-test manual-delivery-cancelled-test cancelled-dispatch-voucher-test record-sent-after-cancel-test associate-voucher-cancelled-test non-pickup-tracking-test order-cancellation-refunds-test non-pickup-prod-line-coexistence-test"
+f3_tests="logistics-incidents-test logistics-detection-base-test logistics-detection-hardening-test shalom-no-pickup-test shalom-pickup-advisor-test late-cancellation-test recovery-candidates-test manual-delivery-cancelled-test cancelled-dispatch-voucher-test record-sent-after-cancel-test associate-voucher-cancelled-test non-pickup-tracking-test order-cancellation-refunds-test non-pickup-prod-line-coexistence-test non-pickup-day-boundaries-test"
 line_tests="order-logistics-test commercial-payment-pending-test payment-pending-visibility-test manual-receipt-resolution-test quick-reply-payment-marker-test other-carriers-manual-flow-test manual-corrections-test"
 # Some suites build fixtures by disabling a trigger, which only the table owner may do. Production tables are owned by supabase_admin, so
 # exactly that refusal is retried as supabase_admin (same file, same assertions) and listed.
@@ -179,7 +177,7 @@ for t in $line_baseline_fail; do echo "  baseline reason $t: $(grep -m1 -E 'ERRO
 # ---- Phase 3, then production (what a rebuild in version order does) ---------------------------------------------------------------------
 reset_db "$work/base"; apply_f3; apply_prod; own; fingerprint "$work/FP.tsv"
 
-# ---- pending PR migrations in both orders ----------------------------------------------------------------------------------------------
+# ---- pending PR migration in both orders ----------------------------------------------------------------------------------------------
 reset_db "$work/base"; apply_prod; own; apply_pending; apply_f3; fingerprint "$work/PXF.tsv"
 reset_db "$work/base"; apply_prod; own; apply_f3; apply_pending; fingerprint "$work/PFX.tsv"
 
@@ -207,7 +205,7 @@ def diff(a, b, label):
     for k in d[:40]: print('   ', k)
     if d: bad.append(label)
 diff(PF, FP, 'ORDER_PRODUCTION_FIRST_vs_F3_FIRST')
-diff(PXF, PFX, 'ORDER_PENDING_PRS_BEFORE_vs_AFTER_F3')
+diff(PXF, PFX, 'ORDER_PENDING_PR_BEFORE_vs_AFTER_F3')
 stale = sorted(k for k in f3_changed if k.startswith('function:') and PF[k] != C.get(k))
 print(f'F3_REDEFINED_FUNCTIONS_vs_CLEAN_REPLAY={"identical" if not stale else stale}')
 if stale: bad.append('redefined functions differ from the clean replay')
