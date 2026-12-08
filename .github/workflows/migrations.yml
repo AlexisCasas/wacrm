@@ -95,7 +95,7 @@ jobs:
         run: supabase db query --local --file supabase/ci/verify-schema.sql
 
       - name: Verify voucher replacement staging (synthetic, ROLLBACK)
-        run: supabase db query --local --file supabase/ci/shalom-voucher-replacement-staging.sql
+        run: PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-voucher-replacement-staging.sql
 
       - name: Verify customer-template ownership boundaries
         run: supabase db query --local --file supabase/ci/customer-template-isolation.sql
