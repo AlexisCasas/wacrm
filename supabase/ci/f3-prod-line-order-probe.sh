@@ -2,7 +2,7 @@
 # Fase 3 · migration order against the CURRENT production line (disposable GitHub Actions database only; synthetic data).
 # f3-migration-order-probe.sh describes production as of 759305fb. Since then production received 20261223..20261230, CPU-01/02,
 # and files that live only in other branches. This probe rebuilds that set (each file checked against the checksum recorded when
-# it was applied), then adds the 18 Phase 3 files and verifies:
+# it was applied), then adds the 19 Phase 3 files and verifies:
 #   1. they apply on top of production (as `postgres`; a file needing `supabase_admin` is reported);
 #   2. they change nothing the production line changed after the Olva line, and drop no production object;
 #   3. production-then-F3 and F3-then-production give the same schema (order independence), with and without the pending PR migration;
@@ -60,7 +60,7 @@ git show "$PARITY:$mig/20261231000010_shalom_historical_exclude_admin_closed.sql
 git show "$CPU:scripts/qa/cpu-baseline/overlay/ownership.sql" >"$work/ownership.sql"
 
 f3_files="$(ls "$mig" | awk -F_ '($1 >= "20261208000000" && $1 <= "20261218999999") || $1 >= "20270101000000"')"
-[[ "$(wc -l <<<"$f3_files")" == "18" ]] || fail "expected 18 Phase 3 migrations, found $(wc -l <<<"$f3_files")"
+[[ "$(wc -l <<<"$f3_files")" == "19" ]] || fail "expected 19 Phase 3 migrations, found $(wc -l <<<"$f3_files")"
 for f in $f3_files; do cp "$mig/$f" "$work/f3/$f"; done
 
 # The common base (everything up to the Olva line, without Phase 3) as its own Supabase project directory.
@@ -162,7 +162,7 @@ line_ok=""; line_baseline_fail=""
 for t in $line_tests; do if run_test "$t" P; then line_ok="$line_ok $t"; else line_baseline_fail="$line_baseline_fail $t"; fi; done
 apply_f3; fingerprint "$work/PF.tsv"
 f3_needs_admin="${needs_admin# }"
-echo "PHASE3_APPLIED_ON_PRODUCTION_LINE=18 needing_supabase_admin=[$f3_needs_admin] (production line itself: [${needs_admin_prod# }])"
+echo "PHASE3_APPLIED_ON_PRODUCTION_LINE=19 needing_supabase_admin=[$f3_needs_admin] (production line itself: [${needs_admin_prod# }])"
 
 failed=""
 for t in $f3_tests; do
