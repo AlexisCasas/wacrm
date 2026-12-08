@@ -6,6 +6,15 @@ contenedor productivo, no se fusionó nada, no se creó ningún respaldo y no se
 El PDF `WACRM_Fase_3_Propuesta_Funcional` (v0.2) **no estaba disponible** y no se leyó; los audios del 05/12 tampoco se escucharon. Se usó la
 matriz del repositorio y el texto documentado de D-NR-01..04.
 
+## Actualización: F3-01B, reglas AUD pendientes (08/12/2026)
+
+- AUD-04, 05, 06, 09, 11 y 13: **preparadas y apagadas** (`20270105000000`). Ninguna aceptada ni terminada; criterio pendiente de cada una en la
+  [matriz](F3-FULL-SCOPE-COMPLIANCE-MATRIX-20261205.md). Las migraciones F3 pasan de 17 a **18**; donde este informe dice 17, describe la ronda anterior.
+- CI desechable en verde: #279 `0e97514e` (11) y #307 `ccac2c35` (16). En la línea productiva se probó que AUD-06 ignora la modalidad sin embalaje
+  y que un pedido cerrado administrativamente no se marca.
+- Nada ejecuta las detecciones (ni este motor ni el de AUD-01/03/07/08/14): no hay cron ni ruta, y los criterios no tienen pantalla.
+- Sin medir: coste de lectura sobre datos reales. Sin QA VPS ni UAT. El PDF v0.2 sigue sin estar disponible. **NO-GO** se mantiene.
+
 ## 1. Código y CI (ambos PR en borrador)
 
 | Rama / PR | Base | SHA de código validado | Resultado |
