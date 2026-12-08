@@ -90,7 +90,7 @@ SELECT pg_temp.expect(pg_temp.names('active') = 'd20,d30', 'both still active: '
 
 -- Only the tray's own resolution removes a case from the active list.
 SELECT pg_temp.expect(
-  public.apply_non_pickup_case_action(pg_temp.id('acc'), pg_temp.id('logi'), c.id, 'co-resolve-0001', c.version, 'resolve', 'atendido', NULL)
+  public.apply_non_pickup_case_action(pg_temp.id('acc'), pg_temp.id('logi'), c.id, 'co-resolve-0001', c.row_version, 'resolve', 'atendido', NULL)
     ->> 'status' = 'resolved', 'resolve d30')
   FROM public.non_pickup_cases c WHERE c.order_id = pg_temp.id('d30');
 SELECT pg_temp.expect(pg_temp.names('active') = 'd20', 'only resolved leaves: ' || pg_temp.names('active'));
