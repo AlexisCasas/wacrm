@@ -91,7 +91,7 @@ BEGIN
     IF v_status='processed' THEN
       RETURN jsonb_build_object('ok',true,'changed',false,'status',v_status);
     END IF;
-    IF v_status<>'finalized' THEN
+    IF v_status IS DISTINCT FROM 'finalized' THEN
       RETURN jsonb_build_object('ok',false,'reason','not_finalized');
     END IF;
     IF v_reason IS NULL OR char_length(v_reason)>500 OR v_reason ~ '[[:cntrl:]]' THEN
@@ -105,7 +105,7 @@ BEGIN
     IF v_status='finalized' THEN
       RETURN jsonb_build_object('ok',true,'changed',false,'status',v_status);
     END IF;
-    IF v_status<>'processed' THEN
+    IF v_status IS DISTINCT FROM 'processed' THEN
       RETURN jsonb_build_object('ok',false,'reason','not_processed');
     END IF;
     -- Historical manual orders sent via the older packaging method retain

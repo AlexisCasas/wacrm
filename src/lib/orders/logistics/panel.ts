@@ -68,7 +68,7 @@ export interface OrderPanel {
   dispatches: DispatchView[]
   /** Manual customer communications. These never move the logistics state. */
   customer_dispatches: CustomerTemplateDispatchView[]
-  /** SHALOM-PACK-SKIP-01: true only for a 'voucher_direct' order while the account switch is ON. The UI then hides the packaging step and section. */
+  /** SHALOM-PACK-SKIP-01: true for a Shalom order that is (or, without a logistics row yet, will be) 'voucher_direct'. The UI then hides the packaging step and section. */
   packaging_simplified: boolean
   events: OrderEventView[]
 }
@@ -123,7 +123,7 @@ export async function getOrderPanel(ctx: LogisticsCaller, orderId: string): Prom
   }
 
   const state = (logistics.data as LogisticsState | null) ?? EMPTY_STATE
-  const packagingSimplified = state.packaging_mode === 'voucher_direct' ? await accountSwitchIsOn(ctx.accountId) : false
+  const packagingSimplified = await isPackagingSimplified(ctx.accountId, orderId, (logistics.data as LogisticsState | null) ?? null)
 
   return {
     ok: true,
@@ -141,12 +141,26 @@ export async function getOrderPanel(ctx: LogisticsCaller, orderId: string): Prom
   }
 }
 
-/** SHALOM-PACK-SKIP-01: the account switch (order_logistics_settings.shalom_voucher_direct_from). Fail closed: any problem = previous flow shown. */
-async function accountSwitchIsOn(accountId: string): Promise<boolean> {
+/**
+ * SHALOM-PACK-SKIP-01. With a logistics row the frozen `packaging_mode` decides, whatever the switch says today. Without a row yet, this is the same
+ * rule order_logistics_guard will apply when it creates it: switch ON and the order created at or after the activation. Only Shalom orders, and
+ * never one that already went through traditional packaging. Fail closed: any problem = previous flow shown.
+ */
+async function isPackagingSimplified(accountId: string, orderId: string, row: LogisticsState | null): Promise<boolean> {
+  if (row && (row.packaging_mode !== 'voucher_direct' || row.packaging_started_at)) return false
   try {
-    const { data, error } = await supabaseAdmin().from('order_logistics_settings').select('shalom_voucher_direct_from').eq('account_id', accountId).maybeSingle()
-    if (error) return false
-    return Boolean((data as { shalom_voucher_direct_from: string | null } | null)?.shalom_voucher_direct_from)
+    const admin = supabaseAdmin()
+    if (!row) {
+      const settings = await admin.from('order_logistics_settings').select('shalom_voucher_direct_from').eq('account_id', accountId).maybeSingle()
+      const from = (settings.data as { shalom_voucher_direct_from: string | null } | null)?.shalom_voucher_direct_from
+      if (settings.error || !from) return false
+      // Compared in the database: a JavaScript date would drop the microseconds.
+      const created = await admin.from('order_confirmations').select('id').eq('account_id', accountId).eq('id', orderId).gte('created_at', from).maybeSingle()
+      if (created.error || !created.data) return false
+    }
+    const tracking = await admin.from('order_tracking_modes').select('tracking_mode').eq('account_id', accountId).eq('order_id', orderId).maybeSingle()
+    if (tracking.error) return false
+    return ((tracking.data as { tracking_mode: string } | null)?.tracking_mode ?? 'shalom') === 'shalom'
   } catch {
     return false
   }

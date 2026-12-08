@@ -5,6 +5,7 @@ DO $qa$
 DECLARE
   v_owner uuid := gen_random_uuid();
   v_logi uuid := gen_random_uuid();
+  v_super uuid := gen_random_uuid();
   v_account uuid;
   v_order uuid := gen_random_uuid();
   v_doc uuid := gen_random_uuid();
@@ -14,11 +15,15 @@ DECLARE
 BEGIN
   INSERT INTO auth.users(id,email) VALUES
     (v_owner,'olva-final-owner-'||v_owner::text||'@example.invalid'),
-    (v_logi,'olva-final-logi-'||v_logi::text||'@example.invalid');
+    (v_logi,'olva-final-logi-'||v_logi::text||'@example.invalid'),
+    (v_super,'olva-final-super-'||v_super::text||'@example.invalid');
   SELECT account_id INTO STRICT v_account FROM public.profiles WHERE user_id=v_owner;
   UPDATE public.profiles SET account_id=v_account, account_role='agent'
     WHERE user_id=v_logi;
   UPDATE public.profiles SET operational_role='logistics' WHERE user_id=v_logi;
+  UPDATE public.profiles SET account_id=v_account, account_role='agent'
+    WHERE user_id=v_super;
+  UPDATE public.profiles SET operational_role='supervisor' WHERE user_id=v_super;
   INSERT INTO public.order_integration_settings
     (account_id,confirm_enabled,logistics_mvp_enabled,multiproduct_enabled)
   VALUES(v_account,true,true,true)
@@ -83,6 +88,20 @@ BEGIN
     v_account,v_logi,v_dispatch,'sent','wamid.olva.qa.synthetic',NULL,NULL);
   IF v_result->>'ok' IS DISTINCT FROM 'true' THEN
     RAISE EXCEPTION 'Finish transport receipt send failed: %',v_result;
+  END IF;
+
+  v_stage := 'never-processed order cannot be finalized or reopened';
+  v_result := public.transition_manual_carrier_status(v_account,v_logi,v_order,'finalize',NULL);
+  IF v_result->>'reason' IS DISTINCT FROM 'not_processed' THEN
+    RAISE EXCEPTION 'Finalize without processing was not rejected: %',v_result;
+  END IF;
+  v_result := public.transition_manual_carrier_status(v_account,v_super,v_order,'reopen','QA reason');
+  IF v_result->>'reason' IS DISTINCT FROM 'not_finalized' THEN
+    RAISE EXCEPTION 'Reopen of a never-finalized order was not rejected: %',v_result;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.order_manual_carrier_status_events
+             WHERE account_id=v_account AND order_id=v_order) THEN
+    RAISE EXCEPTION 'Rejected transitions wrote audit events';
   END IF;
 
   v_stage := 'process directly without packaging or photo';
