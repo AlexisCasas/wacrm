@@ -82,6 +82,47 @@ BEGIN
      'new.pdf','application/pdf',1000,v_hash);
   IF (v_r->>'reason') IS DISTINCT FROM 'pending_exists' THEN RAISE EXCEPTION 'missing single pending gate: %',v_r; END IF;
 
+  -- VR-03 review is a no-op on the current voucher, tracking and messages.
+  BEGIN
+    PERFORM public.review_shalom_voucher_replacement(v_acc,v_comm,v_order,v_cand,
+      '12345679','ABC124','Huancayo',1);
+    RAISE EXCEPTION 'Commercial reviewed a Shalom candidate';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,
+    '12345679','ABC124','Huancayo',1);
+  IF (v_r->>'ok') IS DISTINCT FROM 'true' OR (v_r->>'changed') IS DISTINCT FROM 'true'
+     OR (v_r->>'destination_changed') IS DISTINCT FROM 'true' OR (v_r->>'row_version') IS DISTINCT FROM '2' THEN
+    RAISE EXCEPTION 'VR03 review failed: %',v_r;
+  END IF;
+  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,
+    '12345679','ABC124','Huancayo',2);
+  IF (v_r->>'changed') IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'VR03 review idempotency: %',v_r; END IF;
+  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,
+    '12345679','ABC124','Huancayo',1);
+  IF (v_r->>'reason') IS DISTINCT FROM 'stale' THEN RAISE EXCEPTION 'VR03 stale review accepted: %',v_r; END IF;
+  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,
+    'invalid','ABC124','Huancayo',2);
+  IF (v_r->>'reason') IS DISTINCT FROM 'invalid_identifiers' THEN RAISE EXCEPTION 'VR03 invalid identifiers: %',v_r; END IF;
+  SELECT count(*) INTO v_count FROM public.order_voucher_replacement_events
+    WHERE account_id=v_acc AND order_id=v_order AND candidate_id=v_cand AND event_type='reviewed';
+  IF v_count<>1 THEN RAISE EXCEPTION 'VR03 review audit count %',v_count; END IF;
+  v_r := public.withdraw_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,1);
+  IF (v_r->>'reason') IS DISTINCT FROM 'stale' THEN RAISE EXCEPTION 'VR03 stale withdrawal accepted: %',v_r; END IF;
+  v_r := public.withdraw_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,2);
+  IF (v_r->>'ok') IS DISTINCT FROM 'true' OR (v_r->>'changed') IS DISTINCT FROM 'true'
+     OR (v_r->>'row_version') IS DISTINCT FROM '3' THEN RAISE EXCEPTION 'VR03 withdrawal failed: %',v_r; END IF;
+  v_r := public.withdraw_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,2);
+  IF (v_r->>'changed') IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'VR03 withdrawal replay failed: %',v_r; END IF;
+  SELECT count(*) INTO v_count FROM public.order_voucher_replacement_events
+    WHERE account_id=v_acc AND order_id=v_order AND candidate_id=v_cand;
+  IF v_count<>2 THEN RAISE EXCEPTION 'VR03 expected 2 audit events, found %',v_count; END IF;
+  v_r := public.stage_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'vr02-2','wrong_destination',
+    format('account-%s/orders/%s/vouchers/%s/new.pdf',v_acc,v_order,v_new),
+    'new.pdf','application/pdf',1000,v_hash);
+  IF (v_r->>'created') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR03 restaging refused: %',v_r; END IF;
+  RAISE NOTICE 'PASS SHALOM-VR-03: review, version guard, audit, withdrawal, restaging, original untouched';
+
   SELECT status INTO v_doc_status FROM public.order_documents WHERE id=v_doc;
   SELECT voucher_document_id INTO v_pointer FROM public.order_logistics WHERE order_id=v_order;
   IF v_doc_status <> 'validated' OR v_pointer IS DISTINCT FROM v_doc THEN
