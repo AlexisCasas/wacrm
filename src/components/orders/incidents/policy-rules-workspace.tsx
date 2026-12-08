@@ -13,6 +13,7 @@ import {
   POLICY_REQUIRED_FIELDS,
   POLICY_SIGNALS,
   POLICY_STAGES,
+  type EngineRuleView,
   type PolicyRulesOverview,
   type PolicyRuleView,
   type PolicySimulation,
@@ -111,6 +112,13 @@ export function PolicyRulesWorkspace() {
           {overview.rules.map((rule) => (
             <RuleCard key={`${rule.code}:${rule.updated_at ?? "new"}`} rule={rule} onSaved={refresh} />
           ))}
+          <div>
+            <h3 className="text-base font-semibold text-foreground">{t("engineTitle")}</h3>
+            <p className="text-sm text-muted-foreground">
+              {t(overview.runner.server_enabled && overview.runner.account_enabled && overview.runner.engine_enabled ? "engineRunnerOn" : "engineRunnerOff")}
+            </p>
+          </div>
+          {overview.engine_rules.map((rule) => <EngineRuleCard key={rule.code} rule={rule} />)}
         </>
       )}
     </section>
@@ -269,27 +277,84 @@ function RuleCard({ rule, onSaved }: { rule: PolicyRuleView; onSaved: () => void
             </p>
           )}
 
-          {simulation && (
-            <div role="status" aria-label={t("simulationTitle")} className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm">
-              <p className="font-medium">{t("simulationTitle")}</p>
-              <p>{t("simulationTotals", { create: simulation.would_create, reopen: simulation.would_reopen, link: simulation.would_link, clear: simulation.would_clear })}</p>
-              <p className="text-xs text-muted-foreground">
-                {t("simulationOther", { tracked: simulation.already_tracked, notDue: simulation.not_due, before: simulation.before_detect_from, ms: simulation.duration_ms })}
-              </p>
-              {simulation.blockers.map((blocker) => (
-                <p key={blocker} className="text-xs text-amber-600 dark:text-amber-400">{t(`blockers.${blocker}`)}</p>
-              ))}
-              {simulation.sample.length > 0 && (
-                <ul className="space-y-1 text-xs">
-                  {simulation.sample.map((row) => (
-                    <li key={`${row.order_id}:${row.cause_key}`}>
-                      {shortReference(row.order_id)} · {row.customer_name ?? "—"} · {t(`outcomes.${row.outcome}`)}{row.note ? ` · ${row.note}` : ""}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+          {simulation && <SimulationResult simulation={simulation} />}
+        </section>
+      </CardContent>
+    </Card>
+  );
+}
+
+function SimulationResult({ simulation }: { simulation: PolicySimulation }) {
+  const t = useTranslations("LogisticsPolicyRules");
+  return (
+    <div role="status" aria-label={t("simulationTitle")} className="space-y-2 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+      <p className="font-medium">{t("simulationTitle")}</p>
+      <p>{t("simulationTotals", { create: simulation.would_create, reopen: simulation.would_reopen, link: simulation.would_link, clear: simulation.would_clear })}</p>
+      <p className="text-xs text-muted-foreground">
+        {t("simulationOther", { tracked: simulation.already_tracked, notDue: simulation.not_due, before: simulation.before_detect_from, ms: simulation.duration_ms })}
+      </p>
+      {simulation.blockers.map((blocker) => (
+        <p key={blocker} className="text-xs text-amber-600 dark:text-amber-400">{t(`blockers.${blocker}`)}</p>
+      ))}
+      {simulation.sample.length > 0 && (
+        <ul className="space-y-1 text-xs">
+          {simulation.sample.map((row) => (
+            <li key={`${row.subject_id ?? row.order_id}:${row.cause_key}`}>
+              {shortReference(row.order_id ?? row.subject_id ?? "")} · {row.customer_name ?? "—"} · {t(`outcomes.${row.outcome}`)}{row.note ? ` · ${row.note}` : ""}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// An existing detector: watch and simulate. There is no switch here on purpose.
+function EngineRuleCard({ rule }: { rule: EngineRuleView }) {
+  const t = useTranslations("LogisticsPolicyRules");
+  const names = useTranslations("LogisticsIncidents");
+  const locale = useLocale();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [simulation, setSimulation] = useState<PolicySimulation | null>(null);
+  const name = names(`typeNames.${rule.code}`);
+
+  const simulate = async () => {
+    setBusy(true);
+    setMessage(null);
+    setSimulation(null);
+    try {
+      const res = await fetch(`/api/orders/incidents/engine-rules/${rule.code}/simulate`, { method: "POST" });
+      const answer = (await res.json().catch(() => ({}))) as { error?: string };
+      if (res.ok) setSimulation(answer as unknown as PolicySimulation);
+      else setMessage(t.has(`errors.${answer.error}`) ? t(`errors.${answer.error}`) : t("errors.internal_error"));
+    } catch {
+      setMessage(t("errors.internal_error"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="gap-0 rounded-xl py-0">
+      <CardContent className="p-4">
+        <section aria-label={name} className="space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h4 className="text-sm font-semibold text-foreground">{rule.code} · {name}</h4>
+            <span className="rounded-md border border-border px-2 py-0.5 text-xs font-medium">{t(rule.enabled ? "status.active" : "engineOff")}</span>
+          </div>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={simulate}>{t("simulate")}</Button>
+          {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
+          {rule.last_run && (
+            <p className="text-xs text-muted-foreground">
+              {t("lastRun", {
+                time: rule.last_run.at ? limaDateTime(rule.last_run.at, locale) : "—",
+                outcome: rule.last_run.outcome ?? "—",
+                failures: rule.last_run.consecutive_failures,
+              })}
+            </p>
           )}
+          {simulation && <SimulationResult simulation={simulation} />}
         </section>
       </CardContent>
     </Card>

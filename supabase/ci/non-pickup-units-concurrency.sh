@@ -45,3 +45,24 @@ won=$(cat "$tmp"/race-hold-* | grep -c '"ok": true' || true)
 held=$(q -c "SELECT count(*) FROM public.non_pickup_unit_reservations WHERE unit_id = '$unit' AND status = 'held'")
 [[ "$won" == 1 && "$held" == 1 ]] || { echo "hold race failed: won=$won held=$held"; cat "$tmp"/race-hold-*; exit 1; }
 echo "RU_RACE_HOLD=PASS"
+
+# The original customer reappears while someone is proposing: the proposal waits for it and is refused.
+version=$(q -c "SELECT row_version FROM public.non_pickup_recovered_units WHERE id = '$unit'")
+case_id=$(q -c "SELECT case_id FROM public.non_pickup_recovered_units WHERE id = '$unit'")
+PGAPPNAME=ru_back psql "$db_url" -X -qAt -v ON_ERROR_STOP=1 >"$tmp/back" <<SQL &
+BEGIN;
+SELECT public.record_non_pickup_customer_return('$acc','$sup','$case_id','race-back-0001','reappeared','race');
+\o /dev/null
+SELECT pg_sleep(3);
+COMMIT;
+SQL
+back=$!
+for _ in $(seq 1 100); do
+  [[ "$(q -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='ru_back' AND wait_event='PgSleep'")" == 1 ]] && break
+  sleep 0.1
+done
+proposal=$(q -c "SELECT public.save_non_pickup_resale_proposal('$acc','$sup','$unit','race-prop-0001',$version,90,'[]',NULL,'race')")
+wait "$back"
+[[ "$proposal" == *'original_customer_returned'* ]] || { echo "reappearance race failed: $proposal"; exit 1; }
+[[ "$(q -c "SELECT count(*) FROM public.non_pickup_resale_proposals WHERE unit_id = '$unit'")" == 0 ]] || { echo "a proposal slipped in"; exit 1; }
+echo "RU_RACE_REAPPEARANCE=PASS"

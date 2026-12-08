@@ -269,6 +269,31 @@ test('recovered units: returned, verified by Logistics, one hold, a proposal; no
   await item.getByRole('button', { name: 'Reservar', exact: true }).click()
   await expect(item).toContainText('Reservado para Comprador sintetico', { timeout: 30_000 })
 
+  // preparation only: the money is shown apart, an expense is recorded, and the original customer reappearing blocks the proposal
+  const ledger = item.getByRole('region', { name: 'Dinero, plazos y cliente original' })
+  await expect(ledger).toContainText('desde la llegada verificada', { timeout: 30_000 })
+  await ledger.getByLabel('Tipo de gasto').selectOption({ label: 'Flete de retorno' })
+  await ledger.getByLabel('Importe del gasto (S/)').fill('12.50')
+  await ledger.getByLabel('Fecha del gasto').fill(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(new Date()))
+  await ledger.getByLabel('Comprobante o referencia').fill('boleta e2e')
+  await ledger.getByRole('button', { name: 'Registrar gasto realizado' }).click()
+  await expect(ledger).toContainText('Gastos realizados: S/', { timeout: 30_000 })
+  await expect(ledger).toContainText('boleta e2e')
+  await ledger.getByLabel('Nota sobre el cliente o la anulación').fill('llamó preguntando por su pedido')
+  await ledger.getByRole('button', { name: 'El cliente original apareció' }).click()
+  await expect(item).toContainText('no se puede reservar ni proponer', { timeout: 30_000 })
+  const [blocked] = await rows(admin.from('non_pickup_recovered_units').select('id,row_version').eq('order_id', seed.orders.d20))
+  const refusedProposal = await post(logistics, '/api/orders/non-pickup/units', { action: 'propose', unit_id: blocked.id, expected_version: blocked.row_version,
+    request_key: 'e2e-blocked-proposal', reason: 'no debe pasar', negotiated_price: '40', expenses: [], new_order_id: '' })
+  expect(refusedProposal.body.error).toBe('blocked')
+  const supervisor = await as(browser, 'sup')
+  const supItem = await openUnit(supervisor)
+  const supLedger = supItem.getByRole('region', { name: 'Dinero, plazos y cliente original' })
+  await supLedger.getByLabel('Nota sobre el cliente o la anulación').fill('no era el titular', { timeout: 30_000 })
+  await supLedger.getByRole('button', { name: 'Levantar el bloqueo del cliente' }).click()
+  await expect(supLedger).toContainText('Bloqueo levantado', { timeout: 30_000 })
+  await supervisor.context().close()
+
   const collections = await as(browser, 'cob')
   const unit = await openUnit(collections)
   await expect(unit.getByRole('button', { name: 'Verificar producto' })).toHaveCount(0)
@@ -457,6 +482,13 @@ test('criteria: an admin sees pending rules, simulates without creating anything
   expect(await stored()).toEqual([])
   await expect(card.getByRole('button', { name: 'Activar', exact: true })).toBeDisabled()
   await page.screenshot({ path: `${SHOTS}/10-criteria-simulation.png`, fullPage: true })
+
+  // the detectors already built can only be simulated here: no switch, nothing created
+  const detector = page.getByRole('region', { name: 'Voucher sin pedido', exact: true })
+  await expect(detector.getByRole('button', { name: /Activar|Desactivar/ })).toHaveCount(0)
+  await detector.getByRole('button', { name: 'Simular' }).click()
+  await expect(detector.getByRole('status', { name: 'Simulación (no crea nada)' })).toContainText('Crearía', { timeout: 30_000 })
+  expect(await incidentCount()).toBe(before)
 
   await card.getByLabel('Responsable de la aprobación').fill('Prueba sintética')
   await card.getByLabel('Referencia de la aprobación').fill('TEST-ONLY')

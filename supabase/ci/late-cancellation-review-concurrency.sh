@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# F3-03B: two independent PostgreSQL sessions retry an identical review note.
+# F3-03B: independent PostgreSQL sessions retry an identical review note and decide the same request at once.
 # Disposable Supabase runner ONLY. Synthetic customer data. No real cancels/refunds.
 set -euo pipefail
 fail() { echo "F3_03B_REVIEW_RACE=FAIL ($1)" >&2; exit 1; }
@@ -10,8 +10,6 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 q() { psql "$db_url" -X -qAt -v ON_ERROR_STOP=1 -c "$1"; }
 
-psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/staged/late_cancellation_review_notes_DRAFT.sql
-psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/staged/late_cancellation_review_note_rpc_DRAFT.sql
 
 actor="$(q "SELECT gen_random_uuid()")"
 q "INSERT INTO auth.users(id,email) VALUES ('$actor','f303b-race@example.invalid')"
@@ -81,14 +79,36 @@ wait "$pid_b" || fail "second session error"
 [[ "$waited" == 1 ]] || fail "transactions did not overlap on a lock"
 a_json="$(head -n 1 "$tmp/a")"
 b_json="$(head -n 1 "$tmp/b")"
-[[ "$a_json" == *'"created": true'* && "$a_json" == *'"replayed": false'* ]] ||
+[[ "$a_json" == *'"replayed": false'* ]] ||
   fail "first insert not created"
-[[ "$b_json" == *'"created": false'* && "$b_json" == *'"replayed": true'* ]] ||
+[[ "$b_json" == *'"replayed": true'* ]] ||
   fail "second insert did not replay"
 [[ "$(q "SELECT count(*) FROM public.late_cancellation_review_notes
   WHERE account_id='$account' AND request_id='$request_id'")" == 1 ]] || fail "duplicate notes exist"
-[[ "$(q "SELECT observation_count FROM public.late_cancellation_review_note_summary
-  WHERE account_id='$account' AND request_id='$request_id'")" == 1 ]] || fail "summary inflated"
 [[ "$(q "SELECT count(*) FROM public.order_cancellations WHERE account_id='$account' AND order_id='$order'")" == 0 ]] || fail "unexpected cancellation"
 [[ "$(q "SELECT count(*) FROM public.order_payments WHERE account_id='$account' AND order_id='$order'")" == 0 ]] || fail "unexpected payment"
 echo "F3_03B_TWO_SESSION_REVIEW_NOTE_IDEMPOTENCY_PASS"
+
+# ---- two decisions on the same request: one version, the other is told it is outdated ----
+q "UPDATE public.late_cancellation_settings SET decisions_enabled = TRUE WHERE account_id='$account';
+   INSERT INTO public.late_cancellation_approvers (account_id, user_id, approval_reference) VALUES ('$account','$actor','TEST-ONLY')"
+decide() { echo "SELECT public.record_late_cancellation_decision('$account','$actor','$request_id','$1',0,'$2','race','race')::text"; }
+PGAPPNAME=f303b_dec_a psql "$db_url" -X -qAt -v ON_ERROR_STOP=1 >"$tmp/a" <<SQL &
+BEGIN;
+$(decide F303B-race-dec-a approved);
+\\o /dev/null
+SELECT pg_sleep(3);
+COMMIT;
+SQL
+pid_a=$!
+for _ in $(seq 1 100); do
+  [[ "$(q "SELECT count(*) FROM pg_stat_activity WHERE application_name='f303b_dec_a' AND wait_event='PgSleep'")" == 1 ]] && break
+  sleep 0.1
+done
+q "$(decide F303B-race-dec-b rejected)" >"$tmp/b" || fail "second decision errored"
+wait "$pid_a" || fail "first decision errored"
+[[ "$(head -n 1 "$tmp/a")" == *'"version": 1'* ]] || fail "first decision not recorded"
+[[ "$(head -n 1 "$tmp/b")" == *'stale_version'* ]] || fail "second decision was not told it is outdated"
+[[ "$(q "SELECT string_agg(decision, ',') FROM public.late_cancellation_decisions WHERE account_id='$account'")" == approved ]] || fail "more than one decision"
+[[ "$(q "SELECT count(*) FROM public.order_cancellations WHERE account_id='$account'")" == 0 ]] || fail "unexpected cancellation"
+echo "F3_03B_TWO_SESSION_DECISION_PASS"

@@ -32,6 +32,21 @@
       "version": "20270106000000",
       "file": "20270106000000_logistics_policy_runner.sql",
       "sha256": "bb3a25b4a01e00f5adcf271fa618e14559cb1f27b029c9688b5c4377d49a4301"
+    },
+    {
+      "version": "20270107000000",
+      "file": "20270107000000_logistics_engine_runner.sql",
+      "sha256": "ed6aded5b693039dc73fa5698792c0a205815398d339519c9d8630f417723c0f"
+    },
+    {
+      "version": "20270108000000",
+      "file": "20270108000000_late_cancellation_decisions.sql",
+      "sha256": "91c3669d07ec44ac100bb4103148f065ab6b7b8e4f5300bb3f3b79f690fe4e92"
+    },
+    {
+      "version": "20270109000000",
+      "file": "20270109000000_non_pickup_resale_guards.sql",
+      "sha256": "4e240a52c450d7dc12f80a53e45f7a5f67782862cb265ac9783c2cccd28a8eb6"
     }
   ]
 }

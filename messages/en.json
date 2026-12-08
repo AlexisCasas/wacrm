@@ -3839,7 +3839,8 @@
       "reason_required": "A reason is required.",
       "network": "No answer. You can press again: it will not be applied twice.",
       "generic": "The action could not be completed.",
-      "advance_decision_pending": "The case stays open: record the advance decision under “Advances” first."
+      "advance_decision_pending": "The case stays open: record the advance decision under “Advances” first.",
+      "late_decision_pending": "The case stays open: record the approval or rejection under “Late cancellations” first."
     },
     "advancesLink": "Advances",
     "recoveredUnitsLink": "Returned products",
@@ -4303,7 +4304,9 @@
       "case_not_returned": "The return is not confirmed",
       "advance_decision_open": "The advance is not decided",
       "authorization_pending": "Sale authorisation is not defined",
-      "not_verified": "The product is not verified"
+      "not_verified": "The product is not verified",
+      "original_customer_returned": "The original customer reappeared",
+      "legal_conditions_pending": "Legal conditions not verified"
     },
     "err": {
       "generic": "Could not complete the operation",
@@ -4313,13 +4316,60 @@
       "already_reserved": "Already held",
       "not_reserved": "The hold is not active",
       "invalid_new_order": "That order cannot be linked",
-      "blocked": "Cannot hold it: check the blockers",
+      "blocked": "Cannot continue: check the blockers",
       "logistics_verifier_required": "Only Logistics verifies the product",
       "logistics_or_supervisor_required": "Only Logistics or Supervisor hold units",
-      "request_conflict": "Check the data and try again"
+      "request_conflict": "Check the data and try again",
+      "already_recorded": "Already recorded",
+      "nothing_to_dismiss": "There is no open notice",
+      "duplicate_expense": "That receipt is already recorded",
+      "supervisor_required": "Only the Supervisor can do this"
+    },
+    "ledger": {
+      "title": "Money, dates and original customer",
+      "arrival": "{days} days since the verified arrival",
+      "milestone": {
+        "before_review": "Before offer evaluation (D+20)",
+        "review_offer": "Offer evaluation (D+20)",
+        "abandonment_review": "Abandonment review (D+30)"
+      },
+      "paid": "Confirmed payments: {amount} · unconfirmed payments: {count}",
+      "advance": "Advance decision: {value}",
+      "undecided": "not decided",
+      "advanceValue": {
+        "yes": "return it",
+        "no": "do not return it",
+        "pending": "pending"
+      },
+      "refunded": "Refunded (recorded): {amount}",
+      "expensesTotal": "Expenses incurred: {amount} (charged to nobody)",
+      "concept": {
+        "outbound_freight": "Outbound freight",
+        "return_freight": "Return freight",
+        "storage": "Storage",
+        "other": "Other expense"
+      },
+      "expenseKind": "Expense type",
+      "expenseAmount": "Expense amount (S/)",
+      "expenseDate": "Expense date",
+      "expenseReference": "Receipt or reference",
+      "addExpense": "Record incurred expense",
+      "void": "Void expense",
+      "customerWaiting": "The original customer reappeared: no hold or proposal is possible.",
+      "kind": {
+        "reappeared": "Customer came back",
+        "dismissed": "Block lifted"
+      },
+      "note": "Note about the customer or the voiding",
+      "reportCustomer": "Original customer reappeared",
+      "dismissCustomer": "Lift the customer block"
     }
   },
   "LogisticsPolicyRules": {
+    "engineTitle": "Existing detectors",
+    "engineOff": "Off",
+    "engineRunnerOn": "Periodic execution is on for these detectors.",
+    "engineRunnerOff": "No periodic execution. You can only simulate here; switching them on is an operator task.",
     "title": "Audit criteria",
     "subtitle": "Rules that wait for a business decision. All of them start off.",
     "loading": "Loading criteria",

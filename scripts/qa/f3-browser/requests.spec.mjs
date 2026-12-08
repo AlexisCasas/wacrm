@@ -77,6 +77,44 @@ test('late cancellation: Logistics registers a request once; nothing is cancelle
   await page.context().close()
 })
 
+test('late cancellation: observations are kept; a decision is only a record and only for a named approver', async ({ browser }) => {
+  const page = await as(browser, 'sup')
+  await page.goto(LATE)
+  await page.getByRole('button', { name: 'Ver revisión' }).click({ timeout: 30_000 })
+  const before = business()
+
+  await expect(page.getByText('Las decisiones están desactivadas: falta definir quién puede aprobar.')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('button', { name: 'Registrar aprobación' })).toHaveCount(0)
+  await page.getByLabel('Observación', { exact: true }).fill('el cliente confirma por teléfono')
+  await page.getByRole('button', { name: 'Agregar observación' }).click()
+  await expect(page.getByText(/General: el cliente confirma por teléfono/)).toBeVisible({ timeout: 30_000 })
+
+  const id = sql(`select id from public.late_cancellation_requests where account_id = '${seed.accountA}'`)
+  const decision = (key) => ({ decision: 'approved', reason: 'e2e', evidence: 'e2e', expected_version: 0, request_key: key })
+  const off = await post(page, `/api/orders/late-cancellations/${id}/decision`, decision('e2e-late-decision-off'))
+  expect(off.status, JSON.stringify(off.body)).toBe(403)
+
+  // TEST-ONLY switch and approver, in the disposable database: nobody has been defined for real accounts.
+  sql(`update public.late_cancellation_settings set decisions_enabled = true where account_id = '${seed.accountA}';
+       insert into public.late_cancellation_approvers (account_id, user_id, approval_reference) values ('${seed.accountA}', '${seed.users.sup.id}', 'TEST-ONLY');`)
+  const notNamed = await as(browser, 'logi')
+  const refused = await post(notNamed, `/api/orders/late-cancellations/${id}/decision`, decision('e2e-late-decision-logi'))
+  expect(refused.body.error).toBe('approver_required')
+  await notNamed.context().close()
+
+  await page.reload()
+  await page.getByRole('button', { name: 'Ver revisión' }).click({ timeout: 30_000 })
+  await page.getByLabel('Motivo', { exact: true }).fill('el cliente desiste')
+  await page.getByLabel('Evidencia o sustento').fill('llamada registrada')
+  await page.getByRole('button', { name: 'Registrar aprobación' }).click()
+  await expect(page.getByText(/Aprobada: el cliente desiste — llamada registrada/)).toBeVisible({ timeout: 30_000 })
+  await page.screenshot({ path: `${SHOTS}/08b-late-cancellation-decision.png`, fullPage: true })
+  expect(business()).toBe(before)
+
+  sql(`update public.late_cancellation_settings set decisions_enabled = false where account_id = '${seed.accountA}';`)
+  await page.context().close()
+})
+
 test('late cancellation: commercial, another account and another origin are refused', async ({ browser }) => {
   const body = { order_id: seed.orders.lateVoucher, reason: 'no permitido', request_key: 'e2e-late-denied' }
 

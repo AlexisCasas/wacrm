@@ -4,7 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountContext } from '@/lib/auth/account'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { refuseNonPickup } from '@/lib/orders/non-pickup/gate'
-import type { LinkableOrder, RecoveredUnitRow, RecoveredUnitsPage, ViewerArea } from './types'
+import { EXPENSE_CONCEPTS, type CaseLedger, type LinkableOrder, type RecoveredUnitRow, type RecoveredUnitsPage, type ViewerArea } from './types'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const KEY = /^[A-Za-z0-9_-]{8,100}$/
@@ -120,4 +120,77 @@ export async function applyRecoveredUnitAction(
   }
   if (result.ok !== true || typeof result.status !== 'string' || typeof result.row_version !== 'number') return fail(500, 'internal_error')
   return { ok: true, status: 200, body: { status: result.status, row_version: result.row_version, replayed: result.replayed === true } }
+}
+
+export async function getCaseLedger(ctx: AccountContext, admin: Admin, caseId: string | null): Promise<ServiceResult<CaseLedger>> {
+  if (!caseId || !UUID.test(caseId)) return fail(400, 'invalid_request')
+  const refused = await refuse(ctx, admin)
+  if (refused) return refused
+  const { data, error } = await admin.rpc('get_non_pickup_case_ledger', { p_account: ctx.accountId, p_actor: ctx.userId, p_case: caseId })
+  if (error) {
+    if (error.code === '42501') return fail(403, 'forbidden')
+    console.error('[recovered-units] ledger unavailable:', error.code)
+    return fail(500, 'internal_error')
+  }
+  const { ok, ...ledger } = data as CaseLedger & { ok: boolean }
+  if (!ok) return fail(404, 'not_found')
+  return { ok: true, status: 200, body: {
+    ...ledger,
+    paid_confirmed: Number(ledger.paid_confirmed),
+    refunded: Number(ledger.refunded),
+    expenses_total: Number(ledger.expenses_total),
+    expenses: ledger.expenses.map((e) => ({ ...e, amount: Number(e.amount) })),
+  } }
+}
+
+export const CASE_RECORD_ACTIONS = ['customer_returned', 'customer_dismissed', 'expense', 'void_expense'] as const
+const RECORD_REFUSALS = ['already_recorded', 'nothing_to_dismiss', 'duplicate_expense']
+const DATE = /^\d{4}-\d{2}-\d{2}$/
+
+/** Facts about a returned case: the original customer came back (or not), and expenses that happened. Nothing is charged to anyone. */
+export async function applyCaseRecord(ctx: AccountContext, admin: Admin, input: Record<string, unknown>): Promise<ServiceResult<{ replayed: boolean }>> {
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '')
+  const action = text(input.action)
+  const reason = text(input.reason)
+  const requestKey = text(input.request_key)
+  const base = { p_account: ctx.accountId, p_actor: ctx.userId }
+  let call: [string, Record<string, unknown>]
+  if (action === 'customer_returned' || action === 'customer_dismissed') {
+    const caseId = text(input.case_id)
+    if (!UUID.test(caseId) || !KEY.test(requestKey) || !reason || reason.length > 500) return fail(400, 'invalid_request')
+    call = ['record_non_pickup_customer_return', { ...base, p_case: caseId, p_request_key: requestKey, p_kind: action === 'customer_returned' ? 'reappeared' : 'dismissed', p_note: reason }]
+  } else if (action === 'expense') {
+    const caseId = text(input.case_id)
+    const amount = text(input.amount).replace(',', '.')
+    const concept = text(input.concept)
+    const spentOn = text(input.spent_on)
+    const reference = text(input.reference)
+    if (!UUID.test(caseId) || !KEY.test(requestKey) || !(EXPENSE_CONCEPTS as readonly string[]).includes(concept) ||
+        !AMOUNT.test(amount) || Number(amount) <= 0 || !DATE.test(spentOn) || !reference || reference.length > 200) return fail(400, 'invalid_request')
+    call = ['record_non_pickup_expense', { ...base, p_case: caseId, p_request_key: requestKey, p_concept: concept, p_amount: amount, p_spent_on: spentOn, p_reference: reference }]
+  } else if (action === 'void_expense') {
+    const expense = text(input.expense_id)
+    if (!UUID.test(expense) || !reason || reason.length > 500) return fail(400, 'invalid_request')
+    call = ['void_non_pickup_expense', { ...base, p_expense: expense, p_reason: reason }]
+  } else {
+    return fail(400, 'invalid_action')
+  }
+  const refused = await refuse(ctx, admin)
+  if (refused) return refused
+  const { data, error } = await admin.rpc(call[0], call[1])
+  if (error) {
+    if (error.code === '42501') return fail(403, 'forbidden')
+    // 22007 / 22008: a date that does not exist
+    if (error.code === '22023' || error.code === '22007' || error.code === '22008') return fail(409, 'request_conflict')
+    console.error('[recovered-units] record failed:', error.code)
+    return fail(500, 'internal_error')
+  }
+  const result = (data ?? {}) as Record<string, unknown>
+  if (result.ok === false) {
+    const code = String(result.reason)
+    if (code === 'supervisor_required') return fail(403, code)
+    return fail(409, RECORD_REFUSALS.includes(code) ? code : 'request_conflict')
+  }
+  if (result.ok !== true) return fail(500, 'internal_error')
+  return { ok: true, status: 200, body: { replayed: result.replayed === true } }
 }

@@ -5,6 +5,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { LateReviewPreview } from "@/lib/orders/late-cancellation/review-preview-service";
+import { LateCancellationDecisionSection } from "./late-cancellation-decision-section";
 
 type Gate = LateReviewPreview["review"]["gates"][number];
 const COPY: Record<string, { title: string; note: string; loading: string; failed: string; retry: string; close: string;
@@ -57,6 +58,8 @@ export function LateCancellationReviewPanel({ requestId, onClose, locale }: {
   const [data, setData] = useState<LateReviewPreview | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Once the account has switched decisions on, "no approver policy" is no longer true.
+  const [decisionsOn, setDecisionsOn] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     setData(null); setError(false); setLoading(true);
@@ -98,10 +101,11 @@ export function LateCancellationReviewPanel({ requestId, onClose, locale }: {
           </dl>
           <p className="text-muted-foreground">{t.historical}</p>
           <ul className="list-disc space-y-1 pl-5">
-            {data.review.gates.map(gate => <li key={gate}>{t.gates[gate] ?? t.unknown}</li>)}
+            {data.review.gates.filter(gate => !decisionsOn || (gate !== "business_policy_pending" && gate !== "authorizer_policy_pending")).map(gate => <li key={gate}>{t.gates[gate] ?? t.unknown}</li>)}
           </ul>
         </div>
       )}
+      <LateCancellationDecisionSection key={requestId} requestId={requestId} locale={locale} onDecisionsEnabled={setDecisionsOn} />
     </section>
   );
 }

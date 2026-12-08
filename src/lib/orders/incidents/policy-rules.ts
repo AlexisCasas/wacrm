@@ -7,7 +7,7 @@ import type { AccountContext } from '@/lib/auth/account'
 import { hasMinRole } from '@/lib/auth/roles'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 
-import { POLICY_RULE_CODES, type PolicyRuleCode } from './detection'
+import { DETECTION_RULE_CODES, POLICY_RULE_CODES, type DetectionRuleCode, type PolicyRuleCode } from './detection'
 import { authorizeIncidents } from './inbox'
 import {
   criterionKind,
@@ -75,25 +75,32 @@ export function ruleStatus(code: PolicyRuleCode, row: RuleRow | undefined): Poli
 
 export async function listPolicyRules(ctx: AccountContext): Promise<ServiceResult<PolicyRulesOverview>> {
   const db: SupabaseClient = ctx.supabase
-  const [rules, states, settings, runner] = await Promise.all([
+  const [rules, states, settings, runner, engine] = await Promise.all([
     db.from('logistics_policy_rules').select('type_code, enabled, threshold_hours, required_from, signals, approved_by_name, approval_reference, updated_at').eq('account_id', ctx.accountId),
     db.from('logistics_policy_runner_state').select('type_code, last_outcome, last_started_at, last_duration_ms, consecutive_failures').eq('account_id', ctx.accountId),
     db.from('logistics_incident_settings').select('detect_from').eq('account_id', ctx.accountId).maybeSingle(),
-    db.from('logistics_policy_runner_accounts').select('enabled').eq('account_id', ctx.accountId).maybeSingle(),
+    db.from('logistics_policy_runner_accounts').select('enabled, engine_rules_enabled').eq('account_id', ctx.accountId).maybeSingle(),
+    db.from('logistics_incident_rules').select('type_code, enabled').eq('account_id', ctx.accountId),
   ])
-  const error = rules.error ?? states.error ?? settings.error ?? runner.error
+  const error = rules.error ?? states.error ?? settings.error ?? runner.error ?? engine.error
   if (error) return internal('list', error.code)
   const byCode = new Map(((rules.data ?? []) as RuleRow[]).map((r) => [r.type_code, r]))
   const runs = new Map(((states.data ?? []) as StateRow[]).map((s) => [s.type_code, s]))
+  const engineOn = new Set(((engine.data ?? []) as Array<{ type_code: string; enabled: boolean }>).filter((r) => r.enabled).map((r) => r.type_code))
+  const account = runner.data as { enabled?: boolean; engine_rules_enabled?: boolean } | null
+  const lastRun = (code: string): PolicyRuleView['last_run'] => {
+    const run = runs.get(code)
+    return run ? { outcome: run.last_outcome, at: run.last_started_at, duration_ms: run.last_duration_ms, consecutive_failures: run.consecutive_failures } : null
+  }
   return {
     ok: true,
     status: 200,
     body: {
       detect_from: (settings.data as { detect_from?: string | null } | null)?.detect_from ?? null,
-      runner: { server_enabled: policyRunnerServerEnabled(), account_enabled: (runner.data as { enabled?: boolean } | null)?.enabled === true },
+      runner: { server_enabled: policyRunnerServerEnabled(), account_enabled: account?.enabled === true, engine_enabled: account?.engine_rules_enabled === true },
+      engine_rules: DETECTION_RULE_CODES.map((code) => ({ code, enabled: engineOn.has(code), last_run: lastRun(code) })),
       rules: POLICY_RULE_CODES.map((code) => {
         const row = byCode.get(code)
-        const run = runs.get(code)
         return {
           code,
           status: ruleStatus(code, row),
@@ -104,7 +111,7 @@ export async function listPolicyRules(ctx: AccountContext): Promise<ServiceResul
           approved_by_name: row?.approved_by_name ?? null,
           approval_reference: row?.approval_reference ?? null,
           updated_at: row?.updated_at ?? null,
-          last_run: run ? { outcome: run.last_outcome, at: run.last_started_at, duration_ms: run.last_duration_ms, consecutive_failures: run.consecutive_failures } : null,
+          last_run: lastRun(code),
         }
       }),
     },
@@ -165,16 +172,31 @@ export async function simulatePolicyRule(ctx: AccountContext, admin: SupabaseCli
       p_sample: SIMULATION_SAMPLE,
     })
     .abortSignal(AbortSignal.timeout(SIMULATION_TIMEOUT_MS))
+  return simulationAnswer(ctx, data, error)
+}
+
+export const isEngineCode = (value: string): value is DetectionRuleCode => (DETECTION_RULE_CODES as readonly string[]).includes(value)
+
+/** The same for a rule of the detection engine: no criterion to send, nothing written, works with the rule off. */
+export async function simulateEngineRule(ctx: AccountContext, admin: SupabaseClient, code: string): Promise<ServiceResult<PolicySimulation>> {
+  if (!isEngineCode(code)) return fail(404, 'not_found')
+  const { data, error } = await admin
+    .rpc('simulate_logistics_engine_detection', { p_account: ctx.accountId, p_type: code, p_sample: SIMULATION_SAMPLE })
+    .abortSignal(AbortSignal.timeout(SIMULATION_TIMEOUT_MS))
+  return simulationAnswer(ctx, data, error)
+}
+
+async function simulationAnswer(ctx: AccountContext, data: unknown, error: { code?: string } | null): Promise<ServiceResult<PolicySimulation>> {
   if (error) return error.code === '57014' ? fail(503, 'simulation_timeout') : internal('simulate', error.code)
   const result = data as PolicySimulation & { ok: boolean; reason?: string }
   if (!result.ok) return fail(422, result.reason ?? 'criterion_invalid')
 
-  const ids = [...new Set(result.sample.map((s) => s.order_id))]
+  const ids = [...new Set(result.sample.map((s) => s.order_id).filter((id): id is string => id !== null))]
   const names = new Map<string, string>()
   if (ids.length) {
     const orders = await ctx.supabase.from('order_confirmations').select('id, customer_name').eq('account_id', ctx.accountId).in('id', ids)
     for (const o of (orders.data ?? []) as Array<{ id: string; customer_name: string }>) names.set(o.id, o.customer_name)
   }
   const { ok: _ok, ...rest } = result
-  return { ok: true, status: 200, body: { ...rest, sample: result.sample.map((s) => ({ ...s, customer_name: names.get(s.order_id) ?? null })) } }
+  return { ok: true, status: 200, body: { ...rest, sample: result.sample.map((s) => ({ ...s, customer_name: (s.order_id && names.get(s.order_id)) || null })) } }
 }
