@@ -165,6 +165,137 @@ test('tray: commercial and another account get nothing', async ({ browser }) => 
   await other.context().close()
 })
 
+const ADVANCES = '/logistics-audit/advances'
+const UNITS = '/logistics-audit/recovered-units'
+const advancePanel = (page) => page.getByRole('group', { name: 'Adelanto del cliente' })
+async function decide(page, choice, { amount, reason, support } = {}) {
+  const panel = advancePanel(page)
+  await panel.getByRole('radio', { name: choice }).check()
+  if (amount) await panel.getByLabel('Monto previsto a devolver (S/)').fill(amount)
+  await panel.getByLabel(/^Motivo( del cambio)?$/).fill(reason)
+  if (support) await panel.getByLabel(/^Sustento/).fill(support)
+  const saved = page.waitForResponse((r) => r.url().includes('/api/orders/advances/') && r.request().method() === 'POST')
+  await panel.getByRole('button', { name: 'Guardar decisión' }).click()
+  expect((await saved).status()).toBe(200)
+  await expect(panel.getByRole('radio', { name: choice })).not.toBeChecked({ timeout: 30_000 })
+}
+async function openAdvance(page, customer) {
+  await page.goto(ADVANCES)
+  const item = page.getByRole('listitem').filter({ hasText: customer }).first()
+  await item.getByRole('button', { name: 'Gestionar' }).click({ timeout: 30_000 })
+  await expect(advancePanel(page)).toBeVisible({ timeout: 30_000 })
+}
+const d20Case = async () => (await rows(admin.from('non_pickup_cases').select('id,management_status,row_version').eq('order_id', seed.orders.d20)))[0]
+
+test('advances: Collections keeps a not-picked-up order open, corrects the decision and records the refund; nobody can close it meanwhile', async ({ browser }) => {
+  const sup = await as(browser, 'sup')
+  const payments = `/api/orders/payments/orders/${seed.orders.d20}`
+  const registered = await post(sup, payments, { action: 'register', request_key: 'e2e-d20-payment', amount: '20.00', kind: 'advance', method: 'Yape', operation_number: 'IN-D20', paid_at: new Date().toISOString() })
+  expect(registered.status, JSON.stringify(registered.body)).toBeLessThan(300)
+  const [payment] = await rows(admin.from('order_payments').select('id').eq('order_id', seed.orders.d20))
+  expect((await post(sup, payments, { action: 'confirm', payment_id: payment.id })).status).toBeLessThan(300)
+  await sup.context().close()
+
+  const logistics = await as(browser, 'logi')
+  await openTray(logistics)
+  await row(logistics, 'Cliente D20').getByRole('button', { name: 'Abrir caso' }).click()
+  const opening = logistics.getByRole('region', { name: 'Gestionar caso' })
+  await opening.getByLabel('Motivo').fill('adelanto pendiente de revisar')
+  await opening.getByRole('button', { name: 'Confirmar', exact: true }).click()
+  await expect(row(logistics, 'Cliente D20')).toContainText('En revisión', { timeout: 30_000 })
+
+  const collections = await as(browser, 'cob')
+  await openAdvance(collections, 'Cliente D20')
+  await decide(collections, 'Pendiente de decisión', { reason: 'falta hablar con el cliente' })
+  await expect(advancePanel(collections)).toContainText('no se devuelve ni se retiene nada')
+
+  // the open decision blocks closing the follow-up case, for the server too
+  const open = await d20Case()
+  const early = await post(logistics, `/api/orders/non-pickup/${open.id}/actions`, { action: 'resolve', expected_version: open.row_version, request_key: 'e2e-d20-early', reason: 'cerrar sin decidir' })
+  expect(early.status, JSON.stringify(early.body)).toBe(409)
+  expect(early.body.error).toBe('advance_decision_pending')
+  expect((await d20Case()).management_status).toBe('in_review')
+
+  await decide(collections, 'No, no se devolverá', { reason: 'cliente no recogio', support: 'condiciones informadas por chat' })
+  await expect(advancePanel(collections)).toContainText('no autoriza retener el dinero')
+  await decide(collections, 'Sí, se devolverá el adelanto', { amount: '15', reason: 'se acuerda devolver una parte' })
+  await expect(collections.getByTestId('advance-current')).toHaveText(/Se devolverá S\/\s?15\.00/)
+  await advancePanel(collections).getByText('Historial (3)').click()
+  await expect(advancePanel(collections)).toContainText(`${seed.users.cob.fullName} · Cobranza`)
+
+  const refunds = refundsPanel(collections)
+  await fillRefund(refunds, { amount: '15.01', operation: 'D20-0', tag: 'd20-over' })
+  await expect(collections.getByText('El monto supera lo pendiente de devolver')).toBeVisible({ timeout: 20_000 })
+  await fillRefund(refunds, { amount: '15', operation: 'D20-1', tag: 'd20-ok' })
+  await expect(refunds).toContainText('Pendiente: S/ 0.00', { timeout: 30_000 })
+  await expect(refunds.getByRole('button', { name: 'Anular registro' })).toHaveCount(0)
+  const [record] = await rows(admin.from('order_cancellation_refunds').select('id').eq('order_id', seed.orders.d20))
+  expect((await post(collections, `${payments}/refunds/${record.id}`, { reason: 'no permitido' })).status).toBe(403)
+  await collections.screenshot({ path: `${SHOTS}/05a-advance-collections.png`, fullPage: true })
+
+  // the permission is limited: no payment operations come with it
+  expect((await post(collections, payments, { action: 'confirm', payment_id: payment.id })).status).toBe(403)
+  await collections.context().close()
+  await logistics.context().close()
+})
+
+test('recovered units: returned, verified by Logistics, one hold, a proposal; nothing can sell it', async ({ browser }) => {
+  const logistics = await as(browser, 'logi')
+  await openTray(logistics)
+  await manage(logistics, 'Cliente D20', 'Iniciar retorno', 'vuelve al almacen')
+  await manage(logistics, 'Cliente D20', 'Confirmar retorno físico', 'recibido en almacen', async (f) => {
+    await f.getByLabel('Evidencia del retorno').setInputFiles(file('retorno-d20.png', 'return-d20'))
+    await f.getByLabel('Estado del paquete').selectOption({ label: 'Completo y en buen estado' })
+  })
+
+  const openUnit = async (page) => {
+    await page.goto(UNITS)
+    const item = page.getByRole('listitem').filter({ hasText: 'Cliente D20' }).first()
+    await item.getByRole('button', { name: 'Gestionar' }).click({ timeout: 30_000 })
+    return item
+  }
+  const item = await openUnit(logistics)
+  await item.getByLabel('Motivo u observación').fill('revisado contra el pedido')
+  await item.getByLabel('¿Corresponde al pedido?').selectOption({ label: 'Sí' })
+  await item.getByLabel('Estado', { exact: true }).selectOption({ label: 'Íntegro' })
+  await item.getByRole('button', { name: 'Verificar producto' }).click()
+  await expect(item).toContainText('Disponible ·', { timeout: 30_000 })
+  await expect(item).toContainText('Autorización de venta no definida')
+
+  await item.getByLabel('Motivo u observación').fill('interesado en tienda')
+  await item.getByLabel('Reservado para').fill('Comprador sintetico')
+  await item.getByRole('button', { name: 'Reservar', exact: true }).click()
+  await expect(item).toContainText('Reservado para Comprador sintetico', { timeout: 30_000 })
+
+  const collections = await as(browser, 'cob')
+  const unit = await openUnit(collections)
+  await expect(unit.getByRole('button', { name: 'Verificar producto' })).toHaveCount(0)
+  await expect(unit.getByRole('button', { name: 'Liberar reserva' })).toHaveCount(0)
+  await unit.getByLabel('Motivo u observación').fill('precio conversado')
+  await unit.getByLabel('Precio negociado (S/)').fill('45')
+  await unit.getByRole('button', { name: 'Guardar propuesta' }).click()
+  await expect(collections.getByText('Guardado', { exact: true })).toBeVisible({ timeout: 20_000 })
+  await collections.screenshot({ path: `${SHOTS}/05b-recovered-unit-held.png`, fullPage: true })
+
+  const [held] = await rows(admin.from('non_pickup_recovered_units').select('id,row_version,status').eq('order_id', seed.orders.d20))
+  const release = await post(collections, '/api/orders/non-pickup/units', { action: 'release', unit_id: held.id, expected_version: held.row_version, request_key: 'e2e-cob-release', reason: 'no permitido' })
+  expect(release.status, JSON.stringify(release.body)).toBe(403)
+  const sale = await post(collections, '/api/orders/non-pickup/units', { action: 'sell', unit_id: held.id, expected_version: held.row_version, request_key: 'e2e-cob-sell', reason: 'no existe' })
+  expect(sale.status).toBe(400)
+  expect((await rows(admin.from('non_pickup_recovered_units').select('status').eq('id', held.id)))[0].status).toBe('reserved')
+  await collections.context().close()
+
+  const commercial = await as(browser, 'comm')
+  expect((await get(commercial, '/api/orders/non-pickup/units')).status).toBe(403)
+  expect((await get(commercial, '/api/orders/advances?filter=all')).status).toBe(403)
+  await commercial.context().close()
+  const other = await as(browser, 'supB')
+  expect((await get(other, '/api/orders/non-pickup/units')).body.items).toEqual([])
+  expect((await get(other, `/api/orders/advances/${seed.orders.d20}`)).status).toBeGreaterThanOrEqual(400)
+  await other.context().close()
+  await logistics.context().close()
+})
+
 async function openRefundOrder(page) {
   await page.goto('/confirmed-orders')
   await page.getByRole('combobox', { name: 'Filtrar por estado' }).click({ timeout: 30_000 })
@@ -198,6 +329,10 @@ test('refunds: after a real paid cancellation the Supervisor records, voids and 
 
   await openRefundOrder(page)
   const panel = refundsPanel(page)
+  // D03: nothing can be recorded until somebody decides that the advance is returned
+  await expect(panel).toBeVisible({ timeout: 30_000 })
+  await expect(panel.getByRole('button', { name: 'Registrar devolución' })).toHaveCount(0)
+  await decide(page, 'Sí, se devolverá el adelanto', { amount: '100', reason: 'devolucion total acordada' })
   await expect(panel).toContainText('Pendiente: S/ 100.00', { timeout: 30_000 })
   await fillRefund(panel, { amount: '40', operation: 'OUT-1', tag: 'refund-1' })
   await expect(panel).toContainText('Pendiente: S/ 60.00', { timeout: 30_000 })
@@ -228,7 +363,7 @@ test('refunds: after a real paid cancellation the Supervisor records, voids and 
   await page.context().close()
 })
 
-test('refunds: Logistics only reads; commercial and another account get nothing; switched off it disappears', async ({ browser }) => {
+test('refunds: Logistics cannot void; commercial and another account get nothing; switched off it disappears', async ({ browser }) => {
   const base = `/api/orders/payments/orders/${seed.orders.refund}/refunds`
   const [record] = await rows(admin.from('order_cancellation_refunds').select('id').eq('order_id', seed.orders.refund).limit(1))
 
@@ -236,9 +371,8 @@ test('refunds: Logistics only reads; commercial and another account get nothing;
   await openRefundOrder(logistics)
   await expect(refundsPanel(logistics)).toContainText('Pendiente: S/ 0.00', { timeout: 30_000 })
   await expect(refundsPanel(logistics).getByRole('button', { name: 'Anular registro' })).toHaveCount(0)
-  await expect(refundsPanel(logistics).getByRole('button', { name: 'Registrar devolución' })).toHaveCount(0)
   expect((await post(logistics, `${base}/${record.id}`, { reason: 'no permitido' })).status).toBe(403)
-  await logistics.screenshot({ path: `${SHOTS}/07-refund-logistics-readonly.png` })
+  await logistics.screenshot({ path: `${SHOTS}/07-refund-logistics-no-void.png` })
   await logistics.context().close()
 
   const commercial = await as(browser, 'comm')
@@ -253,11 +387,13 @@ test('refunds: Logistics only reads; commercial and another account get nothing;
   await other.context().close()
 
   sql(`update public.order_cancellation_refund_settings set recording_enabled = false where account_id = '${seed.accountA}';
+       update public.order_advance_settings set enabled = false where account_id = '${seed.accountA}';
        update public.non_pickup_case_settings set enabled = false where account_id = '${seed.accountA}';`)
   const page = await as(browser, 'sup')
   await openRefundOrder(page)
   await expect(page.getByText('cliente desiste')).toBeVisible({ timeout: 30_000 })
   await expect(refundsPanel(page)).toHaveCount(0)
+  await expect(advancePanel(page)).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Seguimiento D+20 / D+30' })).toHaveCount(0)
   await page.goto(TRAY)
   await expect(page.getByText('Esta vista no está habilitada para esta cuenta.')).toBeVisible({ timeout: 30_000 })

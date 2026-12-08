@@ -20,7 +20,7 @@ const toRow = (r: Record<string, unknown>): AdvanceRow => ({
   planned_amount: r.planned_amount === null || r.planned_amount === undefined ? null : Number(r.planned_amount),
 })
 
-async function list(ctx: AccountContext, admin: Admin, filter: AdvanceFilter, order: string | null, after: string | null) {
+async function list(ctx: AccountContext, admin: Admin, filter: AdvanceFilter, order: string | null, after: string | null): Promise<ServiceResult<AdvanceRow[]>> {
   const { data, error } = await admin.rpc('list_order_advances', {
     p_account: ctx.accountId, p_actor: ctx.userId, p_filter: filter, p_order: order, p_after: after, p_limit: PAGE,
   })
@@ -30,7 +30,7 @@ async function list(ctx: AccountContext, admin: Admin, filter: AdvanceFilter, or
     console.error('[advances] list failed:', error.code)
     return fail(500, 'internal_error')
   }
-  return { ok: true as const, rows: ((data ?? []) as Array<Record<string, unknown>>).map(toRow) }
+  return { ok: true, status: 200, body: ((data ?? []) as Array<Record<string, unknown>>).map(toRow) }
 }
 
 export async function listAdvances(
@@ -40,15 +40,15 @@ export async function listAdvances(
   if (!ADVANCE_FILTERS.includes(chosen) || (after !== null && !UUID.test(after))) return fail(400, 'invalid_request')
   const result = await list(ctx, admin, chosen, null, after)
   if (!result.ok) return result
-  const items = result.rows.slice(0, PAGE)
-  return { ok: true, status: 200, body: { items, next: result.rows.length > PAGE ? items[items.length - 1].order_id : null } }
+  const items = result.body.slice(0, PAGE)
+  return { ok: true, status: 200, body: { items, next: result.body.length > PAGE ? items[items.length - 1].order_id : null } }
 }
 
 export async function readAdvance(ctx: AccountContext, admin: Admin, orderId: string): Promise<ServiceResult<AdvanceDetail>> {
   if (!UUID.test(orderId)) return fail(400, 'invalid_order_id')
   const result = await list(ctx, admin, 'all', orderId, null)
   if (!result.ok) return result
-  if (!result.rows[0]) return fail(404, 'not_found')
+  if (!result.body[0]) return fail(404, 'not_found')
   // The history is read with the caller's own identity (RLS).
   const { data, error } = await ctx.supabase.from('order_advance_decisions')
     .select('version, decision, planned_amount, previous_decision, previous_amount, reason, support, actor_name, actor_area, created_at')
@@ -59,7 +59,7 @@ export async function readAdvance(ctx: AccountContext, admin: Admin, orderId: st
     planned_amount: h.planned_amount === null ? null : Number(h.planned_amount),
     previous_amount: h.previous_amount === null ? null : Number(h.previous_amount),
   }))
-  return { ok: true, status: 200, body: { advance: result.rows[0], history } }
+  return { ok: true, status: 200, body: { advance: result.body[0], history } }
 }
 
 export async function recordAdvanceDecision(
