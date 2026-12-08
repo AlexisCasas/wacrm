@@ -94,7 +94,7 @@ test('commercial and another account see nothing', async ({ browser }) => {
   const id = sql(`select id from public.shalom_pickup_notices order by id limit 1`)
   const comm = await as(browser, 'comm')
   await comm.goto(PAGE)
-  await expect(comm.getByRole('alert')).toBeVisible({ timeout: 30_000 })
+  await expect(comm.getByRole('alert').filter({ hasText: 'Solo Logística' })).toBeVisible({ timeout: 30_000 })
   expect((await get(comm, '/api/orders/pickup-notices')).status).toBe(403)
   expect((await get(comm, `/api/orders/pickup-notices/${id}`)).status).toBe(403)
   await comm.context().close()

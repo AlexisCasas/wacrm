@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { BellRing, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ const jsonPost = (url: string, body: unknown = {}) =>
 
 export function PickupNoticesWorkspace() {
   const t = useTranslations("PickupNotices");
+  const locale = useLocale();
   const [view, setView] = useState<NoticeViewId>("all");
   const [data, setData] = useState<PickupNoticesOverview | null>(null);
   const [state, setState] = useState<LoadState>("loading");
@@ -160,7 +161,7 @@ export function PickupNoticesWorkspace() {
               <ul className="mt-2 space-y-1 text-sm text-muted-foreground" aria-label={t("advisorTitle")}>
                 {data.advisor.map((a) => (
                   <li key={a.id} className="rounded-lg border border-border bg-card px-3 py-2">
-                    <span className="text-foreground">{a.customer_name ?? shortReference(a.order_id)}</span> · {limaDateTime(a.created_at)} ·{" "}
+                    <span className="text-foreground">{a.customer_name ?? shortReference(a.order_id)}</span> · {limaDateTime(a.created_at, locale)} ·{" "}
                     {a.status === "sent" ? t(a.read_at ? "advisorRead" : "advisorUnread") : t(`advisorSkip.${a.skip_reason}`)}
                   </li>
                 ))}
@@ -200,6 +201,7 @@ function Simulation({ simulation }: { simulation: NoticeSimulation }) {
 
 function Notice({ notice, busy, onAct }: { notice: NoticeRow; busy: boolean; onAct: (n: NoticeRow, a: NoticeAction) => void }) {
   const t = useTranslations("PickupNotices");
+  const locale = useLocale();
   const [history, setHistory] = useState<NoticeHistoryRow[] | null>(null);
   const [failed, setFailed] = useState(false);
   const reason = (code: string) => (t.has(`reason.${code}`) ? t(`reason.${code}`) : code);
@@ -251,7 +253,7 @@ function Notice({ notice, busy, onAct }: { notice: NoticeRow; busy: boolean; onA
         <ol className="mt-2 space-y-1 border-l border-border pl-3 text-muted-foreground" aria-label={t("history")}>
           {history.map((e) => (
             <li key={e.id}>
-              {limaDateTime(e.created_at)} · {t(`event.${e.event}`)}
+              {limaDateTime(e.created_at, locale)} · {t(`event.${e.event}`)}
               {e.by_person ? ` · ${t("byPerson")}` : ""}
               {e.reason ? ` · ${reason(e.reason)}` : ""}
             </li>

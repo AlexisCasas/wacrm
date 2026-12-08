@@ -1,5 +1,8 @@
 # Notificaciones de no recojo en Shalom — Fase 3 · F3-02B
 
+> **Actualización 08/12/2026:** los recordatorios al cliente D+12 y D+16 están implementados y bloqueados (apartado 7). Lo que sigue en los
+> apartados 1 a 6 es el estado anterior.
+
 Base `6e75e10b` (F3-02A, sin aplicar). **Implementado solo el aviso interno al asesor comercial** (`20261212000000`, sección 4); no está
 aplicado en ningún sitio, no se ejecuta solo y no envía WhatsApp. El SQL solo quedará probado cuando `Migrations` esté en verde. Las
 secciones 1 a 3 describen lo que ya existía, leído en el código; no se consultó producción.
@@ -129,3 +132,43 @@ select run_shalom_pickup_advisor_notices(cuenta, límite)        -- solo service
 | Sin comunicaciones reales | ninguna fila en `order_shipment_messages` ni `messages` | simulador de Meta |
 
 Las suites `*.qa.test.ts` citadas necesitan un entorno y **están omitidas en la CI actual**.
+
+## 7. Recordatorios al cliente D+12 y D+16 (`20270110000000`) — implementados y bloqueados
+
+Registro propio (`shalom_pickup_notices` + historial). **No usa `order_shipment_messages`**: el envío productivo reclama toda fila pendiente de
+esa tabla. No cambia el aviso de llegada, el recordatorio D+15, la alerta D+15, la marca D+20, ni Shalom u Olva.
+
+```
+llegada (primera de la guía actual) → evaluar (reutiliza shalom_no_pickup_evaluate) → preparar: bloqueado | preparado
+  → reservar (token, plazo, SKIP LOCKED) → última comprobación con el candado del envío → enviar por el núcleo actual de WhatsApp
+  → enviado | fallido | dudoso → entregado / leído / fallo posterior desde el estado del mensaje del chat (webhook existente)
+```
+
+**Para que salga un envío real hace falta todo esto, y nada está puesto:** `enabled`, `notify_from` y `send_enabled` de la cuenta; decisión
+`approved` del aviso con su plantilla; la plantilla sincronizada como `APPROVED`, categoría Utilidad, solo cuerpo y con las variables que
+coinciden; `F3_PICKUP_NOTICES_SEND_ENABLED=true`; y programar `/api/orders/pickup-notices/runner` (además `F3_PICKUP_NOTICES_RUNNER_ENABLED=true`).
+Ninguna pantalla activa nada de esto.
+
+| Tema | Regla implementada |
+|---|---|
+| Ventanas | D+12: desde D+12 y antes de D+15. D+16: desde D+16 y antes de D+20 (evaluación de oferta, D-NR-01) |
+| Datos al día | Para el cliente se exige una respuesta correcta de Shalom **del mismo día** (Lima) y sin error pendiente |
+| Convivencia con D+15 | D+16 queda bloqueado si existe el recordatorio D+15, salvo `coexist_with_d15 = true` (sin decidir) |
+| Duplicados | Una fila por cuenta, pedido y aviso, aunque cambie la guía o el destinatario |
+| Reintentos | Solo límite de ritmo de Meta o fallo de lectura previo: hasta 3 intentos (5, 15, 60 min). Rechazo de Meta: permanente |
+| Envío dudoso | Nunca se reenvía solo; una persona confirma si salió |
+| Variables | `customer_name`, `product`, `quantity`, `total`, `destination`, `seller_name`. Sin DNI, saldo ni datos de pago |
+| Pantalla | `/logistics-audit/pickup-notices`, Logística y Supervisor: simular, preparar, historial, reintentar, confirmar. Sin botón de envío |
+
+Las ventanas, la exigencia del mismo día y el límite de intentos son **salvaguardas técnicas elegidas al implementar**, no reglas aprobadas.
+
+**Plantillas.** No se ha fijado ningún nombre en el código. La documentación del repositorio prevé `recordatorio_recojo_pedido` (usada por el
+recordatorio D+15) y la daba como pendiente en Meta. Su estado actual **no está verificado** (no se consultó producción ni Meta). No hay
+plantilla prevista para D+12 ni D+16; reutilizar la del D+15 exige comprobar que su texto sirva para esos días.
+
+**Aviso al asesor.** Sigue como en el apartado 4: existe la función y **nada en la aplicación la ejecuta** (lo exige su prueba de contrato).
+La pantalla muestra sus registros. Decidir quién y cuándo la ejecuta queda pendiente.
+
+**Límites.** Una llegada con fecha ilegible que se lea como anterior a `notify_from` no queda registrada para revisión (nunca se envía).
+La preparación evalúa todos los envíos de la cuenta; coste sin medir con datos reales. Un estado `delivered`/`read` solo existe si
+Meta envía el webhook. La zona horaria de las fechas de Shalom sigue sin confirmación del proveedor.

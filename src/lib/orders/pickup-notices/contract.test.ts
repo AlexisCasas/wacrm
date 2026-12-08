@@ -63,6 +63,8 @@ describe('texts (es, en)', () => {
 
   it('every reason the database can record has a text', () => {
     const literals = [...code.matchAll(/'((?:template|decision|tracking)_[a-z_]+|covered_by_d15_reminder|send_disabled|no_conversation|no_reliable_date|window_passed|guide_changed|shipment_missing|lease_expired_while_sending)'/g)].map((m) => m[1])
+      // a key of the history detail, not a reason
+      .filter((r) => r !== 'template_body_hash')
     expect(literals.filter((r) => !(NOTICE_REASONS as readonly string[]).includes(r))).toEqual([])
   })
 })
