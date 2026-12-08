@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - 'src/lib/orders/incidents/**'
+      - 'src/lib/orders/logistics/bulk.ts'
       - 'src/app/api/orders/incidents/**'
       - 'src/components/orders/incidents/**'
       - 'scripts/qa/f3-minimal-browser-smoke.mjs'
@@ -135,7 +136,7 @@ jobs:
           NODE_OPTIONS: --experimental-websocket
         run: |
           set -euo pipefail
-          npx vitest run src/lib/orders/incidents/inbox.qa.test.ts --no-file-parallelism --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa.log"
+          npx vitest run src/lib/orders/incidents/inbox.qa.test.ts src/lib/orders/incidents/aud02-resolve.qa.test.ts --no-file-parallelism --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa.log"
           if grep -qE "[0-9]+ (skipped|todo)" "$RUNNER_TEMP/qa.log"; then echo "integration tests were skipped"; exit 1; fi
 
       # Browser smoke is limited to the two screens shipped in the minimal PR.

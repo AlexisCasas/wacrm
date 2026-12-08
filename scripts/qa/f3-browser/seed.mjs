@@ -57,6 +57,12 @@ for (const account of [accountA, accountB]) {
       on conflict (account_id) do update set enabled = true;
     insert into public.order_cancellation_refund_settings (account_id, recording_enabled) values ('${account}', true)
       on conflict (account_id) do update set recording_enabled = true;
+    insert into public.logistics_incident_settings (account_id, enabled) values ('${account}', true)
+      on conflict (account_id) do update set enabled = true;
+    insert into public.late_cancellation_settings (account_id, requests_enabled) values ('${account}', true)
+      on conflict (account_id) do update set requests_enabled = true;
+    insert into public.recovery_candidate_settings (account_id, identification_enabled) values ('${account}', true)
+      on conflict (account_id) do update set identification_enabled = true;
   `)
 }
 
@@ -89,7 +95,22 @@ const orders = {
   d20: arrival('Cliente D20', 20, true),
   d30: arrival('Cliente D30', 30, false),
   refund: order('Cliente Devolucion', 100),
+  lateVoucher: order('Cliente Cancelacion', 80),
+  latePlain: order('Cliente Sin Voucher', 80),
+  candidate: arrival('Cliente Candidato', 18, true),
 }
+
+// a voucher on file is what makes an ordinary cancellation "late"
+sql(`
+  with d as (select gen_random_uuid() as id)
+  insert into public.order_documents (id, account_id, order_id, kind, status, association, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source, uploaded_by)
+  select d.id, '${accountA}', '${orders.lateVoucher}', 'voucher', 'pending_review', 'direct', 'f3-e2e-late-voucher',
+         'account-${accountA}/orders/${orders.lateVoucher}/vouchers/' || d.id || '/v.pdf', 'v.pdf', 'application/pdf', 10,
+         encode(sha256(convert_to('f3-e2e-late', 'UTF8')), 'hex'), 'upload', '${users.logi.id}' from d`)
+
+// identified through the real function (nothing in the application calls it yet)
+const identified = JSON.parse(sql(`select public.identify_recovery_candidates('${accountA}', '${users.logi.id}', '${orders.candidate}')`))
+if (identified.ok !== true || identified.candidates.length !== 1) throw new Error(`candidate fixture not identified: ${JSON.stringify(identified)}`)
 
 fs.writeFileSync('scripts/qa/f3-browser/seed.json', JSON.stringify({ password: PASSWORD, accountA, accountB, users, orders }))
 console.log('seeded', { accountA, accountB, orders })

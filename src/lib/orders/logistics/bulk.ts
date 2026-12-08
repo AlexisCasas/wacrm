@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { ambiguousMatchEvidence, type AmbiguousMatchEvidence } from '@/lib/orders/incidents/ambiguous-match-evidence'
 import { maybeRecordAud02Incident } from '@/lib/orders/incidents/aud02-record'
+import { maybeResolveAud02Incident } from '@/lib/orders/incidents/aud02-resolve'
 import { advancedOrderIds, isCandidateSearchComplete, MAX_MATCH_CANDIDATES } from '@/lib/orders/logistics/candidate-search-capacity'
 
 import { denyUnlessLogisticsInDatabase, type LogisticsCaller } from '@/lib/orders/logistics/access'
@@ -198,6 +199,8 @@ export async function associateDocument(
   if (error) return mapRpcError(error)
   const out = (data ?? {}) as { ok?: boolean; changed?: boolean; reason?: string }
   if (out.ok !== true) return fail(409, out.reason ?? 'rejected')
+  // A person has decided: close the AUD-02 incident of this voucher, if one is open. Never blocks the association.
+  await maybeResolveAud02Incident(admin, ctx, documentId, orderId)
   const document = await readDocumentView(admin, ctx.accountId, documentId)
   if (!document) return fail(500, 'internal_error')
   return { ok: true, status: 200, body: { document, changed: out.changed !== false, order_id: orderId } }

@@ -17,7 +17,7 @@
       "state": "separate",
       "evidence": "src/lib/orders/incidents/aud02-record.ts",
       "owner": "F3-01B-bulk",
-      "blocker": "Recorded during bulk voucher matching, incidents OFF by default; a later manual association does not auto-resolve the incident"
+      "blocker": "Incidents OFF by default and not activated in production. Recorded during bulk matching; resolved only by a later manual association (aud02-resolve.ts), never when another logistics person holds it"
     },
     {
       "code": "AUD-03",
