@@ -1,11 +1,10 @@
--- Cost of the six policy rules on synthetic volume (Fase 3 · F3-01B). Disposable database ONLY (GitHub Actions); one transaction that ends
--- in ROLLBACK. Run as a superuser so auto_explain can show the plan INSIDE the functions. Nothing here is a business threshold.
+-- Cost of the six policy rules on synthetic volume (Fase 3 · F3-01B). Disposable database ONLY (its own GitHub Actions job): it commits, because one transaction cannot hold the locks of tens of thousands of orders, and leaves its synthetic rows behind.
+-- Run as a superuser: the seed skips triggers and auto_explain shows the plan INSIDE the functions. Nothing here is a business threshold.
 -- Volume: 20 000 orders in the measured account (+ 20 000 in another one, which must not be read), a share of each with the state that
 -- each rule looks for.
 \set ON_ERROR_STOP on
 \pset footer off
-BEGIN;
-SET LOCAL client_min_messages = warning;
+SET client_min_messages = warning;
 
 CREATE TEMP TABLE perf_ids (k text PRIMARY KEY, v uuid NOT NULL);
 DO $$
@@ -27,6 +26,8 @@ BEGIN
          owner_token = NULL, lease_until = NULL, attempt_budget = 0, attempts = 0 WHERE id = 1;
 END $$;
 
+-- bulk rows only: the triggers lock each order and would exhaust the lock table in one statement
+SET session_replication_role = replica;
 CREATE TEMP TABLE perf_orders AS
   SELECT gen_random_uuid() AS id, p.v AS account_id, u.v AS user_id, n
     FROM perf_ids p JOIN perf_ids u ON u.k = p.k || '_user' CROSS JOIN generate_series(1, 20000) n
@@ -55,6 +56,7 @@ INSERT INTO order_shipments (order_id, account_id, tracking_number, tracking_cod
 INSERT INTO order_payments (id, account_id, order_id, request_key, amount, kind, paid_at, status, registered_by_name, registered_at)
   SELECT gen_random_uuid(), account_id, id, 'perf-' || id, 5, 'advance', now() - interval '4 days', 'recorded', 'S', now() - interval '4 days'
     FROM perf_orders WHERE n % 10 = 7;
+SET session_replication_role = origin;
 ANALYZE order_confirmations, order_documents, order_logistics, order_shipments, order_payments, order_cancellations, order_tracking_modes,
         order_manual_deliveries, order_finalizations, confirmed_order_list_exclusions, order_shipment_events, logistics_incidents, logistics_incident_detections;
 
@@ -90,6 +92,7 @@ BEGIN
   FOR c IN SELECT code FROM perf_rules ORDER BY code LOOP
     FOR i IN 1..60 LOOP
       r := run_logistics_policy_detection(a, c, 500);
+      COMMIT;
       EXIT WHEN NOT (r ->> 'has_more')::boolean;
     END LOOP;
   END LOOP;
@@ -109,15 +112,15 @@ SELECT count(*) AS other_account_incidents FROM logistics_incidents WHERE accoun
 
 \echo '== plans inside the candidate query (auto_explain)'
 LOAD 'auto_explain';
-SET LOCAL auto_explain.log_min_duration = 0;
-SET LOCAL auto_explain.log_analyze = on;
-SET LOCAL auto_explain.log_buffers = on;
-SET LOCAL auto_explain.log_nested_statements = on;
-SET LOCAL auto_explain.log_level = 'notice';
-SET LOCAL client_min_messages = notice;
+SET auto_explain.log_min_duration = 0;
+SET auto_explain.log_analyze = on;
+SET auto_explain.log_buffers = on;
+SET auto_explain.log_nested_statements = on;
+SET auto_explain.log_level = 'notice';
+SET client_min_messages = notice;
 SELECT code, (SELECT count(*) FROM logistics_policy_candidates((SELECT v FROM perf_ids WHERE k = 'a'), code, hours, required, signals)) AS situations
   FROM perf_rules ORDER BY code;
-SET LOCAL auto_explain.log_min_duration = -1;
+SET auto_explain.log_min_duration = -1;
 
 -- a generous ceiling: it catches a plan that became quadratic, it is not a service level
 DO $$
@@ -127,4 +130,3 @@ BEGIN
   IF slow IS NOT NULL THEN RAISE EXCEPTION 'LOGISTICS_POLICY_PERFORMANCE=FAIL %', slow; END IF;
 END $$;
 SELECT 'LOGISTICS_POLICY_PERFORMANCE=PASS';
-ROLLBACK;
