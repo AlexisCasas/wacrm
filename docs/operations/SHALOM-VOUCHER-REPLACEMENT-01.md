@@ -56,3 +56,13 @@ El switch por cuenta y las dos variables de entorno no se deben activar en produ
 Migración propuesta: `20270115000001_shalom_voucher_replacement_review.sql`. Añade número y código de guía revisados manualmente, destino revisado, versión optimista y auditoría append-only. RPCs sólo para `service_role`: `review_shalom_voucher_replacement` (valida formato, guía duplicada, roles, pedido vigente y estados), y `withdraw_shalom_voucher_replacement` (retira lógicamente un candidato equivocado, conservando el archivo). Ambas conservan V1, Procesado, Shalom, pagos y mensajes sin cambios. **La corrección efectiva de la guía y activación de V2 permanece NO IMPLEMENTADA** hasta resolver el vínculo histórico con plantillas y la prueba integral.
 
 En QA se debe comprobar revisión idempotente, conflicto de guía, operador de otra cuenta, stale version, retiro y posibilidad de volver a cargar sin perder historial. Ninguna de las dos RPC tiene permiso de ejecución en navegador.
+
+## Incremento 4 — activación transaccional (SOLO QA, NO-GO)
+
+Migración: `20270115000002_shalom_voucher_replacement_activation.sql`. Introduce una fila append-only para cada activación V1→V2, validación repetida de permisos, versión de candidato/pedido/guía, revisión humana, bloqueo de seguimiento avanzado y comunicaciones inciertas. **Antes de autorizar**, verifica que el destino revisado sea igual al confirmado. Cambios de destino requieren otra funcionalidad aprobada.
+
+La transacción marca V1 como superseded, registra V2 como único voucher validated, cambia el documento vigente sin alterar el estado de logística, versiona la guía Shalom usando la corrección existente y conserva el vínculo con el mensaje enviado para Processado. Para voucher_direct, `ready_via_voucher_dispatch_id` sigue apuntando al aviso original: la excepción en el trigger solo admite una activación auditable específica. Nunca se envía una plantilla automáticamente. El nuevo voucher V2 queda pendiente de comunicación al cliente; el aviso V1 continúa como prueba histórica, NO se copia ni falsifica en V2.
+
+**Conmutadores OFF:** el flag por cuenta `shalom_voucher_replacement_enabled=false` de VR-02 y el futuro flag HTTP `WACRM_SHALOM_VOUCHER_REPLACEMENT_ACTIVATE_ENABLED=false`. No habilitar ninguno en producción hasta QA integral, revisión de snapshots de V1, pruebas de carrera y GO. El último commit de VR-03 estaba verde, pero VR-04 necesita validación propia.
+
+**Alcance intencional:** los destinos distintos quedan bloqueados en VR-04 para no tocar `order_confirmations.destination` ni Comercial; diseñar el cambio autorizado de agencia/destino en incremento separado. No habilita cambios de envíos en tránsito, destino, entregados, anulados, finalizados o guías suspendidas.

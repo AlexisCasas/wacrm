@@ -670,6 +670,19 @@
       ],
       "status": "QA only, pending",
       "note": "SHALOM-VR-03: manual guide/destination review and logical candidate withdrawal with append-only events. Does not activate replacement, alter the original validated voucher, order status, tracking, payments or Meta messages. Per-account flag OFF by default; needs explicit GO."
+    },
+    {
+      "new_version": "20270115000002",
+      "new_file": "20270115000002_shalom_voucher_replacement_activation.sql",
+      "sha256": "2195051f6ec50c46f6f7e6e21265f76c44052513508e571b7c0ebea95e8b2997",
+      "depends_on": [
+        "20270115000001",
+        "20261220000000",
+        "20261227000000",
+        "20261207000002"
+      ],
+      "status": "QA only; activation server OFF; not applied in production",
+      "note": "SHALOM-VR-04: transactional promoted voucher and versioned guide with strict eligibility and same-destination precondition. Maintains Processado via ORIGINAL sent notice without fabricating V2 send, and narrowly exempts guarded voucher switch for packing/ready. Requires disposable DB regression and a separate production GO."
     }
   ]
 }
