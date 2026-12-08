@@ -1,0 +1,87 @@
+// Synthetic seed of a disposable Supabase (GitHub Actions runner only). Refuses any URL that is not loopback. No real data, no secrets.
+import { createClient } from '@supabase/supabase-js'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL
+const key = process.env.SUPABASE_SERVICE_ROLE_KEY
+const db = process.env.DB_URL
+const loopback = /^(http|postgresql):\/\/([^@/]*@)?(127\.0\.0\.1|localhost)[:/]/
+if (!url || !key || !db || !loopback.test(url) || !loopback.test(db)) throw new Error('refusing: not the local disposable Supabase')
+
+const admin = createClient(url, key, { auth: { persistSession: false } })
+const PASSWORD = 'Qa-synthetic-Passw0rd!'
+const PEOPLE = {
+  sup: 'Sara Supervisora', logi: 'Lucia Logistica', logi2: 'Mario Logistica', comm: 'Carla Comercial', supB: 'Beto Otra Cuenta',
+}
+const users = {}
+for (const [name, fullName] of Object.entries(PEOPLE)) {
+  const email = `f3-${name.toLowerCase()}@example.invalid`
+  const { data, error } = await admin.auth.admin.createUser({ email, password: PASSWORD, email_confirm: true, user_metadata: { full_name: fullName } })
+  if (error) throw error
+  users[name] = { id: data.user.id, email, fullName }
+}
+
+const sql = (text) => execFileSync('psql', [db, '-X', '-q', '-t', '-A', '-v', 'ON_ERROR_STOP=1'], { input: text, encoding: 'utf8' }).trim()
+const accountA = sql(`select account_id from public.profiles where user_id = '${users.sup.id}'`)
+const accountB = sql(`select account_id from public.profiles where user_id = '${users.supB.id}'`)
+
+const profile = (u, account, accountRole, area) =>
+  `update public.profiles set account_id = '${account}', account_role = '${accountRole}', operational_role = '${area}', full_name = '${u.fullName}' where user_id = '${u.id}';`
+sql([
+  profile(users.sup, accountA, 'owner', 'supervisor'),
+  profile(users.logi, accountA, 'agent', 'logistics'),
+  profile(users.logi2, accountA, 'agent', 'logistics'),
+  profile(users.comm, accountA, 'agent', 'commercial'),
+  profile(users.supB, accountB, 'owner', 'supervisor'),
+].join('\n'))
+
+// Switches first: orders created afterwards are tracked for payments.
+for (const account of [accountA, accountB]) {
+  sql(`
+    insert into public.order_integration_settings (account_id, confirm_enabled, logistics_mvp_enabled) values ('${account}', true, true)
+      on conflict (account_id) do update set logistics_mvp_enabled = true;
+    insert into public.order_shipment_settings (account_id, shalom_tracking_enabled) values ('${account}', true)
+      on conflict (account_id) do update set shalom_tracking_enabled = true;
+    insert into public.order_payment_settings (account_id, order_payments_enabled) values ('${account}', true)
+      on conflict (account_id) do update set order_payments_enabled = true;
+    insert into public.non_pickup_case_settings (account_id, enabled) values ('${account}', true)
+      on conflict (account_id) do update set enabled = true;
+    insert into public.order_cancellation_refund_settings (account_id, recording_enabled) values ('${account}', true)
+      on conflict (account_id) do update set recording_enabled = true;
+  `)
+}
+
+let n = 0
+const order = (customer, price) => {
+  n += 1
+  return sql(`
+    with c as (insert into public.contacts (user_id, account_id, phone, name) values ('${users.sup.id}', '${accountA}', '5199966000${n}', '${customer}') returning id),
+         v as (insert into public.conversations (user_id, account_id, contact_id) select '${users.sup.id}', '${accountA}', id from c returning id)
+    insert into public.order_confirmations (account_id, conversation_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
+    select '${accountA}', id, '${customer}', '900000000', 'Producto sintetico', 1, ${price}, 'Agencia sintetica', 'Vendedor', 'Vendedor', 'f3-e2e-${n}', 'held' from v
+    returning id`)
+}
+
+// Shalom arrivals by age in Lima days. D20 arrives as the provider really sends it (local date and time).
+const arrival = (customer, days, localTime) => {
+  const id = order(customer, 50)
+  const day = `((now() at time zone 'America/Lima')::date - ${days})`
+  const raw = localTime ? `${day}::text || ' 09:00:09'` : `${day}::text`
+  const instant = localTime ? `(${day}::text || ' 09:00:09')::timestamp at time zone 'America/Lima'` : `${day}::timestamp at time zone 'UTC'`
+  sql(`
+    insert into public.order_shipments (order_id, account_id, tracking_number, tracking_code, created_by) values ('${id}', '${accountA}', '7654321${n}', 'QA12', '${users.sup.id}');
+    select public.apply_shipment_poll('${accountA}', '${id}', null, 1, now() - interval '2 seconds', now() - interval '2 seconds', 'cron', 'ok', 200, 10,
+      'at_destination', jsonb_build_object('destino_fecha', ${raw}), 'h', ${instant}, null, false, null, now());
+  `)
+  return id
+}
+const orders = {
+  d19: arrival('Cliente D19', 19, false),
+  d20: arrival('Cliente D20', 20, true),
+  d30: arrival('Cliente D30', 30, false),
+  refund: order('Cliente Devolucion', 100),
+}
+
+fs.writeFileSync('scripts/qa/f3-browser/seed.json', JSON.stringify({ password: PASSWORD, accountA, accountB, users, orders }))
+console.log('seeded', { accountA, accountB, orders })

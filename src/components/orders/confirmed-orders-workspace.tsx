@@ -37,6 +37,7 @@ import { LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
 import { ORDER_STATES, type OrderUiStatus } from "@/lib/orders/order-state";
 import { PaymentChip } from "@/components/orders/payments/payment-indicator";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
+import { NonPickupTrayLink } from "@/components/orders/non-pickup/non-pickup-tray-link";
 
 // "Pedidos confirmados" workspace. Consultation of the orders already confirmed in WACRM: it never edits an order, never changes a delivery
 // status and never sends anything. The one write of the list itself is "remove from this list" (not a cancellation). What each user sees is decided by the server (GET /api/orders/confirmed); this screen only renders.
@@ -481,6 +482,7 @@ export function ConfirmedOrdersWorkspace() {
               className="h-10 rounded-lg pl-9"
             />
           </div>
+          <NonPickupTrayLink />
           {abandonedIds !== null ? (
             <Button
               type="button"
