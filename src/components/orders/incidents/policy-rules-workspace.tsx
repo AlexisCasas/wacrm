@@ -324,7 +324,8 @@ function EngineRuleCard({ rule }: { rule: EngineRuleView }) {
     setMessage(null);
     setSimulation(null);
     try {
-      const res = await fetch(`/api/orders/incidents/engine-rules/${rule.code}/simulate`, { method: "POST" });
+      // the origin guard of the server only takes JSON
+      const res = await fetch(`/api/orders/incidents/engine-rules/${rule.code}/simulate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       const answer = (await res.json().catch(() => ({}))) as { error?: string };
       if (res.ok) setSimulation(answer as unknown as PolicySimulation);
       else setMessage(t.has(`errors.${answer.error}`) ? t(`errors.${answer.error}`) : t("errors.internal_error"));
