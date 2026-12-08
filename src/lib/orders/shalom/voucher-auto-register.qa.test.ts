@@ -69,6 +69,67 @@ describe.skipIf(!QA_ENABLED)('WACRM-SHALOM-H1 · validated voucher → tracking 
     releaseQaLock()
   }, 90_000)
 
+  it('historical reconciliation suppresses an already-arrived episode, while later arrivals still notify', async () => {
+    const settings = async (patch: Record<string, unknown>) => {
+      const r = await w.admin.from('order_shipment_settings').update(patch).eq('account_id', w.acc)
+      expect(r.error).toBeNull()
+    }
+    await settings({ shalom_auto_register_from_voucher: false, destination_customer_message_enabled: true,
+      arrival_message_template_name: 'qa_arrival', arrival_message_template_language: 'es', arrival_message_template_params: [],
+      customer_message_template_name: 'qa_day15', customer_message_template_language: 'es', customer_message_template_params: [] })
+    const makeHistorical = async (label: string) => {
+      const order = await w.mkOrder(w.acc, `silent-${label}`)
+      const doc = await upload(order, `silent-${label}`)
+      expect((await validate(doc, mkNum())).ok).toBe(true)
+      expect(await shipment(order)).toBeNull()
+      return order
+    }
+    const alreadyArrived = await makeHistorical('arrived')
+    const inTransit = await makeHistorical('transit')
+    const held = await makeHistorical('held')
+    await settings({ shalom_auto_register_from_voucher: true })
+    const t = new Date(clockMs + 60_000).toISOString()
+    const denied = await w.admin.rpc('reconcile_shalom_historical_selected', { p_account: w.acc, p_actor: w.logi.id, p_orders: [alreadyArrived], p_apply: true, p_now: t })
+    expect(denied.error?.code).toBe('42501')
+    const dry = await w.admin.rpc('reconcile_shalom_historical_selected', { p_account: w.acc, p_actor: w.sup.id, p_orders: [alreadyArrived], p_apply: false, p_now: t })
+    expect(dry.data).toMatchObject({ ok: true, applied: false })
+    expect(await shipment(alreadyArrived)).toBeNull()
+    const rec = await w.admin.rpc('reconcile_shalom_historical_selected', { p_account: w.acc, p_actor: w.sup.id, p_orders: [alreadyArrived, inTransit], p_apply: true, p_now: t })
+    expect(rec.error).toBeNull()
+    expect(rec.data).toMatchObject({ ok: true })
+    expect(await shipment(held)).toBeNull()
+    const again = await w.admin.rpc('reconcile_shalom_historical_selected', { p_account: w.acc, p_actor: w.sup.id, p_orders: [alreadyArrived], p_apply: true, p_now: t })
+    expect(again.data).toMatchObject({ ok: true, items: [{ order_id: alreadyArrived, outcome: 'already_tracked' }] })
+    expect(await shipment(alreadyArrived)).toMatchObject({ historical_first_status_pending: true })
+    expect(await shipment(inTransit)).toMatchObject({ historical_first_status_pending: true })
+    const poll = async (order: string, status: string, offset: number, destination: string | null = null) => {
+      const time = new Date(clockMs + offset * 60_000).toISOString()
+      const claimed = await w.admin.rpc('claim_shipment_polls', { p_order: order, p_limit: 1, p_lease_seconds: 600, p_now: time })
+      expect(claimed.error).toBeNull()
+      const c = claimed.data[0]
+      expect(c).toBeTruthy()
+      const applied = await w.admin.rpc('apply_shipment_poll', { p_account: w.acc, p_order: order, p_claim_token: c.claim_token,
+        p_identifier_version: c.identifier_version, p_started_at: time, p_finished_at: time, p_trigger: 'cron', p_outcome: 'ok', p_http_status: 200,
+        p_latency_ms: 1, p_normalized: status, p_raw_summary: {}, p_raw_hash: `hash-${status}`, p_destination_at: destination,
+        p_next_poll_at: new Date(clockMs + (offset + 1) * 60_000).toISOString(), p_attention: false, p_error_code: null, p_now: time })
+      expect(applied.error).toBeNull()
+      expect(applied.data).toMatchObject({ applied: true })
+    }
+    const messages = async (order: string) => ((await w.admin.from('order_shipment_messages').select('kind').eq('order_id', order)).data ?? [])
+    await poll(alreadyArrived, 'at_destination', 2, new Date(clockMs - 20 * 86400_000).toISOString())
+    expect(await shipment(alreadyArrived)).toMatchObject({ logistic_status: 'at_destination', historical_first_status_pending: false, historical_silent_episode: 1 })
+    expect(await messages(alreadyArrived)).toEqual([])
+    const day15 = await w.admin.rpc('evaluate_pickup_day15', { p_now: new Date(clockMs + 3 * 60_000).toISOString(), p_days: 15 })
+    expect(day15.error).toBeNull()
+    expect(await messages(alreadyArrived)).toEqual([])
+    expect(await eventTypes(alreadyArrived)).toContain('destination_customer_message_skipped')
+    await poll(inTransit, 'in_transit', 2)
+    expect(await shipment(inTransit)).toMatchObject({ historical_first_status_pending: false, historical_silent_episode: null })
+    await poll(inTransit, 'at_destination', 4)
+    expect(await messages(inTransit)).toContainEqual({ kind: 'destination_arrival_customer' })
+    await settings({ destination_customer_message_enabled: false })
+  })
+
   it('QA01 / QA03: validating through the review service registers the guide; the panel shows it; no operator step, no provider call', async () => {
     const { order, doc, numero } = await registered('panel')
     expect(await shipment(order)).toMatchObject({ tracking_number: numero, tracking_code: 'QA01', identifier_source: 'voucher_auto', tracking_state: 'active', logistic_status: null, last_polled_at: null })
