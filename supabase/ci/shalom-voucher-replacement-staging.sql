@@ -190,5 +190,5 @@ BEGIN
   END IF;
   RAISE NOTICE 'PASS SHALOM-VR-04: no activation before review, destination guard, roles, atomic promotion, history, replay, no Meta send';
 
-END $;
+END $$;
 ROLLBACK;
