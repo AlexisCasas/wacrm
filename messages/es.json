@@ -3844,7 +3844,8 @@
     },
     "advancesLink": "Adelantos",
     "recoveredUnitsLink": "Productos retornados",
-    "policyRulesLink": "Criterios de auditoría"
+    "policyRulesLink": "Criterios de auditoría",
+    "pickupNoticesLink": "Avisos de recojo"
   },
   "LateCancellations": {
     "title": "Cancelaciones tardías",
@@ -4446,6 +4447,158 @@
       "forbidden": "No tiene permiso para cambiar esta regla.",
       "admin_required": "No tiene permiso para cambiar esta regla.",
       "internal_error": "No se pudo completar la acción."
+    }
+  },
+  "PickupNotices": {
+    "title": "Avisos de recojo",
+    "subtitle": "Recordatorios al cliente de pedidos sin recoger en Shalom, y aviso interno al asesor.",
+    "loading": "Cargando avisos",
+    "states": {
+      "disabled": "Los avisos de recojo no están activados en esta cuenta.",
+      "forbidden": "Solo Logística y Supervisor pueden ver los avisos.",
+      "error": "No se pudieron cargar los avisos."
+    },
+    "sendingState": "Estado del envío",
+    "sendingOff": "Envío real desactivado: aquí solo se preparan y simulan avisos.",
+    "sendingOn": "Envío real activado para esta cuenta.",
+    "notifyFrom": "Se consideran llegadas desde el {date}.",
+    "notifyFromMissing": "Falta la fecha de inicio: no se puede preparar nada.",
+    "notSynced": "sin sincronizar",
+    "noTemplate": "sin plantilla",
+    "existingNotices": "El aviso de llegada y el recordatorio D+15 siguen funcionando como antes y no se gestionan aquí.",
+    "simulate": "Simular",
+    "prepare": "Preparar avisos",
+    "prepared": "Preparados: {created} nuevos. Listos: {ready}. Bloqueados: {blocked}.",
+    "simulationTitle": "Resultado de la simulación",
+    "simulationNote": "No se ha guardado ni enviado nada.",
+    "filter": "Filtrar avisos",
+    "list": "Lista de avisos",
+    "empty": "No hay avisos.",
+    "truncated": "Se muestran los 100 más recientes.",
+    "detail": "Guía {guide} · llegada {arrival} · corresponde {due} · destinatario {recipient} · intentos {attempt}",
+    "history": "Historial",
+    "byPerson": "por una persona",
+    "retry": "Reintentar",
+    "confirmSent": "Sí salió",
+    "confirmNotSent": "No salió",
+    "done": {
+      "retry": "Reintento registrado. No se envía desde esta pantalla.",
+      "confirm_sent": "Registrado como enviado.",
+      "confirm_not_sent": "Registrado como no enviado."
+    },
+    "advisorTitle": "Avisos internos al asesor (D+16)",
+    "advisorRead": "Leído por el asesor",
+    "advisorUnread": "Enviado, sin leer",
+    "advisorSkip": {
+      "no_advisor": "Sin asesor asignado",
+      "not_member": "El asesor ya no es miembro",
+      "not_commercial": "El asesor no es del área Comercial"
+    },
+    "errors": {
+      "generic": "No se pudo completar la operación.",
+      "disabled": "Los avisos están desactivados.",
+      "notify_from_required": "Falta la fecha de inicio.",
+      "source_disabled": "El seguimiento Shalom está apagado.",
+      "permanent_error": "Es un error permanente: no se puede reintentar.",
+      "no_longer_eligible": "El pedido ya no cumple las condiciones.",
+      "not_failed": "El aviso ya no está en estado fallido.",
+      "not_uncertain": "El aviso ya no está en duda.",
+      "feature_disabled": "Función desactivada."
+    },
+    "kind": {
+      "d12_customer": "Recordatorio D+12",
+      "d16_customer": "Recordatorio D+16"
+    },
+    "decision": {
+      "undecided": "sin decisión",
+      "approved": "aprobado",
+      "rejected": "rechazado"
+    },
+    "status": {
+      "blocked": "Bloqueado",
+      "pending": "Preparado",
+      "claimed": "Reservado para envío",
+      "sending": "Enviando",
+      "sent": "Enviado",
+      "failed": "Falló",
+      "uncertain": "Envío dudoso",
+      "excluded": "Ya no corresponde"
+    },
+    "view": {
+      "all": "Todos",
+      "blocked": "Bloqueados",
+      "ready": "Pendientes de envío",
+      "sent": "Enviados",
+      "failed": "Fallos y dudosos",
+      "excluded": "Descartados"
+    },
+    "reason": {
+      "decision_pending": "Falta aprobar este aviso",
+      "decision_rejected": "Este aviso fue rechazado",
+      "template_not_configured": "Sin plantilla configurada",
+      "invalid_params_config": "Variables de plantilla no permitidas",
+      "template_not_found": "La plantilla no está sincronizada",
+      "template_not_approved": "Meta no la tiene como aprobada",
+      "template_category_not_utility": "La plantilla no es de categoría Utilidad",
+      "template_unsupported_components": "La plantilla exige cabecera o botón con datos que este aviso no envía",
+      "template_params_mismatch": "El número de variables no coincide",
+      "template_changed": "La plantilla cambió desde que se preparó",
+      "no_conversation": "El pedido no tiene conversación",
+      "covered_by_d15_reminder": "Ya lo cubre el recordatorio D+15",
+      "send_disabled": "Envío desactivado en la cuenta",
+      "no_reliable_date": "Shalom no dio una fecha de llegada fiable",
+      "delivery_ambiguous": "Entrega dudosa en Shalom",
+      "tracking_attention": "El seguimiento necesita revisión",
+      "tracking_stale": "Sin respuesta correcta de Shalom hoy",
+      "not_due": "Todavía no corresponde",
+      "cancelled": "Pedido anulado",
+      "picked_up": "Pedido recogido",
+      "closed": "Pedido cerrado",
+      "guide_change_ambiguous": "La guía cambió después de llegar",
+      "guide_changed": "La guía cambió",
+      "not_at_destination": "Ya no figura en destino",
+      "window_passed": "Pasó el plazo de este aviso",
+      "shipment_missing": "El envío ya no existe",
+      "meta_rejected": "Meta rechazó el envío",
+      "meta_rate_limited": "Meta limitó el ritmo de envío",
+      "meta_unreachable": "Sin respuesta de Meta: puede haber salido",
+      "persist_failed": "Salió pero no se guardó en el chat",
+      "transport_error": "Fallo del transporte: puede haber salido",
+      "send_unknown_error": "Error desconocido: puede haber salido",
+      "lookup_failed": "No se pudo leer el pedido",
+      "lease_expired_while_sending": "El proceso se interrumpió al enviar",
+      "confirmed_not_sent": "Una persona confirmó que no salió"
+    },
+    "delivery": {
+      "delivered": "Entregado",
+      "read": "Leído",
+      "accepted_not_delivered": "Aceptado, sin entrega confirmada",
+      "needs_delivery_evidence": "Sin evidencia de entrega",
+      "delivery_failed_after_acceptance": "Meta informó fallo de entrega",
+      "inconsistent_evidence": "Evidencia incoherente"
+    },
+    "event": {
+      "prepared": "Preparado",
+      "ready": "Listo para envío",
+      "blocked": "Bloqueado",
+      "excluded": "Descartado",
+      "claimed": "Reservado",
+      "released": "Liberado",
+      "sending": "Enviando",
+      "sent": "Aceptado por WhatsApp",
+      "failed": "Falló",
+      "uncertain": "Envío dudoso",
+      "retry_scheduled": "Reintento programado",
+      "retry": "Reintento solicitado",
+      "confirm_sent": "Confirmado como enviado",
+      "confirm_not_sent": "Confirmado como no enviado"
+    },
+    "result": {
+      "ready": "listo",
+      "blocked": "bloqueado",
+      "not_due": "aún no corresponde",
+      "excluded": "no corresponde",
+      "recorded": "ya registrado"
     }
   }
 }

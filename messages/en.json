@@ -3844,7 +3844,8 @@
     },
     "advancesLink": "Advances",
     "recoveredUnitsLink": "Returned products",
-    "policyRulesLink": "Audit criteria"
+    "policyRulesLink": "Audit criteria",
+    "pickupNoticesLink": "Pickup reminders"
   },
   "LateCancellations": {
     "title": "Late cancellations",
@@ -4446,6 +4447,158 @@
       "forbidden": "You may not change this rule.",
       "admin_required": "You may not change this rule.",
       "internal_error": "The action could not be completed."
+    }
+  },
+  "PickupNotices": {
+    "title": "Pickup reminders",
+    "subtitle": "Customer reminders for orders not picked up at Shalom, and the internal notice to the advisor.",
+    "loading": "Loading reminders",
+    "states": {
+      "disabled": "Pickup reminders are not enabled for this account.",
+      "forbidden": "Only Logistics and Supervisor can see the reminders.",
+      "error": "The reminders could not be loaded."
+    },
+    "sendingState": "Sending state",
+    "sendingOff": "Real sending is off: reminders are only prepared and simulated here.",
+    "sendingOn": "Real sending is on for this account.",
+    "notifyFrom": "Arrivals from {date} are considered.",
+    "notifyFromMissing": "No start date: nothing can be prepared.",
+    "notSynced": "not synced",
+    "noTemplate": "no template",
+    "existingNotices": "The arrival notice and the D+15 reminder work as before and are not managed here.",
+    "simulate": "Simulate",
+    "prepare": "Prepare reminders",
+    "prepared": "Prepared: {created} new. Ready: {ready}. Blocked: {blocked}.",
+    "simulationTitle": "Simulation result",
+    "simulationNote": "Nothing was saved or sent.",
+    "filter": "Filter reminders",
+    "list": "Reminder list",
+    "empty": "There are no reminders.",
+    "truncated": "The 100 most recent are shown.",
+    "detail": "Guide {guide} · arrival {arrival} · due {due} · recipient {recipient} · attempts {attempt}",
+    "history": "History",
+    "byPerson": "by a person",
+    "retry": "Retry",
+    "confirmSent": "It was sent",
+    "confirmNotSent": "It was not sent",
+    "done": {
+      "retry": "Retry recorded. Nothing is sent from this screen.",
+      "confirm_sent": "Recorded as sent.",
+      "confirm_not_sent": "Recorded as not sent."
+    },
+    "advisorTitle": "Internal notices to the advisor (D+16)",
+    "advisorRead": "Read by the advisor",
+    "advisorUnread": "Sent, unread",
+    "advisorSkip": {
+      "no_advisor": "No advisor assigned",
+      "not_member": "The advisor is no longer a member",
+      "not_commercial": "The advisor is not in the Commercial area"
+    },
+    "errors": {
+      "generic": "The operation could not be completed.",
+      "disabled": "Reminders are off.",
+      "notify_from_required": "The start date is missing.",
+      "source_disabled": "Shalom tracking is off.",
+      "permanent_error": "Permanent error: it cannot be retried.",
+      "no_longer_eligible": "The order no longer qualifies.",
+      "not_failed": "The reminder is no longer failed.",
+      "not_uncertain": "The reminder is no longer uncertain.",
+      "feature_disabled": "Feature disabled."
+    },
+    "kind": {
+      "d12_customer": "D+12 reminder",
+      "d16_customer": "D+16 reminder"
+    },
+    "decision": {
+      "undecided": "undecided",
+      "approved": "approved",
+      "rejected": "rejected"
+    },
+    "status": {
+      "blocked": "Blocked",
+      "pending": "Prepared",
+      "claimed": "Reserved for sending",
+      "sending": "Sending",
+      "sent": "Sent",
+      "failed": "Failed",
+      "uncertain": "Uncertain send",
+      "excluded": "No longer applies"
+    },
+    "view": {
+      "all": "All",
+      "blocked": "Blocked",
+      "ready": "Waiting to be sent",
+      "sent": "Sent",
+      "failed": "Failed and uncertain",
+      "excluded": "Dropped"
+    },
+    "reason": {
+      "decision_pending": "This reminder is not approved yet",
+      "decision_rejected": "This reminder was rejected",
+      "template_not_configured": "No template configured",
+      "invalid_params_config": "Template variables not allowed",
+      "template_not_found": "The template is not synced",
+      "template_not_approved": "Meta does not show it as approved",
+      "template_category_not_utility": "The template is not in the Utility category",
+      "template_unsupported_components": "The template needs a header or button this reminder does not send",
+      "template_params_mismatch": "The number of variables does not match",
+      "template_changed": "The template changed since it was prepared",
+      "no_conversation": "The order has no conversation",
+      "covered_by_d15_reminder": "Already covered by the D+15 reminder",
+      "send_disabled": "Sending is off for the account",
+      "no_reliable_date": "Shalom gave no reliable arrival date",
+      "delivery_ambiguous": "Doubtful delivery at Shalom",
+      "tracking_attention": "Tracking needs attention",
+      "tracking_stale": "No successful answer from Shalom today",
+      "not_due": "Not due yet",
+      "cancelled": "Order cancelled",
+      "picked_up": "Order picked up",
+      "closed": "Order closed",
+      "guide_change_ambiguous": "The guide changed after arrival",
+      "guide_changed": "The guide changed",
+      "not_at_destination": "No longer at destination",
+      "window_passed": "The window of this reminder passed",
+      "shipment_missing": "The shipment no longer exists",
+      "meta_rejected": "Meta rejected the send",
+      "meta_rate_limited": "Meta rate limit",
+      "meta_unreachable": "No answer from Meta: it may have been sent",
+      "persist_failed": "Sent but not saved in the chat",
+      "transport_error": "Transport failure: it may have been sent",
+      "send_unknown_error": "Unknown error: it may have been sent",
+      "lookup_failed": "The order could not be read",
+      "lease_expired_while_sending": "The process stopped while sending",
+      "confirmed_not_sent": "A person confirmed it was not sent"
+    },
+    "delivery": {
+      "delivered": "Delivered",
+      "read": "Read",
+      "accepted_not_delivered": "Accepted, delivery not confirmed",
+      "needs_delivery_evidence": "No delivery evidence",
+      "delivery_failed_after_acceptance": "Meta reported a delivery failure",
+      "inconsistent_evidence": "Inconsistent evidence"
+    },
+    "event": {
+      "prepared": "Prepared",
+      "ready": "Ready to send",
+      "blocked": "Blocked",
+      "excluded": "Dropped",
+      "claimed": "Reserved",
+      "released": "Released",
+      "sending": "Sending",
+      "sent": "Accepted by WhatsApp",
+      "failed": "Failed",
+      "uncertain": "Uncertain send",
+      "retry_scheduled": "Retry scheduled",
+      "retry": "Retry requested",
+      "confirm_sent": "Confirmed as sent",
+      "confirm_not_sent": "Confirmed as not sent"
+    },
+    "result": {
+      "ready": "ready",
+      "blocked": "blocked",
+      "not_due": "not due",
+      "excluded": "does not apply",
+      "recorded": "already recorded"
     }
   }
 }
