@@ -1,0 +1,37 @@
+# SHALOM-VR-01 — Reemplazo supervisado de vouchers Shalom
+
+**Estado: INCREMENTO 1 / NO-GO para despliegue.** Solo rama aislada desde `bd9a6069`. Sin merge, despliegue, migración, cambio de variable ni contacto con Shalom, Supabase productivo o Meta.
+
+## Caso de negocio (audio 08/12/2026)
+Después de confirmar/procesar un pedido, Shalom a veces presenta «envío no encontrado», se corrige un destino equivocado o el cliente pide cambiar agencia. El operador registra un nuevo voucher y necesita adjuntarlo al pedido sin perder el anterior. Se mostrará el **último voucher VALIDADO Y VIGENTE** (no el más recientemente subido). El historial de V1, V2, etc. permanece.
+
+## Entregado en el incremento 1
+- Política pura `assessVoucherReplacement` para estados, cierre, transportista, guía y envíos de mensajes inciertos.
+- Pruebas unitarias sintéticas que cubren bloqueos y motivos.
+- `GET /api/orders/logistics/orders/[orderId]/voucher-replacement`: solo consulta y **404 por defecto**, activable únicamente para previsualizar en entorno separado mediante `WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW=true`; siempre responde `preview_only: true, write_enabled: false`. No hay POST ni cambio de datos. Un resultado «eligible» **no es autorización para modificar**.
+- Consulta con sesión y permisos Logística/Supervisor existentes, y filtros `account_id` en todas las tablas. No devuelve documentos, guías, números personales ni datos de otros pedidos.
+
+## Bloqueadores descubiertos en producción (no eludir)
+1. `register_order_document`, `save_order_voucher_draft`, `review_order_document` y la UI se cierran durante `packing` o `ready_for_dispatch`.
+2. `order_logistics_guard` congela `ready_for_dispatch` y el voucher durante `packing`; para `voucher_direct`, `ready_via_voucher_dispatch_id` está ligado al documento y envío de plantilla originales.
+3. `order_documents_one_validated_voucher` impide dos vouchers activos; `order_logistics.voucher_document_id` debe apuntar al validado. Cambiar únicamente un índice o un botón rompe la integridad.
+4. `order_voucher_notice_sent` calcula Procesado desde el voucher vigente y un despacho enviado **de ese mismo voucher**. No se puede sustituir la referencia y conservar automáticamente Procesado sin diseñar la semántica de «voucher corregido con aviso previo» y sin permitir confirmaciones falsas.
+5. H1 sincroniza automáticamente solo guías de origen `voucher_auto`; una guía manual discrepante se suspende. Toda sustitución de `identifier_version` invalida consultas viejas y modifica futuras alertas/avisos.
+6. `order_shipment_voucher_messages` está versionado por guía, con resultados `uncertain` que requieren resolución humana, no reenvío.
+
+## Diseño del siguiente incremento (NO IMPLEMENTADO)
+- Una **operación transaccional separada** en base de datos (no cambiar globalmente los bloqueos). Auditoría append-only, motivo requerido, autorización, `expected_version`, idempotencia `request_key`, validación de cuenta y bloqueo por pedido/guía.
+- Carga en bucket privado como **candidato**, validación humana de número/código y destino; antes de la aprobación V1 sigue vigente. Tras aprobar V2, la RPC conserva V1 como `superseded` y cambia el puntero vigente atómicamente. Evitar que una carga fallida modifique V1.
+- No retroceder estados, no repetir embalaje, no tocar pagos. Para estado `ready_for_dispatch`, especialmente `voucher_direct`, preservar la prueba del aviso enviado originalmente y mostrar «corrección pendiente de comunicar» en vez de falsificar `sent` del nuevo voucher. Esto necesita modelo explícito y QA de la vista derivada.
+- Guía misma = no reiniciar tracking; guía diferente = validar que no esté usada en otro pedido, y actualizar únicamente a través de la corrección versionada. No reiniciar guías manuales de forma automática sin resolución humana. No sincronizar si pedido en tránsito, destino, entregado, anulado o finalizado.
+- Política inicial: Logística para `voucher_validated`/`packing` si no ha salido; Supervisor para `ready_for_dispatch`; estados avanzados bloqueados. Todo se revalidará en RPC, no confiar en el GET.
+- Ninguna plantilla WhatsApp automática por el cambio, y verificar que los intentos de envío anteriores no estén `sending`/`uncertain`.
+
+## Puertas obligatorias para GO
+1. Comprobar la línea productiva real y el ledger de migraciones antes de integrar; no inferir estado de VPS de la rama Git.
+2. SQL en base desechable, rollback, concurrencia doble operador, RLS multicuenta, idempotencia y prueba de caída a mitad de carga.
+3. Regresión de Procesado, Shalom H1/H2, pack-skip, otras agencias, plantilla de voucher, estados y alertas Fase 3.
+4. CI Lint/Typecheck/Test/Build + revisión del diff y del QA aislado.
+5. **Autorización separada y explícita del operador** para cualquier migración, cambio de entorno, merge, envío o despliegue.
+
+**Ni un preflight PASS ni CI verde equivale a GO productivo.**
