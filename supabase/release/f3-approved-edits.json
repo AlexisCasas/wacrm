@@ -1,0 +1,101 @@
+{
+  ".github/workflows/ci.yml": [
+    "    outputs:",
+    "      first_failed_test: ${{ steps.diagnose.outputs.first_failed_test }}",
+    "      - name: Test",
+    "        id: vitest",
+    "        run: npm test -- --reporter=default --reporter=json --outputFile.json=/tmp/wacrm-vitest-results.json",
+    "      - name: Summarize failed test titles (no test data or secrets)",
+    "        id: diagnose",
+    "        if: failure() && steps.vitest.outcome == 'failure'",
+    "        shell: bash",
+    "        run: |",
+    "          node <<'NODE'",
+    "          const fs = require('node:fs')",
+    "          const file = '/tmp/wacrm-vitest-results.json'",
+    "          let entries = []",
+    "          try {",
+    "            const report = JSON.parse(fs.readFileSync(file, 'utf8'))",
+    "            for (const suite of report.testResults ?? []) {",
+    "              for (const test of suite.assertionResults ?? []) {",
+    "                if (test.status !== 'failed') continue",
+    "                const filename = (suite.name ?? '').replace(/^.*?(src\\/)/, '$1')",
+    "                entries.push(filename + ' :: ' + (test.fullName || test.title || 'unnamed'))",
+    "              }",
+    "            }",
+    "          } catch {",
+    "            entries = ['Vitest JSON report unavailable: inspect Test step output']",
+    "          }",
+    "          if (entries.length === 0) entries = ['Vitest failed without individual assertion details']",
+    "          const safe = (value) => value.replace(/[^a-zA-Z0-9 _./:()\\[\\]-]/g, ' ').slice(0, 170)",
+    "          const title = safe(entries[0])",
+    "          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'first_failed_test=' + title + '\\n')",
+    "          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,",
+    "            '### Failing Vitest tests (names only)\\n' + entries.slice(0, 20)",
+    "              .map((entry) => '- ' + safe(entry)).join('\\n') + '\\n')",
+    "          console.log('FAILED_TEST_COUNT=' + entries.length)",
+    "          for (const entry of entries.slice(0, 20)) console.log('FAILED_TEST=' + safe(entry))",
+    "          NODE",
+    "  diagnose:",
+    "    name: \"CI failed test - ${{ needs.check.outputs.first_failed_test }}\"",
+    "    if: always() && needs.check.result == 'failure' && needs.check.outputs.first_failed_test != ''",
+    "    needs: check",
+    "    permissions:",
+    "      contents: read",
+    "      - name: Show summarized failed test",
+    "        run: echo \"The failed test name is displayed in this job title; no services are called.\""
+  ],
+  ".github/workflows/migrations.yml": [],
+  "scripts/release/migration-ledger.cjs": [
+    "  const known = new Set([...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])"
+  ],
+  "src/components/inbox/conversation-list.test.tsx": [
+    "    fireEvent.click(await screen.findByRole(\"menuitemcheckbox\", { name: \"Favoritos\" }));",
+    "    // Selecting the tag filters the list down to the matching conversation",
+    "    // (still visible — it has \"Favoritos\").",
+    "    expect(await screen.findByText(\"Has Favoritos\")).toBeInTheDocument();",
+    "    // The selection (and therefore the filtered result) survives the",
+    "    // catalog refresh triggered by the version bump.",
+    "    expect(await screen.findByText(\"Has Favoritos\")).toBeInTheDocument();"
+  ],
+  "src/components/layout/header.tsx": [],
+  "src/components/layout/sidebar.tsx": [
+    "  const visibleNavItems = confirmedOrdersAllowed === true ? [...withAudio, confirmedOrdersNavItem] : withAudio;"
+  ],
+  "src/components/orders/confirmed-orders-workspace.test.tsx": [
+    "    const f = vi.fn(async (url: string) => (/\\/api\\/orders\\/(shalom|payments)\\//.test(String(url)) ? new Response('{}', { status: 403 }) : new Response(JSON.stringify(pages.shift()))))"
+  ],
+  "src/components/orders/confirmed-orders-workspace.tsx": [],
+  "src/components/orders/payments/order-admin-section.tsx": [],
+  "src/lib/orders/logistics/bulk.qa.test.ts": [],
+  "src/lib/orders/logistics/bulk.ts": [
+    "  | { outcome: 'pending'; reason: PendingReason | 'ocr_failed' | 'association_refused'; ocr_error_code: OcrErrorCode | null; candidates: CandidateSummary[] }",
+    "  const { data } = await admin.from('order_logistics').select('order_id, status').eq('account_id', accountId).in('order_id', ids)",
+    "  return new Set(((data ?? []) as Array<{ order_id: string; status: string }>).filter((r) => r.status !== 'pending_voucher').map((r) => r.order_id))",
+    "async function findCandidates(admin: SupabaseClient, accountId: string, usable: Partial<Record<StrongSignal, string>>): Promise<MatchCandidateOrder[]> {",
+    "  if (filters.length === 0) return []",
+    "    .limit(50)",
+    "  return rows.filter((r) => !advanced.has(r.id))",
+    "  let candidates: MatchCandidateOrder[]",
+    "    candidates = await findCandidates(admin, ctx.accountId, usable)",
+    "  const decision = decideMatch(fields, candidates)",
+    "    return { ok: true, status: 200, body: { outcome: 'pending', reason: decision.reason, ocr_error_code: null, candidates: await summarize(admin, ctx.accountId, decision.candidates) } }",
+    "  const { data: advanced } = await ctx.supabase.from('order_logistics').select('order_id, status').eq('account_id', ctx.accountId).in('order_id', rows.map((r) => r.id))",
+    "  const gone = new Set(((advanced ?? []) as Array<{ order_id: string; status: string }>).filter((r) => r.status !== 'pending_voucher').map((r) => r.order_id))"
+  ],
+  "src/lib/orders/logistics/packaging.test.ts": [],
+  "src/lib/orders/logistics/packaging.ts": [
+    "  if ((marked as { ok?: boolean } | null)?.ok !== true) return fail(409, 'in_progress', { dispatch_id: dispatchId })",
+    "): Promise<ServiceResult<{ status: string; order_status: string; changed: boolean }>> {",
+    "  const out = (data ?? {}) as { ok?: boolean; changed?: boolean; status?: string; order_status?: string; reason?: string }",
+    "  return { ok: true, status: 200, body: { status: out.status ?? 'failed', order_status: out.order_status ?? 'packing', changed: out.changed !== false } }"
+  ],
+  "src/lib/orders/logistics/review.test.ts": [],
+  "src/lib/orders/logistics/review.ts": [],
+  "src/lib/orders/release-manifest.test.ts": [
+    "      .toEqual([ ...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file)].sort())"
+  ],
+  "supabase/ci/shalom-auto-register-test.sql": [
+    "    (pg_temp.validate('h_canc2-v', pg_temp.g('30000077', 'KK77')) LIKE 'ERR:%order_cancelled%')::text || '|' || pg_temp.sh('h_canc2'), 'true|none');"
+  ]
+}

@@ -6,7 +6,7 @@ Usage: python3 scripts/qa/f3-verify-effective-workflows.py <production-rev> <pha
 import json, os, subprocess, sys
 import yaml
 
-prod, f3 = sys.argv[1], sys.argv[2]
+prod = sys.argv[1]
 extra = sys.argv[3:]  # further Phase 3 parents (each one is checked separately; e.g. the audit-kit PR #261)
 ALLOWED_DROPS = {
     # production line, replaced by the Phase 3 mandatory serial gate (both only label a failing test; the suite and its blocking stay)
@@ -35,7 +35,7 @@ def listing(rev):
     return [os.path.basename(p) for p in out]
 
 problems, checked = [], {'workflows': 0, 'jobs': 0, 'steps': 0}
-for label, rev in [('production', prod), ('phase3', f3)] + [('phase3-extra', r) for r in extra]:
+for label, rev in [('production', prod)] + [('phase3', r) for r in sys.argv[2:3]] + [('phase3-extra', r) for r in extra]:
     for wf in listing(rev):
         checked['workflows'] += 1
         mine = '.github/workflows/' + wf
