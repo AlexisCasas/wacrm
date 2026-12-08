@@ -444,7 +444,7 @@ test('criteria: an admin sees pending rules, simulates without creating anything
   const fields = page.getByRole('region', { name: 'Datos incompletos' })
   await expect(fields.getByText('Pendiente de criterio aprobado')).toBeVisible()
   await expect(fields.getByLabel('DNI')).toHaveValue('')
-  await expect(fields.getByRole('button', { name: 'Activar' })).toBeDisabled()
+  await expect(fields.getByRole('button', { name: 'Activar', exact: true })).toBeDisabled()
 
   const card = page.getByRole('region', { name: 'Voucher validado sin embalaje' })
   await expect(card.getByLabel('Plazo en horas')).toHaveValue('')
@@ -455,12 +455,12 @@ test('criteria: an admin sees pending rules, simulates without creating anything
   await expect(card.getByRole('status', { name: 'Simulación (no crea nada)' })).toContainText('Crearía', { timeout: 30_000 })
   expect(await incidentCount()).toBe(before)
   expect(await stored()).toEqual([])
-  await expect(card.getByRole('button', { name: 'Activar' })).toBeDisabled()
+  await expect(card.getByRole('button', { name: 'Activar', exact: true })).toBeDisabled()
   await page.screenshot({ path: `${SHOTS}/10-criteria-simulation.png`, fullPage: true })
 
   await card.getByLabel('Responsable de la aprobación').fill('Prueba sintética')
   await card.getByLabel('Referencia de la aprobación').fill('TEST-ONLY')
-  await card.getByRole('button', { name: 'Activar' }).click()
+  await card.getByRole('button', { name: 'Activar', exact: true }).click()
   await expect(card.getByText('Activa', { exact: true })).toBeVisible({ timeout: 30_000 })
   expect(await stored()).toEqual([{ enabled: true, threshold_hours: 1, approval_reference: 'TEST-ONLY' }])
   await card.getByRole('button', { name: 'Desactivar' }).click()

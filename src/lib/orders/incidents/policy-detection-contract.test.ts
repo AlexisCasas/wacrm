@@ -72,7 +72,8 @@ describe('F3-01B: configuration, simulation and periodic runner stay off', () =>
   })
 
   it('is reachable only through the policy modules', () => {
-    expect(applicationFiles(/logistics_policy_/).sort()).toEqual(['src/lib/orders/incidents/policy-rules.ts', 'src/lib/orders/incidents/policy-runner.ts'])
+    // database calls only: comments may name the migrations
+    expect(applicationFiles(/\.(from|rpc)\(\s*'[a-z_]*logistics_policy_/).sort()).toEqual(['src/lib/orders/incidents/policy-rules.ts', 'src/lib/orders/incidents/policy-runner.ts'])
     // no route or screen can switch the periodic runner on
     for (const file of applicationFiles(/logistics_policy_runner_accounts/)) {
       expect(readFileSync(resolve(process.cwd(), file), 'utf8')).not.toMatch(/logistics_policy_runner_accounts'\)\s*\.(insert|update|upsert|delete)/)

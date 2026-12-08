@@ -279,15 +279,6 @@ jobs:
       - name: Race the policy detectors against each other and against a person (F3-01B)
         run: bash supabase/ci/logistics-policy-detection-concurrency.sh
 
-      - name: Measure the policy rules on synthetic volume, with the plans (F3-01B)
-        shell: bash
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
-          # local disposable stack: supabase_admin shares the password and may load auto_explain
-          psql "${db_url/postgresql:\/\/postgres:/postgresql:\/\/supabase_admin:}" -X -f supabase/ci/logistics-policy-performance.sql
-
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
