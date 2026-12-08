@@ -687,7 +687,7 @@
     {
       "new_version": "20270115000003",
       "new_file": "20270115000003_shalom_voucher_destination_approval.sql",
-      "sha256": "c01160207bd0f650f7910e34e8f8906f4e07b3cce9a22c3842561c472b454853",
+      "sha256": "56db0a9494bdcf8c606345c21d7bc1b6083868e54c8e1f66976fd34d50870b0b",
       "depends_on": [
         "20270115000002",
         "20261206000000",

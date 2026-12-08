@@ -261,7 +261,7 @@ BEGIN
    END IF;
    IF NOT COALESCE((SELECT shalom_voucher_destination_change_enabled
                     FROM public.order_logistics_settings WHERE account_id=p_account),false) THEN
-     RETURN jsonb_build_object('ok',false,'reason','destination_change_disabled');
+     RETURN jsonb_build_object('ok',false,'reason','destination_change_requires_separate_approval');
    END IF;
    IF char_length(btrim(c.reviewed_destination)) NOT BETWEEN 1 AND 150 THEN
      RETURN jsonb_build_object('ok',false,'reason','invalid_destination');
