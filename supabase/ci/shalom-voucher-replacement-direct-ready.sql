@@ -12,6 +12,10 @@ DECLARE
   v_order uuid := gen_random_uuid();
   v_old_doc uuid := gen_random_uuid();
   v_candidate uuid := gen_random_uuid();
+  v_destination_candidate uuid := gen_random_uuid();
+  v_destination_hash text := encode(sha256(convert_to('ready-destination-corrected-synthetic','UTF8')),'hex');
+  v_shipment_version integer;
+  v_order_destination text;
   v_dispatch uuid := gen_random_uuid();
   v_log_version integer;
   v_hash_old text := encode(sha256(convert_to('ready-original-synthetic','UTF8')),'hex');
@@ -32,6 +36,8 @@ BEGIN
   INSERT INTO public.order_integration_settings(account_id,confirm_enabled,logistics_mvp_enabled,multiproduct_enabled)
     VALUES(v_acc,true,true,true) ON CONFLICT(account_id)
     DO UPDATE SET confirm_enabled=true,logistics_mvp_enabled=true;
+  INSERT INTO public.order_payment_settings(account_id,order_payments_enabled)
+    VALUES(v_acc,true) ON CONFLICT(account_id) DO UPDATE SET order_payments_enabled=true;
   INSERT INTO public.order_shipment_settings(account_id,shalom_tracking_enabled)
     VALUES(v_acc,true) ON CONFLICT(account_id) DO UPDATE SET shalom_tracking_enabled=true;
   INSERT INTO public.order_logistics_settings
@@ -110,5 +116,126 @@ BEGIN
     RAISE EXCEPTION 'historical sent proof missing';
   END IF;
   RAISE NOTICE 'PASS SHALOM-VR-04 READY: Processado, voucher-direct, new guide version and original SENT notice preserved';
+
+  -- VR-05: customer-approved NEW DESTINATION with the order already Procesado.
+  -- This uses only synthetic rows inside the enclosing transaction/ROLLBACK.
+  SELECT version INTO v_log_version FROM public.order_logistics WHERE order_id=v_order;
+  SELECT identifier_version INTO v_shipment_version FROM public.order_shipments WHERE order_id=v_order;
+  IF v_shipment_version IS DISTINCT FROM 2 THEN RAISE EXCEPTION 'VR05 fixture guide version'; END IF;
+  v_out:=public.stage_shalom_voucher_replacement(
+    v_acc,v_sup,v_order,v_destination_candidate,'vr05-destination-v3','customer_change',
+    format('account-%s/orders/%s/vouchers/%s/destination.pdf',v_acc,v_order,v_destination_candidate),
+    'destination.pdf','application/pdf',1000,v_destination_hash);
+  IF (v_out->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR05 staging: %',v_out; END IF;
+  v_out:=public.review_shalom_voucher_replacement(
+    v_acc,v_sup,v_order,v_destination_candidate,'12345888','XYZ888','Huancayo',1);
+  IF (v_out->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR05 review: %',v_out; END IF;
+
+  -- Fail-closed when the per-account destination gate is still OFF.
+  v_out:=public.authorize_shalom_voucher_destination(
+    v_acc,v_sup,v_order,v_destination_candidate,2,v_log_version,v_shipment_version,
+    'Cambio solicitado por el cliente y verificado',true);
+  IF (v_out->>'reason') IS DISTINCT FROM 'feature_disabled' THEN
+    RAISE EXCEPTION 'VR05 default OFF failed: %',v_out;
+  END IF;
+  UPDATE public.order_logistics_settings
+    SET shalom_voucher_destination_change_enabled=true WHERE account_id=v_acc;
+  v_out:=public.activate_shalom_voucher_replacement(
+    v_acc,v_sup,v_order,v_destination_candidate,2,v_log_version,v_shipment_version);
+  IF (v_out->>'reason') IS DISTINCT FROM 'destination_change_requires_separate_approval' THEN
+    RAISE EXCEPTION 'VR05 activation without separate approval: %',v_out;
+  END IF;
+  v_out:=public.authorize_shalom_voucher_destination(
+    v_acc,v_log,v_order,v_destination_candidate,2,v_log_version,v_shipment_version,
+    'El cliente confirmó cambiar la agencia de destino',true);
+  IF (v_out->>'reason') IS DISTINCT FROM 'supervisor_required' THEN
+    RAISE EXCEPTION 'VR05 logistics authorized new destination: %',v_out;
+  END IF;
+  v_out:=public.authorize_shalom_voucher_destination(
+    v_acc,v_sup,v_order,v_destination_candidate,2,v_log_version,v_shipment_version,
+    'El cliente confirmó cambiar la agencia de destino',false);
+  IF (v_out->>'reason') IS DISTINCT FROM 'reason_and_customer_ack_required' THEN
+    RAISE EXCEPTION 'VR05 missing customer attestation accepted: %',v_out;
+  END IF;
+  v_out:=public.authorize_shalom_voucher_destination(
+    v_acc,v_sup,v_order,v_destination_candidate,2,v_log_version,v_shipment_version,
+    'El cliente confirmó cambiar la agencia de destino',true);
+  IF (v_out->>'ok') IS DISTINCT FROM 'true' OR (v_out->>'changed') IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'VR05 supervisor approval: %',v_out;
+  END IF;
+  v_out:=public.authorize_shalom_voucher_destination(
+    v_acc,v_sup,v_order,v_destination_candidate,2,v_log_version,v_shipment_version,
+    'El cliente confirmó cambiar la agencia de destino',true);
+  IF (v_out->>'changed') IS DISTINCT FROM 'false' THEN
+    RAISE EXCEPTION 'VR05 idempotent authorization replay: %',v_out;
+  END IF;
+  SELECT destination INTO v_order_destination FROM public.order_confirmations WHERE id=v_order;
+  IF v_order_destination <> 'Lima' OR
+    (SELECT voucher_document_id FROM public.order_logistics WHERE order_id=v_order) IS DISTINCT FROM v_candidate THEN
+    RAISE EXCEPTION 'VR05 authorization incorrectly applied the destination or voucher';
+  END IF;
+
+  -- Re-review invalidates a previous approval bound to candidate row_version.
+  v_out:=public.review_shalom_voucher_replacement(
+    v_acc,v_sup,v_order,v_destination_candidate,'12345888','XYZ888','Arequipa',2);
+  IF (v_out->>'row_version') IS DISTINCT FROM '3' THEN
+    RAISE EXCEPTION 'VR05 version bump after changing reviewed destination: %',v_out;
+  END IF;
+  v_out:=public.activate_shalom_voucher_replacement(
+    v_acc,v_sup,v_order,v_destination_candidate,3,v_log_version,v_shipment_version);
+  IF (v_out->>'reason') IS DISTINCT FROM 'destination_change_requires_separate_approval' THEN
+    RAISE EXCEPTION 'VR05 stale authorization accepted after new review: %',v_out;
+  END IF;
+  v_out:=public.authorize_shalom_voucher_destination(
+    v_acc,v_sup,v_order,v_destination_candidate,3,v_log_version,v_shipment_version,
+    'El cliente ratificó el nuevo destino Arequipa',true);
+  IF (v_out->>'ok') IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'VR05 current authorization: %',v_out;
+  END IF;
+
+  -- Existing payments/edit gate prevents any edit if not enabled. The failure
+  -- must not alter the original voucher, destination or order status.
+  UPDATE public.order_payment_settings SET order_payments_enabled=false WHERE account_id=v_acc;
+  BEGIN
+    PERFORM public.activate_shalom_voucher_replacement(
+      v_acc,v_sup,v_order,v_destination_candidate,3,v_log_version,v_shipment_version);
+    RAISE EXCEPTION 'VR05 unexpectedly activated without order edit permission';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  IF (SELECT destination FROM public.order_confirmations WHERE id=v_order) <> 'Lima' OR
+     (SELECT voucher_document_id FROM public.order_logistics WHERE order_id=v_order) IS DISTINCT FROM v_candidate THEN
+    RAISE EXCEPTION 'VR05 failure did not preserve original state';
+  END IF;
+  UPDATE public.order_payment_settings SET order_payments_enabled=true WHERE account_id=v_acc;
+  v_out:=public.activate_shalom_voucher_replacement(
+    v_acc,v_sup,v_order,v_destination_candidate,3,v_log_version,v_shipment_version);
+  IF (v_out->>'ok') IS DISTINCT FROM 'true' OR (v_out->>'changed') IS DISTINCT FROM 'true'
+     OR (v_out->>'destination_changed') IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'VR05 atomic activation: %',v_out;
+  END IF;
+  IF (SELECT destination FROM public.order_confirmations WHERE id=v_order) <> 'Arequipa'
+    OR (SELECT status FROM public.order_logistics WHERE order_id=v_order) <> 'ready_for_dispatch'
+    OR (SELECT voucher_document_id FROM public.order_logistics WHERE order_id=v_order)
+       IS DISTINCT FROM v_destination_candidate
+    OR (SELECT tracking_number||'/'||tracking_code||'/'||identifier_version
+        FROM public.order_shipments WHERE order_id=v_order) IS DISTINCT FROM '12345888/XYZ888/3'
+    OR public.order_voucher_notice_sent(v_acc,v_order) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'VR05 after activation destination/Processado/guide invariant';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.order_edits e WHERE e.account_id=v_acc
+     AND e.order_id=v_order AND e.changes->'destination'->>'old'='Lima'
+     AND e.changes->'destination'->>'new'='Arequipa') THEN
+    RAISE EXCEPTION 'VR05 existing order_edits audit was not written';
+  END IF;
+  IF (SELECT count(*) FROM public.order_voucher_destination_authorizations a
+      WHERE a.candidate_id=v_destination_candidate) <> 2 THEN
+    RAISE EXCEPTION 'VR05 authorization audit not append-only';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.order_customer_template_dispatches d
+      WHERE d.order_id=v_order AND d.voucher_document_id=v_destination_candidate) THEN
+    RAISE EXCEPTION 'VR05 fake V3 send created';
+  END IF;
+  RAISE NOTICE 'PASS SHALOM-VR-05 DESTINATION: supervisor approval, stale rejection, rollback, audited atomic edit, Procesado and guide preserved';
+
 END $$;
 ROLLBACK;
