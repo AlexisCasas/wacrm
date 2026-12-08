@@ -2,26 +2,11 @@ name: F3-NR-02 staged management schema QA (disposable, rollback)
 on:
   pull_request:
     paths:
-      - 'supabase/staged/non_pickup_case_management_DRAFT.sql'
-      - 'supabase/staged/late_cancellation_review_notes_DRAFT.sql'
-      - 'supabase/staged/recovered_physical_reservations_DRAFT.sql'
-      - 'supabase/ci/recovered-physical-reservations-staged-test.sql'
-      - 'supabase/ci/recovered-physical-reservations-concurrency.sh'
-      - 'supabase/staged/recovery_resale_link_DRAFT.sql'
+      - 'supabase/staged/**'
+      - 'supabase/ci/non-pickup-*'
+      - 'supabase/ci/late-cancellation-review-*'
+      - 'supabase/ci/recovered-physical-reservations-*'
       - 'supabase/ci/recovery-resale-link-staged-test.sql'
-      - 'supabase/staged/late_cancellation_review_note_rpc_DRAFT.sql'
-      - 'supabase/ci/late-cancellation-review-staged-test.sql'
-      - 'supabase/ci/non-pickup-management-staged-test.sql'
-      - 'supabase/staged/non_pickup_case_actions_DRAFT.sql'
-      - 'supabase/staged/non_pickup_case_open_DRAFT.sql'
-      - 'supabase/ci/non-pickup-actions-staged-test.sql'
-      - 'supabase/ci/non-pickup-case-open-staged-test.sql'
-      - 'supabase/ci/non-pickup-actions-schema-parse-test.sql'
-      - 'supabase/ci/non-pickup-actions-concurrency.sh'
-      - 'supabase/staged/non_pickup_case_read_access_DRAFT.sql'
-      - 'supabase/ci/non-pickup-read-access-staged-test.sql'
-      - 'supabase/staged/20261223000000_non_pickup_age_read.sql'
-      - 'supabase/ci/non-pickup-age-read-staged-test.sql'
       - '.github/workflows/f3-non-pickup-schema-qa.yml'
       - 'supabase/migrations/**'
   workflow_dispatch:
@@ -48,20 +33,17 @@ jobs:
           # Pending business decisions must never be bypassed by merging
           # staged DDL as an active migration. These checks do not approve it.
           for candidate in \
-            supabase/staged/non_pickup_case_management_DRAFT.sql \
             supabase/staged/late_cancellation_review_notes_DRAFT.sql \
             supabase/staged/late_cancellation_review_note_rpc_DRAFT.sql \
             supabase/staged/recovered_physical_reservations_DRAFT.sql \
             supabase/staged/recovery_resale_link_DRAFT.sql; do
             test -f "$candidate" || { echo "MISSING_STAGED_REVIEW: $candidate"; exit 1; }
           done
-          test -f supabase/ci/non-pickup-management-staged-test.sql
           test -f supabase/ci/late-cancellation-review-staged-test.sql
           test -f supabase/ci/recovered-physical-reservations-staged-test.sql
           test -f supabase/ci/recovery-resale-link-staged-test.sql
           if find supabase/migrations -maxdepth 1 -type f \
-              \( -iname '*non_pickup_case_management*' \
-              -o -iname '*late_cancellation_review_notes*' \
+              \( -iname '*late_cancellation_review_notes*' \
               -o -iname '*late_cancellation_review_note_rpc*' \
               -o -iname '*recovered_physical_reservations*' \
               -o -iname '*recovery_resale_link*' \) | grep -q .; then
@@ -71,7 +53,8 @@ jobs:
         run: supabase db start
       - name: Replay baseline migrations against synthetic database
         run: supabase db reset --local --no-seed
-      - name: Check DRAFT SQL in transaction and ROLLBACK
+      - name: Non-pickup tracking on the real migration - D+19/20/29/30, roles, accounts, evidence, no side effects (ROLLBACK)
+        id: nr_tracking
         run: |
           set -euo pipefail
           if ! command -v psql >/dev/null; then
@@ -80,84 +63,17 @@ jobs:
           fi
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "non-loopback database prohibited"; exit 1; }
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-management-staged-test.sql
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-actions-schema-parse-test.sql
-      - name: Exercise staged actions with synthetic users and rollback
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-actions-staged-test.sql
-      - name: NR03 read RLS · prepare synthetic schema and fixtures (ROLLBACK)
-        id: nr03_setup
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          log="$RUNNER_TEMP/f3-nr03-setup.log"
-          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -v NR_STAGE=setup -f supabase/ci/non-pickup-read-access-staged-test.sql >"$log" 2>&1; then
-            echo "F3_NR03_SETUP=FAIL"
-            # A short scrubbed SQL diagnostic is exposed as the name of the next
-            # Actions step, which makes it inspectable via the GitHub jobs API.
-            hint="$(grep -m1 -E 'ERROR:|psql:.*error:' "$log" | sed -E 's/[^a-zA-Z0-9 _:.()=-]/ /g' | cut -c1-130 || true)"
+          log="$RUNNER_TEMP/f3-nr-tracking.log"
+          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-tracking-test.sql >"$log" 2>&1; then
+            hint="$(grep -m1 -E 'ERROR:|psql:.*error:' "$log" | sed -E 's/[^a-zA-Z0-9 _:.()=,+-]/ /g' | cut -c1-160 || true)"
             echo "failure_hint=${hint:-SQL_ERROR_UNAVAILABLE}" >> "$GITHUB_OUTPUT"
-            # Never emit database URLs/keys. CI uses only synthetic data.
-            grep -E 'NR03_CHECKPOINT|ERROR:|CONTEXT:|psql:|FATAL:' "$log" | tail -n 28 | sed -E 's@(postgres(ql)?://[^[:space:]]+|eyJ[A-Za-z0-9_.-]+|sb_secret_[A-Za-z0-9_-]+)@[REDACTED]@g' || true
-            echo "NR03 setup failed before authorized/denied RLS assertions; consult the step's sanitized error." >> "$GITHUB_STEP_SUMMARY"
+            grep -E 'ERROR:|CONTEXT:|psql:|FATAL:' "$log" | tail -n 20
             exit 1
           fi
-          echo "F3_NR03_SETUP=PASS"
-      - name: NR03 setup SQL error · ${{ steps.nr03_setup.outputs.failure_hint }}
-        if: ${{ failure() && steps.nr03_setup.outcome == 'failure' }}
-        run: echo "NR03_READ_SETUP_DIAGNOSTIC_CAPTURED"
-      - name: NR03 read RLS · authorized Logistics, Supervisor and cross-account isolation (ROLLBACK)
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -v NR_STAGE=allowed -f supabase/ci/non-pickup-read-access-staged-test.sql
-      - name: NR03 read RLS · deny viewer, deny writes and disabled account (ROLLBACK)
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -v NR_STAGE=denied -f supabase/ci/non-pickup-read-access-staged-test.sql
-      - name: NR04 SQL delimiter preflight (fail before PostgreSQL)
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          s = Path('supabase/ci/non-pickup-age-read-staged-test.sql').read_text()
-          assert '\nEND $;' not in s and '\nDO $\n' not in s, 'incomplete dollar quote'
-          assert s.count('DO $$') == 2
-          assert s.count('END; $$;') == 2
-          assert s.count('DO $nr04$') == 1 and s.count('$nr04$;') == 1
-          print('NR04_SQL_DELIMITERS=PASS')
-          PY
-      - name: Verify staged D+20/D+30 SQL permissions and rollback (no real accounts)
-        id: nr04_age
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" {gsub(/"/, "", $2); print $2}')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          log="$RUNNER_TEMP/f3-nr04-age.log"
-          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-age-read-staged-test.sql >"$log" 2>&1; then
-            echo "NR04_AGE_SQL=FAIL"
-            hint="$(grep -m1 -E 'ERROR:|psql:.*error:' "$log" | sed -E 's/[^a-zA-Z0-9 _:.()=-]/ /g' | cut -c1-130 || true)"
-            echo "nr04_failure_hint=${hint:-SQL_ERROR_UNAVAILABLE}" >> "$GITHUB_OUTPUT"
-            grep -E 'ERROR:|CONTEXT:|psql:|FATAL:|NR04' "$log" | tail -n 28 | sed -E 's@(postgres(ql)?://[^[:space:]]+|eyJ[A-Za-z0-9_.-]+|sb_secret_[A-Za-z0-9_-]+)@[REDACTED]@g' || true
-            exit 1
-          fi
-          echo "NR04_AGE_SQL=PASS"
-      - name: NR04 SQL error · ${{ steps.nr04_age.outputs.nr04_failure_hint }}
-        if: ${{ failure() && steps.nr04_age.outcome == 'failure' }}
-        run: echo "NR04_SQL_ERROR_CAPTURED"
-      - name: Validate disabled-by-default case opener in disposable DB (ROLLBACK)
-        run: |
-          set -euo pipefail
-          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
-          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-case-open-staged-test.sql
+          echo "F3_NR_TRACKING=PASS"
+      - name: Non-pickup SQL error · ${{ steps.nr_tracking.outputs.failure_hint }}
+        if: ${{ failure() && steps.nr_tracking.outcome == 'failure' }}
+        run: echo "NR_TRACKING_DIAGNOSTIC_CAPTURED"
       - name: F3-03B staged review-notes schema, RLS and rollback (disposable)
         id: f303b_notes
         run: |

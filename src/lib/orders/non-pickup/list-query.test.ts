@@ -3,16 +3,17 @@ import { NON_PICKUP_MAX_PAGE_LIMIT, parseNonPickupListQuery } from './list-query
 
 const uuid = '11111111-2222-4333-8444-555555555555'
 const parse = (q = '') => parseNonPickupListQuery(new URLSearchParams(q))
+const none = { status: null, assignee: null, carrier: null, search: null, from: null, to: null }
 
 describe('F3-NR-04: strict query contract for a future paginated read API', () => {
   it('defaults to active and a bounded page without a client-supplied account', () => {
-    expect(parse()).toEqual({ ok: true, filter: 'active', limit: 25, cursor: null })
+    expect(parse()).toEqual({ ok: true, filter: 'active', limit: 25, cursor: null, ...none })
   })
 
   it.each(['active', 'review_offer', 'abandonment_review', 'resolved', 'requires_review'])(
     'allows the published %s view', filter => {
       expect(parse(`filter=${filter}&limit=50&cursor=${uuid}`)).toEqual({
-        ok: true, filter, limit: NON_PICKUP_MAX_PAGE_LIMIT, cursor: uuid,
+        ok: true, filter, limit: NON_PICKUP_MAX_PAGE_LIMIT, cursor: uuid, ...none,
       })
     },
   )

@@ -2,14 +2,15 @@
 
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Ban, ClipboardList, PackageSearch, ShieldAlert } from "lucide-react";
+import { Ban, CalendarClock, ClipboardList, PackageSearch, ShieldAlert } from "lucide-react";
 
-type Section = "incidents" | "no-pickup" | "late-cancellations" | "candidates";
+type Section = "incidents" | "no-pickup" | "tracking" | "late-cancellations" | "candidates";
 
 // UX only: navigation does not change feature flags, account access or business actions.
 const sections = [
   { id: "incidents", href: "/logistics-audit", label: "allIncidentsLink", Icon: ShieldAlert },
   { id: "no-pickup", href: "/logistics-audit/no-pickup", label: "noPickupLink", Icon: PackageSearch },
+  { id: "tracking", href: "/logistics-audit/non-pickup-aging", label: "nonPickupTrackingLink", Icon: CalendarClock },
   { id: "late-cancellations", href: "/logistics-audit/late-cancellations", label: "lateCancellationsLink", Icon: Ban },
   { id: "candidates", href: "/logistics-audit/candidates", label: "recoveryCandidatesLink", Icon: ClipboardList },
 ] as const;

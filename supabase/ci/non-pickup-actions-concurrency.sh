@@ -9,8 +9,6 @@ db_url="$(supabase status -o env | awk -F= '$1=="DB_URL" {gsub(/"/,"",$2);print 
 q() { psql "$db_url" -X -qAt -v ON_ERROR_STOP=1 -c "$1"; }
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/staged/non_pickup_case_management_DRAFT.sql
-psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/staged/non_pickup_case_actions_DRAFT.sql
 sup="$(q 'SELECT gen_random_uuid()')"
 logi="$(q 'SELECT gen_random_uuid()')"
 q "INSERT INTO auth.users(id,email) VALUES ('$sup','nr02-race-sup@example.invalid'),('$logi','nr02-race-logistics@example.invalid')"
@@ -24,15 +22,20 @@ VALUES ('$account',TRUE,TRUE)
 ON CONFLICT(account_id) DO UPDATE SET logistics_mvp_enabled=TRUE;
 INSERT INTO public.non_pickup_case_settings(account_id,enabled) VALUES ('$account',TRUE)"
 new_case() {
-q "INSERT INTO public.non_pickup_cases
-(account_id,order_id,identifier_version,destination_episode,arrival_date,arrival_basis,management_status)
-VALUES ('$account',gen_random_uuid(),1,1,'2026-07-02','calendar_date','in_review') RETURNING id"
+local n="$1" contact conv order
+contact="$(q 'SELECT gen_random_uuid()')"; conv="$(q 'SELECT gen_random_uuid()')"; order="$(q 'SELECT gen_random_uuid()')"
+q "INSERT INTO public.contacts(id,user_id,account_id,phone,name) VALUES ('$contact','$sup','$account','5199966000$n','race');
+INSERT INTO public.conversations(id,user_id,account_id,contact_id) VALUES ('$conv','$sup','$account','$contact');
+INSERT INTO public.order_confirmations(id,account_id,conversation_id,customer_name,phone,product,quantity,price,destination,seller_name,confirmed_by_name,request_key,delivery_status)
+VALUES ('$order','$account','$conv','race','900000000','item',1,10,'Lima','s','s','NR-race-$n','held')"
+q "INSERT INTO public.non_pickup_cases(account_id,order_id,guide_hash,guide_masked,arrival_date,arrival_basis)
+VALUES ('$account','$order','racehash000$n','***','2026-07-02','calendar_date') RETURNING id"
 }
-one="$(new_case | tail -n1)"
-two="$(new_case | tail -n1)"
+one="$(new_case 1 | tail -n1)"
+two="$(new_case 2 | tail -n1)"
 [[ "$one" =~ ^[0-9a-f-]{36}$ && "$two" =~ ^[0-9a-f-]{36}$ ]] || fail "bad case fixture"
 action() {
-printf "SELECT public.apply_non_pickup_case_action('%s','%s','%s','%s',1,'%s','operator reviewed case',NULL)::text" "$account" "$1" "$2" "$3" "$4"
+printf "SELECT public.apply_non_pickup_case_action('%s','%s','%s','%s',1,'%s','operator reviewed case',%s)::text" "$account" "$1" "$2" "$3" "$4" "${5:-NULL}"
 }
 race() {
 local name="$1" a="$2" b="$3" waited=0 started=0 pid_a pid_b
@@ -62,7 +65,7 @@ echo "PASS $name concurrent lock"
 }
 field() { jq -r --arg key "$2" '.[$key] // empty' <"$tmp/$1"; }
 assert() { [[ "$2" == "$3" ]] || fail "$1 wanted $3 got $2"; }
-race stale "$(action "$logi" "$one" nr02-race-a1 mark_offered)" "$(action "$sup" "$one" nr02-race-b1 refer)"
+race stale "$(action "$logi" "$one" nr02-race-a1 mark_offered)" "$(action "$sup" "$one" nr02-race-b1 refer "'$logi'")"
 assert "first offer" "$(field a status)" offered
 assert "second stale" "$(field b reason)" stale_version
 assert "one write" "$(q "SELECT count(*) FROM public.non_pickup_case_events WHERE case_id='$one'")" 1

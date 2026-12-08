@@ -1,22 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { availableNonPickupActions } from './action-options'
 
-describe('F3 NR02 safety-gated manual action UI', () => {
-  it('offers only legal non-physical, non-financial actions for open cases', () => {
-    expect(availableNonPickupActions('in_review')).toEqual(['mark_offered', 'refer', 'start_return', 'resolve'])
-    expect(availableNonPickupActions('offered')).toEqual(['refer', 'start_return', 'resolve'])
-    expect(availableNonPickupActions('referred')).toEqual(['mark_offered', 'start_return', 'resolve'])
+describe('F3-02 actions offered by the screen', () => {
+  it('offers management actions on open cases', () => {
+    expect(availableNonPickupActions('in_review', 'logistics')).toEqual(['mark_offered', 'refer', 'start_return', 'resolve'])
+    expect(availableNonPickupActions('offered', 'logistics')).toEqual(['refer', 'start_return', 'resolve'])
+    expect(availableNonPickupActions('referred', 'logistics')).toEqual(['mark_offered', 'refer', 'start_return', 'resolve'])
   })
-  it('keeps return in transit blocked and lets returned cases close', () => {
-    expect(availableNonPickupActions('in_return')).toEqual([])
-    expect(availableNonPickupActions('returned')).toEqual(['resolve'])
+  it('lets Logistics confirm the physical return and a Supervisor close it only as an exception', () => {
+    expect(availableNonPickupActions('in_return', 'logistics')).toEqual(['confirm_return'])
+    expect(availableNonPickupActions('in_return', 'supervisor')).toEqual(['resolve'])
+    expect(availableNonPickupActions('returned', 'logistics')).toEqual(['resolve'])
   })
-  it('cannot change solved cases, create cases, validate receipts or reopen cases', () => {
-    expect(availableNonPickupActions(null)).toEqual([])
-    expect(availableNonPickupActions('resolved')).toEqual([])
-    for (const status of ['in_review','offered','referred','in_return','returned','resolved'] as const) {
-      expect(availableNonPickupActions(status)).not.toContain('confirm_return')
-      expect(availableNonPickupActions(status)).not.toContain('reopen')
-    }
+  it('reopens only as Supervisor and never offers anything without a case', () => {
+    expect(availableNonPickupActions('resolved', 'logistics')).toEqual([])
+    expect(availableNonPickupActions('resolved', 'supervisor')).toEqual(['reopen'])
+    expect(availableNonPickupActions(null, 'supervisor')).toEqual([])
   })
 })

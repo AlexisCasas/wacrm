@@ -6,8 +6,7 @@ import { readJsonObject, respond } from '@/lib/orders/logistics/http'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 import { applyNonPickupAction } from '@/lib/orders/non-pickup/action-service'
 
-// POST only. No matching UI action until migrations, receipt evidence and QA
-// are approved. Uses the session's account and actor, never browser identity.
+// POST only. Uses the session's account and actor, never browser identity.
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const refused = refuseCrossOrigin(request)

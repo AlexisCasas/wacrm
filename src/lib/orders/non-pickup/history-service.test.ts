@@ -9,7 +9,7 @@ vi.mock('@/lib/orders/logistics/access', () => ({
 
 const caseId = '11111111-2222-4333-8444-555555555555'
 const opened = { case_id: caseId, version: 1, action: 'opened', from_status: null,
-  to_status: 'in_review', actor_user_id: 'private-actor', actor_area: 'logistics',
+  to_status: 'in_review', actor_user_id: 'private-actor', actor_area: 'logistics', actor_name: 'Operador', assigned_name: null,
   reason: 'Seguimiento iniciado', created_at: '2026-12-05T12:00:00Z' }
 const offered = { ...opened, version: 2, action: 'mark_offered', from_status: 'in_review',
   to_status: 'offered', reason: 'Oferta coordinada' }

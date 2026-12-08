@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "scope": "phase-three-final",
+  "note": "Additive, every account OFF by default. Not applied to any environment; needs its own production approval. Numbered after the production line (max 20261231000010).",
+  "migrations": [
+    {
+      "version": "20270101000000",
+      "file": "20270101000000_non_pickup_tracking.sql",
+      "sha256": "c89790668e7213a314e361882235e9858e2997d137ae111ee15e73601b059910"
+    }
+  ]
+}

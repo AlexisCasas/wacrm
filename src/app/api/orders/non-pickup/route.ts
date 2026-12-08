@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { respond } from '@/lib/orders/logistics/http'
 import { readNonPickupCases } from '@/lib/orders/non-pickup/read-service'
 
-// GET /api/orders/non-pickup?filter=active|review_offer|abandonment_review|resolved|requires_review&limit=&cursor=
+// GET /api/orders/non-pickup?filter=active|review_offer|abandonment_review|resolved|requires_review&status=&assignee=&carrier=&q=&from=&to=&limit=&cursor=
 // Read-only, disabled by default. Account and permissions are resolved on server.
 export async function GET(request: Request) {
   try {

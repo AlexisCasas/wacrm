@@ -37,14 +37,15 @@ describe('F3-NR-02 fail-closed server action boundary', () => {
     expect(d.rpc).toHaveBeenCalledWith('apply_non_pickup_case_action', {
       p_account: d.ctx.accountId, p_actor: d.ctx.userId, p_case: caseId,
       p_request_key: payload.request_key, p_expected_version: 1,
-      p_action: 'mark_offered', p_reason: payload.reason, p_physical_receipt: null,
+      p_action: 'mark_offered', p_reason: payload.reason, p_assignee: null,
     })
   })
-  it('does not allow physical return without verified evidence source', async () => {
+  it('does not accept a physical return without its evidence file, nor a referral without a colleague', async () => {
     const d = deps(true)
-    const r = await applyNonPickupAction(d.ctx, d.admin as never, caseId,
-      { ...payload, action: 'confirm_return', physical_receipt_id: caseId })
-    expect(r).toMatchObject({ ok: false, status: 403 })
+    expect(await applyNonPickupAction(d.ctx, d.admin as never, caseId, { ...payload, action: 'confirm_return' }))
+      .toMatchObject({ ok: false, status: 400 })
+    expect(await applyNonPickupAction(d.ctx, d.admin as never, caseId, { ...payload, action: 'refer' }))
+      .toMatchObject({ ok: false, status: 400 })
     expect(d.rpc).not.toHaveBeenCalled()
   })
   it('maps conflicting versions to 409 and does not invent a successful write', async () => {

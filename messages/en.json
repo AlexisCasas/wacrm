@@ -3705,6 +3705,7 @@
     "lateCancellationsLink": "Late cancellations",
     "recoveryCandidatesLink": "Recovery review",
     "noPickupLink": "Uncollected orders",
+    "nonPickupTrackingLink": "D+20 / D+30 follow-up",
     "allIncidentsLink": "All incidents",
     "navigation": "Logistics audit sections",
     "noPickupEmpty": "There are no uncollected-order incidents.",

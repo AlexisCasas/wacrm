@@ -33,6 +33,12 @@ describe('F3-NR-02: management transitions are independent from order and financ
     expect(go({ current: 'offered', action: 'resolve' })).toEqual({ ok: true, to: 'resolved', requiresEvent: true })
   })
 
+  it('lets only a Supervisor close a return still in transit, and lets a referred case change hands', () => {
+    expect(go({ current: 'in_return', action: 'resolve', area: 'supervisor' })).toMatchObject({ ok: true, to: 'resolved' })
+    expect(go({ current: 'in_return', action: 'mark_offered', area: 'supervisor' })).toEqual({ ok: false, reason: 'invalid_transition' })
+    expect(go({ current: 'referred', action: 'refer' })).toMatchObject({ ok: true, to: 'referred' })
+  })
+
   it('requires a Supervisor to reopen a resolved case with an explanation', () => {
     expect(go({ current: 'resolved', action: 'reopen', area: 'logistics' }))
       .toEqual({ ok: false, reason: 'supervisor_required' })

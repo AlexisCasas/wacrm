@@ -41,7 +41,7 @@ export async function readNonPickupHistory(
   if (!found) return fail(404, 'not_found')
 
   let query = ctx.supabase.from('non_pickup_case_events')
-    .select('case_id,version,action,from_status,to_status,actor_user_id,actor_area,reason,created_at')
+    .select('case_id,version,action,from_status,to_status,actor_user_id,actor_name,actor_area,assigned_name,reason,created_at')
     .eq('account_id', ctx.accountId).eq('case_id', caseId)
   if (before !== null) query = query.lt('version', before)
   const { data, error } = await query.order('version', { ascending: false }).limit(limit + 1)

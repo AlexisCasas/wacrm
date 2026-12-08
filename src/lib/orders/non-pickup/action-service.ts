@@ -1,11 +1,11 @@
 // F3-NR-02: isolated, feature-gated server action boundary.
-// Relies on the separately staged apply_non_pickup_case_action RPC.
+// Relies on apply_non_pickup_case_action (migration 20270101000000).
 // Never touches orders, shipments, payments, templates, stock or messages.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountContext } from '@/lib/auth/account'
-import { resolveLogisticsAccess, denyUnlessLogisticsInDatabase } from '@/lib/orders/logistics/access'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { parseNonPickupAction } from './action-input'
+import { refuseNonPickup } from './gate'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 type ActionResult = { ok: boolean; changed?: boolean; replayed?: boolean; reason?: string; status?: string; row_version?: number; case_id?: string }
@@ -19,22 +19,8 @@ export async function applyNonPickupAction(
   if (!UUID.test(caseId)) return fail(400, 'invalid_case_id')
   const parsed = parseNonPickupAction(raw)
   if (!parsed.ok) return fail(400, parsed.reason)
-  const access = await resolveLogisticsAccess(ctx)
-  if (access.kind !== 'ok') return fail(403, access.kind === 'disabled' ? 'feature_disabled' : 'operational_role_required')
-  const denied = await denyUnlessLogisticsInDatabase(ctx)
-  if (denied) return fail(denied.status, denied.error)
-
-  // Server-only lookup; missing table, missing row or error = disabled.
-  const { data: setting, error: settingError } = await admin
-    .from('non_pickup_case_settings')
-    .select('enabled')
-    .eq('account_id', ctx.accountId)
-    .maybeSingle()
-  if (settingError || (setting as { enabled?: boolean } | null)?.enabled !== true) return fail(403, 'feature_disabled')
-
-  // Physical proof is not yet verifiable against an approved receipts source.
-  // Explicitly fail closed instead of trusting a browser-supplied UUID.
-  if (parsed.input.action === 'confirm_return') return fail(403, 'physical_evidence_verification_not_ready')
+  const refused = await refuseNonPickup(ctx, admin)
+  if (refused) return refused
 
   const { data, error } = await admin.rpc('apply_non_pickup_case_action', {
     p_account: ctx.accountId,
@@ -44,7 +30,7 @@ export async function applyNonPickupAction(
     p_expected_version: parsed.input.expectedVersion,
     p_action: parsed.input.action,
     p_reason: parsed.input.reason,
-    p_physical_receipt: null,
+    p_assignee: parsed.input.assigneeUserId,
   })
   if (error) {
     if (error.code === '42501') return fail(403, 'forbidden')
@@ -55,9 +41,10 @@ export async function applyNonPickupAction(
   if (!data || typeof data !== 'object' || Array.isArray(data)) return fail(500, 'internal_error')
   const response = data as Record<string, unknown>
   if (response.ok === false) {
-    if (response.reason === 'stale_version' || response.reason === 'invalid_transition') {
+    if (typeof response.reason === 'string' && ['stale_version', 'invalid_transition', 'invalid_assignee', 'newer_open_episode'].includes(response.reason)) {
       return fail(409, response.reason)
     }
+    if (response.reason === 'supervisor_required') return fail(403, 'supervisor_required')
     return fail(403, 'forbidden')
   }
   if (response.ok !== true || typeof response.case_id !== 'string' ||

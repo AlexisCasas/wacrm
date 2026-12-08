@@ -1,4 +1,4 @@
-// F3-NR-02: create a case only through the staged, independently gated RPC.
+// F3-02: create a case only through open_non_pickup_case (migration 20270101000000).
 // Never modifies orders, payments, receipts, shipments, stock or notifications.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountContext } from '@/lib/auth/account'

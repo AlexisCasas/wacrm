@@ -3,23 +3,24 @@ import { parseNonPickupAction } from './action-input'
 
 const valid = {
   action: 'refer', expected_version: 2, request_key: 'retry_safe_001',
-  reason: 'Derivado al responsable',
+  reason: 'Derivado al responsable', assignee_user_id: '4a1c69f4-7098-4b66-90c2-6268ab992070',
 }
-const receipt = '4a1c69f4-7098-4b66-90c2-6268ab992070'
+const colleague = '4a1c69f4-7098-4b66-90c2-6268ab992070'
 const parse = (more: Record<string, unknown>) => parseNonPickupAction({ ...valid, ...more })
 
 describe('F3-NR-02: strict action payload before the future server-side RPC', () => {
   it('accepts only a versioned, idempotent operation with a reason', () => {
     expect(parseNonPickupAction(valid)).toEqual({ ok: true, input: {
       action: 'refer', expectedVersion: 2, requestKey: 'retry_safe_001',
-      reason: 'Derivado al responsable', physicalReceiptId: null,
+      reason: 'Derivado al responsable', assigneeUserId: colleague,
     } })
   })
-  it('requires a verifiable receipt reference ONLY for confirming physical return', () => {
-    expect(parse({ action: 'confirm_return', physical_receipt_id: receipt }).ok).toBe(true)
-    expect(parse({ action: 'confirm_return' })).toEqual({ ok: false, reason: 'invalid_evidence' })
-    expect(parse({ physical_receipt_id: receipt })).toEqual({ ok: false, reason: 'invalid_evidence' })
-    expect(parse({ action: 'confirm_return', physical_receipt_id: 'https://example.org/receipt' })).toEqual({ ok: false, reason: 'invalid_evidence' })
+  it('requires a colleague ONLY to refer, and never confirms a physical return without its file', () => {
+    expect(parse({ assignee_user_id: undefined })).toEqual({ ok: false, reason: 'invalid_assignee' })
+    expect(parse({ assignee_user_id: 'someone' })).toEqual({ ok: false, reason: 'invalid_assignee' })
+    expect(parse({ action: 'resolve' })).toEqual({ ok: false, reason: 'invalid_assignee' })
+    expect(parse({ action: 'resolve', assignee_user_id: undefined }).ok).toBe(true)
+    expect(parse({ action: 'confirm_return', assignee_user_id: undefined })).toEqual({ ok: false, reason: 'invalid_action' })
   })
   it.each(['account_id', 'actor_user_id', 'operational_role', 'amount', 'refund', 'inventory', 'status'])(
     'rejects unauthorized client-supplied %s', key => {

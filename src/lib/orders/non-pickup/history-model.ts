@@ -12,7 +12,9 @@ export interface NonPickupStoredEvent {
   readonly from_status: NonPickupManagementStatus | null
   readonly to_status: NonPickupManagementStatus
   readonly actor_user_id: string
-  readonly actor_area: NonPickupOperatorArea | 'system'
+  readonly actor_name: string
+  readonly actor_area: NonPickupOperatorArea
+  readonly assigned_name: string | null
   readonly reason: string
   readonly created_at: string
 }
@@ -21,7 +23,9 @@ export interface NonPickupTimelineItem {
   readonly action: NonPickupStoredEvent['action']
   readonly from_status: NonPickupStoredEvent['from_status']
   readonly to_status: NonPickupManagementStatus
+  readonly actor_name: string
   readonly actor_area: NonPickupStoredEvent['actor_area']
+  readonly assigned_name: string | null
   readonly reason: string
   readonly created_at: string
 }
@@ -51,7 +55,8 @@ export function projectNonPickupTimeline(
       || (previous !== 0 && e.version !== previous + 1)
       || !ACTIONS.has(e.action) || !STATES.has(e.to_status)
       || (e.from_status !== null && !STATES.has(e.from_status))
-      || !['logistics', 'supervisor', 'system'].includes(e.actor_area)
+      || !['logistics', 'supervisor'].includes(e.actor_area)
+      || typeof e.actor_name !== 'string' || !e.actor_name
       || !e.actor_user_id || typeof e.reason !== 'string' || e.reason.trim().length < 1
       || e.reason.length > 500 || !Number.isFinite(Date.parse(e.created_at))
       || (previous !== 0 && e.from_status !== lastStatus)
@@ -63,7 +68,8 @@ export function projectNonPickupTimeline(
     items.push({
       version: e.version, action: e.action,
       from_status: e.from_status, to_status: e.to_status,
-      actor_area: e.actor_area, reason: e.reason.trim(), created_at: e.created_at,
+      actor_name: e.actor_name, actor_area: e.actor_area, assigned_name: e.assigned_name ?? null,
+      reason: e.reason.trim(), created_at: e.created_at,
     })
   }
   return { ok: true, items, latestVersion: previous }

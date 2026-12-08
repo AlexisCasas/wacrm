@@ -3705,6 +3705,7 @@
     "lateCancellationsLink": "Cancelaciones tardías",
     "recoveryCandidatesLink": "Revisión de recuperación",
     "noPickupLink": "Pedidos no recogidos",
+    "nonPickupTrackingLink": "Seguimiento D+20 / D+30",
     "allIncidentsLink": "Todas las incidencias",
     "navigation": "Secciones de auditoría logística",
     "noPickupEmpty": "No hay pedidos con incidencias de no recojo.",

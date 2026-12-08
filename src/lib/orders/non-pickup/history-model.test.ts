@@ -4,13 +4,13 @@ import { projectNonPickupTimeline, type NonPickupStoredEvent } from './history-m
 const CASE_ID = 'synthetic-case'
 const events: NonPickupStoredEvent[] = [
   { case_id: CASE_ID, version: 1, action: 'opened', from_status: null, to_status: 'in_review',
-    actor_user_id: 'operator-id-a', actor_area: 'logistics', reason: 'Iniciado por seguimiento',
+    actor_user_id: 'operator-id-a', actor_area: 'logistics', actor_name: 'Operador', assigned_name: null, reason: 'Iniciado por seguimiento',
     created_at: '2026-12-05T10:00:00Z' },
   { case_id: CASE_ID, version: 2, action: 'mark_offered', from_status: 'in_review', to_status: 'offered',
-    actor_user_id: 'operator-id-b', actor_area: 'logistics', reason: 'Oferta gestionada',
+    actor_user_id: 'operator-id-b', actor_area: 'logistics', actor_name: 'Operador', assigned_name: null, reason: 'Oferta gestionada',
     created_at: '2026-12-05T10:02:00Z' },
   { case_id: CASE_ID, version: 3, action: 'resolve', from_status: 'offered', to_status: 'resolved',
-    actor_user_id: 'operator-id-b', actor_area: 'supervisor', reason: 'Atendido',
+    actor_user_id: 'operator-id-b', actor_area: 'supervisor', actor_name: 'Supervisora', assigned_name: null, reason: 'Atendido',
     created_at: '2026-12-05T10:05:00Z' },
 ]
 

@@ -1,8 +1,8 @@
 import type { NonPickupManagementStatus } from './list-model'
 
-// F3-NR-02: draft, PURE transition guard for the shared Logistics queue.
+// F3-02: PURE transition guard for the shared Logistics queue.
 // No database, order/payment/shipment writes, messages, stock allocation or
-// external actions. The eventual server RPC MUST enforce these conditions
+// external actions. apply_non_pickup_case_action enforces these conditions
 // independently with session identity, RLS, version fencing and idempotency.
 // Business authorization for any financial adjustment or resale is separate.
 export type NonPickupOperatorArea = 'logistics' | 'supervisor'
@@ -76,12 +76,8 @@ export function evaluateNonPickupTransition(request: NonPickupTransitionRequest)
   if (current === 'returned' && action !== 'resolve') {
     return { ok: false, reason: 'invalid_transition' }
   }
-  if (current === 'in_return' && action !== 'resolve') {
-    return { ok: false, reason: 'invalid_transition' }
-  }
-  // A return still in transit cannot be closed as if its physical receipt
-  // were finished; a separate exception workflow may be designed later.
-  if (current === 'in_return' && action === 'resolve') {
+  // A return still in transit is closed only as a Supervisor exception (D-NR-02).
+  if (current === 'in_return' && !(action === 'resolve' && area === 'supervisor')) {
     return { ok: false, reason: 'invalid_transition' }
   }
   const target: Record<Exclude<NonPickupAction, 'reopen' | 'confirm_return'>, NonPickupManagementStatus> = {
@@ -91,7 +87,8 @@ export function evaluateNonPickupTransition(request: NonPickupTransitionRequest)
     resolve: 'resolved',
   }
   const to = target[action]
-  return to && current !== to
+  // Referring an already referred case hands it to another colleague.
+  return to && (current !== to || action === 'refer')
     ? { ok: true, to, requiresEvent: true }
     : { ok: false, reason: 'invalid_transition' }
 }
