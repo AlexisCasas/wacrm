@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { ambiguousMatchEvidence, type AmbiguousMatchEvidence } from '@/lib/orders/incidents/ambiguous-match-evidence'
+import { maybeRecordAud02Incident } from '@/lib/orders/incidents/aud02-record'
 import { advancedOrderIds, isCandidateSearchComplete, MAX_MATCH_CANDIDATES } from '@/lib/orders/logistics/candidate-search-capacity'
 
 import { denyUnlessLogisticsInDatabase, type LogisticsCaller } from '@/lib/orders/logistics/access'
@@ -150,6 +151,10 @@ export async function processBulkDocument(
 
   if (decision.kind === 'pending') {
     const evidence = ambiguousMatchEvidence(decision)
+    // The incident feature is OFF by default. When explicitly enabled,
+    // record the ambiguous voucher in F3-01C via its already-authorized
+    // service-only RPC; any audit outage must not block manual association.
+    if (evidence) await maybeRecordAud02Incident(admin, ctx, documentId, evidence)
     return { ok: true, status: 200, body: { outcome: 'pending', reason: decision.reason, ocr_error_code: null, candidates: await summarize(admin, ctx.accountId, decision.candidates), ...(evidence ? { audit_evidence: evidence } : {}) } }
   }
 
