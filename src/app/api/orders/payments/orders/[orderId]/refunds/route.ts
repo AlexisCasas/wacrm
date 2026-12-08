@@ -2,20 +2,21 @@ import { NextResponse } from 'next/server'
 
 import { toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { authorizeAdvance } from '@/lib/orders/advances/http'
 import { refuseCrossOrigin } from '@/lib/orders/incidents/same-origin'
 import { MAX_DOCUMENT_BYTES, UPLOAD_RATE_LIMIT } from '@/lib/orders/logistics/constants'
-import { authorizePayments, respondPayment } from '@/lib/orders/payments/http'
+import { respondPayment } from '@/lib/orders/payments/http'
 import { listCancellationRefunds, recordCancellationRefund } from '@/lib/orders/payments/refunds'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
-// F3-03: refunds made outside WACRM for a cancelled order. GET: Logistics / Supervisor. POST multipart: SUPERVISOR only
-// (file, request_key, amount, method, operation_number, refunded_on, note). No money is moved.
+// F3-03 / D03: refunds made outside WACRM. GET and POST: Logistics, Supervisor, Collections (the database checks again).
+// POST multipart: file, request_key, amount, method, operation_number, refunded_on, note. No money is moved.
 export async function GET(_request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
-    const auth = await authorizePayments()
+    const auth = await authorizeAdvance()
     if (!auth.ok) return auth.response
     const { orderId } = await params
-    return respondPayment(await listCancellationRefunds(auth.ctx, supabaseAdmin(), orderId, auth.isSupervisor))
+    return respondPayment(await listCancellationRefunds(auth.ctx, supabaseAdmin(), orderId, auth.area))
   } catch (error) {
     return toErrorResponse(error)
   }
@@ -25,9 +26,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ ord
   try {
     const refused = refuseCrossOrigin(request, undefined, 'multipart/form-data')
     if (refused) return refused
-    const auth = await authorizePayments()
+    const auth = await authorizeAdvance()
     if (!auth.ok) return auth.response
-    if (!auth.isSupervisor) return NextResponse.json({ error: 'supervisor_required' }, { status: 403 })
     const rate = checkRateLimit(`cancellation-refund:${auth.ctx.userId}`, UPLOAD_RATE_LIMIT)
     if (!rate.success) return rateLimitResponse(rate) as NextResponse
     if (Number(request.headers.get('content-length') ?? 0) > MAX_DOCUMENT_BYTES + 64 * 1024) {

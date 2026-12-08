@@ -2,8 +2,9 @@ import { NextResponse } from 'next/server'
 
 import { toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { authorizeAdvance } from '@/lib/orders/advances/http'
 import { refuseCrossOrigin } from '@/lib/orders/incidents/same-origin'
-import { authorizePayments, readJsonObject, respondPayment } from '@/lib/orders/payments/http'
+import { readJsonObject, respondPayment } from '@/lib/orders/payments/http'
 import { readRefundProof, voidCancellationRefund } from '@/lib/orders/payments/refunds'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
@@ -12,7 +13,7 @@ type Params = { params: Promise<{ orderId: string; refundId: string }> }
 // GET: short-lived link to the proof. POST { reason }: SUPERVISOR voids a wrong record (nothing is edited or deleted).
 export async function GET(_request: Request, { params }: Params) {
   try {
-    const auth = await authorizePayments()
+    const auth = await authorizeAdvance()
     if (!auth.ok) return auth.response
     const { orderId, refundId } = await params
     return respondPayment(await readRefundProof(auth.ctx, supabaseAdmin(), orderId, refundId))
@@ -25,9 +26,9 @@ export async function POST(request: Request, { params }: Params) {
   try {
     const refused = refuseCrossOrigin(request)
     if (refused) return refused
-    const auth = await authorizePayments()
+    const auth = await authorizeAdvance()
     if (!auth.ok) return auth.response
-    if (!auth.isSupervisor) return NextResponse.json({ error: 'supervisor_required' }, { status: 403 })
+    if (auth.area !== 'supervisor') return NextResponse.json({ error: 'supervisor_required' }, { status: 403 })
     const limit = checkRateLimit(`payments-actions:${auth.ctx.userId}`, { limit: 60, windowMs: 60_000 })
     if (!limit.success) return rateLimitResponse(limit) as NextResponse
     const body = await readJsonObject(request)

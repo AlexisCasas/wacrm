@@ -9,6 +9,7 @@ import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import { useAudioGuideEnabled } from "@/hooks/use-audio-guide-enabled";
 import { useConfirmedOrdersAccess } from "@/hooks/use-confirmed-orders-access";
+import { useAdvancesAccess } from "@/hooks/use-advances-access";
 import { useIncidentsInboxAccess } from "@/hooks/use-incidents-inbox-access";
 import {
   Bell,
@@ -32,6 +33,7 @@ import {
   Workflow,
   X,
   Zap,
+  Banknote,
 } from "lucide-react";
 import type { AccountRole } from "@/lib/auth/roles";
 
@@ -118,6 +120,8 @@ const adsResultsNavItem: NavItem = { href: "/ads-results", labelKey: "adsResults
 const confirmedOrdersNavItem: NavItem = { href: "/confirmed-orders", labelKey: "confirmedOrders", icon: PackageCheck };
 // F3-01C: additive menu entry, shown only when server authorises the session.
 const logisticsAuditNavItem: NavItem = { href: "/logistics-audit", labelKey: "logisticsAudit", icon: ShieldAlert };
+// For people without the audit area (the limited collections permission).
+const advancesNavItem: NavItem = { href: "/logistics-audit/advances", labelKey: "advances", icon: Banknote };
 
 const bottomNavItems = [
   { href: "/settings", labelKey: "settings", icon: Settings },
@@ -144,7 +148,9 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const withAudio = audioGuideEnabled ? [...baseNavItems, audioGuideNavItem] : baseNavItems;
   const incidentsInboxAllowed = useIncidentsInboxAccess();
   const withOrders = confirmedOrdersAllowed === true ? [...withAudio, confirmedOrdersNavItem] : withAudio;
-  const visibleNavItems = incidentsInboxAllowed === true ? [...withOrders, logisticsAuditNavItem] : withOrders;
+  const advancesAllowed = useAdvancesAccess();
+  const withAudit = incidentsInboxAllowed === true ? [...withOrders, logisticsAuditNavItem] : withOrders;
+  const visibleNavItems = incidentsInboxAllowed === false && advancesAllowed === true ? [...withAudit, advancesNavItem] : withAudit;
   // Only surface the account-name strip when it actually carries
   // information. A solo user's personal account is named after them
   // (the 017 signup trigger seeds it from `full_name`), so showing it

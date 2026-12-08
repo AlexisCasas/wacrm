@@ -35,6 +35,8 @@ export async function applyNonPickupAction(
   if (error) {
     if (error.code === '42501') return fail(403, 'forbidden')
     if (error.code === '22023') return fail(409, 'request_conflict')
+    // D03: the case stays open while the advance has no decision.
+    if (error.code === 'P0001' && error.message === 'advance_decision_pending') return fail(409, 'advance_decision_pending')
     console.error('[non-pickup] action RPC failed:', error.code)
     return fail(500, 'internal_error')
   }

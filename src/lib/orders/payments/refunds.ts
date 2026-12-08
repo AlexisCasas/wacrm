@@ -1,8 +1,11 @@
-// F3-03 (D-NR-03): record a refund that was made OUTSIDE WACRM for a cancelled order, with its proof. WACRM moves no money and edits no
-// payment, order or cancellation. Records are immutable; a Supervisor voids a wrong one with a reason. Off per account by default.
+// F3-03 / D03: record a refund that was made OUTSIDE WACRM, with its proof, for an order with a cancellation or follow-up case and a
+// 'yes' decision about the advance. WACRM moves no money and edits no payment, order or cancellation. Records are immutable; a
+// Supervisor voids a wrong one with a reason. Off per account by default.
 import { randomUUID } from 'node:crypto'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AccountContext } from '@/lib/auth/account'
+import { readAdvance } from '@/lib/orders/advances/service'
+import type { AdvanceArea } from '@/lib/orders/advances/types'
 import { MAX_DOCUMENT_BYTES, ORDER_DOCS_BUCKET, SIGNED_URL_TTL_SECONDS } from '@/lib/orders/logistics/constants'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isAllowedMime, safeFileName, sha256Hex, sniffMime } from '@/lib/orders/logistics/files'
@@ -11,7 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const KEY = /^[A-Za-z0-9_-]{8,100}$/
 const AMOUNT = /^\d{1,8}(\.\d{1,2})?$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
-const REFUSALS = ['order_not_cancelled', 'refund_not_required', 'duplicate_refund', 'exceeds_paid']
+const REFUSALS = ['no_advance_case', 'refund_not_required', 'unreconciled_payments', 'decision_required', 'duplicate_refund', 'exceeds_paid', 'exceeds_planned']
 
 export interface RefundView {
   id: string
@@ -27,7 +30,11 @@ export interface RefundView {
 
 export interface RefundSummary {
   can_record: boolean
-  required: number
+  can_void: boolean
+  /** why nothing can be recorded now, if anything */
+  blocked: 'decision_required' | 'unreconciled_payments' | null
+  paid: number
+  planned: number
   recorded: number
   remaining: number
   refunds: RefundView[]
@@ -40,31 +47,33 @@ async function refuseDisabled(ctx: AccountContext, admin: Pick<SupabaseClient, '
 }
 
 export async function listCancellationRefunds(
-  ctx: AccountContext, admin: SupabaseClient, orderId: string, isSupervisor: boolean,
+  ctx: AccountContext, admin: SupabaseClient, orderId: string, area: AdvanceArea,
 ): Promise<ServiceResult<RefundSummary>> {
   if (!UUID.test(orderId)) return fail(400, 'invalid_order_id')
   const disabled = await refuseDisabled(ctx, admin)
   if (disabled) return disabled
-  // Everything below is read with the caller's own identity (RLS).
-  const [cancellation, refunds, voids] = await Promise.all([
-    ctx.supabase.from('order_cancellations').select('paid_confirmed, refund_required').eq('account_id', ctx.accountId).eq('order_id', orderId).maybeSingle(),
+  // The money facts and the current decision come from the database; the records are read with the caller's own identity (RLS).
+  const advance = await readAdvance(ctx, admin, orderId)
+  if (!advance.ok) return advance
+  const [refunds, voids] = await Promise.all([
     ctx.supabase.from('order_cancellation_refunds').select('id, amount, method, operation_number, refunded_on, note, actor_name, created_at')
       .eq('account_id', ctx.accountId).eq('order_id', orderId).order('created_at', { ascending: true }).limit(100),
     ctx.supabase.from('order_cancellation_refund_voids').select('refund_id, reason, actor_name, created_at')
       .eq('account_id', ctx.accountId).eq('order_id', orderId).limit(100),
   ])
-  if (cancellation.error || refunds.error || voids.error) return fail(500, 'internal_error')
-  const cancelled = cancellation.data as { paid_confirmed: number | string; refund_required: boolean } | null
-  if (!cancelled) return fail(404, 'not_found')
+  if (refunds.error || voids.error) return fail(500, 'internal_error')
   const voided = new Map(((voids.data ?? []) as Array<{ refund_id: string; reason: string; actor_name: string; created_at: string }>)
     .map((v) => [v.refund_id, { reason: v.reason, actor_name: v.actor_name, created_at: v.created_at }]))
   const rows = ((refunds.data ?? []) as Array<Omit<RefundView, 'voided' | 'amount'> & { amount: number | string }>)
     .map((r) => ({ ...r, amount: Number(r.amount), voided: voided.get(r.id) ?? null }))
   const cents = (value: number) => Math.round(value * 100)
-  const required = cancelled.refund_required ? cents(Number(cancelled.paid_confirmed)) : 0
+  const { decision, planned_amount, paid_confirmed, unconfirmed } = advance.body.advance
+  const planned = decision === 'yes' ? cents(planned_amount ?? 0) : 0
   const recorded = rows.reduce((sum, r) => (r.voided ? sum : sum + cents(r.amount)), 0)
+  const blocked = unconfirmed > 0 ? 'unreconciled_payments' as const : decision !== 'yes' ? 'decision_required' as const : null
   return { ok: true, status: 200, body: {
-    can_record: isSupervisor, required: required / 100, recorded: recorded / 100, remaining: Math.max(required - recorded, 0) / 100, refunds: rows,
+    can_record: blocked === null, can_void: area === 'supervisor', blocked, paid: paid_confirmed,
+    planned: planned / 100, recorded: recorded / 100, remaining: Math.max(planned - recorded, 0) / 100, refunds: rows,
   } }
 }
 
@@ -96,11 +105,9 @@ export async function recordCancellationRefund(
   if (!isAllowedMime(mime)) return fail(415, 'unsupported_file_type')
   const disabled = await refuseDisabled(ctx, admin)
   if (disabled) return disabled
-  // A foreign or not-cancelled order stores nothing.
-  const { data: cancellation, error: cancellationError } = await ctx.supabase.from('order_cancellations')
-    .select('order_id').eq('account_id', ctx.accountId).eq('order_id', orderId).maybeSingle()
-  if (cancellationError) return fail(500, 'internal_error')
-  if (!cancellation) return fail(404, 'not_found')
+  // A foreign order, or one without a cancellation or follow-up case, stores nothing.
+  const advance = await readAdvance(ctx, admin, orderId)
+  if (!advance.ok) return advance
 
   const refundId = randomUUID()
   const path = `account-${ctx.accountId}/orders/${orderId}/refund-proofs/${refundId}/${safeFileName(input.fileName, mime)}`

@@ -55,7 +55,7 @@ export function projectNonPickupTimeline(
       || (previous !== 0 && e.version !== previous + 1)
       || !ACTIONS.has(e.action) || !STATES.has(e.to_status)
       || (e.from_status !== null && !STATES.has(e.from_status))
-      || !['logistics', 'supervisor'].includes(e.actor_area)
+      || !['logistics', 'supervisor', 'collections'].includes(e.actor_area)
       || typeof e.actor_name !== 'string' || !e.actor_name
       || !e.actor_user_id || typeof e.reason !== 'string' || e.reason.trim().length < 1
       || e.reason.length > 500 || !Number.isFinite(Date.parse(e.created_at))

@@ -25,7 +25,7 @@ export interface NonPickupRow {
 export interface NonPickupReadPage {
   cases: NonPickupRow[]
   next_cursor: string | null
-  viewer_area: 'logistics' | 'supervisor'
+  viewer_area: 'logistics' | 'supervisor' | 'collections'
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BUCKETS = ['review_offer', 'abandonment_review', 'requires_review', 'not_due', 'not_applicable']
@@ -46,7 +46,9 @@ export async function readNonPickupCases(
 
   const { data: profile } = await ctx.supabase.from('profiles').select('operational_role')
     .eq('account_id', ctx.accountId).eq('user_id', ctx.userId).maybeSingle()
-  const viewerArea = (profile as { operational_role?: string } | null)?.operational_role === 'supervisor' ? 'supervisor' : 'logistics'
+  const role = (profile as { operational_role?: string } | null)?.operational_role
+  // The gate already accepted the caller: neither operational area means the collections permission.
+  const viewerArea = role === 'supervisor' ? 'supervisor' as const : role === 'logistics' ? 'logistics' as const : 'collections' as const
 
   const { data, error } = await admin.rpc('list_non_pickup_tracking', {
     p_account: ctx.accountId, p_actor: ctx.userId, p_filter: parsed.filter, p_status: parsed.status, p_assignee: parsed.assignee,

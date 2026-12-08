@@ -50,6 +50,7 @@ const FIELD = "h-9 rounded-md border border-input bg-background px-2 text-sm";
 const newKey = () => crypto.randomUUID().replace(/-/g, "");
 const failureText = (status: number, error: string | undefined) => {
   if (status === 409) return "El caso cambió o la acción no está permitida. Actualiza la bandeja antes de continuar.";
+  if (error === "advance_decision_pending") return "El caso sigue abierto: registre primero la decisión sobre el adelanto en «Adelantos».";
   if (error === "supervisor_required") return "Solo un Supervisor puede hacer esta operación.";
   if (error === "logistics_verifier_required") return "El retorno físico lo confirma un operador de Logística.";
   if (status === 403) return "Esta operación no está habilitada o no tienes permiso.";
@@ -68,7 +69,7 @@ export function NonPickupAgeWorkspace() {
   const [to, setTo] = useState("");
   const [state, setState] = useState<LoadState>("loading");
   const [items, setItems] = useState<NonPickupRow[]>([]);
-  const [area, setArea] = useState<"logistics" | "supervisor">("logistics");
+  const [area, setArea] = useState<"logistics" | "supervisor" | "collections">("logistics");
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -400,7 +401,7 @@ export function NonPickupAgeWorkspace() {
               <li key={event.version} className="rounded-md border px-3 py-2 text-sm">
                 <p className="font-medium">{ACTION[event.action as NonPickupUiAction] ?? event.action} · {STATUS[event.to_status] ?? event.to_status}</p>
                 <p className="text-muted-foreground">
-                  {event.actor_name} ({event.actor_area === "supervisor" ? "Supervisor" : "Logística"}) · {new Date(event.created_at).toLocaleString("es-PE", { timeZone: "America/Lima" })}
+                  {event.actor_name} ({event.actor_area === "supervisor" ? "Supervisor" : event.actor_area === "collections" ? "Cobranza" : "Logística"}) · {new Date(event.created_at).toLocaleString("es-PE", { timeZone: "America/Lima" })}
                 </p>
                 {event.assigned_name && <p className="text-muted-foreground">Derivado a: {event.assigned_name}</p>}
                 <p className="whitespace-pre-wrap break-words">{event.reason}</p>

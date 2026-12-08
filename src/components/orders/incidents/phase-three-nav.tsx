@@ -2,9 +2,9 @@
 
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Ban, CalendarClock, ClipboardList, PackageSearch, ShieldAlert } from "lucide-react";
+import { Ban, Banknote, CalendarClock, ClipboardList, PackageCheck, PackageSearch, ShieldAlert } from "lucide-react";
 
-type Section = "incidents" | "no-pickup" | "tracking" | "late-cancellations" | "candidates";
+type Section = "incidents" | "no-pickup" | "tracking" | "late-cancellations" | "candidates" | "advances" | "recovered-units";
 
 // UX only: navigation does not change feature flags, account access or business actions.
 const sections = [
@@ -13,6 +13,8 @@ const sections = [
   { id: "tracking", href: "/logistics-audit/non-pickup-aging", label: "nonPickupTrackingLink", Icon: CalendarClock },
   { id: "late-cancellations", href: "/logistics-audit/late-cancellations", label: "lateCancellationsLink", Icon: Ban },
   { id: "candidates", href: "/logistics-audit/candidates", label: "recoveryCandidatesLink", Icon: ClipboardList },
+  { id: "advances", href: "/logistics-audit/advances", label: "advancesLink", Icon: Banknote },
+  { id: "recovered-units", href: "/logistics-audit/recovered-units", label: "recoveredUnitsLink", Icon: PackageCheck },
 ] as const;
 
 export function PhaseThreeNav({ active }: { active: Section }) {

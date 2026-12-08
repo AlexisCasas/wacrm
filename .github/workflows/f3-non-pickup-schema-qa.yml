@@ -5,6 +5,7 @@ on:
       - 'supabase/staged/**'
       - 'supabase/ci/non-pickup-*'
       - 'supabase/ci/order-cancellation-refunds-test.sql'
+      - 'supabase/ci/advance-decisions-*'
       - 'supabase/ci/logistics-incidents-test.sql'
       - 'supabase/ci/late-cancellation-review-*'
       - 'supabase/ci/recovered-physical-reservations-*'
@@ -88,6 +89,18 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
           psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/order-cancellation-refunds-test.sql
+      - name: D03/D05 advance decisions - three areas, limits, history, closure guard, RLS (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/advance-decisions-test.sql
+      - name: D04 recovered units - verification, exclusive hold, proposal, blockers, no sale (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-units-test.sql
       - name: F3-03B staged review-notes schema, RLS and rollback (disposable)
         id: f303b_notes
         run: |
@@ -131,6 +144,10 @@ jobs:
       # Concurrency uses independent sessions, so it must run last.
       - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
         run: bash supabase/ci/non-pickup-actions-concurrency.sh
+      - name: D03 two-session decision and refund races (disposable PostgreSQL)
+        run: bash supabase/ci/advance-decisions-concurrency.sh
+      - name: D04 two-session exclusive hold race (disposable PostgreSQL)
+        run: bash supabase/ci/non-pickup-units-concurrency.sh
       - name: F3-04B two-session exclusive reservation race (disposable PostgreSQL)
         run: bash supabase/ci/recovered-physical-reservations-concurrency.sh
       - name: F3-03B race simultaneous identical review notes (disposable)
