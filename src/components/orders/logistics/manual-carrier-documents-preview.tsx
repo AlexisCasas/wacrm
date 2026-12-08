@@ -11,7 +11,7 @@ import { ManualReceiptResolutionPanel } from "@/components/orders/logistics/manu
 // payment mutations, document upload, WhatsApp actions or external links
 // are triggered automatically. NOT mounted until local QA validates the flow.
 type Mode = { tracking_mode: "shalom" | "manual"; manual_agency_name: string | null };
-type Document = { id: string; original_filename: string; mime_type: string; created_at: string; sent?: boolean; open?: boolean };
+type Document = { id: string; original_filename: string; mime_type: string; created_at: string; sent?: boolean; open?: boolean; failed?: boolean; delivered?: boolean };
 type WithdrawnDocument = Document & { withdrawn_at: string; withdrawn_reason: string };
 type WithdrawalEntry = { id: string; document_id: string; original_filename: string | null; reason: string; actor_name: string | null; actor_role: string; was_sent: boolean; created_at: string };
 const REASON_MAX = 500;
@@ -153,7 +153,8 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
 
   const sendReceipt = async (documentId: string) => {
     if (!QA_SEND || view.state !== "manual" || sendingId !== null ||
-        sentDocumentIds.includes(documentId) || blockedSendIds.includes(documentId)) return;
+        sentDocumentIds.includes(documentId) || blockedSendIds.includes(documentId) ||
+        view.documents.some((d) => d.id === documentId && (d.sent === true || d.open === true))) return;
     if (!window.confirm("¿Enviar esta boleta de transporte por WhatsApp como imagen o documento normal? No se enviará ninguna plantilla. Solo funciona si la ventana de atención de WhatsApp está abierta. No valida el pago.")) return;
     const key = sendKeysRef.current[documentId] ?? newRequestKey();
     sendKeysRef.current[documentId] = key;
@@ -180,7 +181,30 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
       setSendError("Respuesta de envío no verificable. Revisa el historial antes de continuar.");
       return;
     }
+    // A successful HTTP request means Meta accepted the message, NOT that it was delivered.
+    delete sendKeysRef.current[documentId];
     setSentDocumentIds((previous) => [...new Set([...previous, documentId])]);
+    notifyLogisticsChanged(orderId);
+  };
+
+  const refreshDelivery = async () => {
+    if (view.state !== "manual" || sendingId !== null) return;
+    const response = await api<{ documents: Document[]; withdrawn_documents?: WithdrawnDocument[] }>(
+      `/api/orders/logistics/orders/${orderId}/manual-carrier-documents`,
+    );
+    if (!response.ok || !Array.isArray(response.body.documents)) {
+      setSendError("No se pudo actualizar el estado de entrega. Reintenta sin enviar de nuevo.");
+      return;
+    }
+    setView((previous) => previous.state !== "manual" ? previous : ({
+      ...previous,
+      documents: response.body.documents,
+      withdrawn: Array.isArray(response.body.withdrawn_documents) ? response.body.withdrawn_documents : [],
+    }));
+    // Reset UI-only HTTP acceptance markers after fetching authoritative ledger state.
+    setSentDocumentIds([]);
+    setBlockedSendIds([]);
+    setSendError("");
     notifyLogisticsChanged(orderId);
   };
 
@@ -278,12 +302,15 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
             )}
             {QA_SEND && (
               <Button type="button" variant="outline" size="sm" className="h-7 text-xs"
-                disabled={sendingId !== null || sentDocumentIds.includes(doc.id) || blockedSendIds.includes(doc.id)}
+                disabled={sendingId !== null || doc.sent === true || doc.open === true || sentDocumentIds.includes(doc.id) || blockedSendIds.includes(doc.id)}
                 onClick={() => void sendReceipt(doc.id)}>
-                {sendingId === doc.id ? "Enviando…" : sentDocumentIds.includes(doc.id) ? "Enviado" :
-                  blockedSendIds.includes(doc.id) ? "Revisar envío" : "Enviar boleta"}
+                {sendingId === doc.id ? "Enviando…" : doc.delivered === true ? "Entregado" : sentDocumentIds.includes(doc.id) || doc.sent === true ? "Aceptado por Meta" :
+                  blockedSendIds.includes(doc.id) || doc.open === true ? "Revisar envío" : doc.failed === true ? "Reenviar boleta" : "Enviar boleta"}
               </Button>
             )}
+            {doc.sent === true && doc.delivered !== true &&
+              <p className="text-xs text-muted-foreground">Meta aceptó el archivo; la entrega todavía no está confirmada. Actualiza el estado antes de marcar Procesado.</p>}
+            {doc.failed === true && <p role="alert" className="text-xs text-destructive">Meta rechazó la entrega. Solicita que el cliente escriba para abrir la ventana de 24 horas y reintenta solo cuando esté abierta.</p>}
             {QA_WITHDRAW && (
               <div className="relative shrink-0">
                 <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs"
@@ -359,6 +386,9 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
           })}
         </div>
       )}
+      {QA_SEND && <Button type="button" variant="outline" size="sm"
+        disabled={sendingId !== null}
+        onClick={() => void refreshDelivery()}>Actualizar estado de entrega</Button>}
       {sendError && <p role="alert" className="text-xs text-destructive">{sendError}</p>}
       {openError && <p role="alert" className="text-xs text-destructive">{openError}</p>}
     </section>

@@ -15,6 +15,8 @@ export interface ManualCarrierFailure {
  * the send blocked: the ledger must be reviewed first. */
 export function receiptSendNothingSent(failure: ManualCarrierFailure): boolean {
   if (failure.status === 0 || failure.body?.dispatch_id !== undefined) return false
+  // The Olva-only customer-window lookup is before dispatch claim or Meta call.
+  if (failure.body?.error === 'customer_service_window_unavailable') return true
   if (failure.status >= 400 && failure.status < 500) return true
   return failure.body?.error === 'document_link_failed'
 }
@@ -31,6 +33,8 @@ const RECEIPT_SEND: Record<string, string> = {
   forbidden: 'No tienes permiso para enviar boletas. No se envió nada.',
   rate_limited: 'Demasiados intentos seguidos. Espera un minuto y reintenta. No se envió nada.',
   dispatch_open: 'Ya hay un envío en curso para esta boleta. Revisa el historial antes de reintentar.',
+  customer_service_window_closed: 'No se envió la boleta: el cliente debe escribir primero para abrir la ventana de WhatsApp de 24 horas.',
+  customer_service_window_unavailable: 'No se pudo verificar la ventana de WhatsApp. No se envió nada; reintenta más tarde.',
   send_uncertain: 'No se pudo confirmar si el cliente recibió la boleta. Revisa el historial antes de volver a intentar; no se reenviará automáticamente.',
   send_failed: 'WhatsApp rechazó el envío. Revisa el historial antes de volver a intentar.',
 }
