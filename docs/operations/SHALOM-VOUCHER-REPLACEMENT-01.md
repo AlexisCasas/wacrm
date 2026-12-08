@@ -38,7 +38,7 @@ Después de confirmar/procesar un pedido, Shalom a veces presenta «envío no en
 
 ## Incremento 2 — implementado en PR #309 (sin GO)
 
-- Migración aditiva `20270105000000_shalom_voucher_replacement_staging.sql`: tabla independiente `order_voucher_replacement_candidates`, RLS por cuenta, un candidato pendiente por pedido, RPC transaccional `stage_shalom_voucher_replacement`, switch `order_logistics_settings.shalom_voucher_replacement_enabled` **FALSE** por defecto. Solo `service_role` ejecuta la RPC; la sesión y su rol se validan en servidor y DB.
+- Migración aditiva `20270115000000_shalom_voucher_replacement_staging.sql`: tabla independiente `order_voucher_replacement_candidates`, RLS por cuenta, un candidato pendiente por pedido, RPC transaccional `stage_shalom_voucher_replacement`, switch `order_logistics_settings.shalom_voucher_replacement_enabled` **FALSE** por defecto. Solo `service_role` ejecuta la RPC; la sesión y su rol se validan en servidor y DB.
 - `POST /api/orders/logistics/orders/[orderId]/voucher-replacement`: carga un PDF/imagen al bucket privado, comprueba el tipo REAL del archivo, hash, límite 8 MB, motivo obligatorio, clave idempotente, cuenta/estado/rol/tracking, y deshace la carga privada ante rechazo de la RPC.
 - `GET` preflight y `GET .../[candidateId]/url` de solo lectura y URL firmada con expiración. Nunca retornan rutas privadas ni contenido del voucher sin validación de cuenta.
 - UI de QA en el detalle de Pedidos Confirmados, solo montada cuando `WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW=true`; la API de carga requiere ADEMÁS `WACRM_SHALOM_VOUCHER_REPLACEMENT_WRITE_ENABLED=true` y el flag de la cuenta. No se cambiaron variables de ningún entorno.

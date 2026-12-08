@@ -649,8 +649,8 @@
       "note": "DNI lookup in Inbox: additive tenant+exact-DNI index for confirmed orders. No customer data exposure, schema rewrites or changes to existing queries. Deploy only after isolated regression and separate GO."
     },
     {
-      "new_version": "20270105000000",
-      "new_file": "20270105000000_shalom_voucher_replacement_staging.sql",
+      "new_version": "20270115000000",
+      "new_file": "20270115000000_shalom_voucher_replacement_staging.sql",
       "sha256": "6a7b47fb5ac1a135ba7eb3266d3675fb4d21c9131af05c9c9956faea19e57f39",
       "depends_on": [
         "20261204000003",
