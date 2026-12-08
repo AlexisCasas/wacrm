@@ -61,7 +61,7 @@ const actionsOf = async (page, customer) => {
   await form.getByRole('button', { name: 'Cerrar' }).click()
   return options
 }
-const caseId = async () => (await rows(admin.from('non_pickup_cases').select('id,status,row_version').eq('order_id', seed.orders.d30)))[0]
+const caseId = async () => (await rows(admin.from('non_pickup_cases').select('id,management_status,row_version').eq('order_id', seed.orders.d30)))[0]
 
 test('tray: reached from Confirmados; D+19 stays out; open, refer to a colleague', async ({ browser }) => {
   const page = await as(browser, 'logi')
@@ -115,7 +115,7 @@ test('tray: the colleague sees the shared case, returns the parcel with evidence
   const solved = await caseId()
   const refused = await post(page, `/api/orders/non-pickup/${solved.id}/actions`, { action: 'reopen', expected_version: solved.row_version, request_key: 'e2e-reopen-logi', reason: 'no permitido' })
   expect(refused.status).toBe(403)
-  expect((await caseId()).status).toBe('resolved')
+  expect((await caseId()).management_status).toBe('resolved')
   await page.context().close()
 })
 
