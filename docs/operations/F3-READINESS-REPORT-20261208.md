@@ -1,4 +1,4 @@
-# Fase 3 — informe de preparación para QA integral (08/12/2026, segunda ronda)
+# Fase 3 — informe de preparación para QA integral (08/12/2026, tercera ronda)
 
 **Veredicto: NO-GO para desplegar o declarar la Fase 3 completa.** CI en verde no autoriza despliegue. No se modificó la base ni el
 contenedor productivo, no se fusionó nada, no se creó ningún respaldo y no se envió ningún mensaje.
@@ -10,13 +10,27 @@ matriz del repositorio y el texto documentado de D-NR-01..04.
 
 | Rama / PR | Base | SHA de código validado | Resultado |
 |---|---|---|---|
-| `planning/f3-full-scope-20261205` · #279 | (sin cambio) | `c2c5c186` | 11 PASS, 1 omitido, 0 fallos |
-| `integ/f3-prod-line-20261208` · #307 | `integ/olva-final-20261207` (`ffaa1379`) | `be10dec3` | 16 PASS, 1 omitido, 0 fallos |
+| `planning/f3-full-scope-20261205` · #279 | (sin cambio) | `edb48c90` | 11 PASS, 1 omitido, 0 fallos |
+| `integ/f3-prod-line-20261208` · #307 | `fix/olva-meta-delivery-20261208` (`bd9a6069`) | `f26ba28d` | 16 PASS, 1 omitido, 0 fallos |
 
 El omitido es el job que solo corre cuando `CI` falla. Los commits posteriores a esos SHA solo cambian documentos.
 
-**Producción avanzó el 08/12 a las 02:20Z** (otra sesión, con su autorización): `wacrm-app:olva-manual-ffaa1379e9c2`, con las migraciones
-`20261231000001` y `20261231000000`. #307 incorpora esa línea.
+**Producción avanzó otra vez el 08/12** (otra sesión): `wacrm-app:olva-fix-bd9a60690938`, con `20261231000002`. #307 incorpora esa línea.
+
+### Tercera ronda: D03, D04 y D05
+
+| Commit | Contenido |
+|---|---|
+| `1ec1a94f` | D03: decisión del adelanto con historial, permiso limitado de Cobranza, devoluciones para las tres áreas, guarda de cierre |
+| `55448716` | D04: verificación del retorno, reserva exclusiva, propuesta de venta; sin operación de venta |
+| `9f7c8c35`, `edb48c90` | Corrección de tipos (lo detectó la CI) y pruebas de navegador de D03/D04/D05 |
+
+Pruebas: SQL con ROLLBACK (`F3_ADVANCE_DECISIONS_PASS`, `F3_RECOVERED_UNITS_PASS`), carreras `AD_RACE_DECISION`, `AD_RACE_REFUND`,
+`RU_RACE_HOLD`, 12 casos de navegador, unitarios y build. Todo en runners de GitHub con datos sintéticos. La matriz de permisos está en la
+[matriz funcional](F3-FULL-SCOPE-COMPLIANCE-MATRIX-20261205.md).
+
+**Cambio de comportamiento sobre F3-03 (nunca desplegado):** una devolución ya no se registra sin decisión «Sí», no supera el monto previsto
+y la pueden registrar las tres áreas.
 
 ## 2. Las dos guardas que estaban en rojo en #307
 
@@ -41,16 +55,16 @@ ejecutar** `queue-priority.qa.test.ts` y `notice-delivery-review.test.ts`. Se re
 
 ## 4. Migraciones contra la producción actual
 
-`supabase/ci/f3-prod-line-order-probe.sh` (solo GitHub Actions) reconstruye producción con 19 archivos posteriores a la línea Olva, cada uno
+`supabase/ci/f3-prod-line-order-probe.sh` (solo GitHub Actions) reconstruye producción con los archivos posteriores a la línea Olva, cada uno
 con el checksum registrado al aplicarse.
 
 | Comprobación | Resultado |
 |---|---|
-| Las 15 migraciones F3 aplican encima | Sí; **`20261210000001` requiere `supabase_admin`** |
-| Objetos productivos | 4060; 0 eliminados, 8 cambiados (7 funciones con guardas de pedido anulado y `notifications_type_check`) |
+| Las 17 migraciones F3 aplican encima | Sí; **`20261210000001` requiere `supabase_admin`** |
+| Objetos productivos | 4064; 0 eliminados, 8 cambiados (7 funciones con guardas de pedido anulado y `notifications_type_check`) |
 | Orden producción→F3 frente a F3→producción | Esquema idéntico |
 | Pendiente de #305 antes o después de F3 | Esquema idéntico |
-| 15 suites F3 y 7 de la línea productiva | PASS (5 suites F3 como dueño de la tabla, porque desactivan un trigger) |
+| 17 suites F3 y las de la línea productiva | PASS (5 suites F3 como dueño de la tabla, porque desactivan un trigger) |
 
 La sonda no mide bloqueos ni duración sobre datos reales; `20261210000001` usa `CONCURRENTLY` y va fuera de transacción.
 
@@ -75,33 +89,39 @@ No hay pila de QA en ejecución, `parity-qa` contiene datos reales y el servidor
 
 ## 7. Imagen candidata (construida, no desplegada)
 
-Construida en un runner de GitHub desde #307, con la huella de configuración pública igual a la productiva, arranque sin red verificado y
-artefacto con `SHA256SUMS` (7 días). Para `be10dec3`: ejecución `47973489721`, artefacto `f3-candidate-be10dec3…`. Cada commit nuevo genera
-otro artefacto; **solo vale el del HEAD exacto**. No se publicó en registry, no se descargó a la VPS y no se cargó.
+Construida en un runner de GitHub desde #307, con la huella de configuración pública, arranque sin red verificado y artefacto con
+`SHA256SUMS` (7 días). Para `f26ba28d`: ejecución `47984307697`. Cada commit nuevo genera otro artefacto; **solo vale el del HEAD exacto**.
+No se publicó en registry, no se descargó a la VPS y no se cargó.
 
 ## 8. Estado por módulo
 
 | Módulo | Estado |
 |---|---|
-| F3-01A/C incidencias y bandeja; F3-02A detección D+16; F3-02 bandeja D+20/D+30; F3-03A solicitud tardía; F3-03 devolución registrada; F3-04A candidatos (solo evaluación) | **Terminados y probados en CI desechable**, apagados; falta UAT |
-| F3-01B reglas | Parcial: 01, 02, 03, 07, 08, 14 (10 en F3-02A, 12 en F3-03A); faltan 04, 05, 06, 09, 11, 13 |
+| F3-01A/C incidencias y bandeja; F3-02A D+16; F3-02 bandeja D+20/D+30; F3-03A solicitud tardía; D03 decisión y devolución registrada; F3-04A candidatos (solo evaluación) | **Terminados y probados en CI desechable**, apagados; falta UAT |
+| F3-04B productos retornados | Terminado para retornos de no recogidos, apagado; faltan retornos de cancelaciones |
+| F3-04C nueva venta vinculada | Parcial: solo propuesta; venta bloqueada en la base |
+| F3-01B reglas | Parcial: faltan AUD-04, 05, 06, 09, 11, 13 |
 | F3-02B avisos | Parcial: sin plantillas verificadas ni entrega real |
-| F3-03B, F3-04B, F3-04C | No activados (borradores) |
+| F3-03B autorización de anulación tardía o retención | No activado |
 | F3-05 cierre | Pendiente |
-
-F3-04A no tiene nada en la aplicación que identifique candidatos (por diseño, hasta que haya reglas): la pantalla queda vacía en uso real.
 
 ## 9. Qué bloquea el 100 %
 
-1. **Plazos y campos:** D09 (AUD-05/06/09) y D10 (AUD-04).
-2. **Criterios financieros y de coincidencia:** definición de «pago incierto» (AUD-11) y de «incongruente o duplicado» (AUD-13).
-3. **Cancelación, recuperación y reventa:** D03, D04, D05, D11–D15 (F3-03B/04B/04C).
-4. **Avisos y fuentes:** D08, D16, plantillas aprobadas en Meta; confirmación de Shalom sobre sus fechas. D17 (históricos y permisos).
-5. **QA aislado** fuera de este servidor para UAT con roles reales.
-6. **Recuperación:** el control exige respaldo y restauración probados y se pidió no crear respaldos. Sin mecanismo aprobado, **NO-GO**.
-7. **Etiqueta D+20:** conviven «En abandono» (Shalom) y «En evaluación de oferta» (bandeja); decidir antes de capacitar.
+1. **Autorizaciones no definidas:** quién autoriza una retención, la anulación tardía y la venta de un producto recuperado; D11–D15.
+2. **Cobranza:** correspondencia con un rol y pantalla para conceder el permiso (hoy solo por la función de base de datos).
+3. **Separación de funciones:** la misma persona puede decidir y registrar una devolución.
+4. **Plazos y campos:** D09 (AUD-05/06/09), D10 (AUD-04), «pago incierto» (AUD-11) e «incongruente o duplicado» (AUD-13).
+5. **Avisos y fuentes:** D08, D16, plantillas aprobadas en Meta; confirmación de Shalom sobre sus fechas; D17.
+6. **QA aislado** fuera de este servidor para UAT con roles reales.
+7. **Recuperación:** se exige respaldo y restauración probados y se pidió no crear respaldos. Sin mecanismo aprobado, **NO-GO**.
+8. **Etiqueta D+20:** conviven «En abandono» (Shalom) y «En evaluación de oferta» (bandeja).
+9. **PDF v0.2** no disponible: el cumplimiento se mide contra la matriz del repositorio.
+
+Límites conocidos: la reserva dura entre 1 y 168 horas (límite técnico, no regla de negocio); Cobranza ve las cancelaciones tardías en
+Adelantos, no en su pantalla propia.
 
 ## 10. Para activar (después de un GO)
 
-Cada módulo está apagado por cuenta (incidencias, solicitudes tardías, candidatos, `non_pickup_case_settings.enabled`,
-`order_cancellation_refund_settings.recording_enabled`). Ninguno tiene pantalla de activación.
+Todo está apagado por cuenta: incidencias, solicitudes tardías, candidatos, `non_pickup_case_settings.enabled`,
+`order_cancellation_refund_settings.recording_enabled`, `order_advance_settings.enabled`, `non_pickup_unit_settings.enabled`.
+Ninguno tiene pantalla de activación.

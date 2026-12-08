@@ -37,11 +37,11 @@ No se puede omitir F3-03B / F3-04B / F3-04C para adelantar el calendario y segui
 | F3-02B | Avisar Logística, vendedor y cliente; plantilla aprobada; D+12 opcional (6,12) | Aviso interno al asesor (D+16) y avisos D+15 existentes; SQL y concurrencia en `migrations.yml`. Sin envíos reales | **PARCIAL**: no hay evidencia de plantilla aprobada en Meta ni de estados reales de entrega; no existe plantilla D+16 | Decidir D08; verificar plantillas en Meta; enlazar estados de entrega posteriores con el registro de avisos |
 | F3-02C | Bandeja de no recogidos D+20/D+30 compartida, gestión humana y retorno con evidencia (D-NR-01..04) | `20270101000000_non_pickup_tracking.sql`, rutas `/api/orders/non-pickup/*`, pantalla `/logistics-audit/non-pickup-aging`, enlace desde Confirmados; `non-pickup-tracking-test.sql`, `non-pickup-prod-line-coexistence-test.sql` (en #307), carrera de dos sesiones, Vitest y navegador (`scripts/qa/f3-browser`) | **IMPLEMENTADO y probado en CI desechable / apagado por cuenta, sin UAT ni QA VPS** | UAT con roles reales; confirmar con Shalom la zona de sus fechas; decidir la convivencia de «En abandono» (Shalom, 20 días) con la etiqueta D+20 |
 | F3-03A | Detección y solicitud de cancelación tardía con motivo y conservación de pagos/guía/evidencias (7,12) | F3-03A y UI, guardas F3-05B | **IMPLEMENTADO y probado en navegador (CI) / sin QA VPS** | UAT por todos los estados, concurrencia de anulación/pago, solicitud vinculada a pedido |
-| F3-03R | Cancelación normal: registrar la devolución hecha fuera de WACRM, con comprobante (D-NR-03) | `20270102000000_order_cancellation_refunds.sql`, rutas `.../orders/[orderId]/refunds`, panel en el pedido anulado; `order-cancellation-refunds-test.sql`, Vitest y navegador | **IMPLEMENTADO y probado en CI desechable / apagado por cuenta, solo Supervisor registra** | D05: confirmar quién registra (no existe rol Cobranza); UAT |
-| F3-03B | Evaluación, autorización/rechazo, recuperación/efectos y cierre trazable (7,12) | Borradores de notas inmutables, RPC, triage informativo y resumen histórico sin GRANT | **PARCIAL / NO ACTIVADO: D03/D05** | Aprobar política y roles; implementar aprobación/rechazo con efectos separados y QA VPS; sin reembolso implícito |
+| F3-03R | Cancelación normal, tardía y no recogido: decisión sobre el adelanto (Sí/No/Pendiente) y registro de la devolución hecha fuera de WACRM, con comprobante (D-NR-03, D03) | `20270102000000` + `20270103000000_advance_refund_decisions.sql`, `/logistics-audit/advances`, panel en el pedido anulado; `advance-decisions-test.sql`, carreras `AD_RACE_*`, navegador | **IMPLEMENTADO y probado en CI / apagado; sin UAT** | Pantalla para conceder Cobranza; mecanismo de autorización de retención |
+| F3-03B | Evaluación, autorización/rechazo, recuperación/efectos y cierre trazable (7,12) | D03: decisión editable con historial y guarda de cierre. Autorizar la anulación tardía o una retención sigue en borrador sin GRANT | **PARCIAL**: decisión sobre el adelanto activa; autorización NO ACTIVADA | Quién autoriza la retención y la anulación tardía; efectos físicos |
 | F3-04A | Evaluación de candidatos y estado informativo (8,12) | F3-04A y UI, candidatos `identified/dismissed/superseded` | **IMPLEMENTADO SOLO EVALUACIÓN; pantalla probada en navegador (CI), nada en la aplicación identifica candidatos** | Validar bloqueos en datos reales sintéticos; no confundir candidato con mercancía disponible |
-| F3-04B | Verificación física, disponibilidad, reserva exclusiva y gestión de retorno/en destino (8,12) | SQL DRAFT de unidades y reservas exclusivas, pruebas sintéticas y concurrencia entre dos sesiones | **PARCIAL / NO ACTIVADO: D04/D05/D13/D14/D15** | Aprobar fuente física y roles; operaciones completas y QA VPS de retorno, expiración y recogida original |
-| F3-04C | Nueva venta vinculada con order_id propio, precio acordado, conciliación y no sobrescritura (8–9,12) | SQL DRAFT de trazabilidad original→nuevo pedido, guardas contra doble vínculo y vista informativa de conciliación | **PARCIAL / NO ACTIVADO: D03/D04/D05/D11/D12/D13/D14/D15** | Aprobar política comercial/financiera y roles; implementar operación y QA VPS sin sobrescribir pedidos o pagos |
+| F3-04B | Verificación física, disponibilidad, reserva exclusiva y gestión de retorno/en destino (8,12) | `20270104000000_non_pickup_recovered_units.sql`, `/logistics-audit/recovered-units`; SQL, carrera `RU_RACE_HOLD`, navegador | **IMPLEMENTADO para retornos de no recogidos / apagado** | Retornos de cancelaciones; D13/D14/D15; sin venta desde agencia |
+| F3-04C | Nueva venta vinculada con order_id propio, precio acordado, conciliación y no sobrescritura (8–9,12) | Propuesta inmutable: precio original, negociado, gastos y vínculo a un pedido ya creado por el flujo comercial | **PARCIAL**: solo preparación; la venta está bloqueada en la base | Autorización de venta, D11–D15, conciliación |
 | F3-05 | Cierre integral, PR/CI, QA aislado, backup, piloto por cuenta, rollback, despliegue Claude (12) | Integración CI #262 PASS; listas de release y #277/#278 | **PENDIENTE** | No pasar a producción antes del cierre funcional, migraciones/QA/VPS y GO explícito |
 
 ### Catálogo AUD completo que debe trazarse antes de cerrar F3-01B
@@ -83,9 +83,9 @@ Ninguna tiene regla confirmada, así que no se escribió detector, umbral ni con
 
 | ID | Decisión precisa a obtener | Qué desbloquea |
 |---|---|---|
-| D03 | Adelanto original: devolver/aplicar/retener si legal y contractualmente procede; aprobador y traza; sin movimientos automáticos por defecto | F3-03B, 04C y conciliación |
-| D04 | ¿Se permite recuperar/revender en agencia de destino o exige retorno e inspección de almacén? ¿Qué documento acredita existencia y estado físico? | F3-04B/04C |
-| D05 | Matriz Comercial solicita / Logística verifica / Supervisor autoriza (u otra); límites, rechazos, apelación y separación de funciones | F3-03B, 04B/C, permisos de `dismiss` |
+| D03 | **Confirmada 08/12** (parcial): decisión Sí/No/Pendiente editable por Logística, Supervisor y Cobranza; devolución total o parcial; «No» no autoriza retener. **Falta:** quién autoriza una retención | F3-03B, 04C y conciliación |
+| D04 | **Confirmada 08/12** (parcial): D+20 evaluación y D+30 abandono no autorizan reventa, cambio de titularidad ni retención; el producto vuelve a almacén y se verifica. **Falta:** autorización de venta | F3-04B/04C |
+| D05 | **Confirmada 08/12** (parcial): Logística, Supervisor y Cobranza gestionan el seguimiento y la decisión del adelanto. **Falta:** separación de funciones, límites y apelación | F3-03B, 04B/C, permisos de `dismiss` |
 | D13 | Gastos de envío, devolución, almacenaje, quien los asume y trazabilidad | F3-04B/C y conciliación |
 | D08 | Recordatorio D+12, cadencia y escalamiento | F3-02B |
 | D09 | Plazos de incidencias por etapa y cuenta | AUD-05/06/09 |
@@ -97,7 +97,27 @@ Ninguna tiene regla confirmada, así que no se escribió detector, umbral ni con
 | D16 | Fuente de guías faltantes y posibilidad real de cambiar destinatario | AUD-15, reventa en destino |
 | D17 | Históricos, permisos/áreas para asignar, cerrar y reabrir | F3-01C |
 
-**No se ha aprobado ninguna nueva decisión solo por crear este documento.** En el PDF original D01/D02/D06/D07 se muestran como aprobadas; D03/D04/D05 pendientes, D08–D17 propuestas (no aprobadas). La distinción se mantiene.
+**Este documento no aprueba decisiones.** D03/D04/D05 se actualizan con lo que el dueño del producto confirmó por escrito el 08/12/2026; lo que no dijo sigue pendiente. D08–D17 siguen propuestas, no aprobadas. El PDF v0.2 no estuvo disponible.
+
+## D03 / D05: quién puede hacer qué (implementado, 08/12/2026)
+
+«Cobranza» no existe como rol técnico: es un permiso por persona y por cuenta (`advance_collections_members`), que solo un owner/admin
+concede con `set_advance_collections_member`. No tiene pantalla. La correspondencia con un rol definitivo queda pendiente.
+
+| Operación | Logística | Supervisor | Cobranza | Comercial / viewer / otra cuenta |
+|---|---|---|---|---|
+| Ver seguimiento de no recogidos y adelantos | Sí | Sí | Sí | No |
+| Registrar y rectificar la decisión del adelanto | Sí | Sí | Sí | No |
+| Registrar una devolución realizada (decisión «Sí», pagos conciliados) | Sí | Sí | Sí | No |
+| Anular un registro de devolución | No | Sí | No | No |
+| Confirmar pagos | sin cambios | sin cambios | No por este permiso | sin cambios |
+| Verificar el producto retornado | Sí | No | No | No |
+| Reservar o liberar | Sí | Sí | No | No |
+| Preparar la propuesta de venta | Sí | Sí | Sí | No |
+| Retener dinero, vender o disponer de mercancía | nadie | nadie | nadie | nadie |
+
+Separaciones **no acordadas** y por decidir: la misma persona puede decidir y registrar la devolución; anular, verificar y reservar se
+dejaron en el criterio más restrictivo.
 
 ## Orden de ejecución para llegar al 100%, sin producir regresiones
 
@@ -113,3 +133,5 @@ Ninguna tiene regla confirmada, así que no se escribió detector, umbral ni con
 **No combinar este planning de negocio con PR #278 (infraestructura de build).** Sin merge, cambios VPS, migraciones, habilitación de flags ni despliegue al registrar este documento.
 
 > **Estado técnico 07/12/2026:** F3-03B, F3-04B y F3-04C siguen en esquema borrador, sin migración activa, sin aprobación comercial y sin despliegue. Los CI desechables no sustituyen QA VPS certificado ni un GO de negocio.
+>
+> **08/12/2026:** D03 y las partes seguras de F3-04B/C pasaron a migraciones propias (apagadas, sin desplegar). Los borradores en `supabase/staged` no se promovieron.
