@@ -73,6 +73,70 @@ expect "the person creates" "$(field a created)" "true"
 expect "the detector links instead of creating" "$(field b linked)" "1"
 expect "one active incident for the person's cause" "$(active "$o2")" "1"
 
+# ---- the periodic runner never overlaps and never waits ----
+o3="f3b70000-0000-4000-8000-0000000000c3"
+q "INSERT INTO public.logistics_policy_runner_accounts (account_id, enabled) VALUES ('$account', TRUE)"
+tick="SELECT public.run_logistics_policy_rule_scheduled('$account','AUD-05')::text"
+
+skips() { # NAME SQL_A: A keeps its transaction open; a scheduled run must come back at once saying it is already running.
+  local name="$1" a="$2"
+  PGAPPNAME="pol_a_$name" psql "$db_url" -X -v ON_ERROR_STOP=1 -qAt >"$tmp/a" <<SQL &
+BEGIN;
+$a;
+\o /dev/null
+SELECT pg_sleep(4);
+COMMIT;
+SQL
+  local pid_a=$!
+  for _ in $(seq 1 100); do
+    [[ "$(q "SELECT count(*) FROM pg_stat_activity WHERE application_name='pol_a_$name' AND wait_event='PgSleep'")" == "1" ]] && break
+    sleep 0.1
+  done
+  q "$tick" >"$tmp/b" || fail "$name: second runner errored"
+  expect "$name: A was still open" "$(q "SELECT count(*) FROM pg_stat_activity WHERE application_name='pol_a_$name' AND wait_event='PgSleep'")" "1"
+  expect "$name: B did not run" "$(field b reason)" "already_running"
+  wait "$pid_a" || fail "$name: session A errored"
+}
+order "$o3"
+skips two_runners "$tick"
+expect "the first runner created it" "$(field a created)" "1"
+expect "one active incident after two runners" "$(active "$o3")" "1"
+q "UPDATE public.logistics_policy_runner_state SET next_attempt_at = NULL WHERE account_id='$account'"
+skips manual_run_vs_runner "$detect"
+
+# ---- two people saving the same criterion: the second is told, nothing is overwritten ----
+q "UPDATE public.profiles SET account_role='owner' WHERE user_id='$sup'"
+version() { q "SELECT to_jsonb(updated_at) #>> '{}' FROM public.logistics_policy_rules WHERE account_id='$account' AND type_code='$1'"; }
+save() { # TYPE HOURS EXPECTED(or NULL)
+  echo "SELECT public.set_logistics_policy_rule('$account','$sup','$1',FALSE,$2,NULL,NULL,NULL,NULL,$3)::text"
+}
+contend() { # NAME SQL_A SQL_B: like race, but A is shorter than the 3 s lock timeout of the save function
+  local name="$1" a="$2" b="$3"
+  PGAPPNAME="pol_a_$name" psql "$db_url" -X -v ON_ERROR_STOP=1 -qAt >"$tmp/a" <<SQL &
+BEGIN;
+$a;
+\o /dev/null
+SELECT pg_sleep(1.5);
+COMMIT;
+SQL
+  local pid_a=$!
+  for _ in $(seq 1 100); do
+    [[ "$(q "SELECT count(*) FROM pg_stat_activity WHERE application_name='pol_a_$name' AND wait_event='PgSleep'")" == "1" ]] && break
+    sleep 0.05
+  done
+  q "$b" >"$tmp/b" || fail "$name: session B errored"
+  wait "$pid_a" || fail "$name: session A errored"
+}
+v="'$(version AUD-05)'"
+contend two_updates "$(save AUD-05 7 "$v")" "$(save AUD-05 9 "$v")"
+expect "first save wins" "$(field a ok)" "true"
+expect "second save is stale" "$(field b reason)" "stale"
+expect "the stored value is the first" "$(q "SELECT threshold_hours FROM public.logistics_policy_rules WHERE account_id='$account' AND type_code='AUD-05'")" "7"
+contend two_first_saves "$(save AUD-06 7 NULL)" "$(save AUD-06 9 NULL)"
+expect "first insert wins" "$(field a ok)" "true"
+expect "second insert is stale" "$(field b reason)" "stale"
+q "UPDATE public.logistics_policy_runner_accounts SET enabled = FALSE WHERE account_id='$account'"
+
 # leave the disposable database as found for later steps: the rule goes off
 q "UPDATE public.logistics_policy_rules SET enabled = FALSE WHERE account_id='$account'"
 echo "LOGISTICS_POLICY_CONCURRENCY=PASS"

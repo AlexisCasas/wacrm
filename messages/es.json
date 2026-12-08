@@ -3850,7 +3850,8 @@
       "advance_decision_pending": "El caso sigue abierto: registre primero la decisión sobre el adelanto en «Adelantos»."
     },
     "advancesLink": "Adelantos",
-    "recoveredUnitsLink": "Productos retornados"
+    "recoveredUnitsLink": "Productos retornados",
+    "policyRulesLink": "Criterios de auditoría"
   },
   "LateCancellations": {
     "title": "Cancelaciones tardías",
@@ -4324,6 +4325,85 @@
       "logistics_verifier_required": "Solo Logística verifica el producto",
       "logistics_or_supervisor_required": "Solo Logística o Supervisor reservan",
       "request_conflict": "Revise los datos e inténtelo de nuevo"
+    }
+  },
+  "LogisticsPolicyRules": {
+    "title": "Criterios de auditoría",
+    "subtitle": "Reglas que esperan una decisión del negocio. Todas empiezan apagadas.",
+    "loading": "Cargando criterios",
+    "states": {
+      "disabled": "La auditoría logística no está activada en esta cuenta.",
+      "forbidden": "Solo un propietario o administrador de logística puede ver los criterios.",
+      "error": "No se pudieron cargar los criterios."
+    },
+    "runnerOff": "La ejecución periódica está apagada: guardar o activar una regla no genera incidencias por sí solo.",
+    "runnerOn": "La ejecución periódica está encendida para esta cuenta.",
+    "detectFrom": "Solo se abren incidencias de pedidos confirmados desde {date}.",
+    "detectFromMissing": "Falta la fecha de inicio de detección; sin ella ninguna regla se ejecuta.",
+    "status": {
+      "pending": "Pendiente de criterio aprobado",
+      "ready": "Aprobada y apagada",
+      "active": "Activa"
+    },
+    "describe": {
+      "AUD-04": "Un campo exigido está vacío en la etapa alcanzada por el pedido.",
+      "AUD-05": "Pedido confirmado sin voucher, envío, agencia ni pago.",
+      "AUD-06": "Voucher validado sin iniciar el embalaje. Excluye los pedidos que lo omiten y las otras agencias.",
+      "AUD-09": "Guía Shalom sin una respuesta correcta desde hace demasiado tiempo.",
+      "AUD-11": "Pago registrado que nadie confirmó ni rechazó. No cambia saldos.",
+      "AUD-13": "Voucher que contradice la guía, o la misma guía en dos pedidos."
+    },
+    "hours": "Plazo en horas",
+    "undecided": "Sin decidir",
+    "notRequired": "No se exige",
+    "fields": {
+      "dni": "DNI",
+      "department": "Departamento",
+      "order_description": "Descripción del pedido",
+      "shalom_guide": "Guía Shalom"
+    },
+    "stages": {
+      "confirmed": "Desde la confirmación",
+      "voucher_validated": "Desde el voucher validado",
+      "packing": "Desde el embalaje",
+      "ready_for_dispatch": "Desde listo para despacho"
+    },
+    "immutableNote": "Un pedido confirmado no se puede editar: un dato del pedido que falte no podrá completarse después. Solo la guía puede añadirse.",
+    "signals": {
+      "voucher_contradiction": "El voucher validado contradice la guía",
+      "shared_guide": "La misma guía en dos pedidos vigentes"
+    },
+    "approvedBy": "Responsable de la aprobación",
+    "reference": "Referencia de la aprobación",
+    "simulate": "Simular",
+    "saveOff": "Guardar sin activar",
+    "saveActive": "Guardar cambios",
+    "activate": "Activar",
+    "deactivate": "Desactivar",
+    "needsApproval": "Para activar faltan el criterio, el responsable y la referencia.",
+    "lastRun": "Última ejecución: {time} · resultado {outcome} · fallos seguidos {failures}",
+    "simulationTitle": "Simulación (no crea nada)",
+    "simulationTotals": "Crearía {create}, reabriría {reopen}, enlazaría {link} y marcaría {clear} como desaparecidas.",
+    "simulationOther": "Ya registradas: {tracked} · aún dentro del plazo: {notDue} · anteriores a la fecha de inicio: {before} · {ms} ms",
+    "blockers": {
+      "disabled": "Hoy no se ejecutaría: la auditoría está apagada.",
+      "detect_from_required": "Hoy no se ejecutaría: falta la fecha de inicio.",
+      "source_disabled": "Hoy no se ejecutaría: la fuente de datos está apagada.",
+      "source_unavailable": "Hoy no se ejecutaría: las consultas a Shalom están en pausa."
+    },
+    "outcomes": {
+      "create": "nueva",
+      "reopen": "se reabriría",
+      "link": "ya hay una incidencia"
+    },
+    "errors": {
+      "stale": "Otra persona cambió esta regla. Recargue la página.",
+      "approval_required": "Faltan el criterio, el responsable o la referencia.",
+      "criterion_invalid": "El criterio no es válido.",
+      "simulation_timeout": "La simulación tardó demasiado y se canceló.",
+      "forbidden": "No tiene permiso para cambiar esta regla.",
+      "admin_required": "No tiene permiso para cambiar esta regla.",
+      "internal_error": "No se pudo completar la acción."
     }
   }
 }

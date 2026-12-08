@@ -429,3 +429,78 @@ test('incidents: a detected "confirmed without progress" reaches the inbox, is t
   await expect(other.getByText('Cliente Sin Avance')).toHaveCount(0)
   await other.context().close()
 })
+
+test('criteria: an admin sees pending rules, simulates without creating anything and can only activate with an approval', async ({ browser }) => {
+  const incidentCount = async () => (await rows(admin.from('logistics_incidents').select('id').eq('account_id', seed.accountA))).length
+  const stored = async () => (await rows(admin.from('logistics_policy_rules').select('enabled,threshold_hours,approval_reference').eq('account_id', seed.accountA).eq('type_code', 'AUD-06')))
+
+  const page = await as(browser, 'sup')
+  await page.goto('/logistics-audit')
+  await page.getByRole('link', { name: 'Criterios de auditoría' }).click({ timeout: 30_000 })
+  await expect(page.getByRole('heading', { name: 'Criterios de auditoría' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('La ejecución periódica está apagada')).toBeVisible()
+
+  // no field is required until somebody chooses it, DNI included
+  const fields = page.getByRole('region', { name: 'Datos incompletos' })
+  await expect(fields.getByText('Pendiente de criterio aprobado')).toBeVisible()
+  await expect(fields.getByLabel('DNI')).toHaveValue('')
+  await expect(fields.getByRole('button', { name: 'Activar' })).toBeDisabled()
+
+  const card = page.getByRole('region', { name: 'Voucher validado sin embalaje' })
+  await expect(card.getByLabel('Plazo en horas')).toHaveValue('')
+  await expect(card.getByRole('button', { name: 'Simular' })).toBeDisabled()
+  await card.getByLabel('Plazo en horas').fill('1')
+  const before = await incidentCount()
+  await card.getByRole('button', { name: 'Simular' }).click()
+  await expect(card.getByRole('status', { name: 'Simulación (no crea nada)' })).toContainText('Crearía', { timeout: 30_000 })
+  expect(await incidentCount()).toBe(before)
+  expect(await stored()).toEqual([])
+  await expect(card.getByRole('button', { name: 'Activar' })).toBeDisabled()
+  await page.screenshot({ path: `${SHOTS}/10-criteria-simulation.png`, fullPage: true })
+
+  await card.getByLabel('Responsable de la aprobación').fill('Prueba sintética')
+  await card.getByLabel('Referencia de la aprobación').fill('TEST-ONLY')
+  await card.getByRole('button', { name: 'Activar' }).click()
+  await expect(card.getByText('Activa', { exact: true })).toBeVisible({ timeout: 30_000 })
+  expect(await stored()).toEqual([{ enabled: true, threshold_hours: 1, approval_reference: 'TEST-ONLY' }])
+  await card.getByRole('button', { name: 'Desactivar' }).click()
+  await expect(card.getByText('Aprobada y apagada')).toBeVisible({ timeout: 30_000 })
+  await page.context().close()
+})
+
+test('criteria: only an admin of the account; the runner is off until the server AND the account say so', async ({ browser }) => {
+  for (const who of ['logi', 'comm']) {
+    const page = await as(browser, who)
+    expect((await get(page, '/api/orders/incidents/policy-rules')).status).toBe(403)
+    await page.context().close()
+  }
+  const logistics = await as(browser, 'logi')
+  await logistics.goto('/logistics-audit')
+  await expect(logistics.getByRole('link', { name: 'Adelantos' })).toBeVisible({ timeout: 30_000 })
+  await expect(logistics.getByRole('link', { name: 'Criterios de auditoría' })).toHaveCount(0)
+  await logistics.context().close()
+  const other = await as(browser, 'supB')
+  const theirs = await get(other, '/api/orders/incidents/policy-rules')
+  expect(theirs.body.rules.map((r) => r.status)).toEqual(Array(6).fill('pending'))
+  await other.context().close()
+
+  const tick = async (secret) => {
+    const r = await fetch('http://127.0.0.1:3100/api/orders/incidents/policy-runner', { headers: secret ? { 'x-cron-secret': secret } : {} })
+    return { status: r.status, body: await r.json() }
+  }
+  expect((await tick()).status).toBe(401)
+  expect((await tick(process.env.AUTOMATION_CRON_SECRET)).body).toMatchObject({ enabled: true, due: 0 })
+
+  sql(`update public.logistics_incident_settings set detect_from = now() - interval '15 days' where account_id = '${seed.accountA}';
+       update public.logistics_policy_rules set enabled = true where account_id = '${seed.accountA}' and type_code = 'AUD-05';
+       insert into public.logistics_policy_runner_accounts (account_id, enabled) values ('${seed.accountA}', true);`)
+  try {
+    expect((await tick(process.env.AUTOMATION_CRON_SECRET)).body).toMatchObject({ enabled: true, due: 1, ran: 1, failed: 0 })
+    // run just now: not due again
+    expect((await tick(process.env.AUTOMATION_CRON_SECRET)).body).toMatchObject({ due: 0 })
+  } finally {
+    sql(`update public.logistics_policy_rules set enabled = false where account_id = '${seed.accountA}';
+         update public.logistics_policy_runner_accounts set enabled = false where account_id = '${seed.accountA}';
+         update public.logistics_incident_settings set detect_from = null where account_id = '${seed.accountA}';`)
+  }
+})

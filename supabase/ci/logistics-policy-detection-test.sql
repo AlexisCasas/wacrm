@@ -244,7 +244,47 @@ BEGIN
   PERFORM pg_temp.mk_order('b_idle', NULL, '2026-07-01T00:00:00Z', 'accb');
 END $$;
 
+-- ---------------- simulation helpers (20270106000000) ----------------
+CREATE FUNCTION pg_temp.sim(p_type text, p_hours int, p_required jsonb, p_signals text[], p_now timestamptz DEFAULT '2026-07-10T00:00:00Z',
+                            p_acc text DEFAULT 'acc') RETURNS jsonb LANGUAGE sql AS $$
+  SELECT pg_temp.svc(format('SELECT simulate_logistics_policy_detection(%L, %L, %L, %L, %L, 100, %L)', pg_temp.uid(p_acc), p_type, p_hours, p_required, p_signals, p_now))
+$$;
+CREATE FUNCTION pg_temp.engine() RETURNS text LANGUAGE sql AS $$
+  SELECT concat_ws('|', (SELECT count(*) || ':' || COALESCE(sum(row_version), 0) FROM logistics_incidents), (SELECT count(*) FROM logistics_incident_events),
+                   (SELECT count(*) FROM logistics_incident_evidence), (SELECT md5(COALESCE(string_agg(to_jsonb(d)::text, ',' ORDER BY d.subject_id, d.type_code, d.cause_key), '')) FROM logistics_incident_detections d))
+$$;
+-- the same data, simulated and then really run; the run is undone. 'ok' only if both say the same and the simulation wrote nothing.
+CREATE FUNCTION pg_temp.parity(p_type text, p_hours int, p_required jsonb, p_signals text[], p_now timestamptz DEFAULT '2026-07-10T00:00:00Z')
+RETURNS text LANGUAGE plpgsql AS $$
+DECLARE s jsonb; r jsonb; before text; same boolean;
+BEGIN
+  BEGIN
+    PERFORM pg_temp.rule(p_type, p_hours, p_required, p_signals);
+    before := pg_temp.engine();
+    s := pg_temp.sim(p_type, p_hours, p_required, p_signals, p_now);
+    same := before = pg_temp.engine();
+    r := pg_temp.detect(p_type, p_now);
+    RAISE EXCEPTION USING ERRCODE = 'P0999';
+  EXCEPTION WHEN SQLSTATE 'P0999' THEN NULL;
+  END;
+  IF NOT same THEN RETURN 'the simulation wrote something'; END IF;
+  IF concat_ws('/', s ->> 'would_create', s ->> 'would_reopen', s ->> 'would_link', s ->> 'would_clear')
+     IS DISTINCT FROM concat_ws('/', r ->> 'created', r ->> 'reopened', r ->> 'linked', r ->> 'cleared') OR s ->> 'ok' <> 'true' THEN
+    RETURN 'simulation ' || s::text || ' run ' || r::text;
+  END IF;
+  RETURN 'ok';
+END $$;
+CREATE FUNCTION pg_temp.parity_all(p_now timestamptz) RETURNS TABLE (t text, verdict text) LANGUAGE sql AS $$
+  VALUES ('AUD-04', pg_temp.parity('AUD-04', NULL, '{"dni":"voucher_validated","shalom_guide":"voucher_validated"}', NULL, p_now)),
+         ('AUD-05', pg_temp.parity('AUD-05', 48, NULL, NULL, p_now)),
+         ('AUD-06', pg_temp.parity('AUD-06', 24, NULL, NULL, p_now)),
+         ('AUD-09', pg_temp.parity('AUD-09', 24, NULL, NULL, p_now)),
+         ('AUD-11', pg_temp.parity('AUD-11', 24, NULL, NULL, p_now)),
+         ('AUD-13', pg_temp.parity('AUD-13', NULL, NULL, ARRAY['voucher_contradiction','shared_guide'], p_now))
+$$;
+
 CREATE TEMP TABLE before_runs AS SELECT pg_temp.business() AS h;
+SELECT pg_temp.expect('simulation matches the first run: ' || t, verdict, 'ok') FROM pg_temp.parity_all('2026-07-10T00:00:00Z');
 
 -- ---------------- 3. AUD-05 ----------------
 SELECT pg_temp.rule('AUD-05', 48, NULL, NULL);
@@ -401,6 +441,134 @@ BEGIN
     RAISE NOTICE 'SKIP administrative closure: not part of this branch';
   END IF;
 END $$;
+
+-- ---------------- 8. simulation after reopenings, disappearances and manual incidents ----------------
+SELECT pg_temp.expect('simulation matches a later run: ' || t, verdict, 'ok') FROM pg_temp.parity_all('2026-07-20T00:00:00Z');
+SELECT pg_temp.expect('DNI is not required by default: a criterion without it never reports it',
+  (SELECT count(*)::text FROM jsonb_array_elements(pg_temp.sim('AUD-04', NULL, '{"department":"confirmed","order_description":"confirmed"}', NULL) -> 'sample') e
+    WHERE e ->> 'note' LIKE 'missing=dni%'), '0');
+SELECT pg_temp.expect('simulation refuses DNI at confirmation', pg_temp.sim('AUD-04', NULL, '{"dni":"confirmed"}', NULL) ->> 'reason', 'criterion_invalid');
+SELECT pg_temp.expect('simulation needs a criterion', pg_temp.sim('AUD-05', NULL, NULL, NULL) ->> 'reason', 'criterion_invalid');
+UPDATE shalom_provider_circuit SET mode = 'open', reason = 'outage', level = 1, next_probe_ms = 1 WHERE id = 1;
+SELECT pg_temp.expect('AUD-09 simulation says the run would be held back', pg_temp.sim('AUD-09', 24, NULL, NULL) ->> 'blockers', '["source_unavailable"]');
+UPDATE shalom_provider_circuit SET mode = 'normal', reason = NULL, level = 0, next_probe_ms = NULL WHERE id = 1;
+SELECT pg_temp.expect('simulation of another account sees only its own orders',
+  (SELECT string_agg(DISTINCT k.k, ',') FROM jsonb_array_elements(pg_temp.sim('AUD-05', 48, NULL, NULL, '2026-07-10T00:00:00Z', 'accb') -> 'sample') e
+     JOIN ids k ON k.v = (e ->> 'order_id')::uuid), 'b_idle');
+SELECT pg_temp.expect('a person cannot call: ' || fn, pg_temp.run('sup', q), 'ERR:42501')
+  FROM (VALUES
+    ('simulate', format('SELECT simulate_logistics_policy_detection(%L, ''AUD-05'', 1, NULL, NULL)::text', pg_temp.uid('acc'))),
+    ('save', format('SELECT set_logistics_policy_rule(%L, %L, ''AUD-05'', FALSE, 1, NULL, NULL, NULL, NULL, NULL)::text', pg_temp.uid('acc'), pg_temp.uid('sup'))),
+    ('due runs', 'SELECT count(*)::text FROM logistics_policy_due_runs()'),
+    ('scheduled run', format('SELECT run_logistics_policy_rule_scheduled(%L, ''AUD-05'')::text', pg_temp.uid('acc')))) x(fn, q);
+
+-- AUD-13: a person accepts a legitimate shared guide; it stays accepted
+SELECT pg_temp.rule('AUD-13', NULL, NULL, ARRAY['voucher_contradiction','shared_guide']);
+SELECT pg_temp.detect('AUD-13');
+DO $$
+DECLARE i logistics_incidents%ROWTYPE;
+BEGIN
+  SELECT * INTO i FROM logistics_incidents WHERE type_code = 'AUD-13' AND order_id = pg_temp.uid('o13_a') AND cause_key = 'shared_guide';
+  PERFORM assign_logistics_incident(pg_temp.uid('acc'), pg_temp.uid('sup'), 'pol-a3', i.id, i.row_version, pg_temp.uid('logi'));
+  PERFORM resolve_logistics_incident(pg_temp.uid('acc'), pg_temp.uid('sup'), 'pol-r3', i.id, i.row_version + 1, 'one parcel for two orders, authorised');
+END $$;
+SELECT pg_temp.expect('AUD-13 an accepted duplicate is not reopened', pg_temp.detect('AUD-13', '2026-07-25T00:00:00Z') ->> 'reopened', '0');
+SELECT pg_temp.expect('AUD-13 and the simulation agrees', pg_temp.sim('AUD-13', NULL, NULL, ARRAY['shared_guide'], '2026-07-25T00:00:00Z') ->> 'would_reopen', '0');
+CREATE TEMP TABLE before_sim AS SELECT pg_temp.business() AS h;
+SELECT pg_temp.sim('AUD-11', 1, NULL, NULL), pg_temp.sim('AUD-05', 1, NULL, NULL), pg_temp.sim('AUD-13', NULL, NULL, ARRAY['shared_guide']) \g /dev/null
+SELECT pg_temp.expect('simulating changes no order, payment, balance or message', pg_temp.business(), (SELECT h FROM before_sim));
+
+-- ---------------- 9. saving a criterion ----------------
+DELETE FROM logistics_policy_rules WHERE account_id = pg_temp.uid('acc');
+DELETE FROM logistics_policy_rule_history WHERE account_id = pg_temp.uid('acc');
+CREATE FUNCTION pg_temp.save(p_actor text, p_enabled boolean, p_hours int, p_by text, p_ref text, p_expected text DEFAULT NULL, p_type text DEFAULT 'AUD-05')
+RETURNS jsonb LANGUAGE sql AS $$
+  SELECT pg_temp.svc(format('SELECT set_logistics_policy_rule(%L, %L, %L, %L, %L, NULL, NULL, %L, %L, %L)',
+    pg_temp.uid('acc'), pg_temp.uid(p_actor), p_type, p_enabled, p_hours, p_by, p_ref, p_expected))
+$$;
+CREATE FUNCTION pg_temp.version() RETURNS text LANGUAGE sql AS $$
+  SELECT to_jsonb(updated_at) #>> '{}' FROM logistics_policy_rules WHERE account_id = pg_temp.uid('acc') AND type_code = 'AUD-05'
+$$;
+SELECT pg_temp.expect('an agent cannot configure', pg_temp.save('logi', FALSE, 12, NULL, NULL) ->> 'reason', 'forbidden');
+SELECT pg_temp.expect('the owner of another account cannot', pg_temp.save('foreign', FALSE, 12, NULL, NULL) ->> 'reason', 'forbidden');
+SELECT pg_temp.expect('activation without approval is refused', pg_temp.save('sup', TRUE, 12, 'someone', '  ') ->> 'reason', 'approval_required');
+SELECT pg_temp.expect('activation without a criterion is refused', pg_temp.save('sup', TRUE, NULL, 'someone', 'REF') ->> 'reason', 'approval_required');
+SELECT pg_temp.expect('an invalid criterion is refused', pg_temp.save('sup', FALSE, 0, NULL, NULL) ->> 'reason', 'criterion_invalid');
+SELECT pg_temp.expect('a criterion of another kind is refused', pg_temp.save('sup', FALSE, 12, NULL, NULL, NULL, 'AUD-13') ->> 'reason', 'criterion_invalid');
+SELECT pg_temp.expect('nothing was stored by the refusals', (SELECT count(*)::text FROM logistics_policy_rules WHERE account_id = pg_temp.uid('acc')), '0');
+SELECT pg_temp.expect('saved off', pg_temp.save('sup', FALSE, 12, NULL, NULL) ->> 'ok', 'true');
+SELECT pg_temp.expect('a second writer with the old version is told', pg_temp.save('sup', FALSE, 13, NULL, NULL) ->> 'reason', 'stale');
+SELECT pg_temp.expect('activated with approval', pg_temp.save('sup', TRUE, 12, 'someone', 'TEST-ONLY', pg_temp.version()) ->> 'ok', 'true');
+SELECT pg_temp.expect('saving the same values adds no history', pg_temp.save('sup', TRUE, 12, 'someone', 'TEST-ONLY', pg_temp.version()) ->> 'ok', 'true');
+SELECT pg_temp.expect('history keeps who and what',
+  (SELECT string_agg(enabled::text || ':' || threshold_hours || ':' || (changed_by = pg_temp.uid('sup'))::text, ',' ORDER BY changed_at)
+     FROM logistics_policy_rule_history WHERE account_id = pg_temp.uid('acc')), 'false:12:true,true:12:true');
+SELECT pg_temp.expect('Logistics reads the history', pg_temp.run('logi', 'SELECT count(*)::text FROM logistics_policy_rule_history'), '2');
+SELECT pg_temp.expect('another account does not', pg_temp.run('foreign', 'SELECT count(*)::text FROM logistics_policy_rule_history'), '0');
+SELECT pg_temp.expect('nobody rewrites the history', pg_temp.svc('WITH d AS (DELETE FROM logistics_policy_rule_history RETURNING 1) SELECT to_jsonb(count(*)) FROM d') ->> 'err', '42501');
+
+-- ---------------- 10. the periodic runner ----------------
+CREATE FUNCTION pg_temp.tick(p_now timestamptz, p_type text DEFAULT 'AUD-05') RETURNS jsonb LANGUAGE sql AS $$
+  SELECT pg_temp.svc(format('SELECT run_logistics_policy_rule_scheduled(%L, %L, %L)', pg_temp.uid('acc'), p_type, p_now))
+$$;
+CREATE FUNCTION pg_temp.due(p_now timestamptz) RETURNS text LANGUAGE sql AS $$
+  SELECT pg_temp.svc(format('SELECT to_jsonb(COALESCE(string_agg(type_code, '','' ORDER BY type_code), '''')) FROM logistics_policy_due_runs(100, %L) WHERE account_id = %L',
+    p_now, pg_temp.uid('acc'))) #>> '{}'
+$$;
+CREATE FUNCTION pg_temp.state() RETURNS text LANGUAGE sql AS $$
+  SELECT last_outcome || ':' || consecutive_failures || ':' || (extract(epoch FROM next_attempt_at - last_started_at) / 60)::int
+    FROM logistics_policy_runner_state WHERE account_id = pg_temp.uid('acc') AND type_code = 'AUD-05'
+$$;
+SELECT pg_temp.expect('no account has the runner on', (SELECT count(*)::text FROM logistics_policy_runner_accounts), '0');
+SELECT pg_temp.expect('without its row an account is never run', pg_temp.tick('2026-08-01T00:00:00Z') ->> 'reason', 'runner_disabled');
+SELECT pg_temp.expect('and nothing is due', pg_temp.due('2026-08-01T00:00:00Z'), '');
+INSERT INTO logistics_policy_runner_accounts (account_id) VALUES (pg_temp.uid('acc'));
+SELECT pg_temp.expect('the row starts off', pg_temp.tick('2026-08-01T00:00:00Z') ->> 'reason', 'runner_disabled');
+UPDATE logistics_policy_runner_accounts SET enabled = TRUE WHERE account_id = pg_temp.uid('acc');
+SELECT pg_temp.expect('only enabled rules are due', pg_temp.due('2026-08-01T00:00:00Z'), 'AUD-05');
+SELECT pg_temp.mk_order('o05_run1');
+SELECT pg_temp.expect('a scheduled run detects', (pg_temp.tick('2026-08-01T00:00:00Z') ->> 'ok'), 'true');
+SELECT pg_temp.expect('state: ok, next in 60 minutes', pg_temp.state(), 'ok:0:60');
+SELECT pg_temp.expect('not due again before that', pg_temp.tick('2026-08-01T00:30:00Z') ->> 'reason', 'not_due');
+SELECT pg_temp.expect('nor listed', pg_temp.due('2026-08-01T00:30:00Z'), '');
+CREATE TEMP TABLE logged AS SELECT count(*) AS n FROM logistics_policy_runs;
+SELECT pg_temp.expect('a run with nothing new', pg_temp.tick('2026-08-01T01:00:00Z') ->> 'created', '0');
+SELECT pg_temp.expect('leaves no log row', (SELECT count(*)::text FROM logistics_policy_runs), (SELECT n::text FROM logged));
+
+-- failures: partial writes undone, recorded, retried later with a doubling delay (a cancelled statement counts too)
+CREATE FUNCTION public.pol_test_break() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'broken on purpose' USING ERRCODE = current_setting('pol.code'); END $$;
+CREATE TRIGGER pol_test_break BEFORE INSERT ON logistics_incident_detections FOR EACH ROW EXECUTE FUNCTION public.pol_test_break();
+SELECT pg_temp.mk_order('o05_run2');
+SELECT set_config('pol.code', 'P0001', TRUE);
+SELECT pg_temp.expect('a failing run says so', pg_temp.tick('2026-08-01T03:00:00Z') ->> 'reason', 'failed');
+SELECT pg_temp.expect('its partial writes are undone', (SELECT count(*)::text FROM logistics_incidents WHERE order_id = pg_temp.uid('o05_run2')), '0');
+SELECT pg_temp.expect('first retry in 5 minutes', pg_temp.state(), 'failed:1:5');
+SELECT pg_temp.expect('no retry before', pg_temp.tick('2026-08-01T03:01:00Z') ->> 'reason', 'not_due');
+SELECT set_config('pol.code', '57014', TRUE);
+SELECT pg_temp.expect('a cancelled statement is a failure too', pg_temp.tick('2026-08-01T03:05:00Z') ->> 'error', '57014');
+SELECT pg_temp.expect('second retry in 10 minutes', pg_temp.state(), 'failed:2:10');
+SELECT pg_temp.expect('failures are logged',
+  (SELECT string_agg(error_code, ',' ORDER BY finished_at) FROM logistics_policy_runs WHERE account_id = pg_temp.uid('acc') AND outcome = 'failed'), 'P0001,57014');
+DROP TRIGGER pol_test_break ON logistics_incident_detections;
+DROP FUNCTION public.pol_test_break();
+UPDATE logistics_policy_runner_accounts SET per_rule_limit = 1 WHERE account_id = pg_temp.uid('acc');
+SELECT pg_temp.mk_order('o05_run3');
+SELECT pg_temp.expect('recovers, one per batch', (SELECT (r ->> 'created') || ':' || (r ->> 'has_more') FROM pg_temp.tick('2026-08-01T04:00:00Z') r), '1:true');
+SELECT pg_temp.expect('with work left it is due at once and failures reset', pg_temp.state(), 'ok:0:0');
+
+-- old log rows go; a refused source is not a failure
+INSERT INTO logistics_policy_runs (account_id, type_code, finished_at, outcome, duration_ms) VALUES (pg_temp.uid('acc'), 'AUD-05', '2026-01-01', 'changed', 1);
+SELECT pg_temp.tick('2026-08-01T05:00:00Z');
+SELECT pg_temp.expect('log rows older than 90 days are removed', (SELECT count(*)::text FROM logistics_policy_runs WHERE finished_at < '2026-05-01'), '0');
+SELECT pg_temp.rule('AUD-09', 24, NULL, NULL);
+UPDATE shalom_provider_circuit SET mode = 'open', reason = 'outage', level = 1, next_probe_ms = 1 WHERE id = 1;
+SELECT pg_temp.expect('provider paused: refused', pg_temp.tick('2026-08-01T06:00:00Z', 'AUD-09') ->> 'reason', 'source_unavailable');
+SELECT pg_temp.expect('and not counted as a failure',
+  (SELECT consecutive_failures::text FROM logistics_policy_runner_state WHERE account_id = pg_temp.uid('acc') AND type_code = 'AUD-09'), '0');
+UPDATE shalom_provider_circuit SET mode = 'normal', reason = NULL, level = 0, next_probe_ms = NULL WHERE id = 1;
+SELECT pg_temp.expect('another account sees no runner state', pg_temp.run('foreign', 'SELECT count(*)::text FROM logistics_policy_runner_state'), '0');
+SELECT pg_temp.expect('a person cannot switch the runner on', pg_temp.run('sup', 'UPDATE logistics_policy_runner_accounts SET enabled = TRUE RETURNING ''x'''), 'ERR:42501');
 
 SELECT 'LOGISTICS_POLICY_DETECTION=PASS checks=' || n FROM counted;
 ROLLBACK;

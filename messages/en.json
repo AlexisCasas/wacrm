@@ -3850,7 +3850,8 @@
       "advance_decision_pending": "The case stays open: record the advance decision under “Advances” first."
     },
     "advancesLink": "Advances",
-    "recoveredUnitsLink": "Returned products"
+    "recoveredUnitsLink": "Returned products",
+    "policyRulesLink": "Audit criteria"
   },
   "LateCancellations": {
     "title": "Late cancellations",
@@ -4324,6 +4325,85 @@
       "logistics_verifier_required": "Only Logistics verifies the product",
       "logistics_or_supervisor_required": "Only Logistics or Supervisor hold units",
       "request_conflict": "Check the data and try again"
+    }
+  },
+  "LogisticsPolicyRules": {
+    "title": "Audit criteria",
+    "subtitle": "Rules that wait for a business decision. All of them start off.",
+    "loading": "Loading criteria",
+    "states": {
+      "disabled": "Logistics audit is not enabled for this account.",
+      "forbidden": "Only a logistics owner or admin can see the criteria.",
+      "error": "The criteria could not be loaded."
+    },
+    "runnerOff": "Periodic execution is off: saving or switching on a rule opens no incident by itself.",
+    "runnerOn": "Periodic execution is on for this account.",
+    "detectFrom": "Incidents are only opened for orders confirmed since {date}.",
+    "detectFromMissing": "The detection start date is missing; no rule runs without it.",
+    "status": {
+      "pending": "Waiting for an approved criterion",
+      "ready": "Approved and off",
+      "active": "Active"
+    },
+    "describe": {
+      "AUD-04": "A required field is empty at the stage the order has reached.",
+      "AUD-05": "Confirmed order with no voucher, shipment, agency or payment.",
+      "AUD-06": "Voucher validated and packaging not started. Excludes orders that skip it and other carriers.",
+      "AUD-09": "Shalom guide without a good answer for too long.",
+      "AUD-11": "Recorded payment nobody confirmed or rejected. Changes no balance.",
+      "AUD-13": "Voucher contradicting the guide, or the same guide on two orders."
+    },
+    "hours": "Deadline in hours",
+    "undecided": "Not decided",
+    "notRequired": "Not required",
+    "fields": {
+      "dni": "DNI",
+      "department": "Department",
+      "order_description": "Order description",
+      "shalom_guide": "Shalom guide"
+    },
+    "stages": {
+      "confirmed": "From confirmation",
+      "voucher_validated": "From validated voucher",
+      "packing": "From packaging",
+      "ready_for_dispatch": "From ready for dispatch"
+    },
+    "immutableNote": "A confirmed order cannot be edited: a missing order field can never be filled in later. Only the guide can be added.",
+    "signals": {
+      "voucher_contradiction": "The validated voucher contradicts the guide",
+      "shared_guide": "The same guide on two live orders"
+    },
+    "approvedBy": "Approved by",
+    "reference": "Approval reference",
+    "simulate": "Simulate",
+    "saveOff": "Save without activating",
+    "saveActive": "Save changes",
+    "activate": "Activate",
+    "deactivate": "Deactivate",
+    "needsApproval": "Activation needs the criterion, who approved it and the reference.",
+    "lastRun": "Last run: {time} · outcome {outcome} · consecutive failures {failures}",
+    "simulationTitle": "Simulation (creates nothing)",
+    "simulationTotals": "Would create {create}, reopen {reopen}, link {link} and mark {clear} as gone.",
+    "simulationOther": "Already recorded: {tracked} · still within the deadline: {notDue} · older than the start date: {before} · {ms} ms",
+    "blockers": {
+      "disabled": "It would not run today: audit is off.",
+      "detect_from_required": "It would not run today: the start date is missing.",
+      "source_disabled": "It would not run today: the data source is off.",
+      "source_unavailable": "It would not run today: Shalom queries are paused."
+    },
+    "outcomes": {
+      "create": "new",
+      "reopen": "would reopen",
+      "link": "already has an incident"
+    },
+    "errors": {
+      "stale": "Someone else changed this rule. Reload the page.",
+      "approval_required": "The criterion, the approver or the reference is missing.",
+      "criterion_invalid": "The criterion is not valid.",
+      "simulation_timeout": "The simulation took too long and was cancelled.",
+      "forbidden": "You may not change this rule.",
+      "admin_required": "You may not change this rule.",
+      "internal_error": "The action could not be completed."
     }
   }
 }
