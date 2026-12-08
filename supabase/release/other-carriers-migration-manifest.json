@@ -176,7 +176,7 @@
     {
       "version": "20261231000002",
       "file": "20261231000002_olva_receipt_meta_delivery_guard.sql",
-      "sha256": "677995e117b6e62f92f43be34f25ee736e1e5961180df2c7ea8b5584e2eec189",
+      "sha256": "160296e55dbb9e2c43ff3e596055319dcb2a23e8c081a2935692939998ca1538",
       "note": "OLVA-FIX: failed Meta delivery reclassifies manual receipt dispatch; Processing requires delivered/read receipt, not Meta HTTP acceptance; no global WhatsApp hooks changed; repairs existing failed messages without changing order status"
     }
   ]

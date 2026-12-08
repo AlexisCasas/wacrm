@@ -7,7 +7,7 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 BEGIN
   UPDATE public.order_manual_carrier_receipt_dispatches d
      SET status='failed', error_code='meta_delivery_failed'
-   WHERE d.account_id=NEW.account_id
+   WHERE d.account_id=(SELECT c.account_id FROM public.conversations c WHERE c.id=NEW.conversation_id)
      AND (d.message_row_id=NEW.id OR d.wamid=NEW.message_id)
      AND d.status='sent';
   RETURN NEW;
@@ -27,7 +27,8 @@ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 BEGIN
   IF NEW.status='sent' AND NEW.message_row_id IS NOT NULL AND EXISTS (
     SELECT 1 FROM public.messages m
-     WHERE m.id=NEW.message_row_id AND m.account_id=NEW.account_id
+     JOIN public.conversations c ON c.id=m.conversation_id
+     WHERE m.id=NEW.message_row_id AND c.account_id=NEW.account_id
        AND m.status='failed'
   ) THEN
     NEW.status := 'failed';
@@ -50,7 +51,8 @@ EXECUTE FUNCTION public.olva_receipt_prevent_false_sent();
 UPDATE public.order_manual_carrier_receipt_dispatches d
    SET status='failed', error_code='meta_delivery_failed'
   FROM public.messages m
- WHERE d.account_id=m.account_id
+  JOIN public.conversations c ON c.id=m.conversation_id
+ WHERE d.account_id=c.account_id
    AND (d.message_row_id=m.id OR d.wamid=m.message_id)
    AND d.status='sent' AND m.status='failed';
 
@@ -98,8 +100,9 @@ BEGIN
     ON d.id=r.document_id AND d.account_id=r.account_id AND d.order_id=r.order_id
   WHERE r.account_id=p_account AND r.order_id=p_order AND r.status='sent'
     AND (r.resolution='confirmed_sent' OR EXISTS (
-      SELECT 1 FROM public.messages m WHERE m.account_id=r.account_id
-        AND m.id=r.message_row_id AND m.status IN ('delivered','read')
+      SELECT 1 FROM public.messages m
+      JOIN public.conversations c ON c.id=m.conversation_id
+      WHERE c.account_id=r.account_id AND m.id=r.message_row_id AND m.status IN ('delivered','read')
     ))
     AND NOT EXISTS (
       SELECT 1 FROM public.order_manual_carrier_document_withdrawals w

@@ -62,7 +62,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       let delivered = new Set<string>()
       if (messageIds.length > 0) {
         const result = await supabaseAdmin().from('messages').select('id')
-          .eq('account_id', auth.ctx.accountId).in('id', messageIds).in('status', ['delivered', 'read'])
+          .in('id', messageIds).in('status', ['delivered', 'read'])
         if (result.error) return NextResponse.json({ error: 'manual_status_unavailable' }, { status: 503 })
         delivered = new Set((result.data ?? []).map((m) => m.id))
       }

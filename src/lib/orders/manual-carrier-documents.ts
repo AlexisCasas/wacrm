@@ -133,7 +133,7 @@ export async function listManualCarrierDocuments(
     .map((d) => d.message_row_id).filter((v): v is string => typeof v === 'string'))]
   let deliveredMessageIds = new Set<string>()
   if (messageIds.length > 0) {
-    const messages = await admin.from('messages').select('id').eq('account_id', ctx.accountId)
+    const messages = await admin.from('messages').select('id')
       .in('id', messageIds).in('status', ['delivered', 'read'])
     if (messages.error) return fail(503, 'document_store_unavailable')
     deliveredMessageIds = new Set((messages.data ?? []).map((m) => m.id))
