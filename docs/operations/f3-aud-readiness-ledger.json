@@ -3,7 +3,7 @@
   "purpose": "F3-01B AUD-01..AUD-14 readiness ledger; passing its structural test is NOT a claim F3 is complete",
   "states": {
     "engine": "Implemented only in F3-01B detector; needs approved enablement and isolated VPS QA",
-    "separate": "Implemented in separately gated F3 module; not part of F3-01B detector",
+    "separate": "Implemented in a separately gated module or integration; not part of the F3-01B detector",
     "pending": "Not implemented; must not be silently counted as covered"
   },
   "catalog": [
@@ -14,8 +14,10 @@
     },
     {
       "code": "AUD-02",
-      "state": "pending",
-      "blocker": "Persist and classify ambiguous match evidence; no safe automatic matching by guess"
+      "state": "separate",
+      "evidence": "src/lib/orders/incidents/aud02-record.ts",
+      "owner": "F3-01B-bulk",
+      "blocker": "Recorded during bulk voucher matching, incidents OFF by default; a later manual association does not auto-resolve the incident"
     },
     {
       "code": "AUD-03",
