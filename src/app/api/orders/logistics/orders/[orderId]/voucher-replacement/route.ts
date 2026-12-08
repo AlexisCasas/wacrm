@@ -68,13 +68,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     const decision = assessVoucherReplacement(input)
     const pending = (candidates.data ?? []).some((c) => c.status === 'pending_review')
     const enabled = settings.data?.shalom_voucher_replacement_enabled === true
-    const canStage = decision.eligible && stagingOn() && enabled && !pending &&
+    const canManage = stagingOn() && enabled &&
       (!decision.requiresSupervisor || profile.data?.operational_role === 'supervisor')
+    const canStage = decision.eligible && canManage && !pending
+    const canReview = decision.eligible && canManage && pending
 
     return NextResponse.json({
       ...decision,
       preview_only: true, replacement_write_enabled: false,
-      staging_enabled: canStage, candidates: candidates.data ?? [],
+      staging_enabled: canStage, review_enabled: canReview,
+      withdraw_enabled: stagingOn() && enabled && pending,
+      candidates: candidates.data ?? [],
     }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     return toErrorResponse(error)

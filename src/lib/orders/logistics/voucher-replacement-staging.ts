@@ -16,10 +16,15 @@ export interface ReplacementCandidate {
   reason: VoucherReplacementReason
   status: 'pending_review' | 'approved' | 'rejected' | 'withdrawn'
   created_at: string
+  row_version: number
+  reviewed_guide_number: string | null
+  reviewed_guide_code: string | null
+  reviewed_destination: string | null
+  reviewed_at: string | null
 }
 
 export const REPLACEMENT_CANDIDATE_COLUMNS =
-  'id, order_id, replaces_document_id, original_filename, reason, status, created_at'
+  'id, order_id, replaces_document_id, original_filename, reason, status, created_at, row_version, reviewed_guide_number, reviewed_guide_code, reviewed_destination, reviewed_at'
 
 export interface StageCandidateInput {
   orderId: string
