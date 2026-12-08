@@ -70,6 +70,8 @@ export interface OrderPanel {
   customer_dispatches: CustomerTemplateDispatchView[]
   /** SHALOM-PACK-SKIP-01: true for a Shalom order that is (or, without a logistics row yet, will be) 'voucher_direct'. The UI then hides the packaging step and section. */
   packaging_simplified: boolean
+  /** Server-only QA preview switch; false in production unless explicitly enabled. */
+  voucher_replacement_preview: boolean
   events: OrderEventView[]
 }
 
@@ -132,6 +134,7 @@ export async function getOrderPanel(ctx: LogisticsCaller, orderId: string): Prom
       order: toOrder(orderRow as unknown as Parameters<typeof toOrder>[0], (items.data ?? []) as unknown as Parameters<typeof toOrder>[1]),
       logistics: state,
       packaging_simplified: packagingSimplified,
+      voucher_replacement_preview: process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW === 'true',
       vouchers: (vouchers.data ?? []) as unknown as DocumentView[],
       evidence: (evidence.data as unknown as DocumentView | null) ?? null,
       dispatches: (dispatches.data ?? []) as unknown as DispatchView[],

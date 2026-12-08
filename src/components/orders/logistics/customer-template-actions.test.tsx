@@ -76,3 +76,36 @@ describe('CustomerTemplateActions stale in-flight recovery', () => {
     expect(summary.disabled).toBe(false)
   })
 })
+
+describe('CustomerTemplateActions · current corrected voucher is a new manual send', () => {
+  it('does not confuse historical V1 sent with V2 validated; no automatic request', () => {
+    const V1 = VOUCHER
+    const V2 = '44444444-4444-4444-8444-444444444444'
+    const original = { ...voucher, status: 'superseded' as const }
+    const corrected = { ...voucher, id: V2, version: 2, original_filename: 'voucher-corregido.pdf' }
+    const sentV1 = {
+      id: DISPATCH, kind: 'voucher' as const, status: 'sent' as const, attempt: 1,
+      error_code: null, resolution: 'confirmed_sent',
+      voucher_document_id: V1, claimed_at: '2026-11-28T12:00:00.000Z',
+      sending_at: '2026-11-28T12:00:00.000Z', created_at: '2026-11-28T12:00:00.000Z',
+    }
+    const changed = vi.fn()
+    const { rerender } = render(
+      <CustomerTemplateActions orderId={ORDER} voucherDocumentId={V2}
+        vouchers={[original, corrected]} dispatches={[sentV1]} onChanged={changed} />,
+    )
+    const sendV2 = screen.getByRole('button', { name: 'customerSendVoucher' }) as HTMLButtonElement
+    expect(sendV2.disabled).toBe(false)
+    // The operator must click to send; this check does not call the server or Meta.
+    expect(changed).not.toHaveBeenCalled()
+    rerender(
+      <CustomerTemplateActions orderId={ORDER} voucherDocumentId={V2}
+        vouchers={[original, corrected]}
+        dispatches={[sentV1, { ...sentV1, id: '55555555-5555-4555-8555-555555555555',
+          voucher_document_id: V2 }]} onChanged={changed} />,
+    )
+    const sentV2 = screen.getByRole('button', { name: 'customerVoucherSentLabel' }) as HTMLButtonElement
+    expect(sentV2.disabled).toBe(true)
+    expect(changed).not.toHaveBeenCalled()
+  })
+})

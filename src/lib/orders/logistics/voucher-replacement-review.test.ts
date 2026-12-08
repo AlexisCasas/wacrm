@@ -1,0 +1,51 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+import { reviewReplacementCandidate, withdrawReplacementCandidate } from './voucher-replacement-review'
+
+const accountId = '11111111-1111-4111-8111-111111111111'
+const userId = '22222222-2222-4222-8222-222222222222'
+const orderId = '33333333-3333-4333-8333-333333333333'
+const candidateId = '44444444-4444-4444-8444-444444444444'
+const ctx = {accountId,userId}
+
+const review = () => ({
+  orderId,candidateId,number:'12345678',code:'ABC123',destination:'Huancayo',expectedVersion:1,
+})
+const fake = (data: unknown) => {
+  const rpc = vi.fn().mockResolvedValue({data,error:null})
+  return {admin: {rpc} as unknown as SupabaseClient,rpc}
+}
+
+describe('SHALOM-VR-03 no-activation review and withdrawal',() => {
+  it('reviews a guide without activating V2',async()=>{
+    const f=fake({ok:true,changed:true,row_version:2,destination_changed:true})
+    const res=await reviewReplacementCandidate(ctx,f.admin,review())
+    expect(res).toEqual({ok:true,status:200,body:{changed:true,row_version:2,activated:false,destination_changed:true}})
+    expect(f.rpc).toHaveBeenCalledWith('review_shalom_voucher_replacement',expect.objectContaining({
+      p_actor:userId,p_account:accountId,p_order:orderId,p_candidate:candidateId,
+      p_number:'12345678',p_code:'ABC123',
+    }))
+  })
+  it('rejects invalid guide format before any RPC',async()=>{
+    const f=fake({})
+    const res=await reviewReplacementCandidate(ctx,f.admin,{...review(),number:'not-a-guide'})
+    expect(res.ok).toBe(false)
+    expect(f.rpc).not.toHaveBeenCalled()
+  })
+  it('does not disguise a guide used by another order',async()=>{
+    const f=fake({ok:false,reason:'guide_in_use'})
+    const res=await reviewReplacementCandidate(ctx,f.admin,review())
+    expect(res.ok).toBe(false)
+    if(!res.ok) expect(res.error).toBe('guide_in_use')
+  })
+  it('logically withdraws a candidate without deleting a file or shipment',async()=>{
+    const f=fake({ok:true,changed:true,row_version:3})
+    const res=await withdrawReplacementCandidate(ctx,f.admin,{orderId,candidateId,expectedVersion:2})
+    expect(res).toEqual({ok:true,status:200,body:{changed:true,row_version:3,activated:false}})
+    expect(f.rpc).toHaveBeenCalledTimes(1)
+    expect(f.rpc).toHaveBeenCalledWith('withdraw_shalom_voucher_replacement',expect.objectContaining({
+      p_order:orderId,p_candidate:candidateId,p_expected_version:2,
+    }))
+  })
+})

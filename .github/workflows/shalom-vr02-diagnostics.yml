@@ -1,0 +1,96 @@
+name: SHALOM-VR-02 isolated diagnostics
+
+on:
+  pull_request:
+    paths:
+      - 'src/components/orders/logistics/voucher-replacement-request.tsx'
+      - 'src/lib/orders/logistics/voucher-replacement-*'
+      - 'supabase/migrations/20270115000000_shalom_voucher_replacement_staging.sql'
+      - 'supabase/ci/shalom-voucher-replacement-staging.sql'
+      - '.github/workflows/shalom-vr02-diagnostics.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint_probe:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.number == 309
+    runs-on: ubuntu-latest
+    outputs:
+      first_error: ${{ steps.lint.outputs.first_error }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm }
+      - run: npm ci
+      - name: Capture first lint diagnostic (synthetic repository code only)
+        id: lint
+        shell: bash
+        run: |
+          set +e
+          npm run lint > /tmp/vr02-lint.log 2>&1
+          rc=$?
+          cat /tmp/vr02-lint.log
+          first="$(grep -m1 -E '( error | Error:|error  |error$)' /tmp/vr02-lint.log | head -c 175 | tr -cd 'a-zA-Z0-9_./:()\[\] -' || true)"
+          [ -n "$first" ] || first="none"
+          printf 'first_error=%s\n' "$first" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  lint_diagnostic:
+    if: always() && needs.lint_probe.result != 'skipped'
+    needs: lint_probe
+    name: "LINT RESULT: ${{ needs.lint_probe.outputs.first_error }}"
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Diagnostic appears in job title"
+
+  sql_probe:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.number == 309
+    runs-on: ubuntu-latest
+    outputs:
+      first_error: ${{ steps.sql.outputs.first_error }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - name: Start and reset disposable local Supabase
+        run: |
+          supabase db start
+          supabase db reset --local --no-seed
+      - name: Ensure local psql is installed
+        shell: bash
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client
+          fi
+      - name: Capture first SQL diagnostic (synthetic transaction only)
+        id: sql
+        shell: bash
+        run: |
+          set +e
+          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-voucher-replacement-staging.sql > /tmp/vr02-sql.log 2>&1
+          rc=$?
+          if [ "$rc" -eq 0 ]; then
+            PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-voucher-replacement-direct-ready.sql >> /tmp/vr02-sql.log 2>&1
+            rc=$?
+          fi
+          cat /tmp/vr02-sql.log
+          first="$(grep -im1 -E '(error|fail|exception|invalid|refused|permission)' /tmp/vr02-sql.log | head -c 145 | tr -cd 'a-zA-Z0-9_./:()\[\] -' || true)"
+          if [ -z "$first" ]; then
+            first="$(tail -n 5 /tmp/vr02-sql.log | tr '\n' ' ' | head -c 145 | tr -cd 'a-zA-Z0-9_./:()\[\] -' || true)"
+          fi
+          [ -n "$first" ] || first="empty-log"
+          printf 'first_error=%s\n' "$first" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  sql_diagnostic:
+    if: always() && needs.sql_probe.result != 'skipped'
+    needs: sql_probe
+    name: "SQL RESULT: ${{ needs.sql_probe.outputs.first_error }}"
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Diagnostic appears in job title"
