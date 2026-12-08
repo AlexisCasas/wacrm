@@ -2921,6 +2921,7 @@
       "destinationBlocked": "The new voucher destination differs from the confirmed order. A separate authorization is required.",
       "activeCorrected": "Current corrected voucher",
       "noticePending": "The new voucher has not been sent to the customer. The earlier notice remains as historical evidence.",
+      "noticeSent": "The corrected voucher now has a confirmed customer notice.",
         "reasons": {
             "not_found": "Shipment not found in Shalom",
             "wrong_destination": "Wrong destination",

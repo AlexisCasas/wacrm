@@ -76,6 +76,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     const canActivate = canReview && activationOn() && (candidates.data ?? []).some(
       (item) => item.status === 'pending_review' && item.reviewed_at !== null,
     )
+    const approved = (candidates.data ?? []).find(
+      (item) => item.status === 'approved' && item.id === l?.voucher_document_id,
+    )
+    const sent = approved
+      ? await db.from('order_customer_template_dispatches').select('id')
+          .eq('account_id', accountId).eq('order_id', orderId)
+          .eq('voucher_document_id', approved.id).eq('kind', 'voucher').eq('status', 'sent').limit(1)
+      : null
+    if (sent?.error) return NextResponse.json({ error: 'internal_error' }, { status: 500 })
+    const approvedNoticePending = approved ? (sent?.data?.length ?? 0) === 0 : false
 
     return NextResponse.json({
       ...decision,
@@ -83,6 +93,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       staging_enabled: canStage, review_enabled: canReview,
       withdraw_enabled: stagingOn() && enabled && pending,
       activation_enabled: canActivate,
+      approved_notice_pending: approvedNoticePending,
       logistics_version: l?.version ?? null,
       shipment_version: s?.identifier_version ?? null,
       candidates: candidates.data ?? [],

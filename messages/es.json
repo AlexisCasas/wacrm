@@ -2921,6 +2921,7 @@
       "destinationBlocked": "El destino del nuevo voucher es distinto al del pedido confirmado. Se necesita una autorización específica para cambiarlo.",
       "activeCorrected": "Voucher corregido vigente",
       "noticePending": "El nuevo voucher está pendiente de envío al cliente. El aviso anterior se conserva como evidencia histórica.",
+      "noticeSent": "El voucher corregido ya cuenta con un aviso de envío confirmado.",
         "reasons": {
             "not_found": "Envío no encontrado en Shalom",
             "wrong_destination": "Destino incorrecto",

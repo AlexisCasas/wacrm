@@ -28,6 +28,7 @@ type Preview = {
   review_enabled: boolean
   withdraw_enabled: boolean
   activation_enabled: boolean
+  approved_notice_pending: boolean
   logistics_version: number | null
   shipment_version: number | null
   candidates: Candidate[]
@@ -209,7 +210,7 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
         <div className="space-y-1 rounded-md border border-border p-2">
           <p className="text-xs font-medium">{t('activeCorrected')}</p>
           <p className="text-xs text-muted-foreground">{latestApproved.original_filename}</p>
-          <p className="text-xs text-muted-foreground">{t('noticePending')}</p>
+          <p className="text-xs text-muted-foreground">{preview.approved_notice_pending ? t('noticePending') : t('noticeSent')}</p>
           <Button type="button" size="sm" variant="ghost" className="h-7 text-xs"
             onClick={() => void view(latestApproved)}>{t('view')}</Button>
         </div>
