@@ -22,6 +22,7 @@ export interface ActivatedReplacement {
   logistics_version: number
   identifier_version: number | null
   guide_changed: boolean
+  destination_changed: boolean
   notice_pending: boolean
 }
 
@@ -75,7 +76,8 @@ export async function activateReplacementCandidate(
   if(error) return mapRpcError(error)
   const out=(data ?? {}) as {
     ok?:boolean;reason?:string;activated?:boolean;changed?:boolean;document_id?:string;
-    logistics_version?:number;identifier_version?:number|null;guide_changed?:boolean;notice_pending?:boolean
+    logistics_version?:number;identifier_version?:number|null;guide_changed?:boolean;
+    destination_changed?:boolean;notice_pending?:boolean
   }
   if(out.ok!==true || out.activated!==true || !out.document_id){
     const reason=out.reason ?? 'activation_refused'
@@ -88,6 +90,7 @@ export async function activateReplacementCandidate(
   return {ok:true,status:200,body:{
     activated:true,changed:out.changed===true,document_id:out.document_id,
     logistics_version:out.logistics_version,identifier_version:out.identifier_version??null,
-    guide_changed:out.guide_changed===true,notice_pending:out.notice_pending===true,
+    guide_changed:out.guide_changed===true,destination_changed:out.destination_changed===true,
+    notice_pending:out.notice_pending===true,
   }}
 }

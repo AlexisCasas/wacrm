@@ -12,7 +12,7 @@ const bytes=new TextEncoder().encode('%PDF-1.7\ncorrected synthetic voucher')
 const ctx={accountId,userId}
 const input=()=>({orderId,candidateId,candidateVersion:2,logisticsVersion:4,shipmentVersion:1})
 const success={ok:true,changed:true,activated:true,document_id:candidateId,
-  logistics_version:5,identifier_version:2,guide_changed:true,notice_pending:true}
+  logistics_version:5,identifier_version:2,guide_changed:true,destination_changed:false,notice_pending:true}
 
 function fake(options:{tamper?:boolean;missing?:boolean;result?:Record<string,unknown>}={}) {
   const maybeSingle=vi.fn().mockResolvedValue({data:{
@@ -65,6 +65,20 @@ describe('SHALOM-VR-04 isolated activation service',()=>{
     expect(res.ok).toBe(false)
     if(!res.ok)expect(res.error).toBe('destination_change_requires_separate_approval')
   })
+  it('forwards SQL destination_changed to the UI only when activated successfully',async()=>{
+    const f=fake({result:{...success,destination_changed:true}})
+    const res=await activateReplacementCandidate(ctx,f.db,input())
+    expect(res.ok).toBe(true)
+    if(res.ok)expect(res.body).toMatchObject({activated:true,changed:true,destination_changed:true,notice_pending:true})
+    expect(f.rpc).toHaveBeenCalledTimes(1)
+  })
+  it('does not report a destination correction for normal same-destination activations',async()=>{
+    const f=fake()
+    const res=await activateReplacementCandidate(ctx,f.db,input())
+    expect(res.ok).toBe(true)
+    if(res.ok)expect(res.body.destination_changed).toBe(false)
+  })
+
   it('replayed activation does not send or recreate the voucher',async()=>{
     const f=fake({result:{...success,changed:false,guide_changed:false}})
     const res=await activateReplacementCandidate(ctx,f.db,input())
