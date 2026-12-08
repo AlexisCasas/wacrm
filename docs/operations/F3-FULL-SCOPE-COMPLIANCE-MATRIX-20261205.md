@@ -49,7 +49,7 @@ No se puede omitir F3-03B / F3-04B / F3-04C para adelantar el calendario y segui
 | Código | Función acordada (p. 5) | Estado documental actual / dependencia |
 |---|---|---|
 | AUD-01 | Voucher sin pedido | Implementado en motor |
-| AUD-02 | Match ambiguo | Registrado desde la carga masiva (`aud02-record.ts`), apagado por defecto; no resuelve la incidencia al asociar a mano |
+| AUD-02 | Match ambiguo | Registrado desde la carga masiva y resuelto al asociar a mano (`aud02-record.ts`, `aud02-resolve.ts`); apagado por defecto. Si otra persona de Logística la tiene tomada, queda abierta |
 | AUD-03 | Error OCR | Implementado en motor |
 | AUD-04 | Datos incompletos | Pendiente D10 campos por etapa |
 | AUD-05 | Confirmado sin avance | Pendiente D09 umbrales |
@@ -65,6 +65,19 @@ No se puede omitir F3-03B / F3-04B / F3-04C para adelantar el calendario y segui
 | AUD-15 | Guía Shalom ausente del sistema | **Condicional fuera del catálogo base**: requiere fuente autorizada y completa de Shalom (D16) |
 
 Regla: las declaraciones «implementado en motor» no equivalen a «automático en producción»; las funciones requieren llamadas y flags, y falta QA VPS. D09/D10 son propuestas a aprobar, no condiciones de bloqueo arbitrarias que se puedan inventar.
+
+### Reglas sin construir: fuente disponible y lo que falta (revisado 08/12)
+
+Ninguna tiene regla confirmada, así que no se escribió detector, umbral ni configuración. El motor y su `CHECK` siguen aceptando solo AUD-01/03/07/08/14.
+
+| Código | Fuente que ya existe | Falta para poder construirla |
+|---|---|---|
+| AUD-04 | columnas del pedido (`order_confirmations`) | D10: qué campo es obligatorio en cada etapa |
+| AUD-05 | `order_confirmations.confirmed_at` y el estado logístico | D09: plazo, y qué cuenta como «avance» |
+| AUD-06 | fecha de validación del voucher y `order_logistics.packaging_started_at` | D09: plazo (las 24 h de la propuesta no están aprobadas) |
+| AUD-09 | `order_shipments.last_success_at` | D09: plazo; distinguir caída del proveedor de guía sin cambios |
+| AUD-11 | pagos y `order_financials` | definición escrita de «pago incierto» y qué fuente manda |
+| AUD-13 | `order_documents.content_hash` | criterio de «incongruente»; un duplicado autorizado por el operador es válido y no puede marcarse |
 
 ## Decisiones de negocio bloqueantes — requerir firma, no asumir
 

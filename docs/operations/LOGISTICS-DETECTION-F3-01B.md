@@ -17,7 +17,7 @@ Engine on top of F3-01A. Migration: `supabase/migrations/20261209000000_logistic
 | Code | Source | Detects | Condition gone when | False-positive risk | Depends on | State |
 |---|---|---|---|---|---|---|
 | AUD-01 | `order_documents` | voucher, OCR done, still no order, pending review | associated or reviewed | a person simply has not got to it yet; a run between OCR and auto-association | — | implemented |
-| AUD-02 | matching result | — | — | the `ambiguous` reason is returned to the screen and never stored | persisting the reason | not implemented |
+| AUD-02 | matching result | voucher left pending because several orders match | a person associates it (`aud02-resolve.ts`) | — | — | outside the engine (recorded by the bulk upload) |
 | AUD-03 | `order_documents` | `ocr_status='failed'`, pending review | OCR done / retrying, or reviewed | transient error that a retry fixes | — | implemented |
 | AUD-04 | order fields | — | — | would invent required fields | D10 | not implemented |
 | AUD-05 | order age | — | — | would invent a deadline | D09 | not implemented |
@@ -25,9 +25,9 @@ Engine on top of F3-01A. Migration: `supabase/migrations/20261209000000_logistic
 | AUD-07 | 4 send ledgers | latest packaging / customer dispatch failed; voucher notice of the current guide failed; destination message failed with no retry | resent, superseded, no longer applicable | failure already solved by another channel | — | implemented |
 | AUD-08 | `order_ui_status()` | `not_found` | good answer, corrected guide or tracking ended (a manual refresh or provider error does not count) | mistyped guide (that is the case to fix) | — | implemented |
 | AUD-09 | `order_shipments` | — | — | would invent a staleness limit | D09 | not implemented |
-| AUD-10 | `order_shipment_alerts` | — | — | existing alert fires ON day 15; the Phase 3 document says "more than 15 days" (day 16) | day 15/16 decision, D08 | not implemented |
+| AUD-10 | Shalom arrival date | — | — | — | D08 | outside the engine (F3-02A) |
 | AUD-11 | payments | — | — | "uncertain payment" has no definition | definition | not implemented |
-| AUD-12 | cancellations | — | — | no late-cancellation request exists yet | F3-03A, D05 | not implemented |
+| AUD-12 | late-cancellation requests | — | — | — | D05 for the final decision | outside the engine (F3-03A) |
 | AUD-13 | documents | — | — | duplicate files are explicitly allowed by an operator override | criterion, D17 | not implemented |
 | AUD-14 | shipments / manual delivery + `order_financials` | delivered, `unpaid`/`partially_paid`, confirmed after the trust cutoff | paid | payment registered but not yet confirmed; collected at delivery and typed later | — | implemented |
 
@@ -35,7 +35,7 @@ AUD-15 is outside the catalogue (needs an external source). Cancelled orders are
 
 ## Resolution and recurrence
 
-- The engine never resolves. `logistics_incident_detections.present = false` records that the condition is gone.
+- The engine never resolves. `logistics_incident_detections.present = false` records that the condition is gone. (AUD-02 is not an engine rule: the person's own association resolves it.)
 - Condition still present after a person resolved it: nothing happens.
 - Condition gone and back, or a new instance (OCR attempt, send attempt, guide version): the same incident is reopened, with the previous resolution in its history.
 - An active incident for the same cause (also one opened by a person) is linked, never duplicated.
