@@ -167,7 +167,8 @@ test('tray: commercial and another account get nothing', async ({ browser }) => 
 
 const ADVANCES = '/logistics-audit/advances'
 const UNITS = '/logistics-audit/recovered-units'
-const advancePanel = (page) => page.getByRole('group', { name: 'Adelanto del cliente' })
+// by attribute: the radio fieldset inside carries the same accessible name
+const advancePanel = (page) => page.locator('[role=group][aria-label="Adelanto del cliente"]')
 async function decide(page, choice, { amount, reason, support } = {}) {
   const panel = advancePanel(page)
   await panel.getByRole('radio', { name: choice }).check()
@@ -225,7 +226,7 @@ test('advances: Collections keeps a not-picked-up order open, corrects the decis
 
   const refunds = refundsPanel(collections)
   await fillRefund(refunds, { amount: '15.01', operation: 'D20-0', tag: 'd20-over' })
-  await expect(collections.getByText('El monto supera lo pendiente de devolver')).toBeVisible({ timeout: 20_000 })
+  await expect(collections.getByText('El monto supera lo previsto: corrija primero la decisión')).toBeVisible({ timeout: 20_000 })
   await fillRefund(refunds, { amount: '15', operation: 'D20-1', tag: 'd20-ok' })
   await expect(refunds).toContainText('Pendiente: S/ 0.00', { timeout: 30_000 })
   await expect(refunds.getByRole('button', { name: 'Anular registro' })).toHaveCount(0)
@@ -256,8 +257,9 @@ test('recovered units: returned, verified by Logistics, one hold, a proposal; no
   }
   const item = await openUnit(logistics)
   await item.getByLabel('Motivo u observación').fill('revisado contra el pedido')
-  await item.getByLabel('¿Corresponde al pedido?').selectOption({ label: 'Sí' })
-  await item.getByLabel('Estado', { exact: true }).selectOption({ label: 'Íntegro' })
+  const check = item.getByRole('group', { name: 'Verificar producto' }).locator('select')
+  await check.nth(0).selectOption({ label: 'Sí' })
+  await check.nth(1).selectOption({ label: 'Íntegro' })
   await item.getByRole('button', { name: 'Verificar producto' }).click()
   await expect(item).toContainText('Disponible ·', { timeout: 30_000 })
   await expect(item).toContainText('Autorización de venta no definida')
