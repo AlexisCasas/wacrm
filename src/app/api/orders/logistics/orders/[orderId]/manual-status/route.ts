@@ -32,7 +32,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
         .eq('account_id', auth.ctx.accountId).eq('user_id', auth.ctx.userId).maybeSingle(),
       // The UI should not enable Procesado for a subsequently withdrawn boleta.
       // The transition RPC independently re-checks the same rule under lock.
-      auth.ctx.supabase.from('order_manual_carrier_receipt_dispatches').select('document_id')
+      auth.ctx.supabase.from('order_manual_carrier_receipt_dispatches').select('document_id,message_row_id,resolution')
         .eq('account_id', auth.ctx.accountId).eq('order_id', orderId)
         .eq('status', 'sent').limit(30),
     ])
@@ -57,7 +57,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
         return NextResponse.json({ error: 'manual_status_unavailable' }, { status: 503 })
       }
       const withdrawnIds = new Set((withdrawals.data ?? []).map((d) => d.document_id))
-      canProcess = sentIds.some((id) => !withdrawnIds.has(id))
+      const candidates = (dispatch.data ?? []).filter((d) => !withdrawnIds.has(d.document_id))
+      const messageIds = [...new Set(candidates.map((d) => d.message_row_id).filter((id): id is string => typeof id === 'string'))]
+      let delivered = new Set<string>()
+      if (messageIds.length > 0) {
+        const result = await supabaseAdmin().from('messages').select('id')
+          .eq('account_id', auth.ctx.accountId).in('id', messageIds).in('status', ['delivered', 'read'])
+        if (result.error) return NextResponse.json({ error: 'manual_status_unavailable' }, { status: 503 })
+        delivered = new Set((result.data ?? []).map((m) => m.id))
+      }
+      canProcess = candidates.some((d) => d.resolution === 'confirmed_sent' ||
+        (typeof d.message_row_id === 'string' && delivered.has(d.message_row_id)))
     }
     return NextResponse.json({
       status,

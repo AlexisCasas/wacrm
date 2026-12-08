@@ -97,6 +97,8 @@ export interface ManualCarrierDocumentState {
   sent: boolean
   /** A send is in flight or uncertain: must be reconciled before any correction. */
   open: boolean
+  /** Meta rejected this transport receipt; retry requires a new request key. */
+  failed: boolean
 }
 export interface ManualCarrierDocumentListItem extends ManualCarrierDocumentView, ManualCarrierDocumentState {}
 export interface WithdrawnManualCarrierDocument extends ManualCarrierDocumentView {
@@ -129,6 +131,7 @@ export async function listManualCarrierDocuments(
     return {
       sent: rows.some((d) => d.status === 'sent'),
       open: rows.some((d) => ['claimed', 'sending', 'uncertain'].includes(d.status as string)),
+      failed: rows.some((d) => d.status === 'failed'),
     }
   }
   const all = (data ?? []) as ManualCarrierDocumentView[]

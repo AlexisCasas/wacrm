@@ -172,6 +172,12 @@
       "file": "20261231000001_shalom_voucher_direct_hardening.sql",
       "sha256": "dea6140df89921a2dc98f6191612bc9306e79105ee45b0d5b60d7b833b8883bc",
       "note": "SHALOM-PACK-SKIP-01: two function bodies (no switch re-check on advance; no traditional packaging for voucher_direct Shalom); apply only after approval"
+    },
+    {
+      "version": "20261231000002",
+      "file": "20261231000002_olva_receipt_meta_delivery_guard.sql",
+      "sha256": "f8d7dabc9b0b01d07f891b2237e15783e6b2abc04e73579fc0c30cec304f81c2",
+      "note": "OLVA-FIX: failed Meta delivery reclassifies manual receipt dispatch; Processing requires delivered/read receipt, not Meta HTTP acceptance; no global WhatsApp hooks changed"
     }
   ]
 }
