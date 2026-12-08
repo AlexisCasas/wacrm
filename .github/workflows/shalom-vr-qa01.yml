@@ -1,0 +1,210 @@
+name: SHALOM-VR QA-01
+
+# GitHub-hosted runners only: disposable loopback Supabase, synthetic data, no repository secret, no PR, no deploy.
+# After the install/build phase the network is closed (scripts/qa/shalom-vr/egress.sh) and PROVEN closed; no test runs unless that proof passes.
+on:
+  push:
+    branches: ['qa/shalom-vr-qa01-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shalom-vr-qa01-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROD_SHA: df7feaca
+  PR309_SHA: 74daaf16e41dacaf6a3a936ba74e907d39fe6e6c
+  NODE_OPTIONS: --experimental-websocket
+  ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+  META_APP_SECRET: synthetic-only
+
+jobs:
+  functional:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Scope guard (integration = production + PR 309 + QA-01 files; no existing migration edited)
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$PROD_SHA" HEAD
+          git merge-base --is-ancestor "$PR309_SHA" HEAD
+          git diff --name-status "$PR309_SHA" HEAD
+          edited="$(git diff --name-only --diff-filter=DMRT "$PR309_SHA" HEAD -- supabase/migrations)"
+          [ -z "$edited" ] || { echo "existing migrations edited: $edited" >&2; exit 1; }
+          node scripts/release/migration-ledger.cjs verify
+      - name: Disposable Supabase with every migration applied from scratch
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "QA_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+      - name: Tools and production build (before the network is closed)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          npm run build
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          mkdir -p qa-results qa-screenshots
+      - name: Close the network and PROVE it (NO-GO if this fails)
+        id: egress
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-vr/egress.sh lock
+          bash scripts/qa/shalom-vr/egress.sh prove 2>&1 | tee qa-results/egress.txt
+          echo "Aislamiento de red demostrado|PASS" >> qa-results/steps.txt
+      - name: SQL - VR suites, cascade and destination limit
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          rc=0
+          for f in supabase/ci/shalom-voucher-replacement-staging.sql supabase/ci/shalom-voucher-replacement-direct-ready.sql scripts/qa/shalom-vr/cascade.sql; do
+            if bash scripts/qa/shalom-vr/egress.sh run psql "$QA_DB_URL" -X -v ON_ERROR_STOP=1 -f "$f" 2>&1 | tee -a qa-results/sql.log; then
+              echo "$f|PASS" >> qa-results/steps.txt
+            else echo "$f|FAIL" >> qa-results/steps.txt; rc=1; fi
+          done
+          exit $rc
+      - name: Concurrency with two database sessions
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: QA_RESULTS="$PWD/qa-results/races.txt" bash scripts/qa/shalom-vr/egress.sh run bash scripts/qa/shalom-vr/concurrency.sh
+      - name: Synthetic accounts
+        id: seed
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: bash scripts/qa/shalom-vr/egress.sh run node scripts/qa/olva-fix01/seed.mjs
+      - name: Browser and API matrix
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl.json
+          SHOTS: ${{ github.workspace }}/qa-screenshots
+        run: |
+          set -uo pipefail
+          echo '{"mode":"ok"}' > "$META_MOCK_CONTROL"
+          rc=0
+          pw() { bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/shalom-vr/playwright.config.mjs "$1" || rc=1; }
+          bash scripts/qa/shalom-vr/start-app.sh && VR_RUN=off pw off.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW && VR_GATES=preview VR_RUN=gate-preview pw gates.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE && VR_GATES=preview-write VR_RUN=gate-write pw gates.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE && VR_GATES=preview-write-activate VR_RUN=gate-activate pw gates.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=matrix pw matrix.spec.mjs
+          echo "--- packaging / voucher-send browser regression with VR gates ON"
+          if bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/pack-skip/playwright.config.mjs; then
+            echo "Regresion navegador pack-skip con VR encendido|PASS" >> qa-results/steps.txt
+          else echo "Regresion navegador pack-skip con VR encendido|FAIL" >> qa-results/steps.txt; rc=1; fi
+          bash scripts/qa/olva-fix01/stop-server.sh
+          cp "$META_MOCK_LOG" qa-results/meta-mock.jsonl || true
+          exit $rc
+      - name: Matrix and firewall evidence
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          bash scripts/qa/shalom-vr/egress.sh report | tee qa-results/firewall-counters.txt
+          node scripts/qa/shalom-vr/report.mjs
+      - name: Upload evidence (synthetic data only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shalom-vr-qa01-functional
+          path: |
+            qa-results
+            qa-screenshots
+            app-vr.log
+          if-no-files-found: ignore
+
+  regression:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [baseline, integration]
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Keep the QA tools, then take the tree under test
+        run: |
+          set -euo pipefail
+          cp -r scripts/qa/shalom-vr "$RUNNER_TEMP/tools"
+          if [ "${{ matrix.side }}" = baseline ]; then git checkout --detach "$PROD_SHA"; fi
+          git log --oneline -1
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Disposable Supabase
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          mkdir -p out
+      - name: Close the network and PROVE it
+        id: egress
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/tools/egress.sh" lock
+          bash "$RUNNER_TEMP/tools/egress.sh" prove 2>&1 | tee out/egress.txt
+      - name: SQL and concurrency suites
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/tools/egress.sh" run bash "$RUNNER_TEMP/tools/regression-sql.sh" "$PWD/out/sql.txt" "$PWD/out/sql-logs"
+      - name: Whole test suite, unit and real-stack
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/tools/egress.sh" run npx vitest run --no-file-parallelism --reporter=default --reporter=json --outputFile.json=out/vitest.json || true
+      - name: Typecheck, lint and build
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          step() { local n="$1"; shift; if bash "$RUNNER_TEMP/tools/egress.sh" run "$@" > "out/$n.log" 2>&1; then echo "$n|PASS"; else echo "$n|FAIL"; tail -40 "out/$n.log"; fi >> out/static.txt; }
+          step typecheck npx tsc --noEmit
+          step lint npx eslint
+          step build env NEXT_PUBLIC_SUPABASE_URL="$LOCAL_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$LOCAL_ANON" NEXT_TELEMETRY_DISABLED=1 npm run build
+          cat out/static.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shalom-vr-qa01-${{ matrix.side }}
+          path: out
+          if-no-files-found: ignore
+
+  compare:
+    needs: regression
+    if: ${{ !cancelled() && github.repository == 'AlexisCasas/wacrm' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: shalom-vr-qa01-baseline, path: baseline }
+      - uses: actions/download-artifact@v4
+        with: { name: shalom-vr-qa01-integration, path: integration }
+      - run: node scripts/qa/shalom-vr/compare.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: shalom-vr-qa01-regression, path: regression.md }
