@@ -10,6 +10,7 @@ on:
       - 'src/app/api/orders/**'
       - 'scripts/qa/f3-browser/**'
       - 'supabase/ci/f3-browser-candidate.sql'
+      - 'supabase/ci/f3-browser-policy-incident.sql'
       - 'messages/*.json'
       - '.github/workflows/f3-browser-qa.yml'
   workflow_dispatch:

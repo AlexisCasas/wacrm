@@ -4,7 +4,7 @@
   "states": {
     "engine": "Implemented only in F3-01B detector; needs approved enablement and isolated VPS QA",
     "separate": "Implemented in a separately gated module or integration; not part of the F3-01B detector",
-    "pending": "Not implemented; must not be silently counted as covered"
+    "pending": "Not accepted: must not be counted as covered. 'prepared' points at code that is off and waits for the blocker"
   },
   "catalog": [
     {
@@ -27,17 +27,20 @@
     {
       "code": "AUD-04",
       "state": "pending",
-      "blocker": "D10: required fields per operational phase"
+      "blocker": "D10: which field is required at which stage (DNI can never be required to confirm). Prepared, off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
     },
     {
       "code": "AUD-05",
       "state": "pending",
-      "blocker": "D09: inactivity threshold after confirmation"
+      "blocker": "D09: hours without progress, and approval of what counts as progress. Prepared, off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
     },
     {
       "code": "AUD-06",
       "state": "pending",
-      "blocker": "D09: time since validated voucher without packaging"
+      "blocker": "D09: hours from validated voucher without packaging; criterion for other agencies. Prepared, off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
     },
     {
       "code": "AUD-07",
@@ -52,7 +55,8 @@
     {
       "code": "AUD-09",
       "state": "pending",
-      "blocker": "D09: stale Shalom tracking threshold"
+      "blocker": "D09: hours since the last good Shalom answer; no rule for agencies without tracking. Prepared, off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
     },
     {
       "code": "AUD-10",
@@ -64,7 +68,8 @@
     {
       "code": "AUD-11",
       "state": "pending",
-      "blocker": "Payment uncertainty condition and trusted source not approved"
+      "blocker": "Financial definition of uncertain payment not approved (prepared signal: recorded and unconfirmed for N hours). Off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
     },
     {
       "code": "AUD-12",
@@ -76,7 +81,8 @@
     {
       "code": "AUD-13",
       "state": "pending",
-      "blocker": "Definition of duplicate or inconsistent match; operator exception"
+      "blocker": "Definition of inconsistent match not approved (prepared signals: voucher contradiction, shared guide). Off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
     },
     {
       "code": "AUD-14",

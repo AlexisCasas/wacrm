@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-import { DETECTION_RULE_CODES } from '@/lib/orders/incidents/detection'
+import { DETECTION_RULE_CODES, POLICY_RULE_CODES } from '@/lib/orders/incidents/detection'
 import { INCIDENT_TYPE_CODES } from '@/lib/orders/incidents/types'
 
 // Structural completeness gate only. Every policy-dependent code remains
@@ -15,6 +15,7 @@ const ledger = JSON.parse(readFileSync('docs/operations/f3-aud-readiness-ledger.
     evidence?: string
     owner?: string
     blocker?: string
+    prepared?: string
   }>
   conditional: { code: string; state: string; blocker: string }
   completion: string
@@ -47,6 +48,15 @@ describe('F3-01B: no missing AUD cases and no premature completion claim', () =>
         expect(x.evidence, x.code).toBeTruthy()
         expect(existsSync(x.evidence!), x.code).toBe(true)
       }
+    }
+  })
+
+  it('does not count a prepared rule as done: it stays pending, with its code and its decision', () => {
+    const prepared = ledger.catalog.filter(x => x.prepared)
+    expect(prepared.map(x => x.code)).toEqual([...POLICY_RULE_CODES])
+    for (const x of prepared) {
+      expect(x.state, x.code).toBe('pending')
+      expect(existsSync(x.prepared!), x.code).toBe(true)
     }
   })
 
