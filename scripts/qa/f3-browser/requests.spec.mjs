@@ -60,7 +60,7 @@ test('late cancellation: Logistics registers a request once; nothing is cancelle
   await choose(page, 'Cliente Sin Voucher')
   await expect(page.getByText('corresponde la anulación habitual del pedido')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Solicitar revisión' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Cambiar' }).click()
+  await page.getByRole('button', { name: 'Cambiar pedido' }).click()
 
   await choose(page, 'Cliente Cancelacion')
   await page.getByLabel('Motivo de la solicitud').fill('el cliente ya no quiere el pedido')
