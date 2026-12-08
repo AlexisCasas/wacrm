@@ -188,12 +188,13 @@ BEGIN
      OR p_type NOT IN ('AUD-04', 'AUD-05', 'AUD-06', 'AUD-09', 'AUD-11', 'AUD-13') THEN
     RETURN jsonb_build_object('ok', FALSE, 'reason', 'invalid_request');
   END IF;
-  IF CASE p_type
+  -- parentheses are required: PL/pgSQL would end an unwrapped IF condition at the first THEN of the CASE
+  IF (CASE p_type
        WHEN 'AUD-04' THEN NOT public.logistics_policy_required_from_valid(p_required)
        WHEN 'AUD-13' THEN p_signals IS NULL OR cardinality(p_signals) < 1 OR array_position(p_signals, NULL) IS NOT NULL
                           OR NOT p_signals <@ ARRAY['voucher_contradiction', 'shared_guide']::text[]
        ELSE p_hours IS NULL OR p_hours < 1 OR p_hours > 2160
-     END THEN
+     END) THEN
     RETURN jsonb_build_object('ok', FALSE, 'reason', 'criterion_invalid');
   END IF;
 
