@@ -26,7 +26,7 @@ const TONE: Record<DocumentView["status"], string> = {
   active: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400",
 };
 
-export function VoucherSection({ orderId, status, vouchers, onChanged }: { orderId: string; status: LogisticsStatus; vouchers: DocumentView[]; onChanged: () => void }) {
+export function VoucherSection({ orderId, status, vouchers, onChanged, simplified = false }: { orderId: string; status: LogisticsStatus; vouchers: DocumentView[]; onChanged: () => void; simplified?: boolean }) {
   const t = useTranslations("OrderLogistics");
   const locale = useLocale();
   const errorText = useErrorText();
@@ -302,7 +302,7 @@ export function VoucherSection({ orderId, status, vouchers, onChanged }: { order
           ))}
         </ul>
       )}
-      {locked ? <p className="text-[11px] text-muted-foreground">{t("vouchersClosed")}</p> : null}
+      {locked ? <p className="text-[11px] text-muted-foreground">{t(simplified ? "vouchersClosedSimplified" : "vouchersClosed")}</p> : null}
 
       <Dialog open={draftFile !== null} onOpenChange={(o) => !o && !savingDraft && closeDraft()}>
         <DialogContent className="sm:max-w-md">

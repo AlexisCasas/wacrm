@@ -14,6 +14,7 @@ import { DeriveToCommercial } from "@/components/inbox/derive-to-commercial";
 import { useAuth } from "@/hooks/use-auth";
 import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
 import { InboxCarrierShipping } from "@/components/inbox/inbox-carrier-shipping";
+import { FinalizeOrderButton } from "@/components/inbox/finalize-order-button";
 
 interface ConversationOrder {
   order_id: string;
@@ -226,6 +227,12 @@ export function LogisticsSidebar({
                 </section>
 
                 <InboxCarrierShipping key={selectedOrder.order_id} orderId={selectedOrder.order_id} />
+
+                <FinalizeOrderButton
+                  key={`finalize-${selectedOrder.order_id}`}
+                  orderId={selectedOrder.order_id}
+                  onClosed={() => setRefreshToken((value) => value + 1)}
+                />
               </>
             ) : null}
           </div>

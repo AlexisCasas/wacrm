@@ -4,9 +4,10 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { authorize, readJsonObject } from '@/lib/orders/logistics/http'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { resolutionOutcomeResponse, validResolutionReason } from '@/lib/orders/manual-receipt-resolution'
 
 // Only cancels a stale claim that has NOT reached 'sending'.
-// No automatic resend; this endpoint is OFF by default and has no UI consumer.
+// Supervisor-only (enforced by the RPC). No automatic resend; OFF by default.
 export async function POST(request: Request, { params }: {
   params: Promise<{ orderId: string; documentId: string }>
 }) {
@@ -23,9 +24,7 @@ export async function POST(request: Request, { params }: {
       { limit: 10, windowMs: 60_000 })
     if (!limit.success) return rateLimitResponse(limit) as NextResponse
     const input = await readJsonObject(request)
-    if (!input || !isUuid(input.dispatch_id) || typeof input.reason !== 'string' ||
-        !input.reason.trim() || input.reason.trim().length > 500 ||
-        /[\u0000-\u001f\u007f-\u009f]/u.test(input.reason)) {
+    if (!input || !isUuid(input.dispatch_id) || validResolutionReason(input.reason) === null) {
       return NextResponse.json({ error: 'invalid_request' }, { status: 400 })
     }
     const { data: dispatch, error: lookupError } = await auth.ctx.supabase
@@ -36,17 +35,14 @@ export async function POST(request: Request, { params }: {
     if (!dispatch) return NextResponse.json({ error: 'not_found' }, { status: 404 })
     const { data, error } = await supabaseAdmin().rpc('cancel_abandoned_manual_receipt_claim', {
       p_account: auth.ctx.accountId, p_actor: auth.ctx.userId, p_order: orderId,
-      p_dispatch: input.dispatch_id, p_reason: input.reason.trim(),
+      p_dispatch: input.dispatch_id, p_reason: validResolutionReason(input.reason) as string,
     })
     if (error) {
       if (error.code === '42501') return NextResponse.json({ error: 'not_authorized' }, { status: 403 })
       console.error('[manual-receipt] cancel abandoned failed:', error.code)
       return NextResponse.json({ error: 'internal_error' }, { status: 500 })
     }
-    const out = (data ?? {}) as { ok?: boolean; changed?: boolean; status?: string; reason?: string }
-    if (out.ok !== true) return NextResponse.json({ error: out.reason ?? 'rejected' }, { status: 409 })
-    return NextResponse.json({ status: out.status, changed: out.changed === true },
-      { headers: { 'Cache-Control': 'no-store' } })
+    return resolutionOutcomeResponse(data)
   } catch(error) {
     return toErrorResponse(error)
   }

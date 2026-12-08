@@ -96,7 +96,9 @@ BEGIN
   PERFORM pg_temp.eq('uncertain blocks (supervisor too)', public.withdraw_manual_carrier_document(v_account,v_sup,v_o1,v_d2,'w-2','m',true)->>'reason','dispatch_unreconciled');
   PERFORM pg_temp.eq('nothing recorded', (SELECT count(*)::text FROM public.order_manual_carrier_document_withdrawals WHERE document_id=v_d2),'0');
   -- reconciled as NOT sent -> withdrawal becomes possible
-  PERFORM public.resolve_manual_carrier_receipt_send(v_account,v_logi,v_o1,v_disp,'confirmed_not_sent','Verificado en Meta: no salio');
+  -- Mejora 2: resolution is Supervisor-only and a "not sent" needs the 10-minute wait (late Meta answers); age the attempt for the test.
+  UPDATE public.order_manual_carrier_receipt_dispatches SET claimed_at=claimed_at-interval '20 minutes', sending_at=sending_at-interval '20 minutes', finished_at=finished_at-interval '20 minutes' WHERE id=v_disp;
+  PERFORM public.resolve_manual_carrier_receipt_send(v_account,v_sup,v_o1,v_disp,'confirmed_not_sent','Verificado en Meta: no salio');
   PERFORM pg_temp.eq('after reconcile as not sent', public.withdraw_manual_carrier_document(v_account,v_logi,v_o1,v_d2,'w-2','Duplicada')->>'changed','true');
   PERFORM pg_temp.eq('dispatch history intact', (SELECT status||'/'||resolution FROM public.order_manual_carrier_receipt_dispatches WHERE id=v_disp),'failed/confirmed_not_sent');
 
