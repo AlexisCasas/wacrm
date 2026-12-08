@@ -1,0 +1,64 @@
+name: OLVA receipt Meta delivery - isolated QA
+
+# Synthetic loopback Supabase on a GitHub-hosted runner only.
+# No VPS, production DB, real clients or outbound WhatsApp messages.
+on:
+  pull_request:
+    branches: [integ/olva-final-20261207]
+    paths:
+      - ".github/workflows/olva-meta-delivery-qa.yml"
+      - "supabase/migrations/20261231000002_olva_receipt_meta_delivery_guard.sql"
+      - "supabase/ci/olva-final-manual-receipt-flow.sql"
+      - "supabase/release/other-carriers-migration-manifest.json"
+      - "src/app/api/orders/logistics/orders/**/manual-status/route.ts"
+      - "src/lib/orders/manual-carrier-documents.ts"
+      - "src/components/orders/logistics/manual-carrier-documents-preview.tsx"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: npm ci
+      - name: Verify migration manifest, TypeScript and Olva tests
+        run: |
+          set -euo pipefail
+          node scripts/release/migration-ledger.cjs verify
+          npx tsc --noEmit
+          npx vitest run src/lib/orders/release-manifest.test.ts src/lib/orders/manual-carrier-route-gates.test.ts
+      - name: Start synthetic loopback Supabase
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Non-loopback URL blocked'; exit 1;; esac
+          echo "DB=$(bash scripts/qa/voucher-drafts/db-url.sh)" >> "$GITHUB_ENV"
+      - name: Meta HTTP accepted / late failure / safe retry / delivered gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/olva-final-manual-receipt-flow.sql
+          echo 'OLVA_RECEIPT_META_QA=PASS'
