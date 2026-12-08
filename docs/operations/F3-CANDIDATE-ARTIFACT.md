@@ -2,11 +2,11 @@
 
 Estado: preparación en GitHub. Sin build aprobado, sin despliegue y sin operaciones en VPS/producción.
 
-## Configuración del candidato (2026-12-08)
+## Configuración del candidato (2026-12-08, tras el despliegue de las 02:20Z)
 
-- **Rama de origen:** `integ/f3-prod-line-20261208` (PR #307). La rama anterior `qa/f3-artifact-prep-20261205` no contiene la línea productiva y ya no se acepta; además el SHA debe contener el merge `6b31dc92` (release-four). Producción es `wacrm-app:release-four-b0599093`; antes de construir hay que volver a comprobar que no haya avanzado.
-- **Variables públicas:** las 9 `WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*` se crearon como variables del repositorio con `true`, el valor de `compiled-public-flags.txt` de la imagen productiva. `SITE_URL` y `SUPABASE_URL` coinciden con el entorno del contenedor productivo; `APP_LOCALE=en`. El secreto `WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY` ya existía y no se cambió ni se leyó.
-- **Huella esperada** (calculada con los valores del contenedor productivo y la misma receta del workflow): `PUBLIC_BUILD_CONFIG_SHA256=466cd052fac8a87318fe658689dd128eff7765ebf4e8b8b88119fc9793f2cdfb`. Si el manifiesto del candidato trae otra, la configuración (incluida la clave anónima del secreto) no es la productiva: no usar la imagen.
+- **Rama de origen:** `integ/f3-prod-line-20261208` (PR #307). El SHA debe contener la revisión de `supabase/release/f3-production-line.txt` (`ffaa1379`, imagen productiva `wacrm-app:olva-manual-ffaa1379e9c2`). Antes de cualquier uso hay que volver a comprobar que producción no haya avanzado.
+- **Variables públicas:** como la imagen productiva, `PACKAGING`, `SEND` y `PACKAGING_RESTART` de `MANUAL_CARRIER` en `false`; `ENABLED`, `SELECTOR`, `STATUS`, `RECEIPT_UPLOAD`, `RECEIPT_SEND` y `RECEIPT_WITHDRAW` en `true`; `APP_LOCALE=en`. El secreto de la clave anónima ya existía y no se leyó ni cambió.
+- **Huella exigida:** `supabase/release/f3-public-config.sha256`. Si la configuración de GitHub produce otra, el build falla.
 - Los interruptores de servidor (`WACRM_MANUAL_CARRIER_*`) no van en la imagen; se conservan los del contenedor productivo al desplegar.
 - Fase 3 no añade variables de build ni secretos. Sus funciones se activan por cuenta en base de datos y nacen apagadas.
 
@@ -17,9 +17,9 @@ Estado: preparación en GitHub. Sin build aprobado, sin despliegue y sin operaci
 
 ## Workflow
 `.github/workflows/f3-candidate-artifact.yml`
-- `pull_request` únicamente revisa el contrato; no construye imágenes.
-- `workflow_dispatch`, cuando GitHub permita ejecutarlo desde una versión registrada del workflow, produce un artefacto **solo en un runner de GitHub**, `linux/amd64`, con `image.tar.gz`, `manifest.txt` y `SHA256SUMS`; no ejecuta Docker sobre la VPS, no publica una imagen en registry ni aplica migraciones.
-- **Limitación GitHub:** los workflows nuevos de `workflow_dispatch` deben estar registrados en la rama por defecto para aparecer y poder despacharse normalmente. No fusionar este PR solo para sortearlo; si el workflow no está registrado, el resultado es **BLOCKED: imagen no construida**. Solicitar revisión y autorización de integración del workflow antes de habilitar el despacho manual. El merge de código o despliegue productivo requiere aprobaciones independientes.
+- El job `contract` revisa el contrato en cada PR que toque el workflow.
+- El job `build-candidate` construye **solo en un runner de GitHub** (`linux/amd64`), comprueba etiquetas y nombres de variables, arranca la imagen sin red y sin credenciales, y guarda `image.tar.gz`, `manifest.txt` y `SHA256SUMS`. No publica en registry, no toca la VPS ni aplica migraciones.
+- Corre en el PR de `integ/f3-prod-line-20261208` de este repositorio (nunca de un fork), porque `workflow_dispatch` no se puede usar mientras el workflow no esté en la rama por defecto. No hacer merge para sortearlo.
 - Solo admite el SHA de 40 caracteres que sea HEAD exacto de `integ/f3-prod-line-20261208` y ejecución desde dicha referencia; los cambios de rama invalidan candidatos anteriores.
 - Requiere `WACRM_NEXT_PUBLIC_SUPABASE_URL`, `WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY`, `WACRM_NEXT_PUBLIC_SITE_URL` y `WACRM_NEXT_PUBLIC_APP_LOCALE`. Los valores compilados deben contrastarse **fuera de GitHub** con la imagen productiva vigente; no se puede asumir equivalencia sin evidencia.
 - No incorpora `SUPABASE_SERVICE_ROLE_KEY`, secretos privados ni variables de servidor en el flujo. La comprobación por nombres de variables e historial **no garantiza** ausencia de secretos en todas las capas: revisar también el Dockerfile, provenance y artefacto antes de aprobación.
@@ -43,7 +43,7 @@ El Dockerfile de la línea productiva define **nueve** banderas `NEXT_PUBLIC_WAC
 
 El workflow exige las nueve variables explícitas en GitHub Actions (`vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_*`; los nombres completos se ven en el YAML). Solo acepta el valor literal `true` o `false` y aborta si alguna está ausente; transmite las nueve al Dockerfile y las incorpora a la huella de configuración de compilación. La aceptación sintáctica **no prueba su paridad productiva**. Antes de autorizar el build destinado a producción, un operador debe comprobar de forma segura las nueve configuraciones reales de la imagen productiva vigente y las cuatro `NEXT_PUBLIC` anteriores. Si no se conocen, estado BLOCKED; no asumir `false` ni modificar la configuración productiva.
 
-No ejecutar `workflow_dispatch` ni hacer merge para sortear la limitación de registro del workflow. El control puede seguir PASS en PR mientras la imagen sigue NO CONSTRUIDA.
+Un artefacto construido no autoriza cargarlo ni desplegarlo.
 
 ### Control automático de deriva Dockerfile/workflow
 

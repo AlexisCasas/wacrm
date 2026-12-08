@@ -1,10 +1,15 @@
-name: F3 candidate artifact - manual only
+name: F3 candidate artifact (build only)
+
+# A GitHub runner builds and packages the image. No registry push, no VPS, no runtime secrets, no migrations, no messages. GitHub cannot
+# dispatch a workflow that is not on the default branch, so the pull request of the integration branch (this repository only) also builds.
 
 on:
   pull_request:
     paths:
       - ".github/workflows/f3-candidate-artifact.yml"
       - "docs/operations/F3-CANDIDATE-ARTIFACT.md"
+      - "supabase/release/f3-production-line.txt"
+      - "supabase/release/f3-public-config.sha256"
   workflow_dispatch:
     inputs:
       release_sha:
@@ -33,14 +38,15 @@ jobs:
           from pathlib import Path
           s = Path(".github/workflows/f3-candidate-artifact.yml").read_text()
           b = s.split("  build-candidate:\n", 1)[1]
-          assert "if: github.event_name == 'workflow_dispatch'" in b
+          assert "if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integ/f3-prod-line-20261208')\n" in b
           assert "docker save" in b and "sha256sum -c SHA256SUMS" in b
           assert "actions/upload-artifact@v4" in b
           for forbidden in ("docker push", "docker load", "docker compose up", "scp ", "ssh ", "kubectl ", "supabase db push"):
               assert forbidden not in b, forbidden
           assert "DEPLOYED=false" in b
           assert "git rev-parse origin/integ/f3-prod-line-20261208" in b
-          assert "git merge-base --is-ancestor 6b31dc92" in b
+          assert 'git merge-base --is-ancestor "$(cat supabase/release/f3-production-line.txt)"' in b
+          assert "supabase/release/f3-public-config.sha256" in b and "--network none" in b
           assert "Verify container image metadata" in b
           assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" in b
           assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" in b
@@ -70,7 +76,7 @@ jobs:
           bash scripts/qa/test-f3-verify-candidate-artifact.sh
 
   build-candidate:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'integ/f3-prod-line-20261208')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -90,21 +96,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Gate exact integration SHA and public build configuration
         id: gate
         shell: bash
         env:
-          RELEASE_SHA_INPUT: ${{ inputs.release_sha }}
-          RUN_REF: ${{ github.ref }}
+          RELEASE_SHA_INPUT: ${{ inputs.release_sha || github.event.pull_request.head.sha }}
+          RUN_REF: ${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_SHA_INPUT" =~ ^[a-f0-9]{40}$ ]] || { echo "Invalid release SHA"; exit 1; }
           [ "$RUN_REF" = "refs/heads/integ/f3-prod-line-20261208" ] || { echo "Wrong dispatch branch"; exit 1; }
           [ "$(git rev-parse origin/integ/f3-prod-line-20261208)" = "$RELEASE_SHA_INPUT" ] || { echo "Head SHA changed"; exit 1; }
-          # The image must contain the production line it would replace (release-four merge), or it would roll production back.
-          git merge-base --is-ancestor 6b31dc92 "$RELEASE_SHA_INPUT" || { echo "Candidate does not contain the production line"; exit 1; }
+          # The image must contain the production revision it would replace, or it would roll production back.
+          git merge-base --is-ancestor "$(cat supabase/release/f3-production-line.txt)" "$RELEASE_SHA_INPUT" || { echo "Candidate does not contain the production line"; exit 1; }
           [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "Missing public build configuration"; exit 1; }
           case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Public Supabase URL must use HTTPS"; exit 1 ;; esac
           # All existing manual-carrier build-time flags must be explicit: Dockerfile defaults are NOT production evidence.
@@ -131,6 +138,9 @@ jobs:
           echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
           echo "tag=wacrm-app:f3-candidate-${EXPECTED_SHA:0:12}" >> "$GITHUB_OUTPUT"
           { printf '%s\\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED"; } | sha256sum | cut -d ' ' -f1 > /tmp/f3-public-config.sha256
+          # Same public configuration as the production image, or no build.
+          [ "$(cat /tmp/f3-public-config.sha256)" = "$(cat supabase/release/f3-public-config.sha256)" ] || { echo "Public build configuration differs from production"; exit 1; }
+          echo "F3_PUBLIC_CONFIG_PARITY=PASS"
       - name: Build image on GitHub runner
         shell: bash
         env:
@@ -176,6 +186,22 @@ jobs:
             echo "Sensitive variable name found in image history"; exit 1
           fi
           echo "F3_CANDIDATE_METADATA=PASS"
+      - name: Smoke-test the image offline (no external network, no credentials)
+        shell: bash
+        env:
+          TAG: ${{ steps.identity.outputs.tag }}
+        run: |
+          set -euo pipefail
+          name=f3-candidate-smoke
+          trap 'docker logs "$name" > candidate-smoke.log 2>&1 || true; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --network none -e PORT=3000 -e HOSTNAME=127.0.0.1 "$TAG" >/dev/null
+          passed=false
+          for i in $(seq 1 35); do
+            if docker exec "$name" node -e 'fetch("http://127.0.0.1:3000/login",{redirect:"manual",signal:AbortSignal.timeout(2500)}).then(r=>process.exit(r.status>=200&&r.status<400?0:1)).catch(()=>process.exit(1))'; then passed=true; break; fi
+            sleep 2
+          done
+          [ "$passed" = true ] || { docker logs "$name" | tail -n 40; echo "Container did not serve /login on loopback"; exit 1; }
+          echo "F3_CANDIDATE_OFFLINE_SMOKE=PASS"
       - name: Export and checksum artifact
         shell: bash
         env:
