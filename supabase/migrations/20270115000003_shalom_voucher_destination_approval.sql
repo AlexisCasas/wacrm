@@ -256,12 +256,13 @@ BEGIN
  -- New destination requires an exact, still-current SUPERVISOR authorization.
  -- Never accept a browser-provided approval flag or a stale authorization.
  IF btrim(c.reviewed_destination) IS DISTINCT FROM btrim(v_destination) THEN
-   IF v_role IS DISTINCT FROM 'supervisor' THEN
-     RETURN jsonb_build_object('ok',false,'reason','supervisor_required');
-   END IF;
+   -- Preserve VR04's existing fail-closed rejection when the gate is OFF.
    IF NOT COALESCE((SELECT shalom_voucher_destination_change_enabled
                     FROM public.order_logistics_settings WHERE account_id=p_account),false) THEN
      RETURN jsonb_build_object('ok',false,'reason','destination_change_requires_separate_approval');
+   END IF;
+   IF v_role IS DISTINCT FROM 'supervisor' THEN
+     RETURN jsonb_build_object('ok',false,'reason','supervisor_required');
    END IF;
    IF char_length(btrim(c.reviewed_destination)) NOT BETWEEN 1 AND 150 THEN
      RETURN jsonb_build_object('ok',false,'reason','invalid_destination');
