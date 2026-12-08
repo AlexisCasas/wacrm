@@ -6,7 +6,7 @@ import { isManualStatusQaVisible } from "@/lib/orders/manual-qa-visibility";
 import { api, LOGISTICS_CHANGED_EVENT, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
 type ManualState = "pending" | "packing" | "processed" | "finalized";
-type StatusView = { status: ManualState; can_reopen: boolean };
+type StatusView = { status: ManualState; can_reopen: boolean; can_process?: boolean };
 
 export function ManualStatusQa({ orderId }: { orderId: string }) {
   const qaStatus = isManualStatusQaVisible();
@@ -44,12 +44,14 @@ export function ManualStatusQa({ orderId }: { orderId: string }) {
     };
   }, [load, orderId, qaStatus]);
 
-  const transition = async (action: "finalize" | "reopen") => {
+  const transition = async (action: "process" | "finalize" | "reopen") => {
     if (!status || blocked || busy) return;
+    if (action === "process" && (!["pending", "packing"].includes(status.status) || status.can_process !== true)) return;
     if (action === "finalize" && status.status !== "processed") return;
     if (action === "reopen" && (!status.can_reopen || status.status !== "finalized" ||
         !reason.trim() || reason.length > 500 || /[\u0000-\u001f\u007f-\u009f]/u.test(reason))) return;
-    const message = action === "finalize" ? "¿Marcar este pedido manual como Finalizado?"
+    const message = action === "process" ? "¿Marcar el pedido como Procesado después de verificar el envío de la boleta de transporte?"
+      : action === "finalize" ? "¿Marcar este pedido manual como Finalizado?"
       : "¿Reabrir este pedido manual a Procesado? El motivo quedará registrado.";
     if (!window.confirm(message)) return;
     setBusy(true);
@@ -80,8 +82,15 @@ export function ManualStatusQa({ orderId }: { orderId: string }) {
       <h5 className="text-xs font-semibold">Estado manual de la agencia</h5>
       {status && <p className="text-xs">Estado actual: <strong>{status.status === "finalized" ? "Finalizado" :
        
-        status.status === "processed" ? "Procesado" : status.status === "packing" ? "En embalaje" : "Pendiente"}</strong></p>}
+        status.status === "processed" ? "Procesado" : "Pendiente"}</strong></p>}
       {!status && <p className="text-xs text-muted-foreground">Consultando estado manual…</p>}
+      {status && ["pending", "packing"].includes(status.status) && !blocked && (
+        <div className="space-y-1">
+          <Button type="button" size="sm" variant="outline" disabled={busy || status.can_process !== true}
+            onClick={() => void transition("process")}>Marcar Procesado</Button>
+          {status.can_process !== true && <p className="text-[11px] text-muted-foreground">Primero registra y envía la boleta de transporte al cliente.</p>}
+        </div>
+      )}
       {status?.status === "processed" && !blocked && (
         <Button type="button" size="sm" variant="outline" disabled={busy}
           onClick={() => void transition("finalize")}>Finalizar pedido manual</Button>

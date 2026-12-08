@@ -42,6 +42,10 @@ export async function sendManualCarrierReceipt(
     return fail(415, 'invalid_document_type')
   }
 
+  // A manual transport receipt is sent as ordinary WhatsApp media only.
+  // No Meta template or automatic tracking messages are ever selected here.
+  // WhatsApp's customer-service conversation window still applies.
+
   const { data: prior, error: priorError } = await ctx.supabase.from('order_manual_carrier_receipt_dispatches')
     .select('id,status,document_id').eq('account_id', ctx.accountId)
     .eq('order_id', orderId).eq('request_key', requestKey).maybeSingle()

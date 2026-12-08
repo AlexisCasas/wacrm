@@ -1,0 +1,133 @@
+name: Manual pending list isolated QA
+
+# Runs ONLY on GitHub-hosted runners with a disposable loopback Supabase and synthetic data.
+# No production secret is used and nothing is deployed.
+on:
+  pull_request:
+    branches: [feat/release-four-improvements-20261205]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PROD_SHA: b0599093327a034d98a9f24c9082009a6aafbdf7
+
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Scope guard (no SQL, no Shalom, payments, Flows or Inbox changes)
+        # Limits what THIS fix may change, measured against the PR's real base. Other PRs on the base are not
+        # this fix: for them only the tests below apply.
+        if: github.head_ref == 'fix/manual-pending-restarted-20261207'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$PROD_SHA" HEAD
+          git diff --name-status "$BASE_SHA"...HEAD | tee diff.txt
+          unexpected="$(git diff --name-only "$BASE_SHA"...HEAD | grep -vxF \
+            -e .github/workflows/manual-pending-qa.yml \
+            -e scripts/qa/manual-pending/e2e.spec.mjs \
+            -e scripts/qa/manual-pending/playwright.config.mjs \
+            -e src/app/api/orders/logistics/manual-pending/route.ts \
+            -e src/app/api/orders/logistics/manual-pending/route.test.ts \
+            -e src/components/orders/logistics/manual-pending-preview.tsx \
+            -e src/components/orders/logistics/manual-pending-preview.test.tsx \
+            -e src/lib/orders/manual-pending-page.ts || true)"
+          [ -z "$unexpected" ] || { echo "GUARD FAILED: $unexpected" >&2; exit 1; }
+      - name: Typecheck and lint
+        run: |
+          npx tsc --noEmit
+          npx eslint src/lib/orders src/components/orders "src/app/api/orders/logistics"
+      - name: The regression test FAILS on the production route and passes with the fix
+        run: |
+          set -euo pipefail
+          route=src/app/api/orders/logistics/manual-pending/route.ts
+          git show "$PROD_SHA:$route" > "$route"
+          if npx vitest run src/app/api/orders/logistics/manual-pending > red.log 2>&1; then cat red.log; echo 'test did not detect the bug' >&2; exit 1; fi
+          grep -E 'restarted|Tests ' red.log | head -20
+          git checkout -- "$route"
+          npx vitest run src/app/api/orders/logistics/manual-pending
+      - name: Disposable Supabase with all migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: SQL and RLS QA of the manual-carrier model
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence verify-manual-corrections manual-corrections-test olva-final-manual-receipt-flow; do
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - name: Unit, UI and Shalom/payments regression
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/orders/shalom --no-file-parallelism
+          npx vitest run src/lib/orders/logistics --no-file-parallelism
+          npx vitest run src/lib/orders/payments --no-file-parallelism
+          npx vitest run src/lib/orders/manual-pending-page.test.ts
+          npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics
+          npx vitest run src/components/orders/logistics/manual-pending-preview.test.tsx
+      - name: Production build (public flags identical to the release image)
+        env:
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED: 'true'
+          NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED: 'true'
+        run: npm run build
+      - name: E2E (Logística, Supervisor, restarted/finalized/new orders, 403/500/timeout)
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl.json
+        run: |
+          set -euo pipefail
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          node scripts/qa/olva-fix01/seed.mjs
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" \
+          WACRM_MANUAL_CARRIER_WRITE_ENABLED=true WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+          WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=true \
+          WACRM_MANUAL_CARRIER_SEND_ENABLED=true WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED=true \
+          nohup npx next start -p 3100 > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/manual-pending/playwright.config.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: manual-pending-qa
+          path: |
+            diff.txt
+            red.log
+            app.log
+            scripts/qa/manual-pending/playwright-report
+            scripts/qa/manual-pending/test-results
+          if-no-files-found: warn
+          retention-days: 7

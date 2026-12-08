@@ -154,7 +154,7 @@ export function ManualCarrierDocumentsPreview({ orderId }: { orderId: string }) 
   const sendReceipt = async (documentId: string) => {
     if (!QA_SEND || view.state !== "manual" || sendingId !== null ||
         sentDocumentIds.includes(documentId) || blockedSendIds.includes(documentId)) return;
-    if (!window.confirm("¿Enviar esta boleta logística al cliente por WhatsApp? No valida el pago.")) return;
+    if (!window.confirm("¿Enviar esta boleta de transporte por WhatsApp como imagen o documento normal? No se enviará ninguna plantilla. Solo funciona si la ventana de atención de WhatsApp está abierta. No valida el pago.")) return;
     const key = sendKeysRef.current[documentId] ?? newRequestKey();
     sendKeysRef.current[documentId] = key;
     setSendingId(documentId);
