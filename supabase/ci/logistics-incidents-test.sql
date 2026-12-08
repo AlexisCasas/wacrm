@@ -299,7 +299,7 @@ END $$;
 -- F3-01B AUD-02: existing incident RPC integration on a synthetic voucher.
 -- NO production action: this entire fixture remains inside the outer ROLLBACK.
 -- It tests an explicitly authorized human action, NOT an automatic OCR trigger.
-DO $
+DO $$
 DECLARE
   v_business text := pg_temp.business();
   v_doc uuid := pg_temp.uid('v1');
@@ -344,7 +344,7 @@ BEGIN
   PERFORM pg_temp.expect('AUD-02 never changed voucher, orders, payments, tracking or notifications',
     pg_temp.business(), v_business);
   UPDATE logistics_incident_settings SET enabled = FALSE WHERE account_id = v_account;
-END $;
+END $$;
 
 SELECT 'LOGISTICS_INCIDENTS=PASS (' || n || ' checks)' AS result FROM counted;
 ROLLBACK;

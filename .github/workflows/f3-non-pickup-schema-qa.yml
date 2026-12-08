@@ -5,6 +5,7 @@ on:
       - 'supabase/staged/**'
       - 'supabase/ci/non-pickup-*'
       - 'supabase/ci/order-cancellation-refunds-test.sql'
+      - 'supabase/ci/logistics-incidents-test.sql'
       - 'supabase/ci/late-cancellation-review-*'
       - 'supabase/ci/recovered-physical-reservations-*'
       - 'supabase/ci/recovery-resale-link-staged-test.sql'
@@ -75,6 +76,12 @@ jobs:
       - name: Non-pickup SQL error · ${{ steps.nr_tracking.outputs.failure_hint }}
         if: ${{ failure() && steps.nr_tracking.outcome == 'failure' }}
         run: echo "NR_TRACKING_DIAGNOSTIC_CAPTURED"
+      - name: F3-01A incidents and AUD-02 - roles, history, evidence, no side effects (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/logistics-incidents-test.sql
       - name: F3-03 recorded refunds - roles, accounts, cap, duplicates, immutability, no side effects (ROLLBACK)
         run: |
           set -euo pipefail
