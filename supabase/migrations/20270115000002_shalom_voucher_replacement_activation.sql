@@ -220,7 +220,7 @@ BEGIN
   END IF;
   -- SPS: the direct link must be a SENT customer voucher dispatch of THIS order and THIS validated voucher.
   IF NEW.ready_via_voucher_dispatch_id IS NOT NULL THEN
-    SELECT t.account_id, t.order_id, t.kind, t.status, t.voucher_document_id INTO v_cd
+    SELECT t.id, t.account_id, t.order_id, t.kind, t.status, t.voucher_document_id INTO v_cd
       FROM public.order_customer_template_dispatches t WHERE t.id = NEW.ready_via_voucher_dispatch_id;
     IF v_cd.account_id IS DISTINCT FROM NEW.account_id OR v_cd.order_id IS DISTINCT FROM NEW.order_id OR v_cd.kind IS DISTINCT FROM 'voucher'
        OR v_cd.status IS DISTINCT FROM 'sent' OR (

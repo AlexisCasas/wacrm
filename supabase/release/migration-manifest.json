@@ -674,7 +674,7 @@
     {
       "new_version": "20270115000002",
       "new_file": "20270115000002_shalom_voucher_replacement_activation.sql",
-      "sha256": "2195051f6ec50c46f6f7e6e21265f76c44052513508e571b7c0ebea95e8b2997",
+      "sha256": "43dbf74a9539bf6889321d329d327e8e5ce64a32df2711d70adb9577e25b2ccd",
       "depends_on": [
         "20270115000001",
         "20261220000000",
