@@ -1,67 +1,124 @@
-import { NextResponse } from "next/server";
+import { NextResponse } from 'next/server'
 
-import { toErrorResponse } from "@/lib/auth/account";
-import { supabaseAdmin } from "@/lib/flows/admin-client";
-import { authorize } from "@/lib/orders/logistics/http";
-import { isUuid } from "@/lib/orders/logistics/files";
-import { assessVoucherReplacement, type VoucherReplacementPreflight } from "@/lib/orders/logistics/voucher-replacement-policy";
+import { toErrorResponse } from '@/lib/auth/account'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { MAX_DOCUMENT_BYTES } from '@/lib/orders/logistics/constants'
+import { isUuid } from '@/lib/orders/logistics/files'
+import { authorize } from '@/lib/orders/logistics/http'
+import { REPLACEMENT_CANDIDATE_COLUMNS, stageReplacementCandidate } from '@/lib/orders/logistics/voucher-replacement-staging'
+import { assessVoucherReplacement, isVoucherReplacementReason, type VoucherReplacementPreflight } from '@/lib/orders/logistics/voucher-replacement-policy'
+import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
-/**
- * SHALOM-VR-01. Read-only eligibility preview. Intentionally no POST, upload,
- * SQL mutation or outbound message. Disabled unless explicitly enabled on a
- * non-production environment. This must NEVER be treated as an authorization
- * for a later write: the future transactional RPC must recheck everything.
- */
+const previewOn = () => process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW === 'true'
+const stagingOn = () => previewOn() && process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_WRITE_ENABLED === 'true'
+const disabled = () => NextResponse.json({ error: 'feature_disabled' }, { status: 404 })
+
+// GET is a READ ONLY preflight; it is not proof of authority for a future
+// change. This endpoint is not even called by the normal production UI.
 export async function GET(_request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
-    if (process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW !== "true") {
-      return NextResponse.json({ error: "feature_disabled" }, { status: 404 });
-    }
-    const auth = await authorize();
-    if (!auth.ok) return auth.response;
-    const { orderId } = await params;
-    if (!isUuid(orderId)) return NextResponse.json({ error: "invalid_order_id" }, { status: 400 });
-    const db = supabaseAdmin();
-    const accountId = auth.ctx.accountId;
+    if (!previewOn()) return disabled()
+    const auth = await authorize()
+    if (!auth.ok) return auth.response
+    const { orderId } = await params
+    if (!isUuid(orderId)) return NextResponse.json({ error: 'invalid_order_id' }, { status: 400 })
 
-    const [order, logistics, mode, shipment, cancellations, finalizations, manualDeliveries, templateDispatches, voucherDispatches] =
+    const db = supabaseAdmin()
+    const accountId = auth.ctx.accountId
+    const [order, logistics, mode, shipment, cancellations, finalizations, manualDeliveries, templateDispatches, customerDispatches, voucherDispatches, settings, candidates, profile] =
       await Promise.all([
-        db.from("order_confirmations").select("id").eq("id", orderId).eq("account_id", accountId).maybeSingle(),
-        db.from("order_logistics").select("status, packaging_mode, voucher_document_id").eq("order_id", orderId).eq("account_id", accountId).maybeSingle(),
-        db.from("order_tracking_modes").select("tracking_mode").eq("order_id", orderId).eq("account_id", accountId).maybeSingle(),
-        db.from("order_shipments").select("tracking_state, logistic_status").eq("order_id", orderId).eq("account_id", accountId).maybeSingle(),
-        db.from("order_cancellations").select("order_id").eq("order_id", orderId).eq("account_id", accountId).limit(1),
-        db.from("order_finalizations").select("order_id").eq("order_id", orderId).eq("account_id", accountId).is("cleared_at", null).limit(1),
-        db.from("order_manual_deliveries").select("order_id").eq("order_id", orderId).eq("account_id", accountId).limit(1),
-        db.from("order_customer_template_dispatches").select("id").eq("order_id", orderId).eq("account_id", accountId).in("status", ["claimed", "sending", "uncertain"]).limit(1),
-        db.from("order_shipment_voucher_messages").select("id").eq("order_id", orderId).eq("account_id", accountId).in("status", ["claimed", "sending", "uncertain"]).limit(1),
-      ]);
-    const all = [order, logistics, mode, shipment, cancellations, finalizations, manualDeliveries, templateDispatches, voucherDispatches];
-    if (all.some((q) => q.error)) {
-      console.error("[shalom-vr01] read-only preflight failed");
-      return NextResponse.json({ error: "internal_error" }, { status: 500 });
+        db.from('order_confirmations').select('id').eq('id', orderId).eq('account_id', accountId).maybeSingle(),
+        db.from('order_logistics').select('status, packaging_mode, voucher_document_id').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
+        db.from('order_tracking_modes').select('tracking_mode').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
+        db.from('order_shipments').select('tracking_state, logistic_status').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
+        db.from('order_cancellations').select('order_id').eq('order_id', orderId).eq('account_id', accountId).limit(1),
+        db.from('order_finalizations').select('order_id').eq('order_id', orderId).eq('account_id', accountId).is('cleared_at', null).limit(1),
+        db.from('order_manual_deliveries').select('order_id').eq('order_id', orderId).eq('account_id', accountId).limit(1),
+        db.from('order_template_dispatches').select('id').eq('order_id', orderId).eq('account_id', accountId).in('status', ['claimed', 'sending', 'uncertain']).limit(1),
+        db.from('order_customer_template_dispatches').select('id').eq('order_id', orderId).eq('account_id', accountId).in('status', ['claimed', 'sending', 'uncertain']).limit(1),
+        db.from('order_shipment_voucher_messages').select('id').eq('order_id', orderId).eq('account_id', accountId).in('status', ['claimed', 'sending', 'uncertain']).limit(1),
+        db.from('order_logistics_settings').select('shalom_voucher_replacement_enabled').eq('account_id', accountId).maybeSingle(),
+        db.from('order_voucher_replacement_candidates').select(REPLACEMENT_CANDIDATE_COLUMNS)
+          .eq('order_id', orderId).eq('account_id', accountId).order('created_at', { ascending: false }).limit(5),
+        db.from('profiles').select('operational_role').eq('account_id', accountId).eq('user_id', auth.ctx.userId).maybeSingle(),
+      ])
+    if ([order, logistics, mode, shipment, cancellations, finalizations, manualDeliveries, templateDispatches,
+      customerDispatches, voucherDispatches, settings, candidates, profile].some((r) => r.error)) {
+      console.error('[shalom-vr02] read-only preflight failed')
+      return NextResponse.json({ error: 'internal_error' }, { status: 500 })
     }
-    if (!order.data) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    const l = logistics.data as { status: VoucherReplacementPreflight["logisticsStatus"]; packaging_mode: VoucherReplacementPreflight["packagingMode"]; voucher_document_id: string | null } | null;
-    const s = shipment.data as { tracking_state: string | null; logistic_status: string | null } | null;
-    const m = mode.data as { tracking_mode: string } | null;
+    if (!order.data) return NextResponse.json({ error: 'not_found' }, { status: 404 })
+
+    const l = logistics.data as { status: VoucherReplacementPreflight['logisticsStatus']; packaging_mode: VoucherReplacementPreflight['packagingMode']; voucher_document_id: string | null } | null
+    const s = shipment.data as { tracking_state: string | null; logistic_status: string | null } | null
+    const m = mode.data as { tracking_mode: string } | null
     const input: VoucherReplacementPreflight = {
       logisticsStatus: l?.status ?? null,
       packagingMode: l?.packaging_mode ?? null,
       currentVoucherId: l?.voucher_document_id ?? null,
-      trackingMode: m?.tracking_mode ?? "shalom",
+      trackingMode: m?.tracking_mode ?? 'shalom',
       trackingState: s?.tracking_state ?? null,
       logisticStatus: s?.logistic_status ?? null,
       cancelled: (cancellations.data?.length ?? 0) > 0,
       finalized: (finalizations.data?.length ?? 0) > 0,
       manuallyDelivered: (manualDeliveries.data?.length ?? 0) > 0,
-      hasUnresolvedDispatch: (templateDispatches.data?.length ?? 0) > 0 || (voucherDispatches.data?.length ?? 0) > 0,
-    };
-    return NextResponse.json(
-      { ...assessVoucherReplacement(input), preview_only: true, write_enabled: false },
-      { headers: { "Cache-Control": "no-store" } },
-    );
+      hasUnresolvedDispatch: (templateDispatches.data?.length ?? 0) > 0 ||
+        (customerDispatches.data?.length ?? 0) > 0 || (voucherDispatches.data?.length ?? 0) > 0,
+    }
+    const decision = assessVoucherReplacement(input)
+    const pending = (candidates.data ?? []).some((c) => c.status === 'pending_review')
+    const enabled = settings.data?.shalom_voucher_replacement_enabled === true
+    const canStage = decision.eligible && stagingOn() && enabled && !pending &&
+      (!decision.requiresSupervisor || profile.data?.operational_role === 'supervisor')
+
+    return NextResponse.json({
+      ...decision,
+      preview_only: true, replacement_write_enabled: false,
+      staging_enabled: canStage, candidates: candidates.data ?? [],
+    }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
-    return toErrorResponse(error);
+    return toErrorResponse(error)
+  }
+}
+
+// POST stages a correction file ONLY. No document is validated, no current
+// voucher replaced, no tracking reset and no Meta notification is initiated.
+export async function POST(request: Request, { params }: { params: Promise<{ orderId: string }> }) {
+  try {
+    if (!stagingOn()) return disabled()
+    if (request.headers.get('sec-fetch-site') === 'cross-site') {
+      return NextResponse.json({ error: 'forbidden' }, { status: 403 })
+    }
+    const auth = await authorize()
+    if (!auth.ok) return auth.response
+    const { orderId } = await params
+    if (!isUuid(orderId)) return NextResponse.json({ error: 'invalid_order_id' }, { status: 400 })
+    const limit = checkRateLimit('voucher-replacement:' + auth.ctx.userId, { limit: 12, windowMs: 60_000 })
+    if (!limit.success) return rateLimitResponse(limit) as NextResponse
+    const declared = Number(request.headers.get('content-length') ?? 0)
+    if (Number.isFinite(declared) && declared > MAX_DOCUMENT_BYTES + 64 * 1024) {
+      return NextResponse.json({ error: 'file_too_large' }, { status: 413 })
+    }
+    let form: FormData
+    try {
+      form = await request.formData()
+    } catch {
+      return NextResponse.json({ error: 'invalid_form' }, { status: 400 })
+    }
+    const file = form.get('file')
+    const reason = form.get('reason')
+    const requestKey = form.get('request_key')
+    if (!(file instanceof File)) return NextResponse.json({ error: 'file_required' }, { status: 400 })
+    if (file.size > MAX_DOCUMENT_BYTES) return NextResponse.json({ error: 'file_too_large' }, { status: 413 })
+    if (!isVoucherReplacementReason(reason)) return NextResponse.json({ error: 'invalid_reason' }, { status: 400 })
+    const result = await stageReplacementCandidate(auth.ctx, supabaseAdmin(), {
+      orderId, reason, requestKey: typeof requestKey === 'string' ? requestKey : '',
+      fileName: file.name, bytes: new Uint8Array(await file.arrayBuffer()),
+    })
+    return result.ok
+      ? NextResponse.json(result.body, { status: result.status, headers: { 'Cache-Control': 'no-store' } })
+      : NextResponse.json({ error: result.error }, { status: result.status })
+  } catch (error) {
+    return toErrorResponse(error)
   }
 }
