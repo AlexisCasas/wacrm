@@ -274,6 +274,28 @@ BEGIN
     RAISE EXCEPTION 'VRQ14 history, single current claim or Processado state damaged';
   END IF;
   RAISE NOTICE 'PASS SHALOM-VRQ-14: manually claim CURRENT voucher, V1 sent proof preserved, no auto Meta send, double click blocked';
+  -- VRQ-18: a delayed client request must not claim the previous V2 after V3
+  -- became current. The new additive trigger fails closed even if a caller
+  -- bypasses the RPC; no fabricated outbound message or persisted row.
+  BEGIN
+    INSERT INTO public.order_customer_template_dispatches
+      (account_id,order_id,voucher_document_id,kind,status,conversation_id,
+       template_name,template_language,actor_user_id)
+    VALUES(v_acc,v_order,v_candidate,'voucher','claimed',v_conv,
+      'synthetic_voucher','es',v_sup);
+    RAISE EXCEPTION 'VRQ18 stale V2 claim unexpectedly accepted';
+  EXCEPTION WHEN check_violation THEN
+    IF SQLERRM IS DISTINCT FROM 'stale_customer_voucher' THEN RAISE; END IF;
+  END;
+  IF EXISTS (SELECT 1 FROM public.order_customer_template_dispatches
+     WHERE account_id=v_acc AND order_id=v_order AND voucher_document_id=v_candidate)
+     OR (SELECT status FROM public.order_logistics WHERE order_id=v_order) <> 'ready_for_dispatch'
+     OR (SELECT voucher_document_id FROM public.order_logistics WHERE order_id=v_order)
+        IS DISTINCT FROM v_destination_candidate THEN
+    RAISE EXCEPTION 'VRQ18 failed to reject stale claim or changed order';
+  END IF;
+  RAISE NOTICE 'PASS SHALOM-VRQ-18: outdated V2 claim rejected under the same logistics lock, current V3 and state preserved';
+
 
 
 END $$;

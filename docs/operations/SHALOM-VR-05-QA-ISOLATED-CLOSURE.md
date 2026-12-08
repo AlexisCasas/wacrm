@@ -59,6 +59,7 @@ Solo después del preflight y de la autorización específica para trabajar en e
 | VRQ-13 | Guía duplicada / archivo V2 ausente o alterado / cuenta equivocada | Rechazo seguro sin cambiar V1. |
 | VRQ-14 | Aviso histórico `sent` de V1 y nueva comunicación de V2 pendiente | El aviso V1 se conserva como prueba; no se falsifica `sent` para V2 ni se manda plantilla automáticamente. |
 | VRQ-17 | Preparar manualmente el envío del voucher V2/V3 vigente con V1 ya notificado | El claim SQL selecciona exclusivamente el voucher vigente, crea un único registro nuevo `claimed`; el doble clic se rechaza; V1 permanece `sent` y el estado Procesado no retrocede. No enviar a Meta durante QA sintético. |
+| VRQ-18 | Un claim tardío intenta usar V2 cuando V3 ya es vigente | El trigger de cuenta opt-in toma el bloqueo logístico y rechaza la fila `claimed`/`sending` del voucher obsoleto; no hay comunicación Meta, no cambia el pedido, ni se altera la evidencia histórica. |
 | VRQ-15 | Pantalla y API con permisos deshabilitados o denegados | Ocultan acciones y rechazan operaciones de un usuario no autorizado. |
 | VRQ-16 | Cambio que exige también agencia, departamento o tarifa | **NO-GO funcional**: no efectuar cambios implícitos; obtener definición y autorización específicas. |
 
@@ -68,7 +69,7 @@ Para cada caso guardar resultado PASS/FAIL, SHA, captura anonimizada, registro S
 
 - HEAD exacto del PR y la versión de la imagen de QA, sin diferencia funcional.
 - Resultado de aislamiento y capacidad, incluyendo entornos/redes/volúmenes; sin secretos.
-- Matriz VRQ-01..17 firmada por ejecutor; evidencia de `ROLLBACK` y de que no salió mensaje Meta.
+- Matriz VRQ-01..18 firmada por ejecutor; evidencia de `ROLLBACK` y de que no salió mensaje Meta.
 - Comparación de estados antes/después: pedido, voucher, guía, pagos, audit trail y plantilla enviada originalmente.
 - Confirmación de que no se tocaron Comercial, Flows, Caddy, producción ni cuentas reales.
 

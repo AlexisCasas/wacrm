@@ -695,6 +695,18 @@
       ],
       "status": "QA only; disabled and not applied in production",
       "note": "VR-05: supervisor-only, attested destination-change authorization; activation reuses existing edit_order_confirmation within voucher promotion transaction. Strict candidate/guide/version gates; order_edits audit and historic voucher preserved; per-account flag OFF by default. Separate GO required."
+    },
+    {
+      "new_version": "20270115000004",
+      "new_file": "20270115000004_shalom_voucher_send_race_guard.sql",
+      "sha256": "d28e05ac77e34913eb1d6468a9afc79f0649ccb243acd950aece377405918c8f",
+      "depends_on": [
+        "20261205000008",
+        "20261230000000",
+        "20270115000003"
+      ],
+      "status": "QA only; not applied to production; account flag OFF by default",
+      "note": "SHALOM-VR-06: additive BEFORE INSERT/UPDATE OF status guard for customer-template voucher/summary claim. Only opted-in replacement accounts: shares logistics advisory lock with V2 activation and rechecks current validated voucher. Rejects stale claims; preserves historical sent rows, current RPC bodies, dedicated owner and ACL."
     }
   ]
 }
