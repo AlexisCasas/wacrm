@@ -1,0 +1,46 @@
+// D04: a returned parcel on its way to being offered again. Types only (safe for the browser). There is no sale operation.
+
+export type UnitStage = 'returned' | 'available' | 'not_available' | 'reserved' | 'resold'
+export type ViewerArea = 'logistics' | 'supervisor' | 'collections'
+
+export interface ResaleProposal {
+  version: number
+  negotiated_price: number
+  original_price: number
+  expenses: Array<{ concept: string; amount: number }>
+  expenses_total: number
+  new_order_id: string | null
+  note: string
+  actor_name: string
+  created_at: string
+}
+
+export interface RecoveredUnitRow {
+  case_id: string
+  order_id: string
+  unit_id: string | null
+  row_version: number
+  stage: UnitStage
+  customer_name: string
+  product: string
+  original_price: number
+  unit_condition: 'intact' | 'damaged' | 'incomplete' | null
+  product_matches: boolean | null
+  held_for: string | null
+  expires_at: string | null
+  proposal: ResaleProposal | null
+  blockers: string[]
+}
+
+export interface RecoveredUnitsPage {
+  items: RecoveredUnitRow[]
+  next: string | null
+  viewer_area: ViewerArea
+}
+
+export interface LinkableOrder {
+  id: string
+  customer_name: string
+  product: string
+  price: number
+}
