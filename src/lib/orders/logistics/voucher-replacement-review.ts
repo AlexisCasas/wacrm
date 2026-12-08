@@ -54,7 +54,7 @@ export async function reviewReplacementCandidate(
   if (typeof input.number !== 'string' || !VALID_NUMBER.test(input.number) ||
       typeof input.code !== 'string' || !VALID_CODE.test(input.code) ||
       typeof input.destination !== 'string' || input.destination.trim().length < 1 ||
-      input.destination.trim().length > 200) return fail(400,'invalid_identifiers')
+      input.destination.trim().length > 150) return fail(400,'invalid_identifiers')
 
   const {data,error} = await admin.rpc('review_shalom_voucher_replacement', {
     p_account:ctx.accountId,p_actor:ctx.userId,p_order:input.orderId,p_candidate:input.candidateId,

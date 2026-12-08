@@ -707,6 +707,18 @@
       ],
       "status": "QA only; not applied to production; account flag OFF by default",
       "note": "SHALOM-VR-06: additive BEFORE INSERT/UPDATE OF status guard for customer-template voucher/summary claim. Only opted-in replacement accounts: shares logistics advisory lock with V2 activation and rechecks current validated voucher. Rejects stale claims; preserves historical sent rows, current RPC bodies, dedicated owner and ACL."
+    },
+    {
+      "new_version": "20270115000005",
+      "new_file": "20270115000005_shalom_voucher_vr_audit_cascade_destination_length.sql",
+      "sha256": "28072ba3fd75b0c47878b755faa8c08d732454f7066c273549b8d61d80b58f0d",
+      "depends_on": [
+        "20261204000003",
+        "20270115000001",
+        "20270115000003"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-07 (QA-01): destination-authorization audit allows the cascade of its removed account/order only; reviewed destination limited to 150 like the order editor and the authorization."
     }
   ]
 }

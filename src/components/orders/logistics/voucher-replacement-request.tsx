@@ -307,7 +307,7 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
             <label className="block space-y-1 text-sm">
               <span>{t('destination')}</span>
               <input className="w-full rounded-md border border-input bg-background p-2" type="text"
-                value={destination} maxLength={200} disabled={busy}
+                value={destination} maxLength={150} disabled={busy}
                 onChange={(e) => setDestination(e.target.value)} />
             </label>
             <p className="text-xs text-muted-foreground">{t('notApplied')}</p>

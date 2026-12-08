@@ -33,6 +33,13 @@ describe('SHALOM-VR-03 no-activation review and withdrawal',() => {
     expect(res.ok).toBe(false)
     expect(f.rpc).not.toHaveBeenCalled()
   })
+  it('limits the reviewed destination to the 150 characters of the order editor',async()=>{
+    const ok=fake({ok:true,changed:true,row_version:2})
+    expect((await reviewReplacementCandidate(ctx,ok.admin,{...review(),destination:'D'.repeat(150)})).ok).toBe(true)
+    const no=fake({})
+    expect((await reviewReplacementCandidate(ctx,no.admin,{...review(),destination:'D'.repeat(151)})).ok).toBe(false)
+    expect(no.rpc).not.toHaveBeenCalled()
+  })
   it('does not disguise a guide used by another order',async()=>{
     const f=fake({ok:false,reason:'guide_in_use'})
     const res=await reviewReplacementCandidate(ctx,f.admin,review())
