@@ -660,6 +660,16 @@
       ],
       "status": "pending; QA only; not applied in production",
       "note": "SHALOM-VR-02: independent table for replacement candidates and a service-role-only staging RPC, per-account flag OFF by default; no active voucher, logistics state, tracking, payments or messages altered. Requires new explicit production GO."
+    },
+    {
+      "new_version": "20270115000001",
+      "new_file": "20270115000001_shalom_voucher_replacement_review.sql",
+      "sha256": "1bf5d297b203f30c197af878d478d4fd47a533360cfdd06bb0bad255b62caf38",
+      "depends_on": [
+        "20270115000000"
+      ],
+      "status": "QA only, pending",
+      "note": "SHALOM-VR-03: manual guide/destination review and logical candidate withdrawal with append-only events. Does not activate replacement, alter the original validated voucher, order status, tracking, payments or Meta messages. Per-account flag OFF by default; needs explicit GO."
     }
   ]
 }

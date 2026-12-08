@@ -50,3 +50,9 @@ Después de confirmar/procesar un pedido, Shalom a veces presenta «envío no en
 
 ### Seguridad
 El switch por cuenta y las dos variables de entorno no se deben activar en producción durante estos incrementos. Nada de despliegue, migraciones productivas ni cambios en procesos de WhatsApp.
+
+## Incremento 3 — revisión y retiro, SIN ACTIVAR V2
+
+Migración propuesta: `20270115000001_shalom_voucher_replacement_review.sql`. Añade número y código de guía revisados manualmente, destino revisado, versión optimista y auditoría append-only. RPCs sólo para `service_role`: `review_shalom_voucher_replacement` (valida formato, guía duplicada, roles, pedido vigente y estados), y `withdraw_shalom_voucher_replacement` (retira lógicamente un candidato equivocado, conservando el archivo). Ambas conservan V1, Procesado, Shalom, pagos y mensajes sin cambios. **La corrección efectiva de la guía y activación de V2 permanece NO IMPLEMENTADA** hasta resolver el vínculo histórico con plantillas y la prueba integral.
+
+En QA se debe comprobar revisión idempotente, conflicto de guía, operador de otra cuenta, stale version, retiro y posibilidad de volver a cargar sin perder historial. Ninguna de las dos RPC tiene permiso de ejecución en navegador.
