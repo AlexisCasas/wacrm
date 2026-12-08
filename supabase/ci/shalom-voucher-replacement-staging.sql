@@ -131,5 +131,64 @@ BEGIN
   SELECT count(*) INTO v_count FROM public.order_shipments WHERE order_id=v_order;
   IF v_count <> 0 THEN RAISE EXCEPTION 'shipment was created'; END IF;
   RAISE NOTICE 'PASS SHALOM-VR-02: flag, authorization, staging, idempotency, original voucher preserved';
-END $$;
+
+  -- VR-04. Enable ONLY the synthetic account in this rollback-only transaction.
+  INSERT INTO public.order_shipment_settings(account_id,shalom_tracking_enabled)
+    VALUES(v_acc,true) ON CONFLICT(account_id) DO UPDATE SET shalom_tracking_enabled=true;
+  SELECT version INTO v_count FROM public.order_logistics WHERE order_id=v_order;
+  v_r := public.activate_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,1,v_count,NULL);
+  IF (v_r->>'reason') IS DISTINCT FROM 'review_required' THEN
+    RAISE EXCEPTION 'VR04 unreviewed candidate accepted: %',v_r;
+  END IF;
+  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'12345679','ABC124','Huancayo',1);
+  IF (v_r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR04 review fixture: %',v_r; END IF;
+  v_r := public.activate_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,2,v_count,NULL);
+  IF (v_r->>'reason') IS DISTINCT FROM 'destination_change_requires_separate_approval' THEN
+    RAISE EXCEPTION 'VR04 changed destination allowed: %',v_r;
+  END IF;
+  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'12345679','ABC124','Lima',2);
+  IF (v_r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR04 corrected destination fixture: %',v_r; END IF;
+  v_r := public.activate_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,3,v_count+1,NULL);
+  IF (v_r->>'reason') IS DISTINCT FROM 'stale' THEN RAISE EXCEPTION 'VR04 stale logistics accepted: %',v_r; END IF;
+  BEGIN
+    PERFORM public.activate_shalom_voucher_replacement(v_acc,v_comm,v_order,v_new,3,v_count,NULL);
+    RAISE EXCEPTION 'VR04 commercial activated correction';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  v_r := public.activate_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,3,v_count,NULL);
+  IF (v_r->>'ok') IS DISTINCT FROM 'true' OR (v_r->>'changed') IS DISTINCT FROM 'true'
+    OR (v_r->>'activated') IS DISTINCT FROM 'true'
+    OR (v_r->>'document_id') IS DISTINCT FROM v_new::text THEN
+    RAISE EXCEPTION 'VR04 activation refused: %',v_r;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.order_documents d WHERE d.id=v_doc AND d.status='superseded')
+    OR NOT EXISTS (SELECT 1 FROM public.order_documents d WHERE d.id=v_new AND d.status='validated' AND d.version=2)
+    OR (SELECT voucher_document_id FROM public.order_logistics WHERE order_id=v_order) IS DISTINCT FROM v_new
+    OR (SELECT status FROM public.order_logistics WHERE order_id=v_order) <> 'voucher_validated'
+    OR (SELECT status FROM public.order_voucher_replacement_candidates WHERE id=v_new) <> 'approved' THEN
+    RAISE EXCEPTION 'VR04 document/version/logistics invariant failed';
+  END IF;
+  SELECT count(*) INTO v_count FROM public.order_documents
+     WHERE account_id=v_acc AND order_id=v_order AND kind='voucher' AND status='validated';
+  IF v_count<>1 THEN RAISE EXCEPTION 'VR04 multiple validated vouchers %',v_count; END IF;
+  SELECT count(*) INTO v_count FROM public.order_voucher_replacement_activations
+     WHERE account_id=v_acc AND order_id=v_order AND candidate_id=v_new
+       AND previous_document_id=v_doc AND new_document_id=v_new;
+  IF v_count<>1 THEN RAISE EXCEPTION 'VR04 activation audit missing'; END IF;
+  SELECT count(*) INTO v_count FROM public.order_customer_template_dispatches
+    WHERE order_id=v_order;
+  IF v_count<>0 THEN RAISE EXCEPTION 'VR04 fabricated customer message'; END IF;
+  SELECT count(*) INTO v_count FROM public.order_shipments WHERE order_id=v_order;
+  IF v_count<>0 THEN RAISE EXCEPTION 'VR04 unexpectedly created a pre-dispatch shipment'; END IF;
+  v_r := public.activate_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,3,1,NULL);
+  IF (v_r->>'changed') IS DISTINCT FROM 'false' OR (v_r->>'activated') IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'VR04 replay changed state: %',v_r;
+  END IF;
+  IF has_function_privilege('authenticated',
+     'public.activate_shalom_voucher_replacement(uuid,uuid,uuid,uuid,integer,integer,integer)','EXECUTE') THEN
+    RAISE EXCEPTION 'VR04 authenticated can directly activate';
+  END IF;
+  RAISE NOTICE 'PASS SHALOM-VR-04: no activation before review, destination guard, roles, atomic promotion, history, replay, no Meta send';
+
+END $;
 ROLLBACK;
