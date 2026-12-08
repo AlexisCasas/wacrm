@@ -66,3 +66,11 @@ La transacción marca V1 como superseded, registra V2 como único voucher valida
 **Conmutadores OFF:** el flag por cuenta `shalom_voucher_replacement_enabled=false` de VR-02 y el futuro flag HTTP `WACRM_SHALOM_VOUCHER_REPLACEMENT_ACTIVATE_ENABLED=false`. No habilitar ninguno en producción hasta QA integral, revisión de snapshots de V1, pruebas de carrera y GO. El último commit de VR-03 estaba verde, pero VR-04 necesita validación propia.
 
 **Alcance intencional:** los destinos distintos quedan bloqueados en VR-04 para no tocar `order_confirmations.destination` ni Comercial; diseñar el cambio autorizado de agencia/destino en incremento separado. No habilita cambios de envíos en tránsito, destino, entregados, anulados, finalizados o guías suspendidas.
+
+## VR-05 — cambio de destino bajo autorización independiente (QA / NO-GO)
+
+Migración `20270115000003_shalom_voucher_destination_approval.sql`. Agrega flag por cuenta `shalom_voucher_destination_change_enabled=false` (OFF), una tabla append-only de autorizaciones vinculadas a candidato+versión, destino original y destino nuevo, rol Supervisor, motivo obligatorio y declaración de confirmación con el cliente. RPC restringida a `service_role` registra autorización sin modificar el pedido. El envío sigue protegido ante movimientos de tránsito, destino, entrega, cierres y mensajes inciertos.
+
+La activación de V2 permanece apagada por variables de servidor y flag de cuenta. Si el nuevo destino difiere del pedido, únicamente acepta una autorización vigente (misma versión de candidato, logística y guía), bajo Supervisor. Reutiliza `edit_order_confirmation` para actualizar SOLO `destination` y su auditoría `order_edits` **en la misma transacción** que V1→V2 y el ajuste de guía; cualquier error revierte todos los cambios. No cambia agencia, departamento, importes, pagos, Comercial, flujos ni mensajes WhatsApp. Una autorización no implica activación.
+
+**Pendiente antes de GO:** ejecutar pruebas SQL con rollback para destino distinto, rechazo sin autorización, no supervisor, cambio de destino posterior a la autorización, envío en tránsito, concurrencia y fallo transaccional; validar UI/QA aislado. No habilitar flags ni desplegar.

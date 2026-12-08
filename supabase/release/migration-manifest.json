@@ -683,6 +683,18 @@
       ],
       "status": "QA only; activation server OFF; not applied in production",
       "note": "SHALOM-VR-04: transactional promoted voucher and versioned guide with strict eligibility and same-destination precondition. Maintains Processado via ORIGINAL sent notice without fabricating V2 send, and narrowly exempts guarded voucher switch for packing/ready. Requires disposable DB regression and a separate production GO."
+    },
+    {
+      "new_version": "20270115000003",
+      "new_file": "20270115000003_shalom_voucher_destination_approval.sql",
+      "sha256": "c01160207bd0f650f7910e34e8f8906f4e07b3cce9a22c3842561c472b454853",
+      "depends_on": [
+        "20270115000002",
+        "20261206000000",
+        "20261204000019"
+      ],
+      "status": "QA only; disabled and not applied in production",
+      "note": "VR-05: supervisor-only, attested destination-change authorization; activation reuses existing edit_order_confirmation within voucher promotion transaction. Strict candidate/guide/version gates; order_edits audit and historic voucher preserved; per-account flag OFF by default. Separate GO required."
     }
   ]
 }
