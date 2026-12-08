@@ -28,6 +28,10 @@ type Preview = {
   review_enabled: boolean
   withdraw_enabled: boolean
   activation_enabled: boolean
+  destination_change_required: boolean
+  destination_authorized: boolean
+  destination_authorization_enabled: boolean
+  confirmed_destination: string
   approved_notice_pending: boolean
   logistics_version: number | null
   shipment_version: number | null
@@ -53,6 +57,9 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
   const [number, setNumber] = useState('')
   const [code, setCode] = useState('')
   const [destination, setDestination] = useState('')
+  const [approvalOpen, setApprovalOpen] = useState(false)
+  const [approvalReason, setApprovalReason] = useState('')
+  const [customerConfirmed, setCustomerConfirmed] = useState(false)
 
   const path = '/api/orders/logistics/orders/' + orderId + '/voucher-replacement'
   const load = useCallback(async () => {
@@ -139,11 +146,35 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
     await load()
   }
 
+
+  const authorizeDestination = async (candidate: Candidate) => {
+    if (!preview?.destination_authorization_enabled || !preview.logistics_version ||
+        !customerConfirmed || approvalReason.trim().length < 10 || busy) return
+    setBusy(true)
+    const response = await postJson<{ authorization_id?: string; activated?: boolean }>(
+      path + '/' + candidate.id,
+      { action: 'authorize_destination', candidate_version: candidate.row_version,
+        logistics_version: preview.logistics_version, shipment_version: preview.shipment_version,
+        reason: approvalReason.trim(), customer_confirmed: true },
+    )
+    setBusy(false)
+    if (!response.ok) {
+      toast.error(t('destinationApprovalError') + (response.body.error ? ' (' + response.body.error + ')' : ''))
+      await load()
+      return
+    }
+    toast.success(t('destinationApprovalSaved'))
+    setApprovalOpen(false)
+    setApprovalReason('')
+    setCustomerConfirmed(false)
+    await load()
+  }
+
   const activate = async (candidate: Candidate) => {
     if (!preview?.activation_enabled || !preview.logistics_version || busy ||
         !window.confirm(t('activateConfirm'))) return
     setBusy(true)
-    const response = await postJson<{ activated?: boolean; changed?: boolean; notice_pending?: boolean }>(
+    const response = await postJson<{ activated?: boolean; changed?: boolean; notice_pending?: boolean; destination_changed?: boolean }>(
       path + '/' + candidate.id,
       { action: 'activate', candidate_version: candidate.row_version,
         logistics_version: preview.logistics_version, shipment_version: preview.shipment_version },
@@ -157,6 +188,7 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
       return
     }
     toast.success(t('activateSuccess'))
+    if (response.body.destination_changed) toast.success(t('destinationUpdated'))
     if (response.body.notice_pending) toast.warning(t('noticePending'))
     await load()
     onChanged?.()
@@ -187,6 +219,13 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
               {t('guideNumber')}: {pending.reviewed_guide_number} · {t('guideCode')}: {pending.reviewed_guide_code}
             </p>
           ) : null}
+          {preview.destination_change_required ? (
+            <div className="space-y-1 rounded border border-border p-2 text-xs text-muted-foreground">
+              <p>{t('currentDestination')}: {preview.confirmed_destination}</p>
+              <p>{t('requestedDestination')}: {pending.reviewed_destination}</p>
+              <p>{preview.destination_authorized ? t('destinationApprovedPending') : t('destinationRequiresApproval')}</p>
+            </div>
+          ) : null}
           <div className="flex flex-wrap gap-1">
             <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" onClick={() => void view(pending)}>
               <FileText className="mr-1 size-3.5" aria-hidden />{t('view')}
@@ -194,6 +233,10 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
             {preview.review_enabled ? (
               <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy}
                 onClick={() => startReview(pending)}>{t('review')}</Button>
+            ) : null}
+            {preview.destination_authorization_enabled ? (
+              <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy}
+                onClick={() => setApprovalOpen(true)}>{t('approveDestination')}</Button>
             ) : null}
             {preview.activation_enabled && pending.reviewed_at ? (
               <Button type="button" size="sm" variant="default" className="h-7 text-xs" disabled={busy}
@@ -273,6 +316,33 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
             <Button type="button" variant="outline" disabled={busy} onClick={() => setReviewing(null)}>{t('cancel')}</Button>
             <Button type="button" disabled={busy || number.length < 6 || code.length < 3 || destination.trim().length < 1}
               onClick={() => void review()}>{busy ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : null}{t('saveReview')}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={approvalOpen} onOpenChange={(next) => { if (!next && !busy) setApprovalOpen(false); else if (next) setApprovalOpen(true) }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{t('approveDestination')}</DialogTitle></DialogHeader>
+          <div className="space-y-3 text-sm">
+            <p className="text-xs text-muted-foreground">{t('approvalDoesNotActivate')}</p>
+            <p>{t('currentDestination')}: {preview.confirmed_destination}</p>
+            <p>{t('requestedDestination')}: {pending?.reviewed_destination ?? ''}</p>
+            <label className="block space-y-1">
+              <span>{t('approvalReason')}</span>
+              <textarea className="w-full rounded-md border border-input bg-background p-2 text-sm"
+                value={approvalReason} maxLength={300} rows={3} disabled={busy}
+                onChange={(e) => setApprovalReason(e.target.value)} />
+            </label>
+            <label className="flex items-start gap-2 text-xs">
+              <input type="checkbox" checked={customerConfirmed} disabled={busy}
+                onChange={(e) => setCustomerConfirmed(e.target.checked)} />
+              <span>{t('customerAttestation')}</span>
+            </label>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setApprovalOpen(false)}>{t('cancel')}</Button>
+            <Button type="button" disabled={busy || !pending || !customerConfirmed || approvalReason.trim().length < 10}
+              onClick={() => { if (pending) void authorizeDestination(pending) }}>{t('saveDestinationApproval')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
