@@ -146,6 +146,7 @@
       "filterOpen": "열림",
       "filterPending": "대기 중",
       "filterClosed": "닫힘",
+      "filterPaymentPending": "결제 대기",
       "tags": "태그",
       "company": "회사",
       "allCompanies": "전체 회사",

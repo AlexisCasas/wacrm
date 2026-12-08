@@ -1,0 +1,84 @@
+name: Inbox payment-pending filter QA
+
+# GitHub-hosted runner, disposable loopback Supabase, synthetic data. No production secret, nothing deployed.
+on:
+  pull_request:
+    branches: [fix/shalom-effective-batch-20261208]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Scope guard (Inbox list only; no SQL)
+        if: github.head_ref == 'feat/inbox-payment-pending-filter-20261208'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          unexpected="$(git diff --name-only "$BASE_SHA"...HEAD | grep -vxF \
+            -e .github/workflows/inbox-payment-filter-qa.yml \
+            -e scripts/qa/inbox-payment-filter/e2e.spec.mjs \
+            -e scripts/qa/inbox-payment-filter/playwright.config.mjs \
+            -e src/components/inbox/conversation-list.tsx \
+            -e src/components/inbox/conversation-list.test.tsx \
+            -e messages/es.json -e messages/en.json -e messages/ko.json || true)"
+          [ -z "$unexpected" ] || { echo "GUARD FAILED: $unexpected" >&2; exit 1; }
+      - name: Inbox and payment-marker tests
+        run: npx vitest run src/components/inbox src/lib/inbox
+      - name: Disposable Supabase with all migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: Existing RLS and privilege tests of the payment marker (roles, accounts)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          for script in commercial-payment-pending-test payment-pending-visibility-test; do
+            psql "$url" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - run: npm run build
+      - name: E2E desktop and mobile
+        run: |
+          set -euo pipefail
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          node scripts/qa/olva-fix01/seed.mjs
+          nohup npx next start -p 3100 > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/inbox-payment-filter/playwright.config.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: inbox-payment-filter-qa
+          path: |
+            app.log
+            scripts/qa/inbox-payment-filter/evidence
+            scripts/qa/inbox-payment-filter/playwright-report
+            scripts/qa/inbox-payment-filter/test-results
+          if-no-files-found: warn
+          retention-days: 14

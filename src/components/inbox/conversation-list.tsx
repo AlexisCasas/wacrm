@@ -88,11 +88,13 @@ interface ConversationListProps {
 
 
 
-type InboxFilter = ConversationStatus | "all" | "unread" | "needs_human";
+type InboxFilter = ConversationStatus | "all" | "unread" | "needs_human" | "payment_pending";
 
 // Wait for the user to pause typing before hitting the database: a 10-digit
 // phone number used to fire ten searches (SEARCH-01).
 const SEARCH_DEBOUNCE_MS = 300;
+// Ids per `.in("id", ...)` request of the payment-pending filter: keeps the URL short.
+const PAYMENT_PENDING_ID_CHUNK = 100;
 
 export function ConversationList({
   accountId,
@@ -109,6 +111,9 @@ export function ConversationList({
   const canViewPaymentPending = operationalRole === "commercial" || operationalRole === "supervisor" || accountRole === "owner" || accountRole === "admin";
   const [paymentPendingByConversation, setPaymentPendingByConversation] = useState<ReadonlyMap<string, string>>(new Map());
   const [paymentClock, setPaymentClock] = useState(() => Date.now());
+  // The "Pago pendiente" filter must tell "no pending chats" apart from "markers not read yet / unreadable".
+  const [paymentMarkersStatus, setPaymentMarkersStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [paymentRetryToken, setPaymentRetryToken] = useState(0);
 
   // One tenant-scoped read, not one query per chat. RLS also restricts operational roles.
   useEffect(() => {
@@ -131,17 +136,19 @@ export function ConversationList({
         if (cancelled) return;
         if (error) {
           setPaymentPendingByConversation(new Map());
+          setPaymentMarkersStatus("error");
           return;
         }
         for (const entry of data ?? []) markers.set(entry.conversation_id, entry.expires_at);
         if ((data?.length ?? 0) < pageSize) break;
       }
       setPaymentPendingByConversation(markers);
+      setPaymentMarkersStatus("ready");
     };
     void load();
     const polling = setInterval(() => { void load(); }, 30000);
     return () => { cancelled = true; clearInterval(polling); };
-  }, [accountId, canViewPaymentPending, resyncToken]);
+  }, [accountId, canViewPaymentPending, resyncToken, paymentRetryToken]);
   useEffect(() => {
     if (!canViewPaymentPending) return;
     const ticker = setInterval(() => setPaymentClock(Date.now()), 5000);
@@ -155,7 +162,9 @@ export function ConversationList({
     { label: t("filterOpen"), value: "open" },
     { label: t("filterPending"), value: "pending" },
     { label: t("filterClosed"), value: "closed" },
-  ], [t]);
+    // Same audience as the row badge; anyone else cannot read the markers at all.
+    ...(canViewPaymentPending ? [{ label: t("filterPaymentPending"), value: "payment_pending" as const }] : []),
+  ], [t, canViewPaymentPending]);
 
   const [search, setSearch] = useState("");
   // DNI lookup is deliberately separate from global conversation/message search.
@@ -200,6 +209,32 @@ export function ConversationList({
   useEffect(() => {
     filtersActiveRef.current = filtersActive;
   });
+  // "Pago pendiente": the SAME markers and expiry rule as the row badge, nothing else.
+  const paymentFilterActive = filter === "payment_pending" && canViewPaymentPending;
+  // A string key so the 5 s clock and the 30 s poll only propagate when the set really changes.
+  const activePaymentKey = useMemo(
+    () => Array.from(paymentPendingByConversation.keys())
+      .filter((id) => isPaymentPendingActive(paymentPendingByConversation.get(id), paymentClock))
+      .join(","),
+    [paymentPendingByConversation, paymentClock],
+  );
+  const activePaymentIds = useMemo(() => (activePaymentKey ? activePaymentKey.split(",") : []), [activePaymentKey]);
+  // Read by the fetch effect without making every marker poll / clock tick refetch the list.
+  const activePaymentIdsRef = useRef<string[]>([]);
+  useEffect(() => {
+    activePaymentIdsRef.current = activePaymentIds;
+  }, [activePaymentIds]);
+  // Search and DNI already read every match, so only the plain list needs its own load by marker ids.
+  const paymentListMode = paymentFilterActive && searchMode === "conversations" && !appliedSearch.trim();
+  // Ids the last payment-pending load asked for; null while that load is not in use.
+  const requestedPaymentIdsRef = useRef<ReadonlySet<string> | null>(null);
+  const [paymentListVersion, setPaymentListVersion] = useState(0);
+  // Only a marker for a chat we never asked for needs a new load; removed / expired ones are simply filtered out.
+  useEffect(() => {
+    const requested = requestedPaymentIdsRef.current;
+    if (!paymentListMode || !requested) return;
+    if (activePaymentIds.some((id) => !requested.has(id))) setPaymentListVersion((v) => v + 1);
+  }, [paymentListMode, activePaymentIds]);
   // Keep the latest callback in a ref so the fetch effect below can
   // have a stable, empty-dep identity. Previously the fetch useCallback
   // depended on `onConversationsLoaded`, which depends on the parent's
@@ -266,6 +301,7 @@ export function ConversationList({
       let error: InboxQueryError | null = null;
       let orderOnly: ReadonlySet<string> = new Set();
       let truncated = false;
+      requestedPaymentIdsRef.current = null;
 
       // PostgREST caps an un-ranged response (commonly at 1,000 rows).
       // Search in the database instead of filtering the already-capped
@@ -328,6 +364,20 @@ export function ConversationList({
           } catch (lookupError) {
             error = { message: lookupError instanceof Error ? lookupError.message : "DNI lookup failed" };
           }
+        }
+      } else if (paymentListMode) {
+        // Ask for the marked chats by primary key, so one older than the first page of the Inbox is never hidden.
+        // Estado / Cobranza (when active) and RLS still apply through baseQuery().
+        const ids = activePaymentIdsRef.current;
+        requestedPaymentIdsRef.current = new Set(ids);
+        try {
+          const rows: InboxRows = [];
+          for (let i = 0; i < ids.length; i += PAYMENT_PENDING_ID_CHUNK) {
+            rows.push(...await fetchAll(baseQuery().in("id", ids.slice(i, i + PAYMENT_PENDING_ID_CHUNK))));
+          }
+          data = rows;
+        } catch (filterError) {
+          error = { message: (filterError as { message?: string })?.message ?? "Failed to load conversations" };
         }
       } else if (!term && serverFilters) {
         // Estado / Cobranza without a search: the matching set (at most one chat per confirmed order) is read completely, not just the first page.
@@ -515,7 +565,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni]);
+  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion]);
 
   // Does this user work the logistics stage? Decided by the database (order_logistics_access); anyone else never sees the filters or the chips.
   useEffect(() => {
@@ -632,6 +682,9 @@ export function ConversationList({
       result = result.filter((c) => c.unread_count > 0);
     } else if (filter === "needs_human") {
       result = result.filter((c) => needsHumanAttention(c));
+    } else if (filter === "payment_pending") {
+      const pending = new Set(canViewPaymentPending ? activePaymentIds : []);
+      result = result.filter((c) => pending.has(c.id));
     } else if (filter !== "all") {
       result = result.filter((c) => c.status === filter);
     }
@@ -663,7 +716,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, appliedSearch, searchMode, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter]);
+  }, [conversations, filter, appliedSearch, searchMode, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter, canViewPaymentPending, activePaymentIds]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -696,6 +749,9 @@ export function ConversationList({
   );
 
   const activeFilter = FILTER_OPTIONS.find((o) => o.value === filter);
+
+  const paymentListLoading = paymentFilterActive && paymentMarkersStatus === "loading";
+  const paymentListError = paymentFilterActive && paymentMarkersStatus === "error";
 
   return (
     // w-full on mobile so the list occupies the whole viewport when it's
@@ -1004,11 +1060,11 @@ export function ConversationList({
           space — the list then overflows and gets clipped by the
           parent's overflow-hidden with no scrollbar (issue #229). */}
       <ScrollArea className="min-h-0 flex-1">
-        {loading ? (
+        {loading || paymentListLoading ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
-        ) : loadError ? (
+        ) : loadError || paymentListError ? (
           <div
             role="alert"
             className="flex flex-col items-center gap-3 px-4 py-12 text-center"
@@ -1021,6 +1077,10 @@ export function ConversationList({
               onClick={() => {
                 setLoadError(false);
                 setRetryToken((n) => n + 1);
+                if (paymentListError) {
+                  setPaymentMarkersStatus("loading");
+                  setPaymentRetryToken((n) => n + 1);
+                }
               }}
             >
               {t("retry")}
