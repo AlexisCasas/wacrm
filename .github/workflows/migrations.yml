@@ -265,6 +265,19 @@ jobs:
       - name: Race the hardened detectors against each other and against people (F3-01B.1)
         run: bash supabase/ci/logistics-detection-hardening-concurrency.sh
 
+      - name: Verify the rules that wait for a decision - off by default, criteria guards, exclusions, lifecycle, RLS (F3-01B AUD-04/05/06/09/11/13)
+        shell: bash
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270105000000_logistics_policy_detection.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-policy-detection-test.sql
+
+      - name: Race the policy detectors against each other and against a person (F3-01B)
+        run: bash supabase/ci/logistics-policy-detection-concurrency.sh
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 

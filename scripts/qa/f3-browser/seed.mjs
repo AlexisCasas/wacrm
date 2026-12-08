@@ -121,5 +121,10 @@ sql(`
 execFileSync('psql', [db, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-v', `order_id=${orders.candidate}`, '-v', `actor_id=${users.logi.id}`,
   '-v', `actor_name=${users.logi.fullName}`, '-f', 'supabase/ci/f3-browser-candidate.sql'], { encoding: 'utf8' })
 
+// An incident of one of the rules that wait for a decision, made by the real detector (switched off again inside the fixture).
+orders.idle = order('Cliente Sin Avance', 60)
+execFileSync('psql', [db, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-v', `account_id=${accountA}`, '-v', `order_id=${orders.idle}`,
+  '-f', 'supabase/ci/f3-browser-policy-incident.sql'], { encoding: 'utf8' })
+
 fs.writeFileSync('scripts/qa/f3-browser/seed.json', JSON.stringify({ password: PASSWORD, accountA, accountB, users, orders }))
 console.log('seeded', { accountA, accountB, orders })

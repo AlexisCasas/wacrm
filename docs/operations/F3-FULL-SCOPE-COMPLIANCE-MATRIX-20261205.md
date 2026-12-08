@@ -31,7 +31,7 @@ No se puede omitir F3-03B / F3-04B / F3-04C para adelantar el calendario y segui
 |---|---|---|---|---|
 | F3-00 | Auditoría técnica, baseline, QA aislado (12) | F3-VPS-QA-CERTIFICATION-AUDIT; scripts read-only; CI desechable | **PENDIENTE prueba real** | Certificar separación de DB/Auth/Storage/red/credenciales, datos sintéticos y capacidad VPS; sin ejecutar pruebas en producción |
 | F3-01A | Registro de incidencias, evidencia, responsables, historial, reapertura (3–4,12) | Migración y UI F3; #262 CI PASS | **IMPLEMENTADO / sin QA VPS** | Verificar acciones, RLS, auditoría, no pérdida, reapertura y filtros contra backend real |
-| F3-01B | Catálogo AUD-01…AUD-14; AUD-15 condicional (5) | `LOGISTICS-DETECTION-F3-01B.md`: AUD-01,03,07,08,14 en el motor; 02 desde la carga masiva (registro y resolución); 10 y 12 en F3-02A/03A; 04,05,06,09,11,13 sin regla confirmada | **PARCIAL** | Cerrar criterios, fuentes, umbrales, reglas y pruebas individualizadas; AUD-10 debe trazarse a F3-02A en vez de duplicarse; AUD-12 a F3-03A |
+| F3-01B | Catálogo AUD-01…AUD-14; AUD-15 condicional (5) | `LOGISTICS-DETECTION-F3-01B.md`: AUD-01,03,07,08,14 en el motor; 02 desde la carga masiva (registro y resolución); 10 y 12 en F3-02A/03A; 04,05,06,09,11,13 preparadas y apagadas (`20270105000000`), sin criterio aprobado | **PARCIAL** | Cerrar criterios, fuentes, umbrales, reglas y pruebas individualizadas; AUD-10 debe trazarse a F3-02A en vez de duplicarse; AUD-12 a F3-03A |
 | F3-01C | Bandeja operativa con gestión, responsable, acciones y trazabilidad (4,12) | Bandeja F3 y roles, pruebas de stack #262 | **IMPLEMENTADO / sin QA VPS** | UAT real con roles y cuentas; confirmar asignación, cierre, reapertura y evidencia |
 | F3-02A | Primera llegada confirmada, 15 días completos, D+16 y no duplicación (6) | `LOGISTICS-NO-PICKUP-F3-02A.md`: D+16, guía estable, datos fiables, apertura explícita; flag apagada | **IMPLEMENTADO / sin activación ni QA VPS** | Certificar fecha real de Shalom y D+16 (Lima), cambios de guía, entregue, resync, idempotencia |
 | F3-02B | Avisar Logística, vendedor y cliente; plantilla aprobada; D+12 opcional (6,12) | Aviso interno al asesor (D+16) y avisos D+15 existentes; SQL y concurrencia en `migrations.yml`. Sin envíos reales | **PARCIAL**: no hay evidencia de plantilla aprobada en Meta ni de estados reales de entrega; no existe plantilla D+16 | Decidir D08; verificar plantillas en Meta; enlazar estados de entrega posteriores con el registro de avisos |
@@ -51,33 +51,37 @@ No se puede omitir F3-03B / F3-04B / F3-04C para adelantar el calendario y segui
 | AUD-01 | Voucher sin pedido | Implementado en motor |
 | AUD-02 | Match ambiguo | Registrado desde la carga masiva y resuelto al asociar a mano (`aud02-record.ts`, `aud02-resolve.ts`); apagado por defecto. Si otra persona de Logística la tiene tomada, queda abierta |
 | AUD-03 | Error OCR | Implementado en motor |
-| AUD-04 | Datos incompletos | Pendiente D10 campos por etapa |
-| AUD-05 | Confirmado sin avance | Pendiente D09 umbrales |
-| AUD-06 | Voucher sin embalaje | Pendiente D09 umbrales |
+| AUD-04 | Datos incompletos | **Preparado y apagado** · falta D10 (campo obligatorio por etapa) |
+| AUD-05 | Confirmado sin avance | **Preparado y apagado** · falta D09 (horas) y aprobar qué cuenta como avance |
+| AUD-06 | Voucher sin embalaje | **Preparado y apagado** · falta D09 (horas) |
 | AUD-07 | Plantilla fallida | Implementado en motor |
 | AUD-08 | No encontrado Shalom | Implementado en motor |
-| AUD-09 | Tracking desactualizado | Pendiente D09 umbrales |
+| AUD-09 | Tracking desactualizado | **Preparado y apagado** · falta D09 (horas) |
 | AUD-10 | No recogido | Implementado **en F3-02A**, no duplicar en motor general |
-| AUD-11 | Pago incierto | Pendiente definición financiera y fuente |
+| AUD-11 | Pago incierto | **Preparado y apagado** · falta la definición financiera |
 | AUD-12 | Cancelación tardía | Implementado **en F3-03A**, verificar integración en bandeja y ciclo |
-| AUD-13 | Asociación duplicada/incongruente | Pendiente criterio y excepción de operador |
+| AUD-13 | Asociación duplicada/incongruente | **Preparado y apagado** · falta aprobar las señales |
 | AUD-14 | Entregado con saldo pendiente | Implementado en motor |
 | AUD-15 | Guía Shalom ausente del sistema | **Condicional fuera del catálogo base**: requiere fuente autorizada y completa de Shalom (D16) |
 
 Regla: las declaraciones «implementado en motor» no equivalen a «automático en producción»; las funciones requieren llamadas y flags, y falta QA VPS. D09/D10 son propuestas a aprobar, no condiciones de bloqueo arbitrarias que se puedan inventar.
 
-### Reglas sin construir: fuente disponible y lo que falta (revisado 08/12)
+### Reglas preparadas y apagadas: criterio pendiente (08/12/2026)
 
-Ninguna tiene regla confirmada, así que no se escribió detector, umbral ni configuración. El motor y su `CHECK` siguen aceptando solo AUD-01/03/07/08/14.
+`20270105000000_logistics_policy_detection.sql`, con su propio ejecutor (`run_logistics_policy_detection`, solo `service_role`, sin cron ni ruta).
+No hay plazo, campo ni señal por defecto; una regla no se puede encender sin su criterio **y** la referencia de quién lo aprobó.
+**Ninguna se da por terminada.** El motor de AUD-01/03/07/08/14 no cambió.
 
-| Código | Fuente que ya existe | Falta para poder construirla |
-|---|---|---|
-| AUD-04 | columnas del pedido (`order_confirmations`) | D10: qué campo es obligatorio en cada etapa |
-| AUD-05 | `order_confirmations.confirmed_at` y el estado logístico | D09: plazo, y qué cuenta como «avance» |
-| AUD-06 | fecha de validación del voucher y `order_logistics.packaging_started_at` | D09: plazo (las 24 h de la propuesta no están aprobadas) |
-| AUD-09 | `order_shipments.last_success_at` | D09: plazo; distinguir caída del proveedor de guía sin cambios |
-| AUD-11 | pagos y `order_financials` | definición escrita de «pago incierto» y qué fuente manda |
-| AUD-13 | `order_documents.content_hash` | criterio de «incongruente»; un duplicado autorizado por el operador es válido y no puede marcarse |
+| Código | Qué detectaría | No marca | Decisión exacta que falta |
+|---|---|---|---|
+| AUD-04 | Campo vacío exigido desde una etapa: DNI, departamento, descripción o guía Shalom | DNI al confirmar (la base lo impide); guía en otras agencias; entregados y cerrados | D10: qué campo, desde qué etapa. No bloquea ninguna acción |
+| AUD-05 | Confirmado sin voucher, paso logístico, envío, agencia elegida ni pago, pasadas N horas | Cualquiera con una de esas señales; anulados; ocultos de la lista | D09: N, y si esa definición de «avance» vale |
+| AUD-06 | Voucher validado y embalaje sin iniciar, pasadas N horas | Modalidad sin embalaje (`voucher_direct`), Olva/otras agencias, paquetes que Shalom ya mueve | D09: N. Si otras agencias necesitan su propia regla |
+| AUD-09 | Guía Shalom sin respuesta correcta hace N horas | «No encontrado» (AUD-08), detenidos, suspendidos, entregados, otras agencias; no corre con el circuito de Shalom abierto | D09: N (no menor que el intervalo real de consulta) |
+| AUD-11 | Pago registrado que nadie confirmó ni rechazó, pasadas N horas (una incidencia por pago) | Pagos confirmados o rechazados; pedidos anteriores al corte de saldo confiable. No toca saldos | Definición de «pago incierto» y N. Si hay otras fuentes (extracto, pasarela), WACRM no las tiene |
+| AUD-13 | (a) WACRM suspendió el seguimiento porque el voucher contradice la guía; (b) la misma guía en dos pedidos vivos | Archivo repetido (el operador puede permitirlo) y asociaciones manuales | Aprobar una o ambas señales como «incongruente» |
+
+Los valores 48 h / 24 h / 48 h de la propuesta D09 **no** se cargaron en ningún sitio.
 
 ## Decisiones de negocio bloqueantes — requerir firma, no asumir
 

@@ -401,3 +401,30 @@ test('refunds: Logistics cannot void; commercial and another account get nothing
   await expect(page.getByText('Esta vista no está habilitada para esta cuenta.')).toBeVisible({ timeout: 30_000 })
   await page.context().close()
 })
+
+test('incidents: a detected "confirmed without progress" reaches the inbox, is taken and resolved, and keeps its history', async ({ browser }) => {
+  const TITLE = 'Pedido confirmado sin avance'
+  const incident = async () => (await rows(admin.from('logistics_incidents').select('status,row_version,resolution').eq('order_id', seed.orders.idle).eq('type_code', 'AUD-05')))
+  expect((await incident()).map((i) => i.status)).toEqual(['detected'])
+
+  const logistics = await as(browser, 'logi')
+  await logistics.goto('/logistics-audit')
+  const line = row(logistics, 'Cliente Sin Avance').filter({ hasText: TITLE })
+  await line.getByRole('button', { name: new RegExp(TITLE) }).click({ timeout: 30_000 })
+  const drawer = logistics.getByRole('dialog', { name: 'Incidencia' })
+  await drawer.getByRole('button', { name: 'Tomar' }).click({ timeout: 30_000 })
+  await drawer.getByRole('button', { name: 'Resolver' }).click({ timeout: 30_000 })
+  await drawer.getByLabel('Explicación de la resolución').fill('Revisado con el vendedor')
+  await drawer.getByRole('button', { name: 'Confirmar', exact: true }).click()
+  await expect(drawer.getByText('Resolución: Revisado con el vendedor')).toBeVisible({ timeout: 30_000 })
+  await expect(drawer.getByText('confirmed_without_progress')).toBeVisible()
+  await logistics.screenshot({ path: `${SHOTS}/09-policy-incident-resolved.png`, fullPage: true })
+  await logistics.context().close()
+  expect((await incident()).map((i) => [i.status, i.resolution])).toEqual([['resolved', 'Revisado con el vendedor']])
+
+  const other = await as(browser, 'supB')
+  await other.goto('/logistics-audit')
+  await expect(other.getByRole('heading', { name: 'Auditoría logística' })).toBeVisible({ timeout: 30_000 })
+  await expect(other.getByText('Cliente Sin Avance')).toHaveCount(0)
+  await other.context().close()
+})

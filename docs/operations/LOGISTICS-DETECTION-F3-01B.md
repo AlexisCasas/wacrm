@@ -19,19 +19,32 @@ Engine on top of F3-01A. Migration: `supabase/migrations/20261209000000_logistic
 | AUD-01 | `order_documents` | voucher, OCR done, still no order, pending review | associated or reviewed | a person simply has not got to it yet; a run between OCR and auto-association | — | implemented |
 | AUD-02 | matching result | voucher left pending because several orders match | a person associates it (`aud02-resolve.ts`) | — | — | outside the engine (recorded by the bulk upload) |
 | AUD-03 | `order_documents` | `ocr_status='failed'`, pending review | OCR done / retrying, or reviewed | transient error that a retry fixes | — | implemented |
-| AUD-04 | order fields | — | — | would invent required fields | D10 | not implemented |
-| AUD-05 | order age | — | — | would invent a deadline | D09 | not implemented |
-| AUD-06 | `order_logistics` | — | — | normal right after validation | D09 | not implemented |
+| AUD-04 | order fields | — | — | would invent required fields | D10 | prepared, off (see below) |
+| AUD-05 | order age | — | — | would invent a deadline | D09 | prepared, off (see below) |
+| AUD-06 | `order_logistics` | — | — | normal right after validation | D09 | prepared, off (see below) |
 | AUD-07 | 4 send ledgers | latest packaging / customer dispatch failed; voucher notice of the current guide failed; destination message failed with no retry | resent, superseded, no longer applicable | failure already solved by another channel | — | implemented |
 | AUD-08 | `order_ui_status()` | `not_found` | good answer, corrected guide or tracking ended (a manual refresh or provider error does not count) | mistyped guide (that is the case to fix) | — | implemented |
-| AUD-09 | `order_shipments` | — | — | would invent a staleness limit | D09 | not implemented |
+| AUD-09 | `order_shipments` | — | — | would invent a staleness limit | D09 | prepared, off (see below) |
 | AUD-10 | Shalom arrival date | — | — | — | D08 | outside the engine (F3-02A) |
-| AUD-11 | payments | — | — | "uncertain payment" has no definition | definition | not implemented |
+| AUD-11 | payments | — | — | "uncertain payment" has no definition | definition | prepared, off (see below) |
 | AUD-12 | late-cancellation requests | — | — | — | D05 for the final decision | outside the engine (F3-03A) |
-| AUD-13 | documents | — | — | duplicate files are explicitly allowed by an operator override | criterion, D17 | not implemented |
+| AUD-13 | documents | — | — | duplicate files are explicitly allowed by an operator override | criterion, D17 | prepared, off (see below) |
 | AUD-14 | shipments / manual delivery + `order_financials` | delivered, `unpaid`/`partially_paid`, confirmed after the trust cutoff | paid | payment registered but not yet confirmed; collected at delivery and typed later | — | implemented |
 
 AUD-15 is outside the catalogue (needs an external source). Cancelled orders are excluded from every rule.
+
+## Rules waiting for a decision (`20270105000000`)
+
+Prepared, **off**, not accepted. Separate table (`logistics_policy_rules`) and runner (`run_logistics_policy_detection`); the five rules above
+are untouched. Enabling needs the rule's criterion (`threshold_hours`, `required_from` or `signals`) plus `approved_by_name` and
+`approval_reference`; every incident records that reference. Conditions and pending decisions: compliance matrix.
+
+- Same incident lifecycle: never resolves, links an active incident of the same cause, reopens only after the condition went away.
+- AUD-05/06/11: "gone" means the situation no longer exists; changing a deadline clears nothing. AUD-09: "gone" is a fresh answer.
+- Cause keys: AUD-04 the field, AUD-11 the payment, AUD-13 the signal. A manual incident (`cause_key = ''`) can coexist, as with AUD-07.
+- Extra refusal `source_unavailable`: AUD-09 while the Shalom circuit is not `normal`.
+- `packaging_mode` and `order_admin_closures` exist only on the production line; both are read when present.
+- Read cost is not measured. Each run reads every current situation of the account; AUD-05 and AUD-04 grow with order history.
 
 ## Resolution and recurrence
 
