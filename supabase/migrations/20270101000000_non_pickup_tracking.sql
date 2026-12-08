@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS public.non_pickup_cases (
   CONSTRAINT non_pickup_cases_order_fk FOREIGN KEY (order_id, account_id)
     REFERENCES public.order_confirmations (id, account_id) ON DELETE CASCADE,
   CONSTRAINT non_pickup_cases_episode UNIQUE (account_id, order_id, guide_hash),
-  CONSTRAINT non_pickup_cases_arrival_basis CHECK (arrival_basis IN ('calendar_date', 'zoned_timestamp')),
+  CONSTRAINT non_pickup_cases_arrival_basis CHECK (arrival_basis IN ('calendar_date', 'zoned_timestamp', 'local_timestamp')),
   CONSTRAINT non_pickup_cases_status CHECK (management_status IN ('in_review', 'offered', 'referred', 'in_return', 'returned', 'resolved')),
   CONSTRAINT non_pickup_cases_version CHECK (row_version >= 1),
   CONSTRAINT non_pickup_cases_resolved_at CHECK ((management_status = 'resolved') = (resolved_at IS NOT NULL))
@@ -216,12 +216,12 @@ BEGIN
   ), shalom_candidates AS (
     SELECT ev.order_id AS row_id, ev.order_id, NULL::uuid AS case_id, NULL::integer AS row_version, NULL::text AS management_status,
            NULL::uuid AS assigned_user_id, NULL::text AS assigned_name, 'shalom'::text AS carrier, ev.guide_masked,
-           CASE WHEN ev.date_basis IN ('calendar_date', 'zoned_timestamp') THEN ev.arrival_date END AS arrival_date,
-           CASE WHEN ev.outcome IN ('eligible', 'not_due') AND ev.date_basis IN ('calendar_date', 'zoned_timestamp')
+           CASE WHEN ev.date_basis IN ('calendar_date', 'zoned_timestamp', 'local_timestamp') THEN ev.arrival_date END AS arrival_date,
+           CASE WHEN ev.outcome IN ('eligible', 'not_due') AND ev.date_basis IN ('calendar_date', 'zoned_timestamp', 'local_timestamp')
                      AND ev.arrival_date <= v_today THEN v_today - ev.arrival_date END AS days_since_arrival,
            CASE
              WHEN ev.outcome IN ('picked_up', 'cancelled', 'closed', 'not_at_destination') THEN 'not_applicable'
-             WHEN ev.outcome IN ('eligible', 'not_due') AND ev.date_basis IN ('calendar_date', 'zoned_timestamp') AND ev.arrival_date <= v_today
+             WHEN ev.outcome IN ('eligible', 'not_due') AND ev.date_basis IN ('calendar_date', 'zoned_timestamp', 'local_timestamp') AND ev.arrival_date <= v_today
                THEN CASE WHEN v_today - ev.arrival_date >= 30 THEN 'abandonment_review'
                          WHEN v_today - ev.arrival_date >= 20 THEN 'review_offer' ELSE 'not_due' END
              ELSE 'requires_review'
@@ -304,7 +304,7 @@ BEGIN
   IF FOUND THEN
     RETURN jsonb_build_object('ok', TRUE, 'created', FALSE, 'case_id', v_existing.id, 'row_version', v_existing.row_version);
   END IF;
-  IF v_eval.outcome <> 'eligible' OR v_eval.date_basis NOT IN ('calendar_date', 'zoned_timestamp')
+  IF v_eval.outcome <> 'eligible' OR v_eval.date_basis NOT IN ('calendar_date', 'zoned_timestamp', 'local_timestamp')
      OR v_eval.arrival_date IS NULL OR v_today - v_eval.arrival_date < 20 THEN
     RETURN jsonb_build_object('ok', FALSE, 'reason', 'not_eligible');
   END IF;

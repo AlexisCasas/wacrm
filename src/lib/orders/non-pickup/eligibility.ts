@@ -3,7 +3,7 @@
 // The caller must supply a reliably captured arrival day and verified shipment
 // state from the same account / current guide. Never infer an arrival from
 // order confirmation, creation time or first WACRM observation.
-export type ArrivalBasis = 'calendar_date' | 'zoned_timestamp' | 'first_observation' | 'unrecognized' | null
+export type ArrivalBasis = 'calendar_date' | 'zoned_timestamp' | 'local_timestamp' | 'first_observation' | 'unrecognized' | null
 export type NonPickupBucket = 'not_due' | 'review_offer' | 'abandonment_review' | 'requires_review' | 'not_applicable'
 
 export interface NonPickupProjectionInput {
@@ -49,7 +49,7 @@ export function projectNonPickup(input: NonPickupProjectionInput): NonPickupProj
   if (input.pickedUp || input.cancelled || input.finalized || !input.atDestination) {
     return { bucket: 'not_applicable', daysSinceArrival: null, active: false }
   }
-  if (input.guideAmbiguous || (input.dateBasis !== 'calendar_date' && input.dateBasis !== 'zoned_timestamp')) {
+  if (input.guideAmbiguous || (input.dateBasis !== 'calendar_date' && input.dateBasis !== 'zoned_timestamp' && input.dateBasis !== 'local_timestamp')) {
     return { bucket: 'requires_review', daysSinceArrival: null, active: false }
   }
   const start = input.arrivalDayLima ? strictDay(input.arrivalDayLima) : null
