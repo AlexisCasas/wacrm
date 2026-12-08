@@ -145,3 +145,13 @@ Ninguno tiene pantalla de activación.
 - Decisiones necesarias para activar: D09 (horas de AUD-05/06/09), D10 (AUD-04), «pago incierto» (AUD-11), señales de AUD-13, fecha de
   inicio de detección por cuenta, quién enciende el ejecutor y con qué frecuencia se programa.
 - **NO-GO** se mantiene.
+
+## 12. Actualización: cierre funcional (F3-01B, F3-03B, preparación F3-04C)
+
+- Migraciones `20270107000000`–`20270109000000` (Fase 3 pasa a 22). Aditivas, sin filas de activación, no aplicadas en ningún entorno real.
+- AUD-01/03/07/08/14: simulación y ejecutor con interruptor propio por cuenta. Sustituye la línea «sin ejecutor ni pantalla» del apartado 11.
+- Cancelación tardía: observaciones y decisión registrada. Una decisión no anula, no devuelve, no retiene ni envía nada. Sin interruptor
+  ni aprobadores. Con las decisiones encendidas, AUD-12 no se puede resolver sin una decisión.
+- Reventa: reaparición del cliente original (bloquea reserva y propuesta), gastos registrados y libro por caso. Se corrigió que una
+  propuesta pudiera guardarse después de que el cliente original recogiera o con un pago sin confirmar. La venta sigue bloqueada.
+- **NO-GO** se mantiene.

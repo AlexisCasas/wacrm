@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { applyRecoveredUnitAction } from './service'
+import { applyCaseRecord, applyRecoveredUnitAction, getCaseLedger } from './service'
 
 vi.mock('@/lib/orders/non-pickup/gate', () => ({ refuseNonPickup: async () => null }))
 
@@ -51,5 +51,48 @@ describe('recovered unit actions', () => {
   it.each([0, 169, 1.5])('refuses a hold of %s hours', async (hours) => {
     const s = admin(ok)
     expect(await applyRecoveredUnitAction(ctx, s.client, { ...base, action: 'reserve', held_for: 'x', hours })).toMatchObject({ status: 400 })
+  })
+})
+
+describe('records about a returned case', () => {
+  const expense = { action: 'expense', case_id: ID, request_key: 'record-key-01', concept: 'storage', amount: '12,5', spent_on: '2026-12-01', reference: ' boleta 1 ' }
+
+  it('takes identity from the session and normalises the expense', async () => {
+    const s = admin({ ok: true, replayed: false })
+    expect(await applyCaseRecord(ctx, s.client, { ...expense, account_id: 'x' })).toMatchObject({ status: 200 })
+    expect(s.rpc.mock.calls[0]).toEqual(['record_non_pickup_expense', expect.objectContaining({
+      p_account: 'a', p_actor: 'u', p_amount: '12.5', p_reference: 'boleta 1',
+    })])
+  })
+
+  it('has no action that charges, refunds or sells', async () => {
+    const s = admin({ ok: true })
+    for (const action of ['charge', 'refund', 'transfer', 'sell']) {
+      expect(await applyCaseRecord(ctx, s.client, { ...expense, action })).toMatchObject({ status: 400 })
+    }
+    expect(await applyCaseRecord(ctx, s.client, { ...expense, concept: 'commission' })).toMatchObject({ status: 400 })
+    expect(await applyCaseRecord(ctx, s.client, { ...expense, amount: '0' })).toMatchObject({ status: 400 })
+    expect(s.rpc).not.toHaveBeenCalled()
+  })
+
+  it('only the Supervisor lifts the block of a customer who came back', async () => {
+    const s = admin({ ok: false, reason: 'supervisor_required' })
+    expect(await applyCaseRecord(ctx, s.client, { action: 'customer_dismissed', case_id: ID, request_key: 'record-key-02', reason: 'no era' }))
+      .toMatchObject({ status: 403, error: 'supervisor_required' })
+    expect(s.rpc.mock.calls[0][1]).toMatchObject({ p_kind: 'dismissed' })
+  })
+
+  it('does nothing while the feature is off', async () => {
+    const s = admin({ ok: true }, false)
+    expect(await applyCaseRecord(ctx, s.client, expense)).toMatchObject({ status: 403, error: 'feature_disabled' })
+    expect(await getCaseLedger(ctx, s.client, ID)).toMatchObject({ status: 403 })
+    expect(s.rpc).not.toHaveBeenCalled()
+  })
+
+  it('returns the money of a case as numbers and hides a case that is not there', async () => {
+    const s = admin({ ok: true, paid_confirmed: '50.00', refunded: '0', expenses_total: '12.50', expenses: [{ id: 'e', amount: '12.50' }] })
+    expect(await getCaseLedger(ctx, s.client, ID)).toMatchObject({ body: { paid_confirmed: 50, expenses_total: 12.5, expenses: [{ amount: 12.5 }] } })
+    expect(await getCaseLedger(ctx, admin({ ok: false }).client, ID)).toMatchObject({ status: 404 })
+    expect(await getCaseLedger(ctx, s.client, 'x')).toMatchObject({ status: 400 })
   })
 })

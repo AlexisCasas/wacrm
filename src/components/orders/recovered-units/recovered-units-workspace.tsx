@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { api, newRequestKey, postJson } from "@/components/orders/logistics/api";
 import { limaDateTime } from "@/components/orders/logistics/shared";
 import { soles } from "@/components/orders/payments/api";
-import type { LinkableOrder, RecoveredUnitRow, RecoveredUnitsPage, ViewerArea } from "@/lib/orders/recovered-units/types";
+import { EXPENSE_CONCEPTS, type CaseLedger, type LinkableOrder, type RecoveredUnitRow, type RecoveredUnitsPage, type ViewerArea } from "@/lib/orders/recovered-units/types";
 
 // D04: returned parcels -> verified -> held -> proposal. There is deliberately no button that sells.
 
@@ -120,6 +120,7 @@ function UnitDetail({ row, area, onDone }: { row: RecoveredUnitRow; area: Viewer
           {row.blockers.map((b) => <li key={b}>{t.has(`blocker.${b}`) ? t(`blocker.${b}`) : b}</li>)}
         </ul>
       </div>
+      <CaseLedgerPanel caseId={row.case_id} area={area} onChanged={onDone} />
       {row.held_for && row.expires_at ? <p className="text-foreground">{t("heldFor", { who: row.held_for, until: limaDateTime(row.expires_at, locale) })}</p> : null}
       <label className="block space-y-1 text-muted-foreground">
         {t("field.reason")}
@@ -222,5 +223,121 @@ function UnitDetail({ row, area, onDone }: { row: RecoveredUnitRow; area: Viewer
         </div>
       ) : null}
     </div>
+  );
+}
+
+// Money kept apart, the days since the verified arrival, and whether the original customer came back. Records only.
+function CaseLedgerPanel({ caseId, area, onChanged }: { caseId: string; area: ViewerArea; onChanged: () => Promise<void> }) {
+  const t = useTranslations("RecoveredUnits");
+  const locale = useLocale();
+  const [ledger, setLedger] = useState<CaseLedger | null>(null);
+  const [note, setNote] = useState("");
+  const [concept, setConcept] = useState("");
+  const [amount, setAmount] = useState("");
+  const [spentOn, setSpentOn] = useState("");
+  const [reference, setReference] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    const r = await api<CaseLedger>(`${URL_BASE}/ledger?case_id=${caseId}`);
+    setLedger(r.ok ? r.body : null);
+  }, [caseId]);
+  useEffect(() => {
+    let alive = true;
+    void Promise.resolve().then(() => { if (alive) void load(); });
+    return () => { alive = false; };
+  }, [load]);
+
+  const record = async (payload: Record<string, unknown>) => {
+    setBusy(true);
+    const r = await postJson(URL_BASE, { ...payload, request_key: newRequestKey() });
+    setBusy(false);
+    if (!r.ok) {
+      const code = String(r.body.error);
+      toast.error(t.has(`err.${code}`) ? t(`err.${code}`) : t("err.generic"));
+      return false;
+    }
+    toast.success(t("savedToast"));
+    await load();
+    await onChanged();
+    return true;
+  };
+
+  if (!ledger) return null;
+  const advance = ledger.advance
+    ? `${t(`ledger.advanceValue.${ledger.advance.decision}`)}${ledger.advance.planned_amount === null ? "" : ` · ${soles(Number(ledger.advance.planned_amount))}`}`
+    : t("ledger.undecided");
+
+  return (
+    <section aria-label={t("ledger.title")} className="space-y-2 rounded-md border border-border p-2">
+      <p className="font-medium text-foreground">{t("ledger.title")}</p>
+      <p className="text-foreground">{t("ledger.arrival", { days: ledger.days_since_arrival })} · {t(`ledger.milestone.${ledger.milestone}`)}</p>
+      <ul className="text-muted-foreground">
+        <li>{t("ledger.paid", { amount: soles(ledger.paid_confirmed), count: ledger.payments_unconfirmed })}</li>
+        <li>{t("ledger.advance", { value: advance })}</li>
+        <li>{t("ledger.refunded", { amount: soles(ledger.refunded) })}</li>
+        <li>{t("ledger.expensesTotal", { amount: soles(ledger.expenses_total) })}</li>
+      </ul>
+      {ledger.expenses.map((e) => (
+        <p key={e.id} className="flex flex-wrap items-center gap-2 text-foreground">
+          <span className={e.void_reason ? "line-through" : ""}>{t(`ledger.concept.${e.concept}`)} · {soles(e.amount)} · {e.spent_on} · {e.reference} · {e.actor_name}</span>
+          {!e.void_reason && area === "supervisor" ? (
+            <Button type="button" size="sm" variant="ghost" className="h-6" disabled={busy || !note.trim()}
+              onClick={() => void record({ action: "void_expense", expense_id: e.id, reason: note.trim() })}>{t("ledger.void")}</Button>
+          ) : null}
+        </p>
+      ))}
+      <div className="flex flex-wrap items-end gap-2" role="group" aria-label={t("ledger.addExpense")}>
+        <label className="space-y-1 text-muted-foreground">
+          {t("ledger.expenseKind")}
+          <select value={concept} onChange={(e) => setConcept(e.target.value)} className="block h-8 rounded-md border border-border bg-background px-2">
+            <option value="">—</option>
+            {EXPENSE_CONCEPTS.map((c) => <option key={c} value={c}>{t(`ledger.concept.${c}`)}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-muted-foreground">
+          {t("ledger.expenseAmount")}
+          <Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" maxLength={11} className="h-8 w-24 text-xs" />
+        </label>
+        <label className="space-y-1 text-muted-foreground">
+          {t("ledger.expenseDate")}
+          <Input type="date" value={spentOn} onChange={(e) => setSpentOn(e.target.value)} className="h-8 text-xs" />
+        </label>
+        <label className="space-y-1 text-muted-foreground">
+          {t("ledger.expenseReference")}
+          <Input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={200} className="h-8 text-xs" />
+        </label>
+        <Button type="button" size="sm" variant="outline"
+          disabled={busy || !concept || !/^\d{1,8}([.,]\d{1,2})?$/.test(amount.trim()) || !spentOn || !reference.trim()}
+          onClick={async () => {
+            if (await record({ action: "expense", case_id: caseId, concept, amount: amount.trim(), spent_on: spentOn, reference: reference.trim() })) {
+              setAmount(""); setReference("");
+            }
+          }}>
+          {t("ledger.addExpense")}
+        </Button>
+      </div>
+      {ledger.customer_waiting ? <p role="alert" className="text-amber-300">{t("ledger.customerWaiting")}</p> : null}
+      {ledger.customer_history.map((h) => (
+        <p key={h.created_at} className="text-muted-foreground">{limaDateTime(h.created_at, locale)} · {h.actor_name} · {t(`ledger.kind.${h.kind}`)}: {h.note}</p>
+      ))}
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="min-w-0 flex-1 space-y-1 text-muted-foreground">
+          {t("ledger.note")}
+          <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} className="h-8 text-xs" />
+        </label>
+        {!ledger.customer_waiting ? (
+          <Button type="button" size="sm" variant="outline" disabled={busy || !note.trim()}
+            onClick={async () => { if (await record({ action: "customer_returned", case_id: caseId, reason: note.trim() })) setNote(""); }}>
+            {t("ledger.reportCustomer")}
+          </Button>
+        ) : area === "supervisor" ? (
+          <Button type="button" size="sm" variant="outline" disabled={busy || !note.trim()}
+            onClick={async () => { if (await record({ action: "customer_dismissed", case_id: caseId, reason: note.trim() })) setNote(""); }}>
+            {t("ledger.dismissCustomer")}
+          </Button>
+        ) : null}
+      </div>
+    </section>
   );
 }

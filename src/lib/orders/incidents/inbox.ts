@@ -399,6 +399,8 @@ export async function runIncidentAction(ctx: AccountContext, admin: SupabaseClie
     if (error.code === '22023' && RAISED[error.message]) return fail(RAISED[error.message], error.message)
     // D03: a late-cancellation case stays open while the advance has no decision.
     if (error.code === 'P0001' && error.message === 'advance_decision_pending') return fail(409, 'advance_decision_pending')
+    // F3-03B: with decisions switched on, a late-cancellation case does not close without its approval or rejection.
+    if (error.code === 'P0001' && error.message === 'late_decision_pending') return fail(409, 'late_decision_pending')
     return internal(call[0], error.code)
   }
   const result = data as IncidentRpcResult

@@ -22,7 +22,7 @@ import { STATUS_TONE, limaDateTime, shortReference } from "./format";
 type Form = "resolve" | "reopen" | "evidence" | null;
 
 const KNOWN_ERRORS = [
-  "stale_version", "resolved", "advance_decision_pending", "supervisor_required", "invalid_assignee", "not_in_progress", "not_resolved", "active_duplicate",
+  "stale_version", "resolved", "advance_decision_pending", "late_decision_pending", "supervisor_required", "invalid_assignee", "not_in_progress", "not_resolved", "active_duplicate",
   "forbidden", "feature_disabled", "operational_role_required", "invalid_evidence", "evidence_required", "resolution_required", "reason_required",
 ];
 /** Refusals that mean "what you are looking at is no longer true": offer to reload. */

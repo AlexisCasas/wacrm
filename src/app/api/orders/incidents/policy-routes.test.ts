@@ -51,6 +51,7 @@ vi.mock('@/lib/flows/admin-client', () => ({
   },
 }))
 
+import { POST as SIMULATE_ENGINE } from './engine-rules/[code]/simulate/route'
 import { PUT } from './policy-rules/[code]/route'
 import { POST as SIMULATE } from './policy-rules/[code]/simulate/route'
 import { GET as LIST } from './policy-rules/route'
@@ -103,7 +104,10 @@ describe('who may see and change the criteria', () => {
       ['AUD-04', 'AUD-05', 'AUD-06', 'AUD-09', 'AUD-11', 'AUD-13'].map((c) => `${c}:pending`),
     )
     expect(body.rules.every((r: Record<string, unknown>) => r.threshold_hours === null && r.required_from === null && r.signals === null)).toBe(true)
-    expect(body.runner).toEqual({ server_enabled: false, account_enabled: false })
+    expect(body.runner).toEqual({ server_enabled: false, account_enabled: false, engine_enabled: false })
+    expect(body.engine_rules.map((r: { code: string; enabled: boolean }) => `${r.code}:${r.enabled}`)).toEqual(
+      ['AUD-01', 'AUD-03', 'AUD-07', 'AUD-08', 'AUD-14'].map((c) => `${c}:false`),
+    )
   })
 })
 
@@ -151,6 +155,25 @@ describe('simulating', () => {
     h.rpc.mockReturnValue(answer({ data: null, error: { code: '57014' } }))
     const response = await SIMULATE(request('POST', { threshold_hours: 3 }), at('AUD-05'))
     expect([response.status, (await response.json()).error]).toEqual([503, 'simulation_timeout'])
+  })
+})
+
+describe('simulating a detector of the engine', () => {
+  const none = { ok: true, rule: 'AUD-07', would_create: 0, would_reopen: 0, would_link: 0, would_clear: 0, already_tracked: 0, not_due: 0, before_detect_from: 0, blockers: [], sample: [] }
+
+  it('calls only the read-only function, with the account of the session', async () => {
+    h.rpc.mockImplementation(() => answer({ data: none, error: null }))
+    const response = await SIMULATE_ENGINE(request('POST', { p_account: 'otra' }), at('AUD-07'))
+    expect(response.status).toBe(200)
+    expect(h.rpc.mock.calls).toEqual([['simulate_logistics_engine_detection', expect.objectContaining({ p_account: ACC, p_type: 'AUD-07' })]])
+  })
+
+  it('refuses a rule that has its own criterion, an agent and another origin', async () => {
+    expect((await SIMULATE_ENGINE(request('POST', {}), at('AUD-05'))).status).toBe(404)
+    expect((await SIMULATE_ENGINE(request('POST', {}, { origin: 'https://evil.example' }), at('AUD-07'))).status).toBe(403)
+    h.role = 'agent'
+    expect((await SIMULATE_ENGINE(request('POST', {}), at('AUD-07'))).status).toBe(403)
+    expect(h.rpc).not.toHaveBeenCalled()
   })
 })
 

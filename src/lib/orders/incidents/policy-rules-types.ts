@@ -1,5 +1,5 @@
 // Shapes of the configuration screen of the six rules that wait for a business decision. Safe to import from the browser.
-import type { PolicyRuleCode } from './detection'
+import type { DetectionRuleCode, PolicyRuleCode } from './detection'
 
 export const POLICY_REQUIRED_FIELDS = ['dni', 'department', 'order_description', 'shalom_guide'] as const
 export const POLICY_STAGES = ['confirmed', 'voucher_validated', 'packing', 'ready_for_dispatch'] as const
@@ -31,11 +31,19 @@ export interface PolicyRuleView extends PolicyCriterion {
 export interface PolicyRulesOverview {
   rules: PolicyRuleView[]
   detect_from: string | null
-  runner: { server_enabled: boolean; account_enabled: boolean }
+  runner: { server_enabled: boolean; account_enabled: boolean; engine_enabled: boolean }
+  /** The five rules of the detection engine: read, simulate and watch. Switching them on is an operator action. */
+  engine_rules: EngineRuleView[]
+}
+
+export interface EngineRuleView {
+  code: DetectionRuleCode
+  enabled: boolean
+  last_run: PolicyRuleView['last_run']
 }
 
 export interface PolicySimulation {
-  rule: PolicyRuleCode
+  rule: PolicyRuleCode | DetectionRuleCode
   would_create: number
   would_reopen: number
   would_link: number
@@ -45,5 +53,6 @@ export interface PolicySimulation {
   before_detect_from: number
   blockers: string[]
   duration_ms: number
-  sample: Array<{ order_id: string; customer_name: string | null; cause_key: string; outcome: string; due_at: string; note: string | null }>
+  /** Engine rules about a voucher without order carry order_id null and the document in subject_id. */
+  sample: Array<{ order_id: string | null; subject_id?: string; customer_name: string | null; cause_key: string; outcome: string; due_at?: string; note: string | null }>
 }

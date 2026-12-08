@@ -44,3 +44,21 @@ export interface LinkableOrder {
   product: string
   price: number
 }
+
+export const EXPENSE_CONCEPTS = ['outbound_freight', 'return_freight', 'storage', 'other'] as const
+export type ExpenseConcept = (typeof EXPENSE_CONCEPTS)[number]
+
+/** One returned case with every kind of money kept apart. Milestones inform; they authorise nothing. */
+export interface CaseLedger {
+  arrival_date: string
+  days_since_arrival: number
+  milestone: 'before_review' | 'review_offer' | 'abandonment_review'
+  paid_confirmed: number
+  payments_unconfirmed: number
+  advance: { decision: 'yes' | 'no' | 'pending'; planned_amount: number | null } | null
+  refunded: number
+  customer_waiting: boolean
+  customer_history: Array<{ kind: 'reappeared' | 'dismissed'; note: string; actor_name: string; created_at: string }>
+  expenses: Array<{ id: string; concept: ExpenseConcept; amount: number; spent_on: string; reference: string; actor_name: string; void_reason: string | null }>
+  expenses_total: number
+}

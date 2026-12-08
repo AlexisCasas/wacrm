@@ -3847,7 +3847,8 @@
       "reason_required": "Falta el motivo.",
       "network": "No hubo respuesta. Puedes volver a pulsar: no se aplicará dos veces.",
       "generic": "No se pudo completar la acción.",
-      "advance_decision_pending": "El caso sigue abierto: registre primero la decisión sobre el adelanto en «Adelantos»."
+      "advance_decision_pending": "El caso sigue abierto: registre primero la decisión sobre el adelanto en «Adelantos».",
+      "late_decision_pending": "El caso sigue abierto: registre primero la aprobación o el rechazo en «Cancelaciones tardías»."
     },
     "advancesLink": "Adelantos",
     "recoveredUnitsLink": "Productos retornados",
@@ -4311,7 +4312,9 @@
       "case_not_returned": "El retorno no está confirmado",
       "advance_decision_open": "Falta decidir sobre el adelanto",
       "authorization_pending": "Autorización de venta no definida",
-      "not_verified": "Falta verificar el producto"
+      "not_verified": "Falta verificar el producto",
+      "original_customer_returned": "El cliente original volvió a aparecer",
+      "legal_conditions_pending": "Condiciones legales sin verificar"
     },
     "err": {
       "generic": "No se pudo completar la operación",
@@ -4321,13 +4324,60 @@
       "already_reserved": "Ya está reservado",
       "not_reserved": "La reserva no está vigente",
       "invalid_new_order": "Ese pedido no se puede vincular",
-      "blocked": "No se puede reservar: revise los bloqueos",
+      "blocked": "No se puede continuar: revise los bloqueos",
       "logistics_verifier_required": "Solo Logística verifica el producto",
       "logistics_or_supervisor_required": "Solo Logística o Supervisor reservan",
-      "request_conflict": "Revise los datos e inténtelo de nuevo"
+      "request_conflict": "Revise los datos e inténtelo de nuevo",
+      "already_recorded": "Ya estaba registrado",
+      "nothing_to_dismiss": "No hay un aviso abierto",
+      "duplicate_expense": "Ese comprobante ya está registrado",
+      "supervisor_required": "Solo Supervisor puede hacerlo"
+    },
+    "ledger": {
+      "title": "Dinero, plazos y cliente original",
+      "arrival": "{days} días desde la llegada verificada",
+      "milestone": {
+        "before_review": "Antes de la evaluación de oferta (D+20)",
+        "review_offer": "En evaluación de oferta (D+20)",
+        "abandonment_review": "En revisión de abandono (D+30)"
+      },
+      "paid": "Cobrado confirmado: {amount} · pagos sin confirmar: {count}",
+      "advance": "Decisión sobre el adelanto: {value}",
+      "undecided": "sin decidir",
+      "advanceValue": {
+        "yes": "devolver",
+        "no": "no devolver",
+        "pending": "pendiente"
+      },
+      "refunded": "Devuelto (registrado): {amount}",
+      "expensesTotal": "Gastos realizados: {amount} (no se cargan a nadie)",
+      "concept": {
+        "outbound_freight": "Flete de ida",
+        "return_freight": "Flete de retorno",
+        "storage": "Almacenaje",
+        "other": "Otro gasto"
+      },
+      "expenseKind": "Tipo de gasto",
+      "expenseAmount": "Importe del gasto (S/)",
+      "expenseDate": "Fecha del gasto",
+      "expenseReference": "Comprobante o referencia",
+      "addExpense": "Registrar gasto realizado",
+      "void": "Anular gasto",
+      "customerWaiting": "El cliente original volvió a aparecer: no se puede reservar ni proponer.",
+      "kind": {
+        "reappeared": "El cliente volvió",
+        "dismissed": "Bloqueo levantado"
+      },
+      "note": "Nota sobre el cliente o la anulación",
+      "reportCustomer": "El cliente original apareció",
+      "dismissCustomer": "Levantar el bloqueo del cliente"
     }
   },
   "LogisticsPolicyRules": {
+    "engineTitle": "Detectores ya construidos",
+    "engineOff": "Apagado",
+    "engineRunnerOn": "La ejecución periódica está activada para estos detectores.",
+    "engineRunnerOff": "Sin ejecución periódica. Aquí solo puede simular; encenderlos requiere una operación del responsable del sistema.",
     "title": "Criterios de auditoría",
     "subtitle": "Reglas que esperan una decisión del negocio. Todas empiezan apagadas.",
     "loading": "Cargando criterios",

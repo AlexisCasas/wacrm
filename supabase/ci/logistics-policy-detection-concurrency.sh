@@ -104,6 +104,12 @@ expect "one active incident after two runners" "$(active "$o3")" "1"
 q "UPDATE public.logistics_policy_runner_state SET next_attempt_at = NULL WHERE account_id='$account'"
 skips manual_run_vs_runner "$detect"
 
+# ---- an existing detector run by hand while the runner reaches it: the runner steps aside ----
+q "INSERT INTO public.logistics_incident_rules (account_id, type_code, enabled) VALUES ('$account', 'AUD-03', TRUE);
+   UPDATE public.logistics_policy_runner_accounts SET engine_rules_enabled = TRUE WHERE account_id='$account'"
+tick="SELECT public.run_logistics_policy_rule_scheduled('$account','AUD-03')::text"
+skips engine_run_vs_runner "SELECT public.run_logistics_detection('$account','AUD-03')::text"
+
 # ---- two people saving the same criterion: the second is told, nothing is overwritten ----
 q "UPDATE public.profiles SET account_role='owner' WHERE user_id='$sup'"
 version() { q "SELECT to_jsonb(updated_at) #>> '{}' FROM public.logistics_policy_rules WHERE account_id='$account' AND type_code='$1'"; }

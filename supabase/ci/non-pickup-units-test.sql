@@ -136,8 +136,61 @@ SELECT pg_temp.expect((SELECT original_price = 120 AND negotiated_price = 99 AND
   FROM public.non_pickup_resale_proposals WHERE unit_id = (pg_temp.unit('good')).id AND version = 2), 'latest proposal');
 SELECT pg_temp.expect((SELECT count(*) = 2 FROM public.non_pickup_resale_proposals WHERE unit_id = (pg_temp.unit('good')).id), 'both revisions kept');
 
+-- Preparation of a resale: the original customer reappears, expenses, one read of the money; a proposal checks blockers again.
+CREATE FUNCTION pg_temp.came_back(who TEXT, rkey TEXT, kind TEXT DEFAULT 'reappeared') RETURNS JSONB LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN public.record_non_pickup_customer_return(pg_temp.id('acc'), pg_temp.id(who), pg_temp.id('case_good'), rkey, kind, 'aviso sintetico');
+EXCEPTION WHEN insufficient_privilege OR invalid_parameter_value THEN RETURN jsonb_build_object('denied', SQLSTATE);
+END $$;
+CREATE FUNCTION pg_temp.spend(who TEXT, rkey TEXT, amount NUMERIC, ref TEXT, day DATE DEFAULT current_date - 1) RETURNS JSONB LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN public.record_non_pickup_expense(pg_temp.id('acc'), pg_temp.id(who), pg_temp.id('case_good'), rkey, 'return_freight', amount, day, ref);
+EXCEPTION WHEN insufficient_privilege OR invalid_parameter_value THEN RETURN jsonb_build_object('denied', SQLSTATE);
+END $$;
+CREATE FUNCTION pg_temp.ledger() RETURNS JSONB LANGUAGE sql AS $$
+  SELECT public.get_non_pickup_case_ledger(pg_temp.id('acc'), pg_temp.id('sup'), pg_temp.id('case_good'))
+$$;
+SELECT pg_temp.expect(pg_temp.came_back('comm', 'ru-back-comm') ->> 'denied' = '42501', 'commercial cannot report it');
+SELECT pg_temp.expect(pg_temp.came_back('cob', 'ru-back-0001') ->> 'ok' = 'true', 'collections reports the customer is back');
+SELECT pg_temp.expect(pg_temp.came_back('cob', 'ru-back-0001') ->> 'replayed' = 'true', 'reported once');
+SELECT pg_temp.expect(pg_temp.came_back('sup', 'ru-back-0002') ->> 'reason' = 'already_recorded', 'no second report while open');
+SELECT pg_temp.expect(pg_temp.propose('sup', 'good', 'ru-prop-back', 80, '[]', NULL) -> 'blockers' ? 'original_customer_returned',
+  'a unit already held takes no proposal once the customer is back');
+SELECT pg_temp.expect(pg_temp.hold('logi', 'good', 'ru-rel-back', 'release') ->> 'status' = 'available', 'the hold can be released');
+SELECT pg_temp.expect(pg_temp.hold('logi', 'good', 'ru-hold-back', 'reserve') -> 'blockers' ? 'original_customer_returned', 'and cannot be taken again');
+SELECT pg_temp.expect(pg_temp.came_back('logi', 'ru-back-0003', 'dismissed') ->> 'reason' = 'supervisor_required', 'only the supervisor lifts it');
+SELECT pg_temp.expect(pg_temp.came_back('sup', 'ru-back-0004', 'dismissed') ->> 'ok' = 'true', 'lifted with a reason');
+SELECT pg_temp.expect(pg_temp.came_back('sup', 'ru-back-0005', 'dismissed') ->> 'reason' = 'nothing_to_dismiss', 'nothing left to lift');
+SELECT pg_temp.expect(pg_temp.hold('logi', 'good', 'ru-hold-again', 'reserve') ->> 'status' = 'reserved', 'held again');
+SELECT pg_temp.expect((SELECT string_agg(kind, ',' ORDER BY version) = 'reappeared,dismissed' FROM public.non_pickup_customer_returns), 'both kept');
+-- the original customer picks up AFTER the hold: the proposal is refused (before this migration it was accepted)
+SAVEPOINT after_pickup;
+INSERT INTO public.order_manual_deliveries (order_id, account_id, delivered_at, delivered_by_name)
+  VALUES (pg_temp.id('good'), pg_temp.id('acc'), now(), 'synthetic');
+SELECT pg_temp.expect(pg_temp.propose('sup', 'good', 'ru-prop-gone', 80, '[]', NULL) -> 'blockers' ? 'original_pickup', 'no proposal after a pickup');
+ROLLBACK TO SAVEPOINT after_pickup;
+
+SELECT pg_temp.expect(pg_temp.spend('logi', 'ru-exp-0001', 12.5, 'boleta 001') ->> 'ok' = 'true', 'expense recorded');
+SELECT pg_temp.expect(pg_temp.spend('logi', 'ru-exp-0001', 12.5, 'boleta 001') ->> 'replayed' = 'true', 'expense replay');
+SELECT pg_temp.expect(pg_temp.spend('cob', 'ru-exp-0002', 12.5, 'BOLETA 001') ->> 'reason' = 'duplicate_expense', 'same receipt once');
+SELECT pg_temp.expect(pg_temp.spend('sup', 'ru-exp-0003', 3, 'boleta 002', current_date + 2) ->> 'denied' = '22023', 'no future expense');
+SELECT pg_temp.expect(pg_temp.spend('comm', 'ru-exp-0004', 3, 'boleta 003') ->> 'denied' = '42501', 'commercial records nothing');
+SELECT pg_temp.expect(public.void_non_pickup_expense(pg_temp.id('acc'), pg_temp.id('logi'), (SELECT id FROM public.non_pickup_expenses), 'x') ->> 'reason' = 'supervisor_required',
+  'only the supervisor voids');
+SELECT pg_temp.expect((pg_temp.ledger() ->> 'expenses_total')::numeric = 12.5 AND pg_temp.ledger() ->> 'milestone' = 'abandonment_review'
+  AND (pg_temp.ledger() ->> 'days_since_arrival')::integer >= 34 AND (pg_temp.ledger() ->> 'refunded')::numeric = 0, 'ledger keeps each kind apart');
+SELECT pg_temp.expect(public.void_non_pickup_expense(pg_temp.id('acc'), pg_temp.id('sup'), (SELECT id FROM public.non_pickup_expenses), 'duplicado') ->> 'ok' = 'true', 'voided');
+SELECT pg_temp.expect((pg_temp.ledger() ->> 'expenses_total')::numeric = 0 AND jsonb_array_length(pg_temp.ledger() -> 'expenses') = 1, 'voided stays visible');
+DO $$
+BEGIN
+  BEGIN DELETE FROM public.non_pickup_expenses; RAISE EXCEPTION 'RU check failed: expense deleted';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN UPDATE public.non_pickup_customer_returns SET kind = 'dismissed'; RAISE EXCEPTION 'RU check failed: history rewritten';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+
 -- Never a sale: authorization is always pending and the state cannot be written, not even by the owner of the tables.
-SELECT pg_temp.expect('authorization_pending' = ANY (b), 'authorization pending') FROM
+SELECT pg_temp.expect(ARRAY['authorization_pending', 'legal_conditions_pending'] <@ b, 'authorization and legal conditions pending') FROM
   (SELECT blockers AS b FROM public.list_non_pickup_units(pg_temp.id('acc'), pg_temp.id('sup')) WHERE case_id = pg_temp.id('case_good')) x;
 DO $$
 BEGIN
