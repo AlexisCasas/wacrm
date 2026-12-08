@@ -12,6 +12,8 @@ on:
       - "supabase/release/other-carriers-migration-manifest.json"
       - "src/app/api/orders/logistics/orders/**/manual-status/route.ts"
       - "src/lib/orders/manual-carrier-documents.ts"
+      - "src/lib/orders/manual-carrier-receipt-send.ts"
+      - "src/lib/orders/manual-carrier-error-messages.ts"
       - "src/components/orders/logistics/manual-carrier-documents-preview.tsx"
   workflow_dispatch:
 

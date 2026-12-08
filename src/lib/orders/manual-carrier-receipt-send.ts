@@ -67,6 +67,21 @@ export async function sendManualCarrierReceipt(
     return err instanceof ForbiddenError ? fail(403, 'conversation_forbidden') : fail(500, 'access_check_failed')
   }
 
+  // Olva-only fail-closed check. An ordinary media send requires a live
+  // customer-service window; never substitute a paid WhatsApp template.
+  // Allow 5 minutes of margin for webhook and provider clock differences.
+  const { data: inbound, error: inboundError } = await ctx.supabase.from('messages')
+    .select('created_at')
+    .eq('conversation_id', order.conversation_id)
+    .eq('sender_type', 'customer')
+    .order('created_at', { ascending: false }).limit(1)
+  if (inboundError) return fail(503, 'customer_service_window_unavailable')
+  const lastInboundAt = inbound?.[0]?.created_at ? Date.parse(inbound[0].created_at) : NaN
+  const age = Date.now() - lastInboundAt
+  if (!Number.isFinite(age) || age < 0 || age >= (24 * 60 - 5) * 60_000) {
+    return fail(409, 'customer_service_window_closed')
+  }
+
   // Preflight Storage while the dispatch is not claimed: no provider call and
   // no document exposure to the browser.
   const { data: signed, error: signedError } = await admin.storage.from(ORDER_DOCS_BUCKET)
