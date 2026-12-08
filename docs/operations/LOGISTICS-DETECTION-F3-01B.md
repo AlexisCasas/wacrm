@@ -44,6 +44,8 @@ are untouched. Enabling needs the rule's criterion (`threshold_hours`, `required
 - Cause keys: AUD-04 the field, AUD-11 the payment, AUD-13 the signal. A manual incident (`cause_key = ''`) can coexist, as with AUD-07.
 - Extra refusal `source_unavailable`: AUD-09 while the Shalom circuit is not `normal`.
 - `packaging_mode` and `order_admin_closures` exist only on the production line; both are read when present.
+- AUD-04 on order fields never clears by itself: a confirmed order is immutable.
+- Before applying: confirm that the function owner can read every source table, including `shalom_provider_circuit` (not checked).
 - Read cost is not measured. Each run reads every current situation of the account; AUD-05 and AUD-04 grow with order history.
 
 ## Resolution and recurrence

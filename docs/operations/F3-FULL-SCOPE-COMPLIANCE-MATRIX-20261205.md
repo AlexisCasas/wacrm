@@ -83,6 +83,9 @@ No hay plazo, campo ni señal por defecto; una regla no se puede encender sin su
 
 Los valores 48 h / 24 h / 48 h de la propuesta D09 **no** se cargaron en ningún sitio.
 
+Para D10: un pedido confirmado es **inmutable** en la base. Un DNI, departamento o descripción vacíos no se pueden completar después en el
+pedido, así que esas incidencias solo las cierra una persona. Solo la guía Shalom puede completarse y quedar registrada como resuelta.
+
 ## Decisiones de negocio bloqueantes — requerir firma, no asumir
 
 | ID | Decisión precisa a obtener | Qué desbloquea |
