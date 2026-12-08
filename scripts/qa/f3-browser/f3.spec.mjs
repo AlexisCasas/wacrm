@@ -424,7 +424,8 @@ test('incidents: a detected "confirmed without progress" reaches the inbox, is t
 
   const other = await as(browser, 'supB')
   await other.goto('/logistics-audit')
-  await expect(other.getByRole('heading', { name: 'Auditoría logística' })).toBeVisible({ timeout: 30_000 })
+  // wait for the loaded, empty list: an absence checked while loading would prove nothing
+  await expect(other.getByText('No hay incidencias.')).toBeVisible({ timeout: 30_000 })
   await expect(other.getByText('Cliente Sin Avance')).toHaveCount(0)
   await other.context().close()
 })
