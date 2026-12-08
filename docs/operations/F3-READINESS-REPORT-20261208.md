@@ -110,7 +110,7 @@ No se publicó en registry, no se descargó a la VPS y no se cargó.
 | F3-04B productos retornados | Terminado para retornos de no recogidos, apagado; faltan retornos de cancelaciones |
 | F3-04C nueva venta vinculada | Parcial: solo propuesta; venta bloqueada en la base |
 | F3-01B reglas | Parcial: faltan AUD-04, 05, 06, 09, 11, 13 |
-| F3-02B avisos | Parcial: sin plantillas verificadas ni entrega real |
+| F3-02B avisos | Implementado y bloqueado (apartado 13): sin decisión, plantilla verificada ni entrega real |
 | F3-03B autorización de anulación tardía o retención | No activado |
 | F3-05 cierre | Pendiente |
 
@@ -154,4 +154,13 @@ Ninguno tiene pantalla de activación.
   ni aprobadores. Con las decisiones encendidas, AUD-12 no se puede resolver sin una decisión.
 - Reventa: reaparición del cliente original (bloquea reserva y propuesta), gastos registrados y libro por caso. Se corrigió que una
   propuesta pudiera guardarse después de que el cliente original recogiera o con un pago sin confirmar. La venta sigue bloqueada.
+- **NO-GO** se mantiene.
+
+## 13. Actualización: recordatorios de recojo (F3-02B)
+
+- Migración `20270110000000` (Fase 3 pasa a 23). Aditiva, sin filas de activación, no aplicada en ningún entorno real.
+- Recordatorios al cliente D+12 y D+16 de extremo a extremo con el envío bloqueado. Detalle en
+  `LOGISTICS-NO-PICKUP-NOTIFICATIONS-F3-02B.md`, apartado 7.
+- La integración incorpora el cambio productivo `df7feaca` (lote de Shalom).
+- Sin verificar: estado de las plantillas en Meta, entrega real, coste con datos reales, UAT.
 - **NO-GO** se mantiene.

@@ -161,7 +161,8 @@ BEGIN
   FOREACH k IN ARRAY v_all LOOP
     PERFORM pg_temp.poll(k, '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T15:00:00Z', '2026-07-02T15:00:00Z');
   END LOOP;
-  PERFORM pg_temp.poll('o_baddate', '2026-07-02T15:00:00Z', 'at_destination', '2026-05-07T00:00:00Z', '05/07/2026');
+  -- a text that is not an unambiguous date; read after notify_from so that it is looked at
+  PERFORM pg_temp.poll('o_baddate', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-05T00:00:00Z', '07/05/2026');
   PERFORM pg_temp.poll('o_b', '2026-07-02T15:00:00Z', 'at_destination', '2026-07-02T15:00:00Z', '2026-07-02T15:00:00Z', 'accb');
 
   -- ---------------- off by default; simulation reads only ----------------
