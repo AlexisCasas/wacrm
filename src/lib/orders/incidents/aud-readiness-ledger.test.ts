@@ -32,6 +32,7 @@ describe('F3-01B: no missing AUD cases and no premature completion claim', () =>
   it('reports only the five actual engine rules and never claims the auxiliary modules are in the engine', () => {
     expect(ledger.catalog.filter(x => x.state === 'engine').map(x => x.code)).toEqual([...DETECTION_RULE_CODES])
     expect(ledger.catalog.filter(x => x.state === 'separate').map(x => [x.code, x.owner])).toEqual([
+      ['AUD-02', 'F3-01B-bulk'],
       ['AUD-10', 'F3-02A'],
       ['AUD-12', 'F3-03A'],
     ])
