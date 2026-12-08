@@ -27,6 +27,9 @@ type Preview = {
   staging_enabled: boolean
   review_enabled: boolean
   withdraw_enabled: boolean
+  activation_enabled: boolean
+  logistics_version: number | null
+  shipment_version: number | null
   candidates: Candidate[]
 }
 const REASONS = ['not_found', 'wrong_destination', 'customer_change', 'other'] as const
@@ -37,7 +40,7 @@ const REASON_KEYS: Record<Reason, 'reasons.not_found' | 'reasons.wrong_destinati
 }
 
 /** Only mounted when the server-side QA preview switch is enabled. */
-export function VoucherReplacementRequest({ orderId }: { orderId: string }) {
+export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: string; onChanged?: () => void }) {
   const t = useTranslations('OrderLogistics.voucherReplacement')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [open, setOpen] = useState(false)
@@ -135,9 +138,33 @@ export function VoucherReplacementRequest({ orderId }: { orderId: string }) {
     await load()
   }
 
+  const activate = async (candidate: Candidate) => {
+    if (!preview?.activation_enabled || !preview.logistics_version || busy ||
+        !window.confirm(t('activateConfirm'))) return
+    setBusy(true)
+    const response = await postJson<{ activated?: boolean; changed?: boolean; notice_pending?: boolean }>(
+      path + '/' + candidate.id,
+      { action: 'activate', candidate_version: candidate.row_version,
+        logistics_version: preview.logistics_version, shipment_version: preview.shipment_version },
+    )
+    setBusy(false)
+    if (!response.ok) {
+      toast.error(response.body.error === 'destination_change_requires_separate_approval'
+        ? t('destinationBlocked')
+        : t('activateError') + (response.body.error ? ' (' + response.body.error + ')' : ''))
+      await load()
+      return
+    }
+    toast.success(t('activateSuccess'))
+    if (response.body.notice_pending) toast.warning(t('noticePending'))
+    await load()
+    onChanged?.()
+  }
+
   if (!preview) return null
   const pending = preview.candidates.find((c) => c.status === 'pending_review')
-  if (!pending && !preview.staging_enabled) return null
+  const latestApproved = preview.candidates.find((c) => c.status === 'approved')
+  if (!pending && !latestApproved && !preview.staging_enabled) return null
   return (
     <section className="space-y-2 rounded-lg border border-border p-3" aria-label={t('title')}>
       <div className="flex items-center justify-between gap-2">
@@ -167,11 +194,24 @@ export function VoucherReplacementRequest({ orderId }: { orderId: string }) {
               <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy}
                 onClick={() => startReview(pending)}>{t('review')}</Button>
             ) : null}
+            {preview.activation_enabled && pending.reviewed_at ? (
+              <Button type="button" size="sm" variant="default" className="h-7 text-xs" disabled={busy}
+                onClick={() => void activate(pending)}>{t('activate')}</Button>
+            ) : null}
             {preview.withdraw_enabled ? (
               <Button type="button" size="sm" variant="ghost" className="h-7 text-xs" disabled={busy}
                 onClick={() => void withdraw(pending)}>{t('withdraw')}</Button>
             ) : null}
           </div>
+        </div>
+      ) : null}
+      {latestApproved ? (
+        <div className="space-y-1 rounded-md border border-border p-2">
+          <p className="text-xs font-medium">{t('activeCorrected')}</p>
+          <p className="text-xs text-muted-foreground">{latestApproved.original_filename}</p>
+          <p className="text-xs text-muted-foreground">{t('noticePending')}</p>
+          <Button type="button" size="sm" variant="ghost" className="h-7 text-xs"
+            onClick={() => void view(latestApproved)}>{t('view')}</Button>
         </div>
       ) : null}
       <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) reset(); else if (next) setOpen(true) }}>
