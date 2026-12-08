@@ -15,6 +15,8 @@ export interface ManualCarrierFailure {
  * the send blocked: the ledger must be reviewed first. */
 export function receiptSendNothingSent(failure: ManualCarrierFailure): boolean {
   if (failure.status === 0 || failure.body?.dispatch_id !== undefined) return false
+  // The Olva-only customer-window lookup is before dispatch claim or Meta call.
+  if (failure.body?.error === 'customer_service_window_unavailable') return true
   if (failure.status >= 400 && failure.status < 500) return true
   return failure.body?.error === 'document_link_failed'
 }

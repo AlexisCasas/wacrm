@@ -13,6 +13,8 @@ on:
       - "src/app/api/orders/logistics/orders/**/manual-status/route.ts"
       - "src/lib/orders/manual-carrier-documents.ts"
       - "src/lib/orders/manual-carrier-receipt-send.ts"
+      - "src/lib/orders/manual-carrier-window.ts"
+      - "src/lib/orders/manual-carrier-window.test.ts"
       - "src/lib/orders/manual-carrier-error-messages.ts"
       - "src/components/orders/logistics/manual-carrier-documents-preview.tsx"
   workflow_dispatch:
@@ -47,7 +49,7 @@ jobs:
           set -euo pipefail
           node scripts/release/migration-ledger.cjs verify
           npx tsc --noEmit
-          npx vitest run src/lib/orders/release-manifest.test.ts src/lib/orders/manual-carrier-route-gates.test.ts
+          npx vitest run src/lib/orders/release-manifest.test.ts src/lib/orders/manual-carrier-route-gates.test.ts src/lib/orders/manual-carrier-window.test.ts
       - name: Start synthetic loopback Supabase
         shell: bash
         run: |
