@@ -141,7 +141,7 @@ interface MessageComposerProps {
    *  send-message.ts, which every send path (including this composer)
    *  already goes through. */
   contactBlocked?: boolean;
-  onSend: (text: string, replyToId?: string) => void;
+  onSend: (text: string, replyToId?: string, quickReplyId?: string) => void;
   onSendMedia: (payload: SendMediaPayload) => void;
   onSendInteractive: (payload: InteractiveMessagePayload, replyToId?: string) => void;
   onOpenTemplates: () => void;
@@ -187,6 +187,9 @@ export function MessageComposer({
     useState<InteractiveMessagePayload>(blankButtonsPayload);
   const [savingQuickReply, setSavingQuickReply] = useState(false);
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
+  // The flagged quick reply last inserted, with the exact text it inserted. Its id travels with the send only if the
+  // text is still identical (trim) when sent, so an edited or combined message never counts as the payment-methods one.
+  const pickedQuickReplyRef = useRef<{ id: string; text: string } | null>(null);
 
   // Media attachment state. `draft` holds an uploaded-but-not-yet-sent
   // attachment; `busy` covers the upload/transcode window.
@@ -262,7 +265,9 @@ export function MessageComposer({
 
     setSending(true);
     try {
-      onSend(trimmed, replyTo?.id);
+      const picked = pickedQuickReplyRef.current;
+      onSend(trimmed, replyTo?.id, picked && picked.text.trim() === trimmed ? picked.id : undefined);
+      pickedQuickReplyRef.current = null;
       setText("");
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
@@ -400,6 +405,7 @@ export function MessageComposer({
         return;
       }
       const body = qr.content_text ?? "";
+      pickedQuickReplyRef.current = qr.mark_payment_pending === true ? { id: qr.id, text: body } : null;
       // Separate the snippet from any existing draft with a newline so the
       // words don't run together ("Thanks" + "we'll…" → "Thankswe'll…").
       setText((prev) =>

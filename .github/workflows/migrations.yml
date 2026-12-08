@@ -265,6 +265,12 @@ jobs:
       - name: Race the hardened detectors against each other and against people (F3-01B.1)
         run: bash supabase/ci/logistics-detection-hardening-concurrency.sh
 
+      - name: Verify customer-template ownership boundaries
+        run: supabase db query --local --file supabase/ci/customer-template-isolation.sql
+
+      - name: Verify restricted function owners can execute everything they call
+        run: supabase db query --local --file supabase/ci/shalom-fix01-grants.sql
+
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
 
@@ -310,6 +316,13 @@ jobs:
 
       - name: Measure what the Shalom arrival-capture trigger adds to a write, synthetic rows, report only (F3-02A)
         run: bash supabase/ci/shalom-capture-trigger-impact.sh
+
+      - name: Verify Pago pendiente badge (schema, RLS by role and account, blocked browser writes, 24h expiry and resend)
+        run: |
+          set -euo pipefail
+          psql "$(bash scripts/qa/voucher-drafts/db-url.sh)" -X -v ON_ERROR_STOP=1 -f supabase/ci/commercial-payment-pending-test.sql 2>&1 | tee /tmp/payment-pending-sql.log
+          grep -q 'COMMERCIAL_PAYMENT_PENDING_SQL: ALL PASS' /tmp/payment-pending-sql.log
+          grep -c 'PASS ' /tmp/payment-pending-sql.log | sed 's/^/SQL_PASS_COUNT=/'
 
       - name: Verify voucher drafts (save, send to review, delete only while draft)
         run: bash scripts/qa/voucher-drafts/run-sql.sh

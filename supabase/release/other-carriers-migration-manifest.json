@@ -93,5 +93,73 @@
       "file": "20261222000017_olva_shalom_compatibility.sql",
       "sha256": "72eb82215647ab121f731857595e2ab73bc62618773277bbacc4901dc7133223"
     }
+  ],
+  "post_release_migrations": [
+    {
+      "version": "20261223000003",
+      "file": "20261223000003_manual_packaging_evidence.sql",
+      "sha256": "796c9b6402d1f58e424a941eb1e254c39571f2a713226fe6b03f75591c78fa52",
+      "note": "OLVA-FIX-01 incremental, additive, applied once AFTER the 18 above; never part of the frozen 18"
+    },
+    {
+      "version": "20261224000000",
+      "file": "20261224000000_manual_receipt_withdrawal.sql",
+      "sha256": "cd2bc36587fe3578d5fb8e8f5d7cb993f7aeda5b30c1b33b79ee370851f7e15f",
+      "note": "OLVA-FIX-02 incremental, additive: receipt withdrawal; applied once AFTER OLVA-FIX-01; never part of the frozen 18"
+    },
+    {
+      "version": "20261224000001",
+      "file": "20261224000001_manual_packaging_restart.sql",
+      "sha256": "477ccf510abe4217fb760cefca9e7ea8bdbc6ba7e33a35b65c021fa3c5c61b44",
+      "note": "OLVA-FIX-02 incremental, additive: packaging restart; applied once AFTER the withdrawal migration"
+    },
+    {
+      "version": "20261226000000",
+      "file": "20261226000000_quick_reply_payment_marker.sql",
+      "sha256": "474bd7f955d7ef6d748ef62dff51bf794071c8137a5e215a513e14913d55f2ed",
+      "note": "POST-FIX-02 incremental, additive: quick_replies.mark_payment_pending (default false) + server-only guard trigger; applied once AFTER the FIX-02 migrations"
+    },
+    {
+      "version": "20261226000001",
+      "file": "20261226000001_payment_pending_owner_admin_visibility.sql",
+      "sha256": "e74526a2e7cdb8d1493898837375233168ea2459b7f8d22218c4081b6d8416ae",
+      "note": "POST-FIX-02 incremental: can_view_commercial_payment_pending also admits account owner/admin (same signature); recovery SQL restores the previous definition"
+    },
+    {
+      "version": "20261227000000",
+      "file": "20261227000000_shalom_voucher_direct_ready.sql",
+      "sha256": "3bcc11fda05a92b603702c15eed0891502ea29603142bbd05ad7d7d78a3f8f85",
+      "note": "SHALOM-PACK-SKIP-01 additive: per-account switch (default OFF) + frozen packaging_mode; a confirmed customer voucher send moves ONLY new eligible Shalom orders voucher_validated -> ready_for_dispatch; existing rows/orders untouched"
+    },
+    {
+      "version": "20261228000000",
+      "file": "20261228000000_manual_receipt_supervisor_resolution.sql",
+      "sha256": "4b4e0903f4dd4f317c6565a142a0261e8348ae5b03ccc1bae334f78f99c39927",
+      "note": "OLVA-RESOLUTION-01 incremental: Supervisor-only evidence-based resolution of uncertain/orphan receipt sends (same RPC signatures + review read model + evidence column); applied once AFTER the POST-FIX-02 migrations"
+    },
+    {
+      "version": "20261229000000",
+      "file": "20261229000000_order_admin_closure.sql",
+      "sha256": "80ba26c35e8f87d9b9b4989239dae23fc18f63d67cb45e9ca760916db7f0237e",
+      "note": "LOGISTICS-CLOSE-01 incremental, additive: order_admin_closures + close_order_administratively + read models wrapped to show administratively closed orders as Finalizado; applied once AFTER the other post-release migrations"
+    },
+    {
+      "version": "20261229000001",
+      "file": "20261229000001_customer_template_isolation.sql",
+      "sha256": "763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f",
+      "note": "SHALOM-FIX-01 history copy: byte-identical to the file production applied and recorded as 20261225000000 (PR #275). NEVER apply to production. Sorted after 20261227000000 because that file cannot replace the isolated functions as a non-superuser (production ran it as supabase_admin)"
+    },
+    {
+      "version": "20261230000000",
+      "file": "20261230000000_customer_template_voucher_direct_grants.sql",
+      "sha256": "91d4676b0d02f8524ddec9a127713e470d4d9cb360bf2cada436093c3db6dd7a",
+      "note": "SHALOM-FIX-01: two EXECUTE grants to the template owner role; apply only after approval"
+    },
+    {
+      "version": "20261230000001",
+      "file": "20261230000001_customer_template_reconcile.sql",
+      "sha256": "b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8",
+      "note": "SHALOM-FIX-01: bounded evidence-based reconciliation function (creating it runs nothing); apply only after approval"
+    }
   ]
 }

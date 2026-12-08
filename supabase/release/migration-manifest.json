@@ -781,6 +781,38 @@
       ],
       "status": "pending",
       "note": "H2 provider-wide persistent circuit and fenced lease. Requires separate production approval."
+    },
+    {
+      "new_version": "20261223000000",
+      "new_file": "20261223000000_shalom_prioritize_due_tracking.sql",
+      "sha256": "79dc281fc0969cfa7020e531e186813db20cda058f3d45ac6b084244d4b26cdc",
+      "depends_on": [
+        "20261204000011",
+        "20261222000017"
+      ],
+      "status": "pending",
+      "note": "SHALOM-FIX-C: prioritize due transit and destination polls with a bounded age bonus. Production approval required."
+    },
+    {
+      "new_version": "20261223000001",
+      "new_file": "20261223000001_commercial_payment_pending.sql",
+      "sha256": "f83072c8fc76877b199a175b63fb5209b5f8a9cfd452705af8922f0b77d77f56",
+      "depends_on": [
+        "001",
+        "20261121000000"
+      ],
+      "status": "pending",
+      "note": "Commercial/Supervisor-only opt-in 24-hour badge after a successful Flow payment-method text send; additive read-only RLS, no existing data or order state changes. QA isolation and production approval required. Renumbered to 20261223000001 in combined Olva and Pago pendiente candidate to avoid collision with OLVA-FIX-01 evidence."
+    },
+    {
+      "new_version": "20261223000002",
+      "new_file": "20261223000002_inbox_confirmed_dni_exact_index.sql",
+      "sha256": "def664c33941293a5ff22bad0a876a22cbab79788c7e74973805eb5d47f00515",
+      "depends_on": [
+        "20261101000000"
+      ],
+      "status": "pending",
+      "note": "DNI lookup in Inbox: additive tenant+exact-DNI index for confirmed orders. No customer data exposure, schema rewrites or changes to existing queries. Deploy only after isolated regression and separate GO."
     }
   ]
 }

@@ -70,9 +70,10 @@ describe('release migration block', () => {
     const patches = ((manifest as { patch_migrations?: { new_file: string }[] }).patch_migrations ?? []).map((p) => p.new_file)
     const carrier = JSON.parse(readFileSync(resolve(root, 'supabase/release/other-carriers-migration-manifest.json'), 'utf8')) as {
       migrations: Array<{ version: string; file: string; sha256: string }>
+      post_release_migrations?: Array<{ version: string; file: string; sha256: string }>
     }
     expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file)))
-      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...phaseThree.migrations.map((m) => m.file)])
+      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file), ...phaseThree.migrations.map((m) => m.file)].sort())
   })
 
   it('registers the final Phase 3 migrations with immutable checksums', () => {
@@ -94,6 +95,33 @@ describe('release migration block', () => {
       expect(m.version).toBe((BigInt('20261222000000') + BigInt(i)).toString())
       expect(version(m.file)).toBe(m.version)
       expect(files).toContain(m.file)
+      const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
+      expect(createHash('sha256').update(sql).digest('hex')).toBe(m.sha256)
+    }
+  })
+
+  it('registers post-release carrier migrations separately, after the frozen 18, with checksums', () => {
+    const carrier = JSON.parse(readFileSync(resolve(root, 'supabase/release/other-carriers-migration-manifest.json'), 'utf8')) as {
+      migrations: Array<{ version: string }>
+      post_release_migrations: Array<{ version: string; file: string; sha256: string }>
+    }
+    expect(carrier.post_release_migrations.map((m) => m.file)).toEqual([
+      '20261223000003_manual_packaging_evidence.sql',
+      '20261224000000_manual_receipt_withdrawal.sql',
+      '20261224000001_manual_packaging_restart.sql',
+      '20261226000000_quick_reply_payment_marker.sql',
+      '20261226000001_payment_pending_owner_admin_visibility.sql',
+      '20261227000000_shalom_voucher_direct_ready.sql',
+      '20261228000000_manual_receipt_supervisor_resolution.sql',
+      '20261229000000_order_admin_closure.sql',
+      '20261229000001_customer_template_isolation.sql',
+      '20261230000000_customer_template_voucher_direct_grants.sql',
+      '20261230000001_customer_template_reconcile.sql',
+    ])
+    for (const m of carrier.post_release_migrations) {
+      expect(m.version).toBe(version(m.file))
+      expect(carrier.migrations.some((c) => c.version === m.version)).toBe(false)
+      expect(m.version > carrier.migrations.at(-1)!.version).toBe(true)
       const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
       expect(createHash('sha256').update(sql).digest('hex')).toBe(m.sha256)
     }

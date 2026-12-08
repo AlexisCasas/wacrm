@@ -15,6 +15,9 @@ export interface ConfirmedOrderLine {
   subtotal: number
 }
 
+/** Effective logistics agency of an order. `manual` = tracked outside Shalom (e.g. Olva); `name` is the manual agency. */
+export type OrderTrackingAgency = { mode: 'shalom' } | { mode: 'manual'; name: string }
+
 export interface ConfirmedOrder {
   id: string
   confirmed_at: string
@@ -37,6 +40,8 @@ export interface ConfirmedOrder {
   is_multiproduct: boolean
   /** Calculated state (public.order_ui_status), set by the list endpoint only. null = it could not be read: show no state, never a guess. */
   ui_status?: OrderUiStatus | null
+  /** Effective tracking agency, set by the list endpoint only. null = it could not be read: show no agency, never a guess. */
+  tracking?: OrderTrackingAgency | null
 }
 
 /**

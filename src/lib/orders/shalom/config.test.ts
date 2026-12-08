@@ -46,6 +46,13 @@ describe('centralized configuration (DEFAULT QA / PROVISIONAL, never an SLA)', (
     expect(attentionWindowElapsed(new Date(NOW.getTime() - 24 * 3_600_000), NOW, cfg)).toBe(true)
   })
 
+  it('SHALOM-FIX-A: a longer origin interval overrides only that interval (also used by a guide with no status yet)', () => {
+    const cfg = readShalomConfig({ SHALOM_CONFIG_JSON: '{"timeoutMs":15000,"batchSize":10,"leaseSeconds":600,"tickMinutes":5,"intervalMinutes":{"at_origin":360}}' })
+    expect(cfg.intervalMinutes).toEqual({ at_origin: 360, in_transit: 180, at_destination: 720 })
+    expect(minutes(nextPollAfterSuccess(null, NOW, cfg))).toBe(360)
+    expect(minutes(nextPollAfterSuccess('in_transit', NOW, cfg))).toBe(180)
+  })
+
   it('SHALOM_CONFIG_JSON accelerates the QA clock; anything invalid is ignored and never loosens a bound', () => {
     const cfg = readShalomConfig({ SHALOM_CONFIG_JSON: JSON.stringify({ intervalMinutes: { at_origin: 1, in_transit: 2 }, attentionWindowHours: 1, batchSize: 500, backoffMinutes: [1, 2], alertDays: 3 }) })
     expect(cfg.intervalMinutes).toEqual({ at_origin: 1, in_transit: 2, at_destination: 720 })

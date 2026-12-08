@@ -5,10 +5,11 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { authorize, readJsonObject } from '@/lib/orders/logistics/http'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
+import { resolutionOutcomeResponse, validResolutionReason } from '@/lib/orders/manual-receipt-resolution'
 
 // Marks a stale 'sending' receipt as 'uncertain' FOR MANUAL REVIEW ONLY.
 // Never claims delivery, changes payment state, or resends the document.
-// Unused by UI and disabled by default until isolated local QA.
+// Supervisor-only (enforced by the RPC). Disabled by default.
 export async function POST(request: Request, { params }: {
   params: Promise<{ orderId: string; documentId: string }>
 }) {
@@ -30,9 +31,7 @@ export async function POST(request: Request, { params }: {
     if (!rate.success) return rateLimitResponse(rate) as NextResponse
     const body = await readJsonObject(request)
     if (!body || !isUuid(body.dispatch_id) ||
-        typeof body.reason !== 'string' || !body.reason.trim() ||
-        body.reason.trim().length > 500 ||
-        /[\u0000-\u001f\u007f-\u009f]/u.test(body.reason)) {
+        validResolutionReason(body.reason) === null) {
       return NextResponse.json({ error: 'invalid_request' }, { status: 400 })
     }
     const { data: dispatch, error: lookupError } = await auth.ctx.supabase
@@ -50,17 +49,14 @@ export async function POST(request: Request, { params }: {
       p_actor: auth.ctx.userId,
       p_order: orderId,
       p_dispatch: body.dispatch_id,
-      p_reason: body.reason.trim(),
+      p_reason: validResolutionReason(body.reason) as string,
     })
     if (error) {
       if (error.code === '42501') return NextResponse.json({ error: 'not_authorized' }, { status: 403 })
       console.error('[manual-receipt] flag interrupted failed:', error.code)
       return NextResponse.json({ error: 'internal_error' }, { status: 500 })
     }
-    const outcome = (data ?? {}) as { ok?: boolean; changed?: boolean; status?: string; reason?: string }
-    if (outcome.ok !== true) return NextResponse.json({ error: outcome.reason ?? 'rejected' }, { status: 409 })
-    return NextResponse.json({ status: outcome.status, changed: outcome.changed === true },
-      { headers: { 'Cache-Control': 'no-store' } })
+    return resolutionOutcomeResponse(data)
   } catch (error) {
     return toErrorResponse(error)
   }

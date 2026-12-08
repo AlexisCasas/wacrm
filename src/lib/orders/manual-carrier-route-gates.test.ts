@@ -12,7 +12,10 @@ const featureFlags = new Map<string, string>([
   ['orders/[orderId]/manual-carrier-documents/[documentId]/resolve/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED'],
   ['orders/[orderId]/manual-carrier-documents/[documentId]/flag-interrupted/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED'],
   ['orders/[orderId]/manual-carrier-documents/[documentId]/cancel-abandoned/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED'],
+  ['orders/[orderId]/manual-carrier-documents/[documentId]/withdraw/route.ts', 'WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED'],
+  ['orders/[orderId]/manual-packaging/restart/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED'],
   ['orders/[orderId]/manual-packaging/start/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_ENABLED'],
+  ['orders/[orderId]/manual-packaging/evidence/route.ts', 'WACRM_MANUAL_CARRIER_PACKAGING_ENABLED'],
   ['orders/[orderId]/manual-packaging/send/route.ts', 'WACRM_MANUAL_CARRIER_SEND_ENABLED'],
   ['orders/[orderId]/manual-status/route.ts', 'WACRM_MANUAL_CARRIER_STATUS_ENABLED'],
 ])
@@ -49,6 +52,24 @@ describe('all manual-carrier write routes are disabled by default', () => {
     expect(beforeAuth).toContain(`${feature} !== 'true'`)
     // Whitespace in the API source is irrelevant to the HTTP status check.
     expect(beforeAuth).toMatch(/status\s*:\s*403\b/)
+  })
+
+  it('the Supervisor resolution review (GET) is read-only and gated by both server flags before auth', () => {
+    const contents = source('orders/[orderId]/manual-carrier-documents/[documentId]/resolution-review/route.ts')
+    expect(contents).not.toMatch(/export\s+async\s+function\s+(POST|PUT|PATCH|DELETE)\s*\(/)
+    const handler = contents.slice(contents.indexOf('export async function GET('))
+    const beforeAuth = handler.slice(0, handler.indexOf('await authorize()'))
+    expect(beforeAuth).toContain("WACRM_MANUAL_CARRIER_WRITE_ENABLED !== 'true'")
+    expect(beforeAuth).toContain("WACRM_MANUAL_CARRIER_RECEIPT_RESOLUTION_ENABLED !== 'true'")
+    expect(beforeAuth).toMatch(/status\s*:\s*403\b/)
+    expect(contents).not.toMatch(/sendMessage|sendManualCarrierReceipt|meta-api/)
+  })
+
+  it('no resolution route can send a WhatsApp message', () => {
+    for (const path of ['resolve', 'flag-interrupted', 'cancel-abandoned', 'resolution-review']) {
+      const contents = source(`orders/[orderId]/manual-carrier-documents/[documentId]/${path}/route.ts`)
+      expect(contents).not.toMatch(/sendMessage|sendManualCarrierReceipt|sendTemplate|meta-api|whatsapp\/send/)
+    }
   })
 
   it('configure route requires global write gate before auth', () => {
