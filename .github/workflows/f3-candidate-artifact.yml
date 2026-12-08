@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       release_sha:
-        description: "Exact HEAD SHA of qa/f3-artifact-prep-20261205 (40 lowercase hex)"
+        description: "Exact HEAD SHA of integ/f3-prod-line-20261208 (40 lowercase hex)"
         required: true
         type: string
 
@@ -39,7 +39,8 @@ jobs:
           for forbidden in ("docker push", "docker load", "docker compose up", "scp ", "ssh ", "kubectl ", "supabase db push"):
               assert forbidden not in b, forbidden
           assert "DEPLOYED=false" in b
-          assert "git rev-parse origin/qa/f3-artifact-prep-20261205" in b
+          assert "git rev-parse origin/integ/f3-prod-line-20261208" in b
+          assert "git merge-base --is-ancestor 6b31dc92" in b
           assert "Verify container image metadata" in b
           assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" in b
           assert "vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" in b and "--build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" in b
@@ -100,8 +101,10 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$RELEASE_SHA_INPUT" =~ ^[a-f0-9]{40}$ ]] || { echo "Invalid release SHA"; exit 1; }
-          [ "$RUN_REF" = "refs/heads/qa/f3-artifact-prep-20261205" ] || { echo "Wrong dispatch branch"; exit 1; }
-          [ "$(git rev-parse origin/qa/f3-artifact-prep-20261205)" = "$RELEASE_SHA_INPUT" ] || { echo "Head SHA changed"; exit 1; }
+          [ "$RUN_REF" = "refs/heads/integ/f3-prod-line-20261208" ] || { echo "Wrong dispatch branch"; exit 1; }
+          [ "$(git rev-parse origin/integ/f3-prod-line-20261208)" = "$RELEASE_SHA_INPUT" ] || { echo "Head SHA changed"; exit 1; }
+          # The image must contain the production line it would replace (release-four merge), or it would roll production back.
+          git merge-base --is-ancestor 6b31dc92 "$RELEASE_SHA_INPUT" || { echo "Candidate does not contain the production line"; exit 1; }
           [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "Missing public build configuration"; exit 1; }
           case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Public Supabase URL must use HTTPS"; exit 1 ;; esac
           # All existing manual-carrier build-time flags must be explicit: Dockerfile defaults are NOT production evidence.
