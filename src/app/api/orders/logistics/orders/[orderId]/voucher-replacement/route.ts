@@ -11,6 +11,7 @@ import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
 const previewOn = () => process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW === 'true'
 const stagingOn = () => previewOn() && process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_WRITE_ENABLED === 'true'
+const activationOn = () => stagingOn() && process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_ACTIVATE_ENABLED === 'true'
 const disabled = () => NextResponse.json({ error: 'feature_disabled' }, { status: 404 })
 
 // GET is a READ ONLY preflight; it is not proof of authority for a future
@@ -28,9 +29,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     const [order, logistics, mode, shipment, cancellations, finalizations, manualDeliveries, templateDispatches, customerDispatches, voucherDispatches, settings, candidates, profile] =
       await Promise.all([
         db.from('order_confirmations').select('id').eq('id', orderId).eq('account_id', accountId).maybeSingle(),
-        db.from('order_logistics').select('status, packaging_mode, voucher_document_id').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
+        db.from('order_logistics').select('status, packaging_mode, voucher_document_id, version').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
         db.from('order_tracking_modes').select('tracking_mode').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
-        db.from('order_shipments').select('tracking_state, logistic_status').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
+        db.from('order_shipments').select('tracking_state, logistic_status, identifier_version').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
         db.from('order_cancellations').select('order_id').eq('order_id', orderId).eq('account_id', accountId).limit(1),
         db.from('order_finalizations').select('order_id').eq('order_id', orderId).eq('account_id', accountId).is('cleared_at', null).limit(1),
         db.from('order_manual_deliveries').select('order_id').eq('order_id', orderId).eq('account_id', accountId).limit(1),
@@ -49,8 +50,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     }
     if (!order.data) return NextResponse.json({ error: 'not_found' }, { status: 404 })
 
-    const l = logistics.data as { status: VoucherReplacementPreflight['logisticsStatus']; packaging_mode: VoucherReplacementPreflight['packagingMode']; voucher_document_id: string | null } | null
-    const s = shipment.data as { tracking_state: string | null; logistic_status: string | null } | null
+    const l = logistics.data as { status: VoucherReplacementPreflight['logisticsStatus']; packaging_mode: VoucherReplacementPreflight['packagingMode']; voucher_document_id: string | null; version: number } | null
+    const s = shipment.data as { tracking_state: string | null; logistic_status: string | null; identifier_version: number } | null
     const m = mode.data as { tracking_mode: string } | null
     const input: VoucherReplacementPreflight = {
       logisticsStatus: l?.status ?? null,
@@ -72,12 +73,18 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       (!decision.requiresSupervisor || profile.data?.operational_role === 'supervisor')
     const canStage = decision.eligible && canManage && !pending
     const canReview = decision.eligible && canManage && pending
+    const canActivate = canReview && activationOn() && (candidates.data ?? []).some(
+      (item) => item.status === 'pending_review' && item.reviewed_at !== null,
+    )
 
     return NextResponse.json({
       ...decision,
       preview_only: true, replacement_write_enabled: false,
       staging_enabled: canStage, review_enabled: canReview,
       withdraw_enabled: stagingOn() && enabled && pending,
+      activation_enabled: canActivate,
+      logistics_version: l?.version ?? null,
+      shipment_version: s?.identifier_version ?? null,
       candidates: candidates.data ?? [],
     }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {

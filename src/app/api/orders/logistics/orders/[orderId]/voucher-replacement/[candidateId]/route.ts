@@ -4,10 +4,11 @@ import { toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { authorize, readJsonObject, respond } from '@/lib/orders/logistics/http'
+import { activateReplacementCandidate } from '@/lib/orders/logistics/voucher-replacement-activation'
 import { reviewReplacementCandidate, withdrawReplacementCandidate } from '@/lib/orders/logistics/voucher-replacement-review'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
-/** SHALOM-VR-03: review/withdraw only, never activate V2 or send to Meta. */
+/** VR-04: separate OFF-by-default activation, never sends anything to Meta. */
 export async function POST(request: Request, {params}:{params:Promise<{orderId:string;candidateId:string}>}) {
   try {
     if(process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW!=='true'||
@@ -26,6 +27,15 @@ export async function POST(request: Request, {params}:{params:Promise<{orderId:s
     const body=await readJsonObject(request)
     if(!body)return NextResponse.json({error:'invalid_request'},{status:400})
     const admin=supabaseAdmin()
+    if(body.action==='activate'){
+      if(process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_ACTIVATE_ENABLED!=='true'){
+        return NextResponse.json({error:'activation_disabled'},{status:404})
+      }
+      return respond(await activateReplacementCandidate(auth.ctx,admin,{
+        orderId,candidateId,candidateVersion:body.candidate_version,
+        logisticsVersion:body.logistics_version,shipmentVersion:body.shipment_version,
+      }))
+    }
     if(body.action==='review'){
       return respond(await reviewReplacementCandidate(auth.ctx,admin,{
         orderId,candidateId,number:body.number,code:body.code,destination:body.destination,
