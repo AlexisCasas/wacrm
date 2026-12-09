@@ -194,4 +194,4 @@ Para cada caso guardar resultado PASS/FAIL, SHA, captura anonimizada, registro S
 7. Sin prueba sobre una copia de datos reales ni contra Meta o Shalom reales; navegador solo Chromium.
 8. Una cuenta con ediciones de pedido no se puede borrar (previo a VR).
 
-**Veredicto:** QA-03 **PASS**. **GO para preparar la integración**; **NO-GO para producción**. Propuesta en `SHALOM-VR-06-INTEGRATION-PROPOSAL.md`.
+**Veredicto:** QA-03 **PASS**. **GO para preparar la integración**; **NO-GO para producción**. Plan vigente en `SHALOM-VR-07-CUTOVER-AND-RECOVERY.md`.
