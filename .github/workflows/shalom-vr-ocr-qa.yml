@@ -1,0 +1,123 @@
+name: SHALOM-VR OCR review QA
+
+# GitHub-hosted runners only: disposable loopback Supabase, synthetic data, no repository secret, no PR, no deploy.
+# After the install/build phase the network is closed (scripts/qa/shalom-vr/egress.sh) and PROVEN closed; no test runs unless that proof passes.
+on:
+  push:
+    branches: ['qa/shalom-vr-ocr-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shalom-vr-ocr-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROD_SHA: 954abdaa5a0039687ed2bb152b5f7e71c7da033c
+  PR309_SHA: 74daaf16e41dacaf6a3a936ba74e907d39fe6e6c
+  QA03_SHA: aa11864a8dba38e5372053889d3a50fdee241e17
+  F3_SHA: 77464d05819a25c4168fc9412b71386a6c70175c
+  NODE_OPTIONS: --experimental-websocket
+  ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+  META_APP_SECRET: synthetic-only
+
+jobs:
+  functional:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Scope guard (production + the SHALOM-VR files only; app and SQL identical to QA-03)
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$PROD_SHA" HEAD
+          # the release branch squashes history, so PR 309 and QA-03 are compared by content
+          [ -z "$(git diff --name-only --diff-filter=DMRT "$PROD_SHA" HEAD -- supabase/migrations)" ] || { echo 'production migration edited' >&2; exit 1; }
+                    git diff --exit-code --stat "$PROD_SHA" HEAD -- supabase package.json package-lock.json Dockerfile next.config.ts ops
+          git diff --name-status "$PROD_SHA" HEAD
+          other="$(git diff --name-only "$PROD_SHA" HEAD | grep -vE '^(\.github/workflows/(migrations|shalom-vr-qa01|shalom-vr-ocr-qa)\.yml|docs/operations/SHALOM-V|messages/(en|es)\.json|scripts/qa/shalom-vr/|src/app/api/orders/logistics/orders/\[orderId\]/voucher-replacement/|src/components/orders/logistics/(api\.ts|logistics-panel\.tsx|voucher-replacement-|customer-template-actions\.test\.tsx)|src/lib/orders/logistics/(voucher-replacement-|customer-templates|panel\.ts)|src/lib/orders/payments/service\.ts|supabase/ci/shalom-voucher-replacement-|supabase/migrations/202701150000|supabase/release/(migration-manifest\.json|shalom-vr-recovery\.sql))' || true)"
+          [ -z "$other" ] || { echo "files outside SHALOM-VR: $other" >&2; exit 1; }
+          node scripts/release/migration-ledger.cjs verify
+      - name: Disposable Supabase like production (VR migrations held back, then applied over mixed table ownership)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          held="$RUNNER_TEMP/vr"; mkdir -p "$held" qa-results
+          mv supabase/migrations/202701150000*.sql "$held/"
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          cp "$held"/202701150000*.sql supabase/migrations/
+          [ -z "$(git status --porcelain -- supabase/migrations)" ]
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "QA_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+      - name: Tools and production build (before the network is closed)
+        run: |
+          set -euo pipefail
+          npm run build
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          mkdir -p qa-results qa-screenshots
+      - name: Close the network and PROVE it (NO-GO if this fails)
+        id: egress
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-vr/egress.sh lock
+          bash scripts/qa/shalom-vr/egress.sh prove 2>&1 | tee qa-results/egress.txt
+          echo "Aislamiento de red demostrado|PASS" >> qa-results/steps.txt
+      - name: Apply VR over production-like table ownership
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-vr/egress.sh run bash scripts/qa/shalom-vr/prod-ownership.sh "$RUNNER_TEMP/vr" 2>&1 | tee qa-results/ownership.txt
+          echo "Aplicacion sobre propietarios como produccion|PASS" >> qa-results/steps.txt
+      - name: Synthetic accounts
+        id: seed
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: bash scripts/qa/shalom-vr/egress.sh run node scripts/qa/olva-fix01/seed.mjs
+      - name: OCR browser QA (Gemini simulated, VR gates and Keyler-like account flags ON)
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl.json
+          GEMINI_MOCK_LOG: ${{ runner.temp }}/gemini.jsonl
+          GEMINI_MOCK_CONTROL: ${{ runner.temp }}/gemini-ctrl.json
+          SHOTS: ${{ github.workspace }}/qa-screenshots
+        run: |
+          set -uo pipefail
+          echo '{"mode":"ok"}' > "$META_MOCK_CONTROL"; echo '{"mode":"ok"}' > "$GEMINI_MOCK_CONTROL"
+          rc=0
+          pw() { bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/shalom-vr/playwright.config.mjs "$1" || rc=1; }
+          psql "$QA_DB_URL" -X -v ON_ERROR_STOP=1 -c "update public.order_logistics_settings set shalom_voucher_replacement_enabled=true, shalom_voucher_destination_change_enabled=true"
+          VR_OCR=off bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=ocr-off pw ocr-off.spec.mjs
+          VR_OCR=on bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=ocr pw ocr.spec.mjs
+          bash scripts/qa/olva-fix01/stop-server.sh
+          cp "$META_MOCK_LOG" qa-results/meta-mock.jsonl || true
+          cp "$GEMINI_MOCK_LOG" qa-results/gemini-mock.jsonl || true
+          exit $rc
+      - name: Upload evidence (synthetic data only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shalom-vr-ocr-functional
+          path: |
+            qa-results
+            qa-screenshots
+            app-vr.log
+          if-no-files-found: ignore
