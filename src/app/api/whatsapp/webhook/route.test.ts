@@ -461,6 +461,8 @@ describe('inbound webhook: template quick-reply buttons (#478)', () => {
           reply_id: 'YES_INTERESTED',
           reply_title: 'Yes, interested',
           meta_message_id: 'wamid.BTN1',
+          // FLOW-01: the tapped message travels with the tap so a late one can find the run that asked.
+          context_message_id: 'wamid.BROADCAST1',
         },
       }),
     )
