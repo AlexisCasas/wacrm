@@ -18,21 +18,21 @@ export interface ExecutionView {
 }
 
 /** The request, as the CALLER may see it: unknown and foreign ids are the same answer. */
-async function ownRequest(ctx: AccountContext, requestId: string) {
-  if (!isUuid(requestId)) return fail(400, 'invalid_request_id')
+async function ownRequest(ctx: AccountContext, requestId: string): Promise<{ orderId: string; refused?: never } | { refused: ServiceResult<never> }> {
+  if (!isUuid(requestId)) return { refused: fail(400, 'invalid_request_id') }
   const { data, error } = await ctx.supabase.from('late_cancellation_requests').select('order_id')
     .eq('account_id', ctx.accountId).eq('id', requestId).maybeSingle()
   if (error) {
     console.error('[late-cancellation] request lookup failed:', error.code)
-    return fail(500, 'internal_error')
+    return { refused: fail(500, 'internal_error') }
   }
-  if (!data) return fail(404, 'not_found')
-  return { ok: true as const, orderId: (data as { order_id: string }).order_id }
+  if (!data) return { refused: fail(404, 'not_found') }
+  return { orderId: (data as { order_id: string }).order_id }
 }
 
 export async function getExecutionView(ctx: AccountContext, admin: Admin, requestId: string): Promise<ServiceResult<ExecutionView>> {
   const request = await ownRequest(ctx, requestId)
-  if (!request.ok) return request
+  if (request.refused) return request.refused
   const [executed, cancelled, blockers] = await Promise.all([
     ctx.supabase.from('late_cancellation_executions').select('created_at, actor_name, reason')
       .eq('account_id', ctx.accountId).eq('request_id', requestId).maybeSingle(),
@@ -68,7 +68,7 @@ export async function executeLateCancellation(
     typeof body.request_key !== 'string' || !KEY.test(body.request_key)
   ) return fail(400, 'invalid_request')
   const request = await ownRequest(ctx, requestId)
-  if (!request.ok) return request
+  if (request.refused) return request.refused
   const { data, error } = await admin.rpc('execute_late_cancellation', {
     p_account: ctx.accountId, p_actor: ctx.userId, p_request: requestId, p_request_key: body.request_key,
     p_expected_version: version, p_reason: reason, p_ack_paid: body.acknowledge_paid === true,
@@ -91,7 +91,7 @@ export async function openCancellationReturn(
   const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
   if (Object.keys(body).some((k) => k !== 'reason') || !reason || reason.length > 500) return fail(400, 'invalid_request')
   const request = await ownRequest(ctx, requestId)
-  if (!request.ok) return request
+  if (request.refused) return request.refused
   const { data, error } = await admin.rpc('open_cancellation_return_case', {
     p_account: ctx.accountId, p_actor: ctx.userId, p_order: request.orderId, p_reason: reason,
   })

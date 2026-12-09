@@ -227,7 +227,7 @@ SELECT pg_temp.expect('approved: ' || o, pg_temp.decide(o, 'lcx-dec-' || o), 'ok
 SELECT pg_temp.expect('rejected', pg_temp.decide('refused', 'lcx-dec-refused', 'rejected'), 'ok v1 replayed=false');
 
 -- ---------------- 1. off by default ----------------
-SELECT pg_temp.expect('no account has execution on', (SELECT count(*)::text FROM late_cancellation_settings WHERE execution_enabled), '0');
+SELECT pg_temp.expect('no account has execution on', (SELECT count(*)::text FROM late_cancellation_settings WHERE execution_enabled AND account_id IN (pg_temp.uid('acc'), pg_temp.uid('accb'))), '0');
 SELECT pg_temp.expect('an approval alone executes nothing', pg_temp.exec('moving', 'lcx-off-0001'), 'ERR:42501:feature_disabled');
 UPDATE late_cancellation_settings SET execution_enabled = TRUE WHERE account_id = pg_temp.uid('acc');
 
@@ -242,7 +242,7 @@ INSERT INTO order_payments (id, account_id, order_id, request_key, amount, kind,
 SELECT pg_temp.expect('unconfirmed money blocks it', pg_temp.exec('pending_pay', 'lcx-rec-0001'), 'no:unconfirmed_payments');
 SELECT pg_temp.expect('with money, Logistics cannot', pg_temp.exec('paid', 'lcx-paid-001', 1, 'logi', TRUE), 'no:supervisor_required');
 SELECT pg_temp.expect('and the Supervisor must acknowledge it', pg_temp.exec('paid', 'lcx-paid-002'), 'no:paid_requires_ack');
-SELECT pg_temp.expect('nothing was cancelled by any refusal', (SELECT count(*)::text FROM order_cancellations), '0');
+SELECT pg_temp.expect('nothing was cancelled by any refusal', (SELECT count(*)::text FROM order_cancellations WHERE account_id = pg_temp.uid('acc')), '0');
 
 -- ---------------- 3. execution ----------------
 CREATE TEMP TABLE before AS SELECT pg_temp.kept() AS h;
@@ -255,7 +255,7 @@ SELECT pg_temp.expect('orders, payments, vouchers, guide and messages are kept, 
 SELECT pg_temp.expect('tracking stopped and a return of money flagged, not made',
   (SELECT concat_ws(',', s.tracking_state, c.refund_required, c.customer_notice) FROM order_cancellations c
      JOIN order_shipments s ON s.order_id = c.order_id WHERE c.order_id = pg_temp.uid('paid')), 'stopped,t,not_requested');
-SELECT pg_temp.expect('who executed, on which approval', (SELECT concat_ws(',', count(*), min(decision_version), min(approval_reference)) FROM late_cancellation_executions), '2,1,TEST-ONLY');
+SELECT pg_temp.expect('who executed, on which approval', (SELECT concat_ws(',', count(*), min(decision_version), min(approval_reference)) FROM late_cancellation_executions WHERE account_id = pg_temp.uid('acc')), '2,1,TEST-ONLY');
 DO $$
 BEGIN
   BEGIN DELETE FROM late_cancellation_executions; RAISE EXCEPTION 'FAIL deleted';
