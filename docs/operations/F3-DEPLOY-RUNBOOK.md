@@ -5,7 +5,8 @@ Requiere aprobación explícita del dueño. Prohibido crear dumps, copias de arc
 ## 1. Qué se entrega
 
 - SHA: el HEAD de `integ/f3-prod-line-20261208` aprobado; la imagen es el artefacto «F3 candidate artifact» **de ese SHA** (verificar `SHA256SUMS`).
-- Línea productiva de partida: `supabase/release/f3-production-line.txt`. Si producción cambió, parar e integrar de nuevo.
+- Línea productiva de partida: `supabase/release/f3-production-line.txt` = `954abdaa` (imagen `wacrm-app:shalom-vr-954abdaa5a00`, IMAGE ID `59b057edbaa9…`; las
+  migraciones `20270115000000`–`20270115000010` de Shalom-VR ya están aplicadas). Si producción cambió, parar e integrar de nuevo.
 
 ## 2. Qué NO queda apagado al migrar
 
@@ -28,7 +29,7 @@ Todo lo demás depende de interruptores por cuenta, apagados y sin fila.
 
 Primero la base (la imagen vigente sigue atendiendo), después la aplicación. Nunca la imagen nueva sobre la base sin migrar.
 
-Las 25 migraciones, en orden de versión, una transacción por archivo (`psql -1 -v ON_ERROR_STOP=1`), registrando cada versión como hace el proyecto:
+Las 25 migraciones, en orden de versión entre ellas (todas anteceden en número a las `20270115*` ya aplicadas; producción no tiene libro de migraciones, se aplica archivo por archivo con `psql`, **nunca** `db push`), una transacción por archivo (`psql -1 -v ON_ERROR_STOP=1`), registrando cada versión como hace el proyecto:
 `20261208000000` … `20261218000000` (13) y `20270101000000` … `20270112000000` (12). Excepción: `20261210000001` crea índices `CONCURRENTLY`
 sin transacción; seguir `F3-CONCURRENT-INDEXES-PROCEDURE.md`. Usar `lock_timeout = '5s'` y reintentar fuera de hora punta si no obtiene el bloqueo.
 

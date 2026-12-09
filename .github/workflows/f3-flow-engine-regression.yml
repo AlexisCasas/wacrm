@@ -64,17 +64,27 @@ jobs:
                 }
               }
             }'
-      # R09 stops on a step the database forbids (a message's sender cannot be changed), so its last cases never run. In a throwaway checkout,
-      # drop that one impossible step and run the rest: they must fail closed. The suite in the repository is not touched.
+      # R09 stops on a step the database forbids (a message's sender cannot be changed), so its last cases never ran. In a throwaway checkout, the
+      # same case is built WITHOUT changing any row: the reference points at a customer message that already exists. Triggers stay as they are.
       - name: R09 without its impossible step
         run: |
           set -euo pipefail
           git worktree add --detach "$RUNNER_TEMP/r09" HEAD
           ln -s "$PWD/node_modules" "$RUNNER_TEMP/r09/node_modules"
-          t="$RUNNER_TEMP/r09/src/lib/flows/customer-reply.engine.http.test.ts"
-          test "$(grep -c '// reference is not an outbound message' "$t")" = 1
-          sed -i '/\/\/ reference is not an outbound message/d' "$t"
-          sed -i "s/'customer_reply_reference_invalid', 'customer_reply_reference_invalid', 'customer_reply_reference_invalid'/'customer_reply_reference_invalid', 'customer_reply_reference_invalid'/" "$t"
+          python3 - "$RUNNER_TEMP/r09/src/lib/flows/customer-reply.engine.http.test.ts" <<'PY'
+          import sys
+          p = sys.argv[1]
+          lines = open(p).read().split("\n")
+          hit = [i for i, l in enumerate(lines) if "// reference is not an outbound message" in l]
+          assert len(hit) == 1, hit
+          lines[hit[0]] = (
+            "    outcomes.push(await failedAtCheck((await prepared(async (r) => { const ref = r.vars.$refs[`${r.flow_id}#info`]; "
+            "const id = (await psql(`insert into public.messages (conversation_id, sender_type, content_type, content_text, message_id, status, created_at) "
+            "values ('${ref.conversation_id}','customer','text','x','wamid.in.${randomUUID()}','delivered','${ref.sent_at}') returning id`)).split('\\n')[0]; "
+            "await setVars(r.id, { $refs: { [`${r.flow_id}#info`]: { ...ref, message_id: id } } }) })).c))   // reference is a customer message"
+          )
+          open(p, "w").write("\n".join(lines))
+          PY
           bash qa/late-reply/run-regression.sh "$RUNNER_TEMP/r09" "$RUNNER_TEMP/out-r09"
           node -e '
             const fs = require("node:fs")
