@@ -137,7 +137,7 @@ const menuWamid = async (c: Contact) => psql(`select message_id from public.mess
 /** Moves everything that has happened so far `days` into the past, then runs the real sweep. */
 async function ageAndSweep(w: World, c: Contact, days: number) {
   const back = `interval '${days} days'`
-  await psql(`update public.flow_nodes set created_at = created_at - ${back} where flow_id in ('${w.root}','${w.menu}');
+  await psql(`update public.flow_nodes set created_at = created_at - ${back} where flow_id in ('${w.root}','${w.menu}') and node_type <> 'execute_flow';
     update public.messages set created_at = created_at - ${back} where conversation_id='${c.conversationId}';
     update public.flow_run_events set created_at = created_at - ${back} where flow_run_id in (select id from public.flow_runs where contact_id='${c.contactId}');
     update public.flow_runs set started_at = started_at - ${back}, last_advanced_at = last_advanced_at - ${back} where contact_id='${c.contactId}'`)
