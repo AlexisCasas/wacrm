@@ -1,0 +1,147 @@
+name: FLOW-01 candidate image 67144829 (artifact only)
+
+# Branch-scoped GitHub Actions build. No production VPS, no registry push,
+# no runtime secrets, no DB migrations and no WhatsApp/Meta messages.
+on:
+  push:
+    branches: [build/flow01-late-reply-67144829]
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+    steps:
+      - name: Checkout candidate source
+        uses: actions/checkout@v7
+        with:
+          ref: 67144829424d35cd216a68d08b742660bc7e547e
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact source, scope and public build inputs
+        id: preflight
+        shell: bash
+        env:
+          EXPECTED_SHA: 67144829424d35cd216a68d08b742660bc7e547e
+          PR_BASE_SHA: 0e66686c5091933f7ad81fdd46f8d49eca12a5fb
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git merge-base --is-ancestor "$PR_BASE_SHA" "$EXPECTED_SHA"
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] ||
+            { echo 'Missing production-equivalent public build inputs'; exit 1; }
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo 'Expected HTTPS public URL'; exit 1;; esac
+          # Only FLOW-01 may differ from the production source.
+          test -z "$(git diff --name-only "$PR_BASE_SHA" "$EXPECTED_SHA" -- supabase ops Dockerfile package.json package-lock.json next.config.ts)"
+          test "$(git diff --name-only "$PR_BASE_SHA" "$EXPECTED_SHA" | wc -l)" = 13
+          tree="$(git rev-parse HEAD^{tree})"
+          echo "source=$EXPECTED_SHA" >> "$GITHUB_OUTPUT"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "tag=wacrm-app:flow01-late-reply-${EXPECTED_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          echo 'FLOW01_SOURCE_GATE=PASS'
+      - name: Build image on disposable runner (no VPS)
+        shell: bash
+        env:
+          TAG: ${{ steps.preflight.outputs.tag }}
+          SOURCE_SHA: ${{ steps.preflight.outputs.source }}
+          SOURCE_TREE: ${{ steps.preflight.outputs.tree }}
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL \
+            --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=false \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=false \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --label "io.wacrm.source-tree=$SOURCE_TREE" \
+            -t "$TAG" .
+          test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$TAG")" = "$SOURCE_SHA"
+          test "$(docker image inspect -f '{{index .Config.Labels "io.wacrm.source-tree"}}' "$TAG")" = "$SOURCE_TREE"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$TAG")" = linux/amd64
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TAG" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|ENCRYPTION|PRIVATE|PASSWORD|WEBHOOK|DATABASE_URL|META_APP_SECRET'; then
+            echo 'Server-only env name baked into image'; exit 1
+          fi
+          echo 'FLOW01_BUILD=PASS'
+      - name: Smoke-test exact candidate container offline (no external network)
+        shell: bash
+        env:
+          TAG: ${{ steps.preflight.outputs.tag }}
+        run: |
+          set -euo pipefail
+          name=flow01-smoke
+          cleanup() {
+            docker logs "$name" > candidate-smoke.log 2>&1 || true
+            docker rm -f "$name" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          # The container has no network, no runtime credentials and no WhatsApp
+          # access. Node inside the container probes ONLY its own loopback HTTP.
+          docker run -d --name "$name" --network none \
+            -e PORT=3000 -e HOSTNAME=127.0.0.1 \
+            -e WACRM_MANUAL_CARRIER_WRITE_ENABLED=false \
+            -e WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=false \
+            -e WACRM_MANUAL_CARRIER_SEND_ENABLED=false \
+            -e WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=false \
+            "$TAG" >/dev/null
+          passed=false
+          for i in $(seq 1 35); do
+            if docker exec "$name" node -e '
+              const u="http://127.0.0.1:3000/login";
+              fetch(u,{redirect:"manual",signal:AbortSignal.timeout(2500)})
+                .then(r=>{if(r.status>=200&&r.status<400){console.log("OFFLINE_LOGIN_HTTP="+r.status);process.exit(0)}process.exit(1)})
+                .catch(()=>process.exit(1));
+            '; then passed=true; break; fi
+            sleep 2
+          done
+          [ "$passed" = true ] || { echo 'Container did not serve login on loopback'; exit 1; }
+          echo 'FLOW01_OFFLINE_SMOKE=PASS'
+      - name: Export SHA-256-verified offline artifact, no push
+        shell: bash
+        env:
+          TAG: ${{ steps.preflight.outputs.tag }}
+          SOURCE_SHA: ${{ steps.preflight.outputs.source }}
+          SOURCE_TREE: ${{ steps.preflight.outputs.tree }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          docker save "$TAG" | gzip -1 > release/image.tar.gz
+          {
+            echo "SOURCE_SHA=$SOURCE_SHA"
+            echo "SOURCE_TREE=$SOURCE_TREE"
+            echo "IMAGE_TAG=$TAG"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$TAG")"
+            echo 'PLATFORM=linux/amd64'
+            echo 'OFFLINE_SMOKE=loopback login passed; external network disabled'
+            echo 'REGISTRY_PUSH=false'
+            echo 'DEPLOYED=false'
+            echo 'SERVER_FLAGS=unchanged from production'
+            echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+          } > release/manifest.txt
+          (cd release && sha256sum image.tar.gz manifest.txt > SHA256SUMS && sha256sum --check SHA256SUMS)
+          echo 'FLOW01_ARTIFACT=PASS'
+      - name: Upload candidate image (not deployed)
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow01-candidate-${{ steps.preflight.outputs.source }}
+          path: |
+            release/
+            candidate-smoke.log
+          if-no-files-found: error
+          retention-days: 7
