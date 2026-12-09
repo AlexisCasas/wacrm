@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { applyCaseRecord, applyRecoveredUnitAction, getCaseLedger } from './service'
+import { applyCaseRecord, applyRecoveredUnitAction, getCaseLedger, listRecoveredUnits } from './service'
 
 vi.mock('@/lib/orders/non-pickup/gate', () => ({ refuseNonPickup: async () => null }))
 
@@ -94,5 +94,32 @@ describe('records about a returned case', () => {
     expect(await getCaseLedger(ctx, s.client, ID)).toMatchObject({ body: { paid_confirmed: 50, expenses_total: 12.5, expenses: [{ amount: 12.5 }] } })
     expect(await getCaseLedger(ctx, admin({ ok: false }).client, ID)).toMatchObject({ status: 404 })
     expect(await getCaseLedger(ctx, s.client, 'x')).toMatchObject({ status: 400 })
+  })
+})
+
+describe('a returned parcel with several pieces', () => {
+  const verify = { ...base, action: 'verify', product_matches: true, condition: 'intact' }
+
+  it('names the piece only when both numbers are given', async () => {
+    const s = admin({ ok: true, status: 'available', row_version: 1 })
+    await applyRecoveredUnitAction(ctx, s.client, { ...verify, line_number: 2, item_index: 3 })
+    expect(s.rpc.mock.calls[0][1]).toMatchObject({ p_line: 2, p_item: 3 })
+    for (const bad of [{ line_number: 1 }, { line_number: 0, item_index: 1 }, { line_number: 1, item_index: '1' }]) {
+      expect(await applyRecoveredUnitAction(ctx, s.client, { ...verify, ...bad })).toMatchObject({ status: 400 })
+    }
+    expect(s.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('pages by parcel and never splits the pieces of one', async () => {
+    const parcel = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`
+    // 26 parcels of two pieces each: one more than a page
+    const rows = Array.from({ length: 26 }, (_, i) => [1, 2].map((item) => ({ case_id: parcel(i), item_index: item, original_price: '30.00' }))).flat()
+    const s = admin(rows)
+    const viewer = { ...(ctx as object), supabase: { rpc: async () => ({ data: 'logistics', error: null }) } } as never
+    const page = await listRecoveredUnits(viewer, s.client, null)
+    if (!page.ok) throw new Error('listing refused')
+    expect(page.body.items).toHaveLength(50)
+    expect(page.body.next).toBe(parcel(24))
+    expect(page.body.items[1]).toMatchObject({ case_id: parcel(0), item_index: 2, original_price: 30 })
   })
 })
