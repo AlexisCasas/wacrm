@@ -4330,6 +4330,7 @@
       "title": "Dinero, plazos y cliente original",
       "arrival": "{days} días desde la llegada verificada",
       "milestone": {
+        "cancellation_return": "Retorno por anulación",
         "before_review": "Antes de la evaluación de oferta (D+20)",
         "review_offer": "En evaluación de oferta (D+20)",
         "abandonment_review": "En revisión de abandono (D+30)"

@@ -52,6 +52,11 @@
       "version": "20270110000000",
       "file": "20270110000000_shalom_pickup_customer_notices.sql",
       "sha256": "0eeb8ba2e26b2c6ac4424cf746e53a418126ae8e05902359de8ff4ccd7d24db7"
+    },
+    {
+      "version": "20270111000000",
+      "file": "20270111000000_late_cancellation_execution_and_returns.sql",
+      "sha256": "bc65286cf1fd1e898f65b43450c88a7580fff3969ef41675b6f0a2f5b7d61308"
     }
   ]
 }

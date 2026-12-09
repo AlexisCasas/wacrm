@@ -322,7 +322,7 @@ export function NonPickupAgeWorkspace() {
                         <p className="text-xs text-muted-foreground">{row.carrier === "shalom" ? `Shalom ${row.guide_masked ?? ""}` : "Olva / otra"}</p>
                       </td>
                       <td className="p-2">
-                        <p>{row.arrival_date ?? "Por verificar"}</p>
+                        <p>{row.arrival_date ?? (row.case_id && row.age_bucket === "not_applicable" ? "Retorno por anulación" : "Por verificar")}</p>
                         {row.days_since_arrival !== null && <p className="text-xs text-muted-foreground">{row.days_since_arrival} días</p>}
                       </td>
                       <td className="p-2">
