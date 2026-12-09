@@ -30,6 +30,12 @@ export interface RecoveredUnitRow {
   expires_at: string | null
   proposal: ResaleProposal | null
   blockers: string[]
+  /** Which piece of which order line. A row without unit_id is the next piece of the line still to inspect. */
+  line_number: number
+  item_index: number
+  line_quantity: number
+  line_count: number
+  pending_units: number
 }
 
 export interface RecoveredUnitsPage {

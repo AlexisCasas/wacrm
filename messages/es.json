@@ -4258,6 +4258,7 @@
     "more": "Ver más"
   },
   "RecoveredUnits": {
+    "pieceOf": "unidad {index} de {total}",
     "title": "Productos retornados",
     "hint": "Verifique el producto recibido, resérvelo para un solo comprador y prepare la propuesta de venta.",
     "noSale": "La venta real está desactivada: falta definir quién la autoriza.",
@@ -4319,6 +4320,8 @@
       "legal_conditions_pending": "Condiciones legales sin verificar"
     },
     "err": {
+      "unit_required": "Indique cuál unidad del pedido se está revisando.",
+      "invalid_unit": "Esa unidad no existe en el pedido.",
       "generic": "No se pudo completar la operación",
       "stale_version": "Otra persona cambió el registro: revise y vuelva a intentarlo",
       "return_not_confirmed": "El retorno físico no está confirmado",

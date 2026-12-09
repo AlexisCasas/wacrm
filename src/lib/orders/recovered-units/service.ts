@@ -10,7 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const KEY = /^[A-Za-z0-9_-]{8,100}$/
 const AMOUNT = /^\d{1,8}(\.\d{1,2})?$/
 const PAGE = 25
-const REFUSALS = ['return_not_confirmed', 'stale_version', 'unit_reserved', 'already_reserved', 'not_reserved', 'invalid_new_order', 'blocked']
+const REFUSALS = ['unit_required', 'invalid_unit', 'return_not_confirmed', 'stale_version', 'unit_reserved', 'already_reserved', 'not_reserved', 'invalid_new_order', 'blocked']
 const FORBIDDEN = ['logistics_verifier_required', 'logistics_or_supervisor_required']
 
 type Admin = Pick<SupabaseClient, 'rpc' | 'from'>
@@ -35,9 +35,11 @@ export async function listRecoveredUnits(ctx: AccountContext, admin: Admin, afte
     return fail(500, 'internal_error')
   }
   const rows = (data as RecoveredUnitRow[]).map((r) => ({ ...r, original_price: Number(r.original_price) }))
-  const items = rows.slice(0, PAGE)
+  // pages are of parcels: every piece of a parcel travels together
+  const parcels = [...new Set(rows.map((r) => r.case_id))]
+  const shown = new Set(parcels.slice(0, PAGE))
   return { ok: true, status: 200, body: {
-    items, next: rows.length > PAGE ? items[items.length - 1].case_id : null, viewer_area: area.data as ViewerArea,
+    items: rows.filter((r) => shown.has(r.case_id)), next: parcels.length > PAGE ? parcels[PAGE - 1] : null, viewer_area: area.data as ViewerArea,
   } }
 }
 
@@ -76,7 +78,13 @@ export async function applyRecoveredUnitAction(
   let call: [string, Record<string, unknown>]
   if (action === 'verify') {
     if (typeof input.product_matches !== 'boolean' || !['intact', 'damaged', 'incomplete'].includes(text(input.condition))) return fail(400, 'invalid_request')
-    call = ['verify_non_pickup_unit', { ...base, p_case: target, p_product_matches: input.product_matches, p_condition: text(input.condition), p_reason: reason }]
+    const piece = [input.line_number, input.item_index]
+    const named = piece.some((v) => v !== undefined)
+    if (named && !piece.every((v) => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 10000)) return fail(400, 'invalid_request')
+    call = ['verify_non_pickup_unit', {
+      ...base, p_case: target, p_product_matches: input.product_matches, p_condition: text(input.condition), p_reason: reason,
+      ...(named ? { p_line: input.line_number, p_item: input.item_index } : {}),
+    }]
   } else if (action === 'reserve') {
     const heldFor = text(input.held_for)
     const hours = input.hours

@@ -15,6 +15,8 @@ import { EXPENSE_CONCEPTS, type CaseLedger, type LinkableOrder, type RecoveredUn
 
 const URL_BASE = "/api/orders/non-pickup/units";
 
+const pieceKey = (row: RecoveredUnitRow) => `${row.case_id}:${row.line_number}:${row.item_index}`;
+
 export function RecoveredUnitsWorkspace() {
   const t = useTranslations("RecoveredUnits");
   const [items, setItems] = useState<RecoveredUnitRow[]>([]);
@@ -48,18 +50,21 @@ export function RecoveredUnitsWorkspace() {
       {state === "ready" && items.length === 0 ? <p role="status" className="text-sm text-muted-foreground">{t("empty")}</p> : null}
       <ul className="space-y-2">
         {items.map((row) => (
-          <li key={row.case_id} className="rounded-lg border border-border bg-card p-3 text-sm">
+          <li key={pieceKey(row)} className="rounded-lg border border-border bg-card p-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="font-medium text-foreground">{row.customer_name} · {row.product}</p>
+                <p className="font-medium text-foreground">
+                  {row.customer_name} · {row.product}
+                  {row.line_quantity > 1 ? ` · ${t("pieceOf", { index: row.item_index, total: row.line_quantity })}` : ""}
+                </p>
                 <p className="text-xs text-muted-foreground">{t(`stage.${row.stage}`)} · {t("originalPrice", { price: soles(row.original_price) })}</p>
               </div>
-              <Button type="button" size="sm" variant="outline" aria-expanded={open === row.case_id}
-                onClick={() => setOpen((current) => (current === row.case_id ? null : row.case_id))}>
-                {open === row.case_id ? t("close") : t("manage")}
+              <Button type="button" size="sm" variant="outline" aria-expanded={open === pieceKey(row)}
+                onClick={() => setOpen((current) => (current === pieceKey(row) ? null : pieceKey(row)))}>
+                {open === pieceKey(row) ? t("close") : t("manage")}
               </Button>
             </div>
-            {open === row.case_id ? <UnitDetail key={row.row_version} row={row} area={area} onDone={() => load(null)} /> : null}
+            {open === pieceKey(row) ? <UnitDetail key={row.row_version} row={row} area={area} onDone={() => load(null)} /> : null}
           </li>
         ))}
       </ul>
@@ -143,7 +148,7 @@ function UnitDetail({ row, area, onDone }: { row: RecoveredUnitRow; area: Viewer
             </select>
           </label>
           <Button type="button" size="sm" disabled={busy || !hasReason || !matches || !condition}
-            onClick={() => void send({ action: "verify", case_id: row.case_id, product_matches: matches === "yes", condition })}>
+            onClick={() => void send({ action: "verify", case_id: row.case_id, line_number: row.line_number, item_index: row.item_index, product_matches: matches === "yes", condition })}>
             {t("verify")}
           </Button>
         </div>
@@ -204,7 +209,7 @@ function UnitDetail({ row, area, onDone }: { row: RecoveredUnitRow; area: Viewer
           </div>
           {orders.map((o) => (
             <label key={o.id} className="flex items-center gap-2 text-foreground">
-              <input type="radio" name={`order-${row.case_id}`} checked={newOrder === o.id} onChange={() => setNewOrder(o.id)} />
+              <input type="radio" name={`order-${pieceKey(row)}`} checked={newOrder === o.id} onChange={() => setNewOrder(o.id)} />
               {o.customer_name} · {o.product} · {soles(o.price)}
             </label>
           ))}
