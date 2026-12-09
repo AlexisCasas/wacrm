@@ -6,20 +6,33 @@
 
 DROP TRIGGER IF EXISTS order_shipments_capture_arrival ON public.order_shipments;
 
--- Phase 3 switches off, in every account
-UPDATE public.late_cancellation_settings SET decisions_enabled = FALSE, execution_enabled = FALSE, requests_enabled = FALSE WHERE decisions_enabled OR execution_enabled OR requests_enabled;
-UPDATE public.logistics_incident_rules SET enabled = FALSE WHERE enabled;
-UPDATE public.logistics_incident_settings SET enabled = FALSE WHERE enabled;
-UPDATE public.logistics_policy_rules SET enabled = FALSE WHERE enabled;
-UPDATE public.logistics_policy_runner_accounts SET enabled = FALSE, engine_rules_enabled = FALSE WHERE enabled OR engine_rules_enabled;
-UPDATE public.non_pickup_case_settings SET enabled = FALSE WHERE enabled;
-UPDATE public.non_pickup_unit_settings SET enabled = FALSE WHERE enabled;
-UPDATE public.order_advance_settings SET enabled = FALSE WHERE enabled;
-UPDATE public.order_cancellation_refund_settings SET recording_enabled = FALSE WHERE recording_enabled;
-UPDATE public.recovery_candidate_settings SET identification_enabled = FALSE WHERE identification_enabled;
-UPDATE public.shalom_no_pickup_settings SET enabled = FALSE WHERE enabled;
-UPDATE public.shalom_pickup_advisor_settings SET enabled = FALSE WHERE enabled;
-UPDATE public.shalom_pickup_notice_settings SET enabled = FALSE, send_enabled = FALSE WHERE enabled OR send_enabled;
+-- Phase 3 switches off, in every account. Only what exists: the deploy may have stopped half way through the migrations.
+DO $$
+DECLARE r RECORD;
+BEGIN
+  FOR r IN SELECT s.t, s.c FROM (VALUES
+      ('late_cancellation_settings', 'decisions_enabled'),
+      ('late_cancellation_settings', 'execution_enabled'),
+      ('late_cancellation_settings', 'requests_enabled'),
+      ('logistics_incident_rules', 'enabled'),
+      ('logistics_incident_settings', 'enabled'),
+      ('logistics_policy_rules', 'enabled'),
+      ('logistics_policy_runner_accounts', 'enabled'),
+      ('logistics_policy_runner_accounts', 'engine_rules_enabled'),
+      ('non_pickup_case_settings', 'enabled'),
+      ('non_pickup_unit_settings', 'enabled'),
+      ('order_advance_settings', 'enabled'),
+      ('order_cancellation_refund_settings', 'recording_enabled'),
+      ('recovery_candidate_settings', 'identification_enabled'),
+      ('shalom_no_pickup_settings', 'enabled'),
+      ('shalom_pickup_advisor_settings', 'enabled'),
+      ('shalom_pickup_notice_settings', 'enabled'),
+      ('shalom_pickup_notice_settings', 'send_enabled')
+    ) s(t, c)
+    JOIN information_schema.columns x ON x.table_schema = 'public' AND x.table_name = s.t AND x.column_name = s.c LOOP
+    EXECUTE format('UPDATE public.%I SET %I = FALSE WHERE %I', r.t, r.c, r.c);
+  END LOOP;
+END $$;
 
 -- a notice of the new type would not fit the old rule: then the wider rule stays, which the previous image tolerates
 DO $$

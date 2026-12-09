@@ -51,6 +51,12 @@ while read -r f; do
     echo "F3_FAILED_MIGRATION_LEAVES_NOTHING=PASS"
   fi
   apply "$f" >/dev/null 2>"$work/err" || { echo "failed: $f"; tail -5 "$work/err"; exit 1; }
+  # stopped half way: the rollback must run with only part of Phase 3 present (tried inside a transaction, then discarded)
+  case "$f" in *20261212000000_*|*20261218000000_*|*20270106000000_*)
+    { echo 'BEGIN;'; cat supabase/release/f3-rollback.sql; echo 'ROLLBACK;'; } | psql_ >/dev/null 2>"$work/err" \
+      || { echo "rollback fails after $f"; tail -5 "$work/err"; exit 1; }
+    echo "F3_ROLLBACK_AFTER_PARTIAL=PASS after $(basename "$f")" ;;
+  esac
 done <<<"$added"
 rows >"$work/rows.after"
 diff "$work/rows.before" "$work/rows.after" || { echo "Phase 3 migrations changed existing rows"; exit 1; }
