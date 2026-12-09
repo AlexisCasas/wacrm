@@ -64,3 +64,21 @@ jobs:
                 }
               }
             }'
+      # R09 stops on a step the database forbids (a message's sender cannot be changed), so its last cases never run. In a throwaway checkout,
+      # drop that one impossible step and run the rest: they must fail closed. The suite in the repository is not touched.
+      - name: R09 without its impossible step
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/r09" HEAD
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/r09/node_modules"
+          t="$RUNNER_TEMP/r09/src/lib/flows/customer-reply.engine.http.test.ts"
+          test "$(grep -c '// reference is not an outbound message' "$t")" = 1
+          sed -i '/\/\/ reference is not an outbound message/d' "$t"
+          sed -i "s/'customer_reply_reference_invalid', 'customer_reply_reference_invalid', 'customer_reply_reference_invalid'/'customer_reply_reference_invalid', 'customer_reply_reference_invalid'/" "$t"
+          bash qa/late-reply/run-regression.sh "$RUNNER_TEMP/r09" "$RUNNER_TEMP/out-r09"
+          node -e '
+            const fs = require("node:fs")
+            const report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/out-r09/customer-reply.json`, "utf8"))
+            const t = report.testResults.flatMap((f) => f.assertionResults).find((a) => a.title.startsWith("R09"))
+            console.log(`R09_WITHOUT_IMPOSSIBLE_STEP=${t.status}`)
+            if (t.status !== "passed") { console.log(t.failureMessages.join("\n").slice(0, 2000)); process.exit(1) }'
