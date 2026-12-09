@@ -57,6 +57,11 @@
       "version": "20270111000000",
       "file": "20270111000000_late_cancellation_execution_and_returns.sql",
       "sha256": "bc65286cf1fd1e898f65b43450c88a7580fff3969ef41675b6f0a2f5b7d61308"
+    },
+    {
+      "version": "20270112000000",
+      "file": "20270112000000_non_pickup_units_per_line.sql",
+      "sha256": "6f7aa52b61cf00eb7ce5635ccc30cc5dca459565590a8a06d31218790609f372"
     }
   ]
 }

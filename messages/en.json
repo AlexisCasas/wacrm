@@ -4249,6 +4249,7 @@
     "more": "Show more"
   },
   "RecoveredUnits": {
+    "pieceOf": "piece {index} of {total}",
     "title": "Returned products",
     "hint": "Verify the received product, hold it for one buyer and prepare the sale proposal.",
     "noSale": "Real sales are disabled: who authorises them is not defined yet.",
@@ -4310,6 +4311,8 @@
       "legal_conditions_pending": "Legal conditions not verified"
     },
     "err": {
+      "unit_required": "Say which piece of the order is being inspected.",
+      "invalid_unit": "That piece does not exist in the order.",
       "generic": "Could not complete the operation",
       "stale_version": "Someone else changed the record: review and try again",
       "return_not_confirmed": "The physical return is not confirmed",

@@ -264,6 +264,13 @@ jobs:
           psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-execution-test.sql
           bash supabase/ci/late-cancellation-execution-concurrency.sh
 
+      - name: Verify recovered products piece by piece (F3-04B / F3-04C)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-unit-lines-test.sql
+
       - name: Verify the hardened detection (F3-01B.1) and that the five concurrent indexes are valid
         shell: bash
         run: |
