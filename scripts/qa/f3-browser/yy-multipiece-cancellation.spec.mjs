@@ -15,6 +15,13 @@ const LATE = '/logistics-audit/late-cancellations'
 
 test.describe.configure({ mode: 'serial' })
 
+// earlier specs end by proving the screens disappear when switched off: switch on again what this one uses
+test.beforeAll(() => {
+  const a = seed.accountA
+  sql(`update public.non_pickup_case_settings set enabled = true where account_id = '${a}';
+       update public.non_pickup_unit_settings set enabled = true where account_id = '${a}';`)
+})
+
 async function as(browser, who) {
   const context = await browser.newContext({ viewport: { width: 1600, height: 950 }, colorScheme: 'dark', locale: 'es-PE' })
   const page = await context.newPage()
