@@ -753,6 +753,17 @@
       ],
       "status": "QA only; not applied to production",
       "note": "SHALOM-VR-11 (QA-02): a voucher superseded by a replacement stays usable as the evidence of the payment that already cites it."
+    },
+    {
+      "new_version": "20270115000009",
+      "new_file": "20270115000009_shalom_voucher_vr_financial_evidence_scope.sql",
+      "sha256": "e0d301a88e3b3a2e1f4ff5bf4104807434a7201d2639023b247e86ac038f9518",
+      "depends_on": [
+        "20261204000019",
+        "20270115000008"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "VR-12 QA-03: only existing historical payment may retain its superseded voucher evidence; reject new payment with superseded or VR-replacement vouchers."
     }
   ]
 }
