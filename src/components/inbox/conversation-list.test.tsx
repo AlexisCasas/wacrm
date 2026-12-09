@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+import { useState } from "react";
 
 import { ConversationList } from "./conversation-list";
 import type { Conversation } from "@/types";
@@ -35,6 +36,11 @@ const h = vi.hoisted(() => ({
   tagsFetchCount: 0,
   paymentRows: [] as { conversation_id: string; expires_at: string }[],
   paymentReads: 0,
+  paymentError: false,
+  // Rows served by id (`.in("id", ...)`), as the payment-pending filter asks for them.
+  byIdRows: [] as Conversation[],
+  normalRows: [] as Conversation[],
+  idRequests: [] as string[][],
   eqCalls: [] as [string, string, unknown][],
   contactSearchRows: [] as Conversation[],
   messageSearchRows: [] as Conversation[],
@@ -54,9 +60,16 @@ vi.mock("@/lib/supabase/client", () => ({
     }),
     from: (table: string) => {
       let source: "normal" | "contact" | "message" = "normal";
+      let requestedIds: string[] | null = null;
       const builder = {
         select: () => builder,
-        in: () => builder,
+        in: (column: string, values: string[]) => {
+          if (table === "conversations" && column === "id") {
+            requestedIds = values;
+            h.idRequests.push(values);
+          }
+          return builder;
+        },
         not: () => builder,
         gt: () => builder,
         eq: (column: string, value: unknown) => {
@@ -83,7 +96,12 @@ vi.mock("@/lib/supabase/client", () => ({
         range: (from: number, to: number) => {
           if (table === "commercial_payment_pending") {
             h.paymentReads++;
+            if (h.paymentError) return Promise.resolve({ data: null, error: { message: "boom" } });
             return Promise.resolve({ data: h.paymentRows.slice(from, to + 1), error: null });
+          }
+          if (requestedIds) {
+            const wanted = new Set(requestedIds);
+            return Promise.resolve({ data: h.byIdRows.filter((row) => wanted.has(row.id)).slice(from, to + 1), error: null });
           }
           // FIX 02: order-phone lookups (table order_confirmations) find nothing here.
           if (table === "order_confirmations") return Promise.resolve({ data: [], error: null });
@@ -96,7 +114,7 @@ vi.mock("@/lib/supabase/client", () => ({
             h.tagsFetchCount++;
             return Promise.resolve({ data: h.tagsCatalog, error: null }).then(resolve);
           }
-          return Promise.resolve({ data: [], error: null }).then(resolve);
+          return Promise.resolve({ data: table === "conversations" ? h.normalRows : [], error: null }).then(resolve);
         },
       };
       return builder;
@@ -109,6 +127,10 @@ beforeEach(() => {
   h.tagsFetchCount = 0;
   h.paymentRows = [];
   h.paymentReads = 0;
+  h.paymentError = false;
+  h.byIdRows = [];
+  h.normalRows = [];
+  h.idRequests = [];
   h.eqCalls = [];
   h.contactSearchRows = [];
   h.messageSearchRows = [];
@@ -699,5 +721,140 @@ describe("ConversationList — commercial payment pending", () => {
     expect(screen.queryByRole("button", { name: "Pago pendiente" })).toBeNull();
     expect(screen.queryByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeNull();
     expect(h.paymentReads).toBe(0);
+  });
+});
+
+describe("ConversationList — \"Pago pendiente\" filter", () => {
+  const chat = (id: string, name: string, extra: Partial<Conversation> = {}) =>
+    conv({ id, contact_id: `ct-${id}`, contact: contact(name), last_message_text: "hola", ...extra });
+  const pending = chat("p1", "Pendiente Uno");
+  const older = chat("p2", "Pendiente Antiguo"); // beyond the first page: only reachable by id
+  const other = chat("o1", "Otro Cliente");
+  const marker = (id: string, ms = 3_600_000) => ({ conversation_id: id, expires_at: new Date(Date.now() + ms).toISOString() });
+
+  // Same contract as the Inbox page: whatever the list loads replaces the conversations it renders.
+  function Harness({ role = "commercial" as const }: { role?: "commercial" | "supervisor" | "logistics" }) {
+    const [rows, setRows] = useState<Conversation[]>([]);
+    return (
+      <ConversationList accountId="acct-1" operationalRole={role} activeConversationId={null}
+        onSelect={() => {}} conversations={rows} onConversationsLoaded={setRows} />
+    );
+  }
+  const choose = async (from: string, to: string) => {
+    fireEvent.click(screen.getByRole("button", { name: from }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: to }));
+  };
+  const start = async () => {
+    render(<Harness />);
+    await screen.findByText("Otro Cliente");
+    await waitFor(() => expect(h.paymentReads).toBeGreaterThan(0));
+  };
+
+  beforeEach(() => {
+    h.normalRows = [pending, other];
+    h.byIdRows = [pending, older, other];
+    h.paymentRows = [marker("p1"), marker("p2")];
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("is the last status option, below Closed", async () => {
+    await start();
+    fireEvent.click(screen.getByRole("button", { name: "filterAll" }));
+    const labels = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    expect(labels).toEqual(["filterAll", "filterUnread", "filterNeedsHuman", "filterOpen", "filterPending", "filterClosed", "filterPaymentPending"]);
+  });
+
+  it("is not offered to a logistics-only user", async () => {
+    render(<Harness role="logistics" />);
+    await screen.findByText("Otro Cliente");
+    fireEvent.click(screen.getByRole("button", { name: "filterAll" }));
+    await screen.findByRole("menuitem", { name: "filterClosed" });
+    expect(screen.queryByRole("menuitem", { name: "filterPaymentPending" })).toBeNull();
+  });
+
+  it("shows only marked chats, loading them by id within the account, then restores the full list", async () => {
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("Pendiente Antiguo")).toBeTruthy();
+    expect(screen.getByText("Pendiente Uno")).toBeTruthy();
+    expect(screen.queryByText("Otro Cliente")).toBeNull();
+    expect(h.idRequests).toEqual([["p1", "p2"]]);
+    expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-1"]);
+    expect(h.eqCalls).toContainEqual(["conversations", "contact.blocked", false]);
+
+    await choose("filterPaymentPending", "filterAll");
+    expect(await screen.findByText("Otro Cliente")).toBeTruthy();
+    expect(screen.queryByText("Pendiente Antiguo")).toBeNull();
+  });
+
+  it("drops an expired marker on its own, without reloading the list", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    h.paymentRows = [marker("p1", 12_000), marker("p2")];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("Pendiente Uno")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.queryByText("Pendiente Uno")).toBeNull();
+    expect(screen.getByText("Pendiente Antiguo")).toBeTruthy();
+    expect(h.idRequests).toHaveLength(1);
+  });
+
+  it("follows the marker poll: a removed marker leaves, a new one is loaded", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    h.paymentRows = [marker("p1")];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("Pendiente Uno")).toBeTruthy();
+
+    h.paymentRows = [marker("p2")];
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(await screen.findByText("Pendiente Antiguo")).toBeTruthy();
+    expect(screen.queryByText("Pendiente Uno")).toBeNull();
+    expect(h.idRequests).toEqual([["p1"], ["p2"]]);
+
+    // An unchanged poll costs no further conversation reads.
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(h.idRequests).toHaveLength(2);
+  });
+
+  it("combines with the search and asks nothing by id while searching", async () => {
+    h.contactSearchRows = [older, other];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    await screen.findByText("Pendiente Antiguo");
+    h.idRequests.length = 0;
+    fireEvent.change(screen.getByRole("textbox", { name: "Buscar conversaciones" }), { target: { value: "cliente antiguo" } });
+    h.contactSearchRows = [chat("p2", "Cliente Antiguo"), chat("o2", "Cliente Antiguo Sin Pago")];
+    expect(await screen.findByText("Cliente Antiguo")).toBeTruthy();
+    expect(screen.queryByText("Cliente Antiguo Sin Pago")).toBeNull();
+    expect(h.idRequests).toEqual([]);
+  });
+
+  it("splits a large set into requests of at most 100 ids", async () => {
+    h.paymentRows = Array.from({ length: 250 }, (_, i) => marker(`m${i}`));
+    h.byIdRows = [chat("m249", "Marcado Final")];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("Marcado Final")).toBeTruthy();
+    expect(h.idRequests.map((ids) => ids.length)).toEqual([100, 100, 50]);
+  });
+
+  it("shows an empty list, not every chat, when nothing is pending", async () => {
+    h.paymentRows = [];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("noConversations")).toBeTruthy();
+    expect(h.idRequests).toEqual([]);
+  });
+
+  it("reports unreadable markers with a retry instead of an empty result", async () => {
+    h.paymentError = true;
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    h.paymentError = false;
+    fireEvent.click(screen.getByRole("button", { name: "retry" }));
+    expect(await screen.findByText("Pendiente Antiguo")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
