@@ -107,3 +107,39 @@ Para cada caso guardar resultado PASS/FAIL, SHA, captura anonimizada, registro S
 6. Si producción avanzó respecto de `df7feaca`, hay que rehacer la integración y repetir este workflow.
 
 **Veredicto:** QA funcional aislado **PASS**. **NO autoriza** merge ni despliegue.
+
+## F. QA-02: destinatario (VR-10) y aislamiento de Pagos (VR-11)
+
+- Misma rama temporal, desde `b0f1b427`. SHA probado `b0d9a4d0e5516fb57b2151a4dd2f63793650da5f`, [ejecución 48199766735](https://github.com/AlexisCasas/wacrm/actions/runs/48199766735). Supabase desechable, datos sintéticos, red cerrada y comprobada, WhatsApp simulado, sin Shalom.
+- La [primera ejecución](https://github.com/AlexisCasas/wacrm/actions/runs/48197551661) (`35726453`) falló: la activación no devolvía `recipient_changed` (código) y `qa02.sql` tenía un error de sintaxis (prueba). Ambos corregidos.
+
+| Comprobación | Resultado |
+|---|---|
+| VR-10 SQL 1-6: formato, roles, motivo y confirmación, autorización caducada, evidencia histórica, candidato sin DNI | **PASS** |
+| VR-10 API 1-4: validación, mismo DNI, DNI distinto, V3, avisos con el DNI nuevo, destino + destinatario | **PASS** |
+| VR-11 SQL 1-3: pago, importe y saldo intactos; pago que cita V1 corregible; V1 sin citar rechazado | **PASS** |
+| VR-11 API 1-2: voucher corregido nunca sugerido; voucher normal sí; comprobante V1 legible | **PASS** |
+| Navegador: DNI, autorización, activación y Pagos sin sugerencia | **PASS** |
+| VRQ-01 a VRQ-18 y embalaje con VR encendido | **PASS** |
+| Regresión frente a `df7feaca` | 0 regresiones (Pagos 217/217); build, typecheck y lint PASS |
+| Fallan igual en producción / omitidas | Las mismas 11 y la misma limitación de QA-01 |
+
+### Comportamiento
+
+- La revisión exige el DNI impreso en el voucher nuevo (8 a 12 dígitos); no se hereda ni se precarga desde V1.
+- Si difiere del vigente: Supervisor, motivo (10-300) y confirmación del cliente, atados a las versiones revisadas. Al activar, V2 y el pedido llevan el DNI nuevo; V1, la autorización y `order_edits` conservan el anterior.
+- Pagos no sugiere un voucher nacido de una corrección.
+- Migraciones nuevas: `000007` y `000008`. Sin variables ni flags nuevos.
+
+### Riesgos residuales (sustituyen los puntos 1 y 2 de la sección E)
+
+1. `000008` toca una función de Pagos (`order_payments_check_evidence`): excepción limitada a un voucher reemplazado por VR **y** ya citado por un pago del mismo pedido. Requiere aceptación del responsable.
+2. La API de Pagos sigue aceptando el id de V2 si se envía explícitamente (regla general sin cambios). Un V1 no citado antes de la corrección ya no se puede vincular.
+3. La edición de pedido existente permite cambiar `order.dni` sin Supervisor. La regla VR compara contra el DNI del voucher vigente.
+4. Si el DNI del pedido y el de V1 ya diferían y se mantiene el de V1, el pedido no se modifica: la diferencia previa persiste en los avisos que usan `order.dni`.
+5. Corregir un error de tipeo del DNI también exige Supervisor. No se admiten pasaportes con letras.
+6. `messages/ko.json` no tiene los textos de VR (ya ocurría en el PR #309).
+7. `000000`-`000008` y la aplicación deben integrarse juntos (`000007` cambia la firma de la revisión).
+8. Siguen vigentes los puntos 3 a 6 de la sección E.
+
+**Veredicto:** **GO para preparar la integración**, sujeto al punto 1. **NO-GO para producción**: no autoriza merge ni despliegue.
