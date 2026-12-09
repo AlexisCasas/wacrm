@@ -151,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [baseline, integration]
+        side: [baseline, integration, oldapp]   # oldapp = production code on the NEW schema (deploy window / image rollback)
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -159,7 +159,10 @@ jobs:
         run: |
           set -euo pipefail
           cp -r scripts/qa/shalom-vr "$RUNNER_TEMP/tools"
-          if [ "${{ matrix.side }}" = baseline ]; then git checkout --detach "$PROD_SHA"; fi
+          mkdir -p "$RUNNER_TEMP/vr" && cp supabase/migrations/202701150000*.sql "$RUNNER_TEMP/vr/"
+          if [ "${{ matrix.side }}" != integration ]; then git checkout --detach "$PROD_SHA"; fi
+          if [ "${{ matrix.side }}" = oldapp ]; then cp "$RUNNER_TEMP"/vr/*.sql supabase/migrations/; fi
+          ls supabase/migrations | tail -3
           git log --oneline -1
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
@@ -222,7 +225,19 @@ jobs:
         with: { name: shalom-vr-qa01-baseline, path: baseline }
       - uses: actions/download-artifact@v4
         with: { name: shalom-vr-qa01-integration, path: integration }
+      - uses: actions/download-artifact@v4
+        with: { name: shalom-vr-qa01-oldapp, path: oldapp }
       - run: node scripts/qa/shalom-vr/compare.mjs
+      - name: Production code on the new schema against production
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          mkdir -p back && cp -r baseline back/baseline && cp -r oldapp back/integration
+          cd back && node ../scripts/qa/shalom-vr/compare.mjs
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: shalom-vr-qa01-regression, path: regression.md }
+        with:
+          name: shalom-vr-qa01-regression
+          path: |
+            regression.md
+            back/regression.md
