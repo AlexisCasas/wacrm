@@ -5,7 +5,7 @@ Requiere aprobación explícita del dueño. Prohibido crear dumps, copias de arc
 ## 1. Qué se entrega
 
 - SHA: el HEAD de `integ/f3-prod-line-20261208` aprobado; la imagen es el artefacto «F3 candidate artifact» **de ese SHA** (verificar `SHA256SUMS`).
-- Línea productiva de partida: `supabase/release/f3-production-line.txt` = `954abdaa` (imagen `wacrm-app:shalom-vr-954abdaa5a00`, IMAGE ID `59b057edbaa9…`; las
+- Línea productiva de partida: `supabase/release/f3-production-line.txt` = `f55601fb` (imagen `wacrm-app:shalom-vr-ocr-f55601fbeef2`, IMAGE ID `56c16482750b…`, desplegada 2026-12-09 05:22Z; antes `954abdaa`; las
   migraciones `20270115000000`–`20270115000010` de Shalom-VR ya están aplicadas). Si producción cambió, parar e integrar de nuevo.
 
 ## 2. Qué NO queda apagado al migrar
