@@ -55,11 +55,11 @@ BEGIN
   RAISE NOTICE 'PASS CASCADE-6: an account with a VR destination change is blocked only by the pre-existing order_edits guard, same as the control';
 
   SELECT * INTO f FROM pg_temp.vr_fixture('limit','reviewed');
-  IF public.review_shalom_voucher_replacement(f.acc,f.sup,f.ord,f.cand,'11223344','LIM1',repeat('D',151),2)->>'reason' IS DISTINCT FROM 'invalid_identifiers'
+  IF public.review_shalom_voucher_replacement(f.acc,f.sup,f.ord,f.cand,'11223344','LIM1',repeat('D',151),'12345678',2)->>'reason' IS DISTINCT FROM 'invalid_identifiers'
      THEN RAISE EXCEPTION '151 accepted by the RPC'; END IF;
   BEGIN UPDATE public.order_voucher_replacement_candidates SET reviewed_destination=repeat('D',151) WHERE id=f.cand; RAISE EXCEPTION '151 accepted by the table';
   EXCEPTION WHEN check_violation THEN NULL; END;
-  IF public.review_shalom_voucher_replacement(f.acc,f.sup,f.ord,f.cand,'11223344','LIM1',repeat('D',150),2)->>'ok' IS DISTINCT FROM 'true'
+  IF public.review_shalom_voucher_replacement(f.acc,f.sup,f.ord,f.cand,'11223344','LIM1',repeat('D',150),'12345678',2)->>'ok' IS DISTINCT FROM 'true'
      THEN RAISE EXCEPTION '150 refused'; END IF;
   RAISE NOTICE 'PASS DEST-150-SQL: 150 accepted, 151 refused by RPC and table';
 END $$;

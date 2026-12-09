@@ -409,6 +409,10 @@ test('UI-01 browser: upload, review, authorize destination, activate and send V2
   await form.getByLabel('Código Shalom').fill(g.code)
   await expect(form.getByLabel('Destino del nuevo voucher')).toHaveAttribute('maxlength', '150')
   await form.getByLabel('Destino del nuevo voucher').fill('Chiclayo')
+  // never prefilled from V1, and the review cannot be saved without it
+  await expect(form.getByLabel('DNI del destinatario')).toHaveValue('')
+  await expect(form.getByRole('button', { name: 'Guardar revisión' })).toBeDisabled()
+  await form.getByLabel('DNI del destinatario').fill('12345678')
   await form.getByRole('button', { name: 'Guardar revisión' }).click()
   await expect(section.getByText('Un Supervisor debe autorizar el cambio de destino antes de activar V2.')).toBeVisible({ timeout: 30_000 })
   await expect(section.getByRole('button', { name: 'Activar V2' })).toHaveCount(0)

@@ -21,7 +21,7 @@ for (const line of read(`${dir}/steps.txt`)) { const [name, status] = line.split
 
 const ids = Array.from({ length: 18 }, (_, i) => `VRQ-${String(i + 1).padStart(2, '0')}`)
 const covers = (title, id) => title.replace(/-/g, '').includes(id.replace(/-/g, ''))
-const out = ['# SHALOM-VR QA-01', '', `SHA \`${process.env.GITHUB_SHA ?? 'local'}\``, '', '| Caso | Resultado | Pruebas |', '|---|---|---|']
+const out = ['# SHALOM-VR QA-01 + QA-02', '', `SHA \`${process.env.GITHUB_SHA ?? 'local'}\``, '', '| Caso | Resultado | Pruebas |', '|---|---|---|']
 for (const id of ids) {
   const hit = rows.filter((r) => covers(r.title, id))
   out.push(`| ${id} | ${!hit.length ? 'SIN EVIDENCIA' : hit.every((r) => r.status === 'PASS') ? 'PASS' : 'FAIL'} | ${hit.filter((r) => r.status === 'PASS').length}/${hit.length} |`)

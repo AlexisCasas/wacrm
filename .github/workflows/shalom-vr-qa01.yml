@@ -1,4 +1,4 @@
-name: SHALOM-VR QA-01
+name: SHALOM-VR QA-01 + QA-02
 
 # GitHub-hosted runners only: disposable loopback Supabase, synthetic data, no repository secret, no PR, no deploy.
 # After the install/build phase the network is closed (scripts/qa/shalom-vr/egress.sh) and PROVEN closed; no test runs unless that proof passes.
@@ -78,7 +78,7 @@ jobs:
         run: |
           set -uo pipefail
           rc=0
-          for f in supabase/ci/shalom-voucher-replacement-staging.sql supabase/ci/shalom-voucher-replacement-direct-ready.sql scripts/qa/shalom-vr/cascade.sql; do
+          for f in supabase/ci/shalom-voucher-replacement-staging.sql supabase/ci/shalom-voucher-replacement-direct-ready.sql scripts/qa/shalom-vr/cascade.sql scripts/qa/shalom-vr/qa02.sql; do
             if bash scripts/qa/shalom-vr/egress.sh run psql "$QA_DB_URL" -X -v ON_ERROR_STOP=1 -f "$f" 2>&1 | tee -a qa-results/sql.log; then
               echo "$f|PASS" >> qa-results/steps.txt
             else echo "$f|FAIL" >> qa-results/steps.txt; rc=1; fi
@@ -113,6 +113,7 @@ jobs:
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE && VR_GATES=preview-write VR_RUN=gate-write pw gates.spec.mjs
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE && VR_GATES=preview-write-activate VR_RUN=gate-activate pw gates.spec.mjs
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=matrix pw matrix.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=qa02 pw qa02.spec.mjs
           bash scripts/qa/olva-fix01/stop-server.sh
           cp "$META_MOCK_LOG" qa-results/meta-mock.jsonl || true
           exit $rc

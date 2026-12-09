@@ -78,8 +78,10 @@ export async function preview(page, orderId) {
   expect(r.status(), await r.text()).toBe(200)
   return r.json()
 }
-export const review = (page, orderId, candidateId, { number, code, destination = 'Lima', version = 1 }) =>
-  action(page, orderId, candidateId, { action: 'review', number, code, destination, expected_version: version })
+export const review = (page, orderId, candidateId, { number, code, destination = 'Lima', dni = '12345678', version = 1 }) =>
+  action(page, orderId, candidateId, { action: 'review', number, code, destination, dni, expected_version: version })
+export const authorizeRecipient = async (page, orderId, candidateId, extra = {}, override) =>
+  action(page, orderId, candidateId, { action: 'authorize_recipient', ...(override ?? await versions(page, orderId, candidateId)), reason: 'Cliente pide que recoja un familiar', customer_confirmed: true, ...extra })
 
 export async function versions(page, orderId, candidateId) {
   const p = await preview(page, orderId)
@@ -91,12 +93,12 @@ export const authorizeDestination = async (page, orderId, candidateId, extra = {
   action(page, orderId, candidateId, { action: 'authorize_destination', ...(override ?? await versions(page, orderId, candidateId)), reason: 'Cliente pidió otra agencia por teléfono', customer_confirmed: true, ...extra })
 
 /** Stage + manual review; returns the candidate and the new guide. */
-export async function candidate(page, orderId, { reason = 'not_found', destination = 'Lima', label = 'v2', g = guide() } = {}) {
+export async function candidate(page, orderId, { reason = 'not_found', destination = 'Lima', dni = '12345678', label = 'v2', g = guide() } = {}) {
   const bytes = jpeg(label)
   const s = await stage(page, orderId, { reason, bytes, name: `voucher-${label}.jpg` })
   expect(s.status(), await s.text()).toBe(201)
   const id = (await s.json()).candidate.id
-  const r = await review(page, orderId, id, { ...g, destination })
+  const r = await review(page, orderId, id, { ...g, destination, dni })
   expect(r.status(), await r.text()).toBe(200)
   return { id, bytes, ...g }
 }
@@ -111,6 +113,7 @@ export const snapshot = (orderId) => JSON.parse(sql(`select jsonb_build_object(
   'edits',(select count(*) from public.order_edits where order_id='${orderId}'),
   'activations',(select count(*) from public.order_voucher_replacement_activations where order_id='${orderId}'),
   'authorizations',(select count(*) from public.order_voucher_destination_authorizations where order_id='${orderId}'),
+  'recipient_authorizations',(select count(*) from public.order_voucher_recipient_authorizations where order_id='${orderId}'),
   'dispatches',(select coalesce(jsonb_agg(jsonb_build_object('doc',voucher_document_id,'kind',kind,'status',status) order by created_at,id),'[]'::jsonb) from public.order_customer_template_dispatches where order_id='${orderId}'))`))
 
 export const evidence = (testInfo, name, value) => testInfo.attach(name, { body: JSON.stringify(value, null, 2), contentType: 'application/json' })

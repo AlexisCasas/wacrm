@@ -64,7 +64,7 @@ race "$(activate_sql)" "SELECT public.withdraw_shalom_voucher_replacement('$acc'
 check VRQ-11 "withdraw racing an activation waits and is refused (candidate_closed)" bash -c "grep -q candidate_closed '$tmp/b' && [ $waited -ge 1500 ]"
 
 fixture "review-race"
-race "SELECT public.review_shalom_voucher_replacement('$acc','$sup','$ord','$cand','55667788','NEW1','Lima',2)::text;" "$(activate_sql)"
+race "SELECT public.review_shalom_voucher_replacement('$acc','$sup','$ord','$cand','55667788','NEW1','Lima','12345678',2)::text;" "$(activate_sql)"
 check VRQ-11 "activation with the version read before a concurrent re-review is refused (stale)" bash -c "grep -q '\"stale\"' '$tmp/b' && [ $waited -ge 1500 ]"
 
 exit "$fail"
