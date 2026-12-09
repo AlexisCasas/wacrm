@@ -77,7 +77,7 @@ test('OCR-01 browser: the worker reads the new voucher, corrects it and saves; V
   await expect.poll(() => counts(orderId).candidate?.reviewed, { timeout: 30_000 }).toBe(true)
   const after = counts(orderId)
   expect(after.candidate).toMatchObject({ status: 'pending_review', reviewed: true, number: g.number })
-  expect(after.docs.map((x) => `${x.v}:${x.s}`)).toEqual(['1:validated', '2:pending_review'])
+  expect(after.docs.map((x) => `${x.v}:${x.s}`)).toEqual(['1:validated']) // the candidate lives in its own table; V2 becomes a document only on activation
   expect(after.activations).toBe(0)
   expect(after.dest_auth + after.recipient_auth).toBe(0)
   expect(after.docs.some((x) => x.ocr)).toBe(false) // OCR output is never persisted
