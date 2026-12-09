@@ -4,7 +4,7 @@
 SELECT 'function ' || p.oid::regprocedure || ' ' || md5(pg_get_functiondef(p.oid)) || ' ' || coalesce(p.proacl::text, '')
   FROM pg_proc p JOIN f3_before.objects b ON b.kind = 'function' AND b.name = p.oid::regprocedure::text
 UNION ALL
-SELECT 'trigger ' || c.relname || ' ' || t.tgname || ' ' || md5(pg_get_triggerdef(t.oid)) || ' ' || t.tgenabled
+SELECT 'trigger ' || c.relname || ' ' || t.tgname || ' ' || md5(pg_get_triggerdef(t.oid)) || ' ' || t.tgenabled::text
   FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN f3_before.objects b ON b.kind = 'table' AND b.name = c.oid::regclass::text WHERE NOT t.tgisinternal
 UNION ALL
 SELECT 'constraint ' || c.relname || ' ' || k.conname || ' ' || pg_get_constraintdef(k.oid)
