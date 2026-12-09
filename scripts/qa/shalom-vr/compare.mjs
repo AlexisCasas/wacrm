@@ -15,7 +15,7 @@ const load = (side) => {
 const base = load('baseline'); const head = load('integration')
 const areas = [['Comercial', /commercial|payment-pending|pipeline|confirmed|contacts|inbox|quick-repl/i], ['Flows', /flows?\b|\/flows\/|automation/i], ['WhatsApp', /whatsapp|webhook|template|broadcast|calling/i],
   ['Pagos', /payment/i], ['Embalaje', /packaging|pack-skip/i], ['Tracking', /shalom|shipment|tracking|olva|carrier/i], ['Total', /./]]
-const out = ['# Regresión: producción (df7feaca) vs integración', '', '| Área | Producción pasa/total | Integración pasa/total | Regresiones |', '|---|---|---|---|']
+const out = [`# Regresión: producción (${(process.env.PROD_SHA ?? '').slice(0, 8)}) vs comparado`, '', '| Área | Producción pasa/total | Integración pasa/total | Regresiones |', '|---|---|---|---|']
 const regressions = [...base].filter(([k, s]) => s === 'passed' && head.get(k) !== 'passed').map(([k]) => k)
 const fresh = [...head].filter(([k, s]) => !base.has(k) && s === 'failed').map(([k]) => k)
 const pass = (m, re) => { const e = [...m].filter(([k]) => re.test(k)); return `${e.filter(([, s]) => s === 'passed').length}/${e.length}` }
