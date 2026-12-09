@@ -67,4 +67,33 @@ fixture "review-race"
 race "SELECT public.review_shalom_voucher_replacement('$acc','$sup','$ord','$cand','55667788','NEW1','Lima','12345678',2)::text;" "$(activate_sql)"
 check VRQ-11 "activation with the version read before a concurrent re-review is refused (stale)" bash -c "grep -q '\"stale\"' '$tmp/b' && [ $waited -ge 1500 ]"
 
+# ---- VR-12: payment evidence against a concurrent replacement (the activation holds the Payments lock of the order)
+pay_fixture() { fixture "$1"; q -c "UPDATE public.order_payment_settings SET activated_at='2020-01-01',balance_trusted_since='2000-01-01' WHERE account_id='$acc';
+  INSERT INTO public.order_financials(order_id,account_id) VALUES('$ord','$acc') ON CONFLICT DO NOTHING;"; }
+register_sql() { printf "SELECT public.register_order_payment('%s','%s','%s','%s','4','advance','Yape',NULL,now(),'%s',NULL)::text;" "$acc" "$sup" "$ord" "$1" "$2"; }
+correct_sql() { printf "SELECT public.correct_order_payment('%s','%s','%s',2,'ajuste concurrente','%s','%s','advance','Yape',NULL,'2026-01-02',%s,NULL)::text;" "$acc" "$sup" "$pay" "$1" "$2" "'$doc'"; }
+historical() { pay_fixture "$1"; q -c "$(register_sql "h-$ord" "$doc")" >/dev/null; pay="$(q -c "SELECT id FROM public.order_payments WHERE order_id='$ord'")"
+  q -c "SELECT public.confirm_order_payment('$acc','$sup','$pay',1)" >/dev/null; q -c "$(activate_sql)" >/dev/null; }
+live() { count "SELECT count(*)||'/'||coalesce(sum(amount),0)::numeric(12,2) FROM public.order_payments WHERE order_id='$ord' AND status IN ('recorded','confirmed')"; }
+
+pay_fixture "pay-activate-first"
+race "$(activate_sql)" "$(register_sql "n-$ord" "$doc")"
+check F-01 "replacement commits first: a new payment citing V1 waits and is rejected" bash -c "grep -q invalid_evidence '$tmp/b' && [ $waited -ge 1500 ] && [ $(live) = 0/0.00 ]"
+pay_fixture "pay-activate-first-v2"
+race "$(activate_sql)" "$(register_sql "n-$ord" "$cand")"
+check F-02 "a new payment citing V2 while it is being activated is rejected" bash -c "grep -q invalid_evidence '$tmp/b' && [ $waited -ge 1500 ] && [ $(live) = 0/0.00 ]"
+pay_fixture "pay-register-first"
+race "$(register_sql "n-$ord" "$doc")" "$(activate_sql)"
+check F-03 "payment citing V1 commits first: the replacement waits, succeeds and the payment keeps V1" \
+  bash -c "grep -q '\"changed\": true' '$tmp/b' && [ $waited -ge 1500 ] && [ $(live) = 1/4.00 ]"
+historical "pay-two-corrections"
+race "$(correct_sql "c1-$ord" 5)" "$(correct_sql "c2-$ord" 6)"
+check F-03 "two corrections of the historical payment: one applies, the other is stale" bash -c "grep -q '\"stale\"' '$tmp/b' && [ $waited -ge 1500 ] && [ $(live) = 1/5.00 ]"
+historical "pay-double-click"
+race "$(correct_sql "c1-$ord" 5)" "$(correct_sql "c1-$ord" 5)"
+check F-03 "double click on the same correction: one applies, the second is a replay" bash -c "grep -q '\"changed\": false' '$tmp/b' && [ $waited -ge 1500 ] && [ $(live) = 1/5.00 ]"
+historical "pay-reuse-during-correction"
+race "$(correct_sql "c1-$ord" 5)" "$(register_sql "n-$ord" "$doc")"
+check F-04 "a new payment trying to take V1 during its correction is rejected" bash -c "grep -q invalid_evidence '$tmp/b' && [ $waited -ge 1500 ] && [ $(live) = 1/5.00 ]"
+
 exit "$fail"

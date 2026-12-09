@@ -764,6 +764,16 @@
       ],
       "status": "QA only; not applied to production",
       "note": "VR-12 QA-03: only existing historical payment may retain its superseded voucher evidence; reject new payment with superseded or VR-replacement vouchers."
+    },
+    {
+      "new_version": "20270115000010",
+      "new_file": "20270115000010_shalom_voucher_vr_correct_payment_alias.sql",
+      "sha256": "35246d4a3e373003a8992ad948fa60d39e0d708113deed29fecc2f2edc6ee049",
+      "depends_on": [
+        "20270115000009"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "VR-13 QA-03: fixes the alias collision of 000009 that broke every payment correction; apply both in one transaction."
     }
   ]
 }

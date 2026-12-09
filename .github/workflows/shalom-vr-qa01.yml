@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PROD_SHA: df7feaca
+  PROD_SHA: 0e66686c5091933f7ad81fdd46f8d49eca12a5fb
   PR309_SHA: 74daaf16e41dacaf6a3a936ba74e907d39fe6e6c
   NODE_OPTIONS: --experimental-websocket
   ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
@@ -42,11 +42,16 @@ jobs:
           edited="$(git diff --name-only --diff-filter=DMRT "$PR309_SHA" HEAD -- supabase/migrations)"
           [ -z "$edited" ] || { echo "existing migrations edited: $edited" >&2; exit 1; }
           node scripts/release/migration-ledger.cjs verify
-      - name: Disposable Supabase with every migration applied from scratch
+      - name: Disposable Supabase like production (VR migrations held back, then applied over mixed table ownership)
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          held="$RUNNER_TEMP/vr"; mkdir -p "$held" qa-results
+          mv supabase/migrations/202701150000*.sql "$held/"
           printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
           supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          cp "$held"/202701150000*.sql supabase/migrations/
+          [ -z "$(git status --porcelain -- supabase/migrations)" ]
           eval "$(supabase status -o env)"
           case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
           {
@@ -61,7 +66,6 @@ jobs:
       - name: Tools and production build (before the network is closed)
         run: |
           set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
           npm run build
           npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
           npx playwright install --with-deps chromium
@@ -73,12 +77,18 @@ jobs:
           bash scripts/qa/shalom-vr/egress.sh lock
           bash scripts/qa/shalom-vr/egress.sh prove 2>&1 | tee qa-results/egress.txt
           echo "Aislamiento de red demostrado|PASS" >> qa-results/steps.txt
+      - name: Apply VR over production-like table ownership
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-vr/egress.sh run bash scripts/qa/shalom-vr/prod-ownership.sh "$RUNNER_TEMP/vr" 2>&1 | tee qa-results/ownership.txt
+          echo "Aplicacion sobre propietarios como produccion|PASS" >> qa-results/steps.txt
       - name: SQL - VR suites, cascade and destination limit
         if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
         run: |
           set -uo pipefail
           rc=0
-          for f in supabase/ci/shalom-voucher-replacement-staging.sql supabase/ci/shalom-voucher-replacement-direct-ready.sql scripts/qa/shalom-vr/cascade.sql scripts/qa/shalom-vr/qa02.sql scripts/qa/shalom-vr/qa03.sql; do
+          for f in supabase/ci/shalom-voucher-replacement-staging.sql supabase/ci/shalom-voucher-replacement-direct-ready.sql scripts/qa/shalom-vr/cascade.sql scripts/qa/shalom-vr/qa02.sql scripts/qa/shalom-vr/qa03.sql scripts/qa/shalom-vr/qa03-audit.sql; do
             if bash scripts/qa/shalom-vr/egress.sh run psql "$QA_DB_URL" -X -v ON_ERROR_STOP=1 -f "$f" 2>&1 | tee -a qa-results/sql.log; then
               echo "$f|PASS" >> qa-results/steps.txt
             else echo "$f|FAIL" >> qa-results/steps.txt; rc=1; fi
@@ -114,6 +124,7 @@ jobs:
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE && VR_GATES=preview-write-activate VR_RUN=gate-activate pw gates.spec.mjs
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=matrix pw matrix.spec.mjs
           bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=qa02 pw qa02.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=qa03 pw qa03.spec.mjs
           bash scripts/qa/olva-fix01/stop-server.sh
           cp "$META_MOCK_LOG" qa-results/meta-mock.jsonl || true
           exit $rc
