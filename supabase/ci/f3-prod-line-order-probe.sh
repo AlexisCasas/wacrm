@@ -2,7 +2,7 @@
 # Fase 3 · migration order against the CURRENT production line (disposable GitHub Actions database only; synthetic data).
 # f3-migration-order-probe.sh describes production as of 759305fb. Since then production received 20261223..20261230, CPU-01/02,
 # and files that live only in other branches. This probe rebuilds that set (each file checked against the checksum recorded when
-# it was applied), then adds the 25 Phase 3 files and verifies:
+# it was applied; since 09/12 that includes the Shalom-VR files 20270115*, which are in production), then adds the 25 Phase 3 files and verifies:
 #   1. they apply on top of production (as `postgres`; a file needing `supabase_admin` is reported);
 #   2. they change nothing the production line changed after the Olva line, and drop no production object;
 #   3. production-then-F3 and F3-then-production give the same schema (order independence), with and without the pending PR migration;
@@ -44,7 +44,18 @@ e74526a2e7cdb8d1493898837375233168ea2459b7f8d22218c4081b6d8416ae - $mig/20261226
 b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8 - $mig/20261230000001_customer_template_reconcile.sql
 dea6140df89921a2dc98f6191612bc9306e79105ee45b0d5b60d7b833b8883bc - $mig/20261231000001_shalom_voucher_direct_hardening.sql
 34fe0890f2b663d5ffc85f63b5d2180da32ad525c692c9d91763203abb2366a9 - $mig/20261231000000_manual_packaging_confirm_without_whatsapp.sql
-160296e55dbb9e2c43ff3e596055319dcb2a23e8c081a2935692939998ca1538 - $mig/20261231000002_olva_receipt_meta_delivery_guard.sql"
+160296e55dbb9e2c43ff3e596055319dcb2a23e8c081a2935692939998ca1538 - $mig/20261231000002_olva_receipt_meta_delivery_guard.sql
+6a7b47fb5ac1a135ba7eb3266d3675fb4d21c9131af05c9c9956faea19e57f39 - $mig/20270115000000_shalom_voucher_replacement_staging.sql
+1bf5d297b203f30c197af878d478d4fd47a533360cfdd06bb0bad255b62caf38 - $mig/20270115000001_shalom_voucher_replacement_review.sql
+57d9baee2b61370134b676a1f161ffa46be886e1969c605c68dca3345ed799ca - $mig/20270115000002_shalom_voucher_replacement_activation.sql
+9b3871c10ca88f3ac6685bf2ba4c62b7efcee2f79ab6cf9d4417abb2238bd1bb - $mig/20270115000003_shalom_voucher_destination_approval.sql
+d28e05ac77e34913eb1d6468a9afc79f0649ccb243acd950aece377405918c8f - $mig/20270115000004_shalom_voucher_send_race_guard.sql
+28072ba3fd75b0c47878b755faa8c08d732454f7066c273549b8d61d80b58f0d - $mig/20270115000005_shalom_voucher_vr_audit_cascade_destination_length.sql
+200abfcc4940acabba39a518f4cd07c67a448ffe7c4e93e6b55bdd724cd35768 - $mig/20270115000006_shalom_voucher_vr_keep_reviewed_dni.sql
+0a8a1a6ee495f4373aa29134e784b079ca4ffa371dfaa553dbb2ded8167c6dd7 - $mig/20270115000007_shalom_voucher_vr_recipient_dni.sql
+68e23eb999efa2702325aa43f03589a8edb3ca8fefd5b87ed2b94651afe69f1f - $mig/20270115000008_shalom_voucher_vr_payment_evidence_history.sql
+e0d301a88e3b3a2e1f4ff5bf4104807434a7201d2639023b247e86ac038f9518 - $mig/20270115000009_shalom_voucher_vr_financial_evidence_scope.sql
+9cebf2058340969dc7f7093b979fd233e5da9b2fb6d003862121cd4e6bd93b43 - $mig/20270115000010_shalom_voucher_vr_correct_payment_alias.sql"
 
 n=0
 while read -r sum rev path; do
@@ -59,7 +70,7 @@ echo "PRODUCTION_OVERLAY=$n files, checksums match the applied records"
 git show "$PARITY:$mig/20261231000010_shalom_historical_exclude_admin_closed.sql" >"$work/pending/20261231000010_parity_305.sql"
 git show "$CPU:scripts/qa/cpu-baseline/overlay/ownership.sql" >"$work/ownership.sql"
 
-f3_files="$(ls "$mig" | awk -F_ '($1 >= "20261208000000" && $1 <= "20261218999999") || $1 >= "20270101000000"')"
+f3_files="$(ls "$mig" | awk -F_ '($1 >= "20261208000000" && $1 <= "20261218999999") || ($1 >= "20270101000000" && $1 <= "20270112999999")')"
 [[ "$(wc -l <<<"$f3_files")" == "25" ]] || fail "expected 25 Phase 3 migrations, found $(wc -l <<<"$f3_files")"
 for f in $f3_files; do cp "$mig/$f" "$work/f3/$f"; done
 

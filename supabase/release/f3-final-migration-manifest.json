@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "scope": "phase-three-final",
-  "note": "Additive, every account OFF by default. Not applied to any environment; needs its own production approval. Numbered after the production line (max 20261231000010).",
+  "note": "Additive, every account OFF by default. Not applied to any environment; needs its own production approval. Numbered 20261208..20270112, i.e. BEFORE the Shalom-VR files 20270115* already applied in production (no ledger: applied file by file with psql).",
   "migrations": [
     {
       "version": "20270101000000",
