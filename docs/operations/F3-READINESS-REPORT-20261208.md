@@ -164,3 +164,14 @@ Ninguno tiene pantalla de activación.
 - La integración incorpora el cambio productivo `df7feaca` (lote de Shalom).
 - Sin verificar: estado de las plantillas en Meta, entrega real, coste con datos reales, UAT.
 - **NO-GO** se mantiene.
+
+## 14. Cierre técnico y veredicto (09/12/2026): **NO-GO**
+
+- Migración `20270111000000` (Fase 3 pasa a 24): ejecución de anulación tardía aprobada, retorno de paquetes de pedidos anulados y búsqueda de
+  candidatos a pedido. Aditiva para producción, todo apagado, no aplicada en ningún entorno real.
+- Los dos contratos que exigían «nada identifica candidatos» pasan a exigir **un solo** llamador, accionado por una persona, sin cron.
+- Línea productiva integrada: `0e66686c` (filtro «Pago pendiente», sin modificarlo).
+- **QA integral aislado: no ejecutado.** No hay entorno utilizable: la VPS es la productiva (carga 13,6 el 09/12), `parity-qa` tiene datos reales.
+- **Recuperación: no demostrada.** El respaldo de base más reciente es `pr188-predeploy-20261130T203847Z/postgres.dump` (30/11), anterior a las
+  migraciones aplicadas desde entonces. Se pidió no crear respaldos. El rollback de imagen existe (contenedor anterior conservado); no cubre la base.
+- **Sin verificar:** esquema productivo real frente al repositorio, variables productivas y plantillas de Meta (consultas no autorizadas).
