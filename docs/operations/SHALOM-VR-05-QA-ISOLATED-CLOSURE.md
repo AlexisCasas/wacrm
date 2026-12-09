@@ -1,6 +1,6 @@
 # SHALOM-VR-05 — Protocolo de cierre en QA aislado (NO producción)
 
-**Estado:** procedimiento preparado, **no ejecutado en la VPS**. Fuente de cambios: PR #309 (rama `feat/shalom-voucher-replacement-isolated-20261208`). No sustituye la aprobación para integración ni producción.
+**Estado:** **QA-01 ejecutado en GitHub Actions el 08–09/12/2026 (sección E)**; **no ejecutado en la VPS**. Fuente de cambios: PR #309 (rama `feat/shalom-voucher-replacement-isolated-20261208`). No sustituye la aprobación para integración ni producción.
 
 ## Hallazgo y regla de entrada
 
@@ -35,7 +35,7 @@ Si cualquier comprobación no puede demostrarse, registrar `QA_VPS_NO_GO` y dete
 ## B. Preparación limitada a una pila QA realmente aislada
 
 Solo después del preflight y de la autorización específica para trabajar en ese QA:
-1. Congelar el SHA y comparar código, migraciones `20270115000000..03` y checksums con el PR #309.
+1. Congelar el SHA y comparar código, migraciones `20270115000000..20270115000006` y checksums: `000000..000004` (VR-01 a VR-06) vienen del PR #309; `000005` (VR-07) y `000006` (VR-08) existen solo en la rama QA.
 2. Base vacía o sintética, cuenta QA, usuarios con roles Supervisor/Logística/Comercial, pedidos y dos vouchers **sintéticos**; nunca duplicar chats, DNI ni pagos reales.
 3. Habilitar los interruptores de reemplazo, activación y cambio de destino **únicamente en esa aplicación/base QA**; guardar evidencia de que en producción siguen apagados. Los valores de entorno son `WACRM_SHALOM_VOUCHER_REPLACEMENT_PREVIEW`, `WACRM_SHALOM_VOUCHER_REPLACEMENT_WRITE_ENABLED`, `WACRM_SHALOM_VOUCHER_REPLACEMENT_ACTIVATE_ENABLED` y `WACRM_SHALOM_VOUCHER_DESTINATION_CHANGE_ENABLED`, más los flags de cuenta. Nunca copiar secretos productivos.
 4. Verificar que el entorno QA no tiene egress de envío a Meta ni cron real de Shalom. Se prueban transiciones internas y datos ficticios.
@@ -58,7 +58,7 @@ Solo después del preflight y de la autorización específica para trabajar en e
 | VRQ-12 | En tránsito, destino, entregado, cerrado, cancelado, mensaje `sending/uncertain` | Siempre bloqueado; no se resetea tracking. |
 | VRQ-13 | Guía duplicada / archivo V2 ausente o alterado / cuenta equivocada | Rechazo seguro sin cambiar V1. |
 | VRQ-14 | Aviso histórico `sent` de V1 y nueva comunicación de V2 pendiente | El aviso V1 se conserva como prueba; no se falsifica `sent` para V2 ni se manda plantilla automáticamente. |
-| VRQ-17 | Preparar manualmente el envío del voucher V2/V3 vigente con V1 ya notificado | El claim SQL selecciona exclusivamente el voucher vigente, crea un único registro nuevo `claimed`; el doble clic se rechaza; V1 permanece `sent` y el estado Procesado no retrocede. No enviar a Meta durante QA sintético. |
+| VRQ-17 | Preparar manualmente el envío del voucher V2/V3 vigente con V1 ya notificado | El claim SQL selecciona exclusivamente el voucher vigente, crea un único registro nuevo; el doble clic se rechaza; V1 permanece `sent` y el estado no retrocede. El archivo enviado es el vigente. Meta siempre simulado: ningún envío real en QA. |
 | VRQ-18 | Un claim tardío intenta usar V2 cuando V3 ya es vigente | El trigger de cuenta opt-in toma el bloqueo logístico y rechaza la fila `claimed`/`sending` del voucher obsoleto; no hay comunicación Meta, no cambia el pedido, ni se altera la evidencia histórica. |
 | VRQ-15 | Pantalla y API con permisos deshabilitados o denegados | Ocultan acciones y rechazan operaciones de un usuario no autorizado. |
 | VRQ-16 | Cambio que exige también agencia, departamento o tarifa | **NO-GO funcional**: no efectuar cambios implícitos; obtener definición y autorización específicas. |
@@ -74,3 +74,36 @@ Para cada caso guardar resultado PASS/FAIL, SHA, captura anonimizada, registro S
 - Confirmación de que no se tocaron Comercial, Flows, Caddy, producción ni cuentas reales.
 
 **GO para cerrar QA funcional** solo con aislamiento comprobado, matriz aprobada y sin bloqueos abiertos. **GO productivo** requiere decisión explícita adicional, reconciliación con la base de producción, revisión de riesgos operativos, procedimiento de reversión y ventana controlada. Este protocolo no autoriza merge ni despliegue.
+
+## E. QA-01 en GitHub Actions (resultado)
+
+- Rama temporal `qa/shalom-vr-qa01-20261208`, sin PR. Base `df7feaca` (producción al 08/12) + merge de `74daaf16` (PR #309), **sin conflictos ni diferencias de integración**.
+- Workflow `.github/workflows/shalom-vr-qa01.yml`, [ejecución 48193377480](https://github.com/AlexisCasas/wacrm/actions/runs/48193377480), SHA probado `1c49e28280cd416414bb57f137f4092b1eabdc4a`. Supabase desechable, datos sintéticos, sin secretos del repositorio.
+- Red: cerrada tras instalar y compilar, y **comprobada antes de cualquier prueba** (Meta, internet y salida de contenedores rechazados por firewall; hosts Shalom inalcanzables; sin variables Shalom). WhatsApp simulado.
+
+| Resultado | Detalle |
+|---|---|
+| VRQ-01 a VRQ-18 | **PASS** (79/79 comprobaciones, incluidas SQL, API, Storage, navegador y dos sesiones de base de datos) |
+| Embalaje en navegador con VR encendido | PASS 3/3 |
+| Regresión frente a `df7feaca` | 0 regresiones; build, typecheck y lint PASS en ambos |
+| Fallan igual en producción | 11: 10 pruebas (`manual-receipt-resolution`, `customer-message` día 15) y `dispatch-ledger-test.sql` |
+| No ejecutadas | 230 pruebas que la suite omite por requerir entorno propio (entre ellas motor de Flows por HTTP, estado de webhook, Sheets, audio) |
+
+### Correcciones hechas en la rama QA (no están en el PR #309)
+
+| ID | Defecto | Corrección |
+|---|---|---|
+| VR-07 | La auditoría de autorización de destino impedía borrar en cascada pedido/cuenta; la revisión admitía 200 caracteres y el pedido 150 | Migración `000005`; límite 150 en API y pantalla. La auditoría sigue sin admitir `UPDATE` ni borrado directo |
+| VR-08 | V2/V3 perdía el DNI revisado en V1: el envío fallaba (`voucher_data_incomplete`) si el pedido no tenía DNI propio | Migración `000006` |
+| VR-09 | Tras enviar V2 la tarjeta seguía diciendo «pendiente de envío» hasta reabrir el pedido | La tarjeta vuelve a leer cuando cambia el panel |
+
+### Riesgos residuales
+
+1. La revisión del candidato no pide DNI: V2 conserva el de V1. Si el voucher corregido es para otro destinatario, no hay dónde cambiarlo.
+2. V2 queda sin pago asociado, así que Pagos puede volver a sugerirlo como comprobante aunque V1 ya esté registrado. Visto en el código; no probado.
+3. Una cuenta con cualquier edición de pedido no se puede borrar (guard de `order_edits`, previo a VR; no se cambió).
+4. Migraciones probadas desde una base vacía, no sobre una copia de los datos productivos.
+5. Sin prueba contra Meta ni Shalom reales; navegador solo Chromium.
+6. Si producción avanzó respecto de `df7feaca`, hay que rehacer la integración y repetir este workflow.
+
+**Veredicto:** QA funcional aislado **PASS**. **NO autoriza** merge ni despliegue.
