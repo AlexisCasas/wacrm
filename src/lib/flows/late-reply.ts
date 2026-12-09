@@ -72,6 +72,8 @@ export type LateReplyPlan = {
 
 export type LateReplyDecision =
   | { kind: "not_applicable" }
+  /** The very tap that was already recovered, delivered again. */
+  | { kind: "duplicate" }
   | { kind: "rejected"; code: LateReplyRejection; runId: string; nodeKey: string }
   | { kind: "recover"; plan: LateReplyPlan };
 
@@ -153,7 +155,13 @@ export async function assessLateReply(db: SupabaseClient, input: LateReplyInput,
   const reject = (code: LateReplyRejection): LateReplyDecision => ({ kind: "rejected", code, runId: run.id, nodeKey: promptNodeKey });
 
   // 3. Only a run the 24 h sweep closed while it was still waiting on THIS question. Operator, security and failure endings stay closed.
-  if (run.status === "timed_out" && run.end_reason === RECOVERED_END_REASON) return reject("prompt_already_answered");
+  if (run.status === "timed_out" && run.end_reason === RECOVERED_END_REASON) {
+    const same = (await must<Array<{ id: number | string }> | null>(
+      db.from("flow_run_events").select("id").eq("flow_run_id", run.id).eq("event_type", "reply_received")
+        .filter("payload->>meta_message_id", "eq", input.metaMessageId).limit(1),
+    )) ?? [];
+    return same.length > 0 ? { kind: "duplicate" } : reject("prompt_already_answered");
+  }
   if (run.status !== "timed_out" || run.end_reason !== EXPIRED_END_REASON) return reject("run_not_expired");
   if (run.current_node_key !== promptNodeKey) return reject("prompt_already_answered");
 

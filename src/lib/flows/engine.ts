@@ -2182,15 +2182,12 @@ async function tryRecoverLateReply(db: AdminClient, input: DispatchInboundInput)
 
   let claimed: { runId: string } | null = null;
   try {
-    // A repeated delivery of a tap that is already on record must not be recovered again.
-    if (await isDuplicateInbound(db, accountId, contactId, message.meta_message_id)) {
-      return { consumed: true, outcome: "duplicate_inbound_ignored" };
-    }
     const decision = await assessLateReply(db, {
       accountId, contactId, conversationId,
       replyId: message.reply_id, metaMessageId: message.meta_message_id, contextMessageId: message.context_message_id,
     });
     if (decision.kind === "not_applicable") return null;
+    if (decision.kind === "duplicate") return { consumed: true, outcome: "duplicate_inbound_ignored" };
     if (decision.kind === "rejected") return rejected(decision.runId, decision.nodeKey, decision.code);
 
     const { expired, flow, nodes, promptNodeKey, nextNodeKey, vars } = decision.plan;
