@@ -86,7 +86,7 @@ BEGIN
     'not_found',format('account-%s/orders/%s/vouchers/%s/replacement.pdf',v_acc,v_order,v_candidate),
     'replacement.pdf','application/pdf',1000,v_hash_new);
   IF (v_out->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'supervised staging: %',v_out; END IF;
-  v_out:=public.review_shalom_voucher_replacement(v_acc,v_sup,v_order,v_candidate,'12345799','XYZ799','Lima',1);
+  v_out:=public.review_shalom_voucher_replacement(v_acc,v_sup,v_order,v_candidate,'12345799','XYZ799','Lima','44556677',1);
   IF (v_out->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'supervised review: %',v_out; END IF;
   SELECT version INTO v_log_version FROM public.order_logistics WHERE order_id=v_order;
   v_out:=public.activate_shalom_voucher_replacement(v_acc,v_log,v_order,v_candidate,2,v_log_version,1);
@@ -129,7 +129,7 @@ BEGIN
     'destination.pdf','application/pdf',1000,v_destination_hash);
   IF (v_out->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR05 staging: %',v_out; END IF;
   v_out:=public.review_shalom_voucher_replacement(
-    v_acc,v_sup,v_order,v_destination_candidate,'12345888','XYZ888','Huancayo',1);
+    v_acc,v_sup,v_order,v_destination_candidate,'12345888','XYZ888','Huancayo','44556677',1);
   IF (v_out->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR05 review: %',v_out; END IF;
 
   -- Fail-closed when the per-account destination gate is still OFF.
@@ -178,7 +178,7 @@ BEGIN
 
   -- Re-review invalidates a previous approval bound to candidate row_version.
   v_out:=public.review_shalom_voucher_replacement(
-    v_acc,v_sup,v_order,v_destination_candidate,'12345888','XYZ888','Arequipa',2);
+    v_acc,v_sup,v_order,v_destination_candidate,'12345888','XYZ888','Arequipa','44556677',2);
   IF (v_out->>'row_version') IS DISTINCT FROM '3' THEN
     RAISE EXCEPTION 'VR05 version bump after changing reviewed destination: %',v_out;
   END IF;

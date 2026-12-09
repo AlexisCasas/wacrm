@@ -5,7 +5,7 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { authorize, readJsonObject, respond } from '@/lib/orders/logistics/http'
 import { activateReplacementCandidate } from '@/lib/orders/logistics/voucher-replacement-activation'
-import { authorizeReplacementDestination } from '@/lib/orders/logistics/voucher-replacement-destination'
+import { authorizeReplacementDestination, authorizeReplacementRecipient } from '@/lib/orders/logistics/voucher-replacement-destination'
 import { reviewReplacementCandidate, withdrawReplacementCandidate } from '@/lib/orders/logistics/voucher-replacement-review'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
@@ -39,6 +39,16 @@ export async function POST(request: Request, {params}:{params:Promise<{orderId:s
         reason:body.reason,customerConfirmed:body.customer_confirmed,
       }))
     }
+    if(body.action==='authorize_recipient'){
+      if(process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_ACTIVATE_ENABLED!=='true'){
+        return NextResponse.json({error:'activation_disabled'},{status:404})
+      }
+      return respond(await authorizeReplacementRecipient(auth.ctx,admin,{
+        orderId,candidateId,candidateVersion:body.candidate_version,
+        logisticsVersion:body.logistics_version,shipmentVersion:body.shipment_version,
+        reason:body.reason,customerConfirmed:body.customer_confirmed,
+      }))
+    }
     if(body.action==='activate'){
       if(process.env.WACRM_SHALOM_VOUCHER_REPLACEMENT_ACTIVATE_ENABLED!=='true'){
         return NextResponse.json({error:'activation_disabled'},{status:404})
@@ -50,7 +60,7 @@ export async function POST(request: Request, {params}:{params:Promise<{orderId:s
     }
     if(body.action==='review'){
       return respond(await reviewReplacementCandidate(auth.ctx,admin,{
-        orderId,candidateId,number:body.number,code:body.code,destination:body.destination,
+        orderId,candidateId,number:body.number,code:body.code,destination:body.destination,dni:body.dni,
         expectedVersion:body.expected_version,
       }))
     }

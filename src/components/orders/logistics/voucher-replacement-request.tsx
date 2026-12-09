@@ -19,6 +19,7 @@ type Candidate = {
   reviewed_guide_number: string | null
   reviewed_guide_code: string | null
   reviewed_destination: string | null
+  reviewed_dni?: string | null
   reviewed_at: string | null
 }
 type Preview = {
@@ -32,6 +33,10 @@ type Preview = {
   destination_authorized: boolean
   destination_authorization_enabled: boolean
   confirmed_destination: string
+  current_recipient_dni?: string | null
+  recipient_change_required?: boolean
+  recipient_authorized?: boolean
+  recipient_authorization_enabled?: boolean
   approved_notice_pending: boolean
   logistics_version: number | null
   shipment_version: number | null
@@ -57,7 +62,8 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
   const [number, setNumber] = useState('')
   const [code, setCode] = useState('')
   const [destination, setDestination] = useState('')
-  const [approvalOpen, setApprovalOpen] = useState(false)
+  const [dni, setDni] = useState('')
+  const [approvalKind, setApprovalKind] = useState<'destination' | 'recipient' | null>(null)
   const [approvalReason, setApprovalReason] = useState('')
   const [customerConfirmed, setCustomerConfirmed] = useState(false)
 
@@ -110,16 +116,18 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
     setNumber(candidate.reviewed_guide_number ?? '')
     setCode(candidate.reviewed_guide_code ?? '')
     setDestination(candidate.reviewed_destination ?? '')
+    // Never prefilled from the previous voucher: the reviewer types what is printed on the new one.
+    setDni(candidate.reviewed_dni ?? '')
     setReviewing(candidate)
   }
 
   const review = async () => {
     if (!reviewing || busy) return
     setBusy(true)
-    const response = await postJson<{ changed?: boolean; destination_changed?: boolean }>(
+    const response = await postJson<{ changed?: boolean; destination_changed?: boolean; recipient_changed?: boolean }>(
       path + '/' + reviewing.id,
       { action: 'review', number: number.trim(), code: code.trim().toUpperCase(),
-        destination: destination.trim(), expected_version: reviewing.row_version },
+        destination: destination.trim(), dni, expected_version: reviewing.row_version },
     )
     setBusy(false)
     if (!response.ok) {
@@ -129,6 +137,7 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
     setReviewing(null)
     toast.success(t('reviewSaved'))
     if (response.body.destination_changed) toast.warning(t('destinationNote'))
+    if (response.body.recipient_changed) toast.warning(t('recipientNote'))
     await load()
   }
 
@@ -148,26 +157,34 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
   }
 
 
-  const authorizeDestination = async (candidate: Candidate) => {
-    if (!preview?.destination_authorization_enabled || !preview.logistics_version ||
+  const closeApproval = () => {
+    setApprovalKind(null)
+    setApprovalReason('')
+    setCustomerConfirmed(false)
+  }
+
+  const authorizeChange = async (candidate: Candidate) => {
+    const kind = approvalKind
+    const allowed = kind === 'recipient' ? preview?.recipient_authorization_enabled : preview?.destination_authorization_enabled
+    if (!kind || !allowed || !preview?.logistics_version ||
         !customerConfirmed || approvalReason.trim().length < 10 || busy) return
     setBusy(true)
     const response = await postJson<{ authorization_id?: string; activated?: boolean }>(
       path + '/' + candidate.id,
-      { action: 'authorize_destination', candidate_version: candidate.row_version,
+      { action: kind === 'recipient' ? 'authorize_recipient' : 'authorize_destination',
+        candidate_version: candidate.row_version,
         logistics_version: preview.logistics_version, shipment_version: preview.shipment_version,
         reason: approvalReason.trim(), customer_confirmed: true },
     )
     setBusy(false)
     if (!response.ok) {
-      toast.error(t('destinationApprovalError') + (response.body.error ? ' (' + response.body.error + ')' : ''))
+      toast.error(t(kind === 'recipient' ? 'recipientApprovalError' : 'destinationApprovalError') +
+        (response.body.error ? ' (' + response.body.error + ')' : ''))
       await load()
       return
     }
-    toast.success(t('destinationApprovalSaved'))
-    setApprovalOpen(false)
-    setApprovalReason('')
-    setCustomerConfirmed(false)
+    toast.success(t(kind === 'recipient' ? 'recipientApprovalSaved' : 'destinationApprovalSaved'))
+    closeApproval()
     await load()
   }
 
@@ -184,6 +201,8 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
     if (!response.ok) {
       toast.error(response.body.error === 'destination_change_requires_separate_approval'
         ? t('destinationBlocked')
+        : response.body.error === 'recipient_change_requires_separate_approval'
+        ? t('recipientRequiresApproval')
         : t('activateError') + (response.body.error ? ' (' + response.body.error + ')' : ''))
       await load()
       return
@@ -218,6 +237,7 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
           {pending.reviewed_at ? (
             <p className="text-xs text-muted-foreground">
               {t('guideNumber')}: {pending.reviewed_guide_number} · {t('guideCode')}: {pending.reviewed_guide_code}
+              {pending.reviewed_dni ? <> · {t('recipientDni')}: {pending.reviewed_dni}</> : null}
             </p>
           ) : null}
           {preview.destination_change_required ? (
@@ -225,6 +245,13 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
               <p>{t('currentDestination')}: {preview.confirmed_destination}</p>
               <p>{t('requestedDestination')}: {pending.reviewed_destination}</p>
               <p>{preview.destination_authorized ? t('destinationApprovedPending') : t('destinationRequiresApproval')}</p>
+            </div>
+          ) : null}
+          {preview.recipient_change_required ? (
+            <div className="space-y-1 rounded border border-border p-2 text-xs text-muted-foreground">
+              <p>{t('currentRecipientDni')}: {preview.current_recipient_dni}</p>
+              <p>{t('requestedRecipientDni')}: {pending.reviewed_dni}</p>
+              <p>{preview.recipient_authorized ? t('recipientApprovedPending') : t('recipientRequiresApproval')}</p>
             </div>
           ) : null}
           <div className="flex flex-wrap gap-1">
@@ -237,7 +264,11 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
             ) : null}
             {preview.destination_authorization_enabled ? (
               <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy}
-                onClick={() => setApprovalOpen(true)}>{t('approveDestination')}</Button>
+                onClick={() => setApprovalKind('destination')}>{t('approveDestination')}</Button>
+            ) : null}
+            {preview.recipient_authorization_enabled ? (
+              <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy}
+                onClick={() => setApprovalKind('recipient')}>{t('approveRecipient')}</Button>
             ) : null}
             {preview.activation_enabled && pending.reviewed_at ? (
               <Button type="button" size="sm" variant="default" className="h-7 text-xs" disabled={busy}
@@ -311,23 +342,41 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
                 value={destination} maxLength={150} disabled={busy}
                 onChange={(e) => setDestination(e.target.value)} />
             </label>
+            <label className="block space-y-1 text-sm">
+              <span>{t('recipientDni')}</span>
+              <input className="w-full rounded-md border border-input bg-background p-2" type="text"
+                value={dni} maxLength={12} disabled={busy} inputMode="numeric"
+                onChange={(e) => setDni(e.target.value.replace(/[^0-9]/g, ''))} />
+            </label>
+            {preview.current_recipient_dni ? (
+              <p className="text-xs text-muted-foreground">{t('currentRecipientDni')}: {preview.current_recipient_dni}</p>
+            ) : null}
             <p className="text-xs text-muted-foreground">{t('notApplied')}</p>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={() => setReviewing(null)}>{t('cancel')}</Button>
-            <Button type="button" disabled={busy || number.length < 6 || code.length < 3 || destination.trim().length < 1}
+            <Button type="button" disabled={busy || number.length < 6 || code.length < 3 || destination.trim().length < 1 || dni.length < 8}
               onClick={() => void review()}>{busy ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : null}{t('saveReview')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <Dialog open={approvalOpen} onOpenChange={(next) => { if (!next && !busy) setApprovalOpen(false); else if (next) setApprovalOpen(true) }}>
+      <Dialog open={approvalKind !== null} onOpenChange={(next) => { if (!next && !busy) closeApproval() }}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>{t('approveDestination')}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t(approvalKind === 'recipient' ? 'approveRecipient' : 'approveDestination')}</DialogTitle></DialogHeader>
           <div className="space-y-3 text-sm">
             <p className="text-xs text-muted-foreground">{t('approvalDoesNotActivate')}</p>
-            <p>{t('currentDestination')}: {preview.confirmed_destination}</p>
-            <p>{t('requestedDestination')}: {pending?.reviewed_destination ?? ''}</p>
+            {approvalKind === 'recipient' ? (
+              <>
+                <p>{t('currentRecipientDni')}: {preview.current_recipient_dni}</p>
+                <p>{t('requestedRecipientDni')}: {pending?.reviewed_dni ?? ''}</p>
+              </>
+            ) : (
+              <>
+                <p>{t('currentDestination')}: {preview.confirmed_destination}</p>
+                <p>{t('requestedDestination')}: {pending?.reviewed_destination ?? ''}</p>
+              </>
+            )}
             <label className="block space-y-1">
               <span>{t('approvalReason')}</span>
               <textarea className="w-full rounded-md border border-input bg-background p-2 text-sm"
@@ -337,13 +386,13 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
             <label className="flex items-start gap-2 text-xs">
               <input type="checkbox" checked={customerConfirmed} disabled={busy}
                 onChange={(e) => setCustomerConfirmed(e.target.checked)} />
-              <span>{t('customerAttestation')}</span>
+              <span>{t(approvalKind === 'recipient' ? 'recipientAttestation' : 'customerAttestation')}</span>
             </label>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setApprovalOpen(false)}>{t('cancel')}</Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={closeApproval}>{t('cancel')}</Button>
             <Button type="button" disabled={busy || !pending || !customerConfirmed || approvalReason.trim().length < 10}
-              onClick={() => { if (pending) void authorizeDestination(pending) }}>{t('saveDestinationApproval')}</Button>
+              onClick={() => { if (pending) void authorizeChange(pending) }}>{t('saveDestinationApproval')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

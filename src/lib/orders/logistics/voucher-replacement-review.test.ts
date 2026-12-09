@@ -10,7 +10,7 @@ const candidateId = '44444444-4444-4444-8444-444444444444'
 const ctx = {accountId,userId}
 
 const review = () => ({
-  orderId,candidateId,number:'12345678',code:'ABC123',destination:'Huancayo',expectedVersion:1,
+  orderId,candidateId,number:'12345678',code:'ABC123',destination:'Huancayo',dni:'12345678',expectedVersion:1,
 })
 const fake = (data: unknown) => {
   const rpc = vi.fn().mockResolvedValue({data,error:null})
@@ -21,7 +21,7 @@ describe('SHALOM-VR-03 no-activation review and withdrawal',() => {
   it('reviews a guide without activating V2',async()=>{
     const f=fake({ok:true,changed:true,row_version:2,destination_changed:true})
     const res=await reviewReplacementCandidate(ctx,f.admin,review())
-    expect(res).toEqual({ok:true,status:200,body:{changed:true,row_version:2,activated:false,destination_changed:true}})
+    expect(res).toEqual({ok:true,status:200,body:{changed:true,row_version:2,activated:false,destination_changed:true,recipient_changed:false}})
     expect(f.rpc).toHaveBeenCalledWith('review_shalom_voucher_replacement',expect.objectContaining({
       p_actor:userId,p_account:accountId,p_order:orderId,p_candidate:candidateId,
       p_number:'12345678',p_code:'ABC123',
@@ -39,6 +39,17 @@ describe('SHALOM-VR-03 no-activation review and withdrawal',() => {
     const no=fake({})
     expect((await reviewReplacementCandidate(ctx,no.admin,{...review(),destination:'D'.repeat(151)})).ok).toBe(false)
     expect(no.rpc).not.toHaveBeenCalled()
+  })
+  it('requires a well formed recipient DNI before any RPC',async()=>{
+    for(const dni of [undefined,'','1234567','1234567A','1234567890123',12345678]){
+      const f=fake({})
+      const res=await reviewReplacementCandidate(ctx,f.admin,{...review(),dni})
+      expect(res).toMatchObject({ok:false,error:'invalid_dni'})
+      expect(f.rpc).not.toHaveBeenCalled()
+    }
+    const ok=fake({ok:true,changed:true,row_version:2,recipient_changed:true})
+    expect(await reviewReplacementCandidate(ctx,ok.admin,{...review(),dni:'001234567'})).toMatchObject({ok:true,body:{recipient_changed:true}})
+    expect(ok.rpc).toHaveBeenCalledWith('review_shalom_voucher_replacement',expect.objectContaining({p_dni:'001234567'}))
   })
   it('does not disguise a guide used by another order',async()=>{
     const f=fake({ok:false,reason:'guide_in_use'})

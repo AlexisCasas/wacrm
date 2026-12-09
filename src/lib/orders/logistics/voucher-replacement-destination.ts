@@ -32,6 +32,24 @@ export async function authorizeReplacementDestination(
   admin: SupabaseClient,
   input: AuthorizeDestinationInput,
 ): Promise<ServiceResult<AuthorizedDestination>> {
+  return authorize('authorize_shalom_voucher_destination', ctx, admin, input)
+}
+
+/** SHALOM-VR-10: same contract (Supervisor, reason, customer confirmation, exact versions) for a different recipient DNI. */
+export async function authorizeReplacementRecipient(
+  ctx: Caller,
+  admin: SupabaseClient,
+  input: AuthorizeDestinationInput,
+): Promise<ServiceResult<AuthorizedDestination>> {
+  return authorize('authorize_shalom_voucher_recipient', ctx, admin, input)
+}
+
+async function authorize(
+  rpc: 'authorize_shalom_voucher_destination' | 'authorize_shalom_voucher_recipient',
+  ctx: Caller,
+  admin: SupabaseClient,
+  input: AuthorizeDestinationInput,
+): Promise<ServiceResult<AuthorizedDestination>> {
   if (!isUuid(input.orderId) || !isUuid(input.candidateId)) return fail(400, 'invalid_id')
   if (!validVersion(input.candidateVersion) || !validVersion(input.logisticsVersion) ||
       (input.shipmentVersion !== null && !validVersion(input.shipmentVersion))) {
@@ -42,7 +60,7 @@ export async function authorizeReplacementDestination(
     return fail(400, 'reason_and_customer_ack_required')
   }
 
-  const { data, error } = await admin.rpc('authorize_shalom_voucher_destination', {
+  const { data, error } = await admin.rpc(rpc, {
     p_account: ctx.accountId,
     p_actor: ctx.userId,
     p_order: input.orderId,

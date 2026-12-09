@@ -85,24 +85,24 @@ BEGIN
   -- VR-03 review is a no-op on the current voucher, tracking and messages.
   BEGIN
     PERFORM public.review_shalom_voucher_replacement(v_acc,v_comm,v_order,v_cand,
-      '12345679','ABC124','Huancayo',1);
+      '12345679','ABC124','Huancayo','44556677',1);
     RAISE EXCEPTION 'Commercial reviewed a Shalom candidate';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,
-    '12345679','ABC124','Huancayo',1);
+    '12345679','ABC124','Huancayo','44556677',1);
   IF (v_r->>'ok') IS DISTINCT FROM 'true' OR (v_r->>'changed') IS DISTINCT FROM 'true'
      OR (v_r->>'destination_changed') IS DISTINCT FROM 'true' OR (v_r->>'row_version') IS DISTINCT FROM '2' THEN
     RAISE EXCEPTION 'VR03 review failed: %',v_r;
   END IF;
   v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,
-    '12345679','ABC124','Huancayo',2);
+    '12345679','ABC124','Huancayo','44556677',2);
   IF (v_r->>'changed') IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'VR03 review idempotency: %',v_r; END IF;
   v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,
-    '12345679','ABC124','Huancayo',1);
+    '12345679','ABC124','Huancayo','44556677',1);
   IF (v_r->>'reason') IS DISTINCT FROM 'stale' THEN RAISE EXCEPTION 'VR03 stale review accepted: %',v_r; END IF;
   v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_cand,
-    'invalid','ABC124','Huancayo',2);
+    'invalid','ABC124','Huancayo','44556677',2);
   IF (v_r->>'reason') IS DISTINCT FROM 'invalid_identifiers' THEN RAISE EXCEPTION 'VR03 invalid identifiers: %',v_r; END IF;
   SELECT count(*) INTO v_count FROM public.order_voucher_replacement_events
     WHERE account_id=v_acc AND order_id=v_order AND candidate_id=v_cand AND event_type='reviewed';
@@ -140,13 +140,13 @@ BEGIN
   IF (v_r->>'reason') IS DISTINCT FROM 'review_required' THEN
     RAISE EXCEPTION 'VR04 unreviewed candidate accepted: %',v_r;
   END IF;
-  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'12345679','ABC124','Huancayo',1);
+  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'12345679','ABC124','Huancayo','44556677',1);
   IF (v_r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR04 review fixture: %',v_r; END IF;
   v_r := public.activate_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,2,v_count,NULL);
   IF (v_r->>'reason') IS DISTINCT FROM 'destination_change_requires_separate_approval' THEN
     RAISE EXCEPTION 'VR04 changed destination allowed: %',v_r;
   END IF;
-  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'12345679','ABC124','Lima',2);
+  v_r := public.review_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,'12345679','ABC124','Lima','44556677',2);
   IF (v_r->>'ok') IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'VR04 corrected destination fixture: %',v_r; END IF;
   v_r := public.activate_shalom_voucher_replacement(v_acc,v_log,v_order,v_new,3,v_count+1,NULL);
   IF (v_r->>'reason') IS DISTINCT FROM 'stale' THEN RAISE EXCEPTION 'VR04 stale logistics accepted: %',v_r; END IF;

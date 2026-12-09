@@ -112,8 +112,29 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     )
     const canAuthorizeDestination = decision.eligible && canReview && destinationChangeRequired &&
       destinationAllowed && !destinationAuthorized
-    const canActivate = canReview && activationOn() && pendingReviewed &&
-      (!destinationChangeRequired || (destinationAllowed && destinationAuthorized))
+    // SHALOM-VR-10: the identity the current voucher stands for, decided by the database (same rule as activation).
+    const recipient = l?.voucher_document_id
+      ? await db.rpc('order_vr_recipient_dni', { p_account: accountId, p_order: orderId, p_document: l.voucher_document_id })
+      : null
+    if (recipient?.error) return NextResponse.json({ error: 'internal_error' }, { status: 500 })
+    const currentDni = (recipient?.data as string | null | undefined) ?? null
+    const proposedDni = pendingCandidate?.reviewed_dni ?? null
+    const recipientChangeRequired = Boolean(pendingReviewed && currentDni && proposedDni && proposedDni !== currentDni)
+    const recipientRows = recipientChangeRequired && pendingCandidate
+      ? await db.from('order_voucher_recipient_authorizations').select('shipment_version')
+          .eq('account_id', accountId).eq('order_id', orderId)
+          .eq('candidate_id', pendingCandidate.id).eq('candidate_version', pendingCandidate.row_version)
+          .eq('logistics_version', l?.version ?? -1)
+          .eq('previous_dni', currentDni as string).eq('new_dni', proposedDni as string)
+      : null
+    if (recipientRows?.error) return NextResponse.json({ error: 'internal_error' }, { status: 500 })
+    const recipientAuthorized = Boolean(
+      (recipientRows?.data ?? []).some((r) => r.shipment_version === (s?.identifier_version ?? null)),
+    )
+    const canAuthorizeRecipient = canReview && activationOn() && recipientChangeRequired && supervisor && !recipientAuthorized
+    const canActivate = canReview && activationOn() && pendingReviewed && Boolean(proposedDni) &&
+      (!destinationChangeRequired || (destinationAllowed && destinationAuthorized)) &&
+      (!recipientChangeRequired || (supervisor && recipientAuthorized))
     const approved = (candidates.data ?? []).find(
       (item) => item.status === 'approved' && item.id === l?.voucher_document_id,
     )
@@ -135,6 +156,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       destination_authorized: destinationAuthorized,
       destination_authorization_enabled: Boolean(canAuthorizeDestination),
       confirmed_destination: currentDestination,
+      current_recipient_dni: currentDni,
+      recipient_change_required: recipientChangeRequired,
+      recipient_authorized: recipientAuthorized,
+      recipient_authorization_enabled: Boolean(canAuthorizeRecipient),
       approved_notice_pending: approvedNoticePending,
       logistics_version: l?.version ?? null,
       shipment_version: s?.identifier_version ?? null,

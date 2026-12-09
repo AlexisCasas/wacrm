@@ -20,11 +20,12 @@ export interface ReplacementCandidate {
   reviewed_guide_number: string | null
   reviewed_guide_code: string | null
   reviewed_destination: string | null
+  reviewed_dni: string | null
   reviewed_at: string | null
 }
 
 export const REPLACEMENT_CANDIDATE_COLUMNS =
-  'id, order_id, replaces_document_id, original_filename, reason, status, created_at, row_version, reviewed_guide_number, reviewed_guide_code, reviewed_destination, reviewed_at'
+  'id, order_id, replaces_document_id, original_filename, reason, status, created_at, row_version, reviewed_guide_number, reviewed_guide_code, reviewed_destination, reviewed_dni, reviewed_at'
 
 export interface StageCandidateInput {
   orderId: string
