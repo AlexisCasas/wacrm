@@ -8,6 +8,9 @@ on:
       - 'supabase/migrations/**'
       - 'supabase/release/f3-production-line.txt'
       - 'src/lib/flows/**'
+      - 'src/lib/whatsapp/webhook-processor.ts'
+      - 'qa/late-reply/**'
+      - '.github/workflows/flow01-late-reply-qa.yml'
       - '.github/workflows/f3-flow-engine-regression.yml'
   workflow_dispatch:
 
@@ -37,7 +40,9 @@ jobs:
           set -euo pipefail
           sha="$(tr -d '[:space:]' < supabase/release/f3-production-line.txt)"
           git merge-base --is-ancestor "$sha" HEAD
-          git diff --quiet "$sha" HEAD -- src/lib/flows package.json package-lock.json
+          git diff --quiet "$sha" HEAD -- src/lib/flows src/lib/whatsapp/webhook-processor.ts qa/late-reply qa/flows-safe-save package.json package-lock.json
+          # migrations may only be ADDED: none that production has is edited or removed
+          test -z "$(git diff --name-status "$sha" HEAD -- supabase/migrations | grep -v '^A' || true)"
           git worktree add --detach "$RUNNER_TEMP/base" "$sha"
           ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"
       - name: Suites on the production commit

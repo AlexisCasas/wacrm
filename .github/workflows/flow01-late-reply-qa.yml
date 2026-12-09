@@ -57,6 +57,9 @@ jobs:
 
   regression:
     name: Engine suites, production commit vs branch
+    # This comparison is for branches WITHOUT migrations (FLOW-01's own scope). The Phase 3 integration branch has them by design and runs the
+    # same comparison, with them applied, in f3-flow-engine-regression.yml. Every other branch is unaffected.
+    if: github.head_ref != 'integ/f3-prod-line-20261208'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:

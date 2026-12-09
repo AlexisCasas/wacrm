@@ -14,6 +14,10 @@ ALLOWED_DROPS = {
     ('ci.yml', 'step', 'check', 'Test'),
     ('ci.yml', 'step', 'check', 'Summarize failed test titles (no test data or secrets)'),
 }
+# A job a parent runs unconditionally may be narrowed ONLY with exactly this condition, and only while its replacement workflow exists.
+RESCOPED_JOBS = {
+    ('flow01-late-reply-qa.yml', 'regression'): ("github.head_ref != 'integ/f3-prod-line-20261208'", 'f3-flow-engine-regression.yml'),
+}
 
 def show(rev, path):
     try:
@@ -54,6 +58,10 @@ for label, rev in [('production', prod)] + [('phase3', r) for r in sys.argv[2:3]
                     problems.append(f'{label}: {wf} lost job {jn}')
                 continue
             mj = merged['jobs'][jn]
+            if job.get('if') != mj.get('if'):
+                condition, replacement = RESCOPED_JOBS.get((wf, jn), (None, None))
+                if condition is None or mj.get('if') != condition or not os.path.exists('.github/workflows/' + replacement):
+                    problems.append(f'{label}: {wf} job {jn} changed if')
             for k in ('runs-on', 'needs', 'timeout-minutes', 'permissions', 'strategy', 'services', 'env'):
                 if job.get(k) != mj.get(k) and (wf, 'job', jn) not in ALLOWED_DROPS:
                     problems.append(f'{label}: {wf} job {jn} changed {k}')
