@@ -57,6 +57,7 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
   const [reason, setReason] = useState<Reason>('not_found')
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
+  const [ocrBusy, setOcrBusy] = useState(false)
   const requestKey = useRef<string>(newRequestKey())
   const [reviewing, setReviewing] = useState<Candidate | null>(null)
   const [number, setNumber] = useState('')
@@ -119,6 +120,29 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
     // Never prefilled from the previous voucher: the reviewer types what is printed on the new one.
     setDni(candidate.reviewed_dni ?? '')
     setReviewing(candidate)
+  }
+
+
+  // OCR is a suggestion only: never saves review, authorizes destination or activates V2.
+  // Preserve any values already typed or reviewed by the operator.
+  const readCandidateOcr = async () => {
+    if (!reviewing || busy || ocrBusy) return
+    const candidateId = reviewing.id
+    setOcrBusy(true)
+    const result = await postJson<{ fields?: {
+      number?: string; code?: string; destination?: string; dni?: string
+    } }>(path + '/' + candidateId + '/ocr', {})
+    setOcrBusy(false)
+    if (!result.ok) {
+      toast.warning(t('ocrUnavailable'))
+      return
+    }
+    const fields = result.body.fields ?? {}
+    setNumber((value) => value || fields.number || '')
+    setCode((value) => value || fields.code || '')
+    setDestination((value) => value || fields.destination || '')
+    setDni((value) => value || fields.dni || '')
+    toast.message(t('ocrReviewHint'))
   }
 
   const review = async () => {
@@ -323,6 +347,14 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
       <Dialog open={reviewing !== null} onOpenChange={(next) => { if (!next && !busy) setReviewing(null) }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{t('review')}</DialogTitle></DialogHeader>
+          <div className="space-y-2">
+            <Button type="button" variant="outline" disabled={busy || ocrBusy}
+              onClick={() => void readCandidateOcr()}>
+              {ocrBusy ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
+              {t('readNewVoucherOcr')}
+            </Button>
+            <p className="text-xs text-muted-foreground">{t('ocrReviewHint')}</p>
+          </div>
           <div className="space-y-3">
             <label className="block space-y-1 text-sm">
               <span>{t('guideNumber')}</span>
@@ -355,7 +387,7 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={() => setReviewing(null)}>{t('cancel')}</Button>
-            <Button type="button" disabled={busy || number.length < 6 || code.length < 3 || destination.trim().length < 1 || dni.length < 8}
+            <Button type="button" disabled={busy || ocrBusy || number.length < 6 || code.length < 3 || destination.trim().length < 1 || dni.length < 8}
               onClick={() => void review()}>{busy ? <Loader2 className="mr-1 size-3.5 animate-spin" /> : null}{t('saveReview')}</Button>
           </DialogFooter>
         </DialogContent>
