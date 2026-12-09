@@ -43,6 +43,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
@@ -482,6 +483,7 @@ async function sendButtonsAndSuspend(
   await logEvent(db, run.id, "message_sent", node.node_key, {
     node_type: "send_buttons",
     whatsapp_message_id,
+    ...(await promptVersionEvidence(db, run.account_id, currentFlowIdOf(run))),
     ...(recipient_kind ? { recipient_kind } : {}),
   });
   // Look up our internal message id so we can stash it on the run.
@@ -528,6 +530,7 @@ async function sendListAndSuspend(
   await logEvent(db, run.id, "message_sent", node.node_key, {
     node_type: "send_list",
     whatsapp_message_id,
+    ...(await promptVersionEvidence(db, run.account_id, currentFlowIdOf(run))),
     ...(recipient_kind ? { recipient_kind } : {}),
   });
   const { data: msg } = await db
@@ -1836,7 +1839,8 @@ export async function dispatchInboundToFlows(
       await keywordAutomationsPaused(db, input),
     );
     if (!flow || !flow.entry_node_id) {
-      return { consumed: false, outcome: "no_match" };
+      // Nothing is waiting and nothing starts: a tap may still answer a question whose run the 24 h sweep closed.
+      return (await tryRecoverLateReply(db, input)) ?? { consumed: false, outcome: "no_match" };
     }
     const nodes = await loadAllNodes(db, flow.id);
     return startNewRun(db, flow, input, nodes);
@@ -2072,6 +2076,8 @@ async function createAndStartFlowRun(
   conversationId: string | null,
   nodes: Map<string, FlowNodeRow>,
   startedEventPayloadExtra: Record<string, unknown>,
+  // Late-reply recovery only: start at the node the tapped option leads to, keeping the values the expired run had collected.
+  resume?: { nodeKey: string; vars: Record<string, unknown> },
 ): Promise<
   | { kind: "started"; run: FlowRunRow; advanceOutcome: string }
   | { kind: "duplicate_active_run" }
@@ -2113,11 +2119,11 @@ async function createAndStartFlowRun(
       contact_id: contactId,
       conversation_id: conversationId,
       status: "active",
-      current_node_key: flow.entry_node_id,
+      current_node_key: resume?.nodeKey ?? flow.entry_node_id,
       // Only this one predefined var — collect_input's capture merges
       // (`{ ...run.vars, [var_key]: captured }`), so this survives
       // every later variable a flow captures.
-      vars: { contact_name: contactName },
+      vars: { contact_name: contactName, ...resume?.vars },
     })
     .select("*")
     .maybeSingle();
@@ -2132,7 +2138,7 @@ async function createAndStartFlowRun(
     return { kind: "insert_error", message: insErr.message };
   }
   const run = inserted as FlowRunRow;
-  await logEvent(db, run.id, "started", flow.entry_node_id, {
+  await logEvent(db, run.id, "started", resume?.nodeKey ?? flow.entry_node_id, {
     flow_id: flow.id,
     trigger_type: flow.trigger_type,
     ...startedEventPayloadExtra,
@@ -2154,8 +2160,69 @@ async function createAndStartFlowRun(
   }
 
   // Run the advance loop starting from the entry node.
-  const outcome = await advanceFromNodeKey(db, run, flow.entry_node_id!, nodes);
+  const outcome = await advanceFromNodeKey(db, run, resume?.nodeKey ?? flow.entry_node_id!, nodes);
   return { kind: "started", run, advanceOutcome: outcome.outcome };
+}
+
+/**
+ * FLOW-01 (see late-reply.ts). Returns null whenever the message must be treated exactly as before: feature off, not a tap, a
+ * restricted (BSUID) contact, a tap on something no run of this contact sent, or any reason not to recover. Once the expired run is
+ * claimed the message is consumed, whatever happens next, so nothing else answers it too and nothing is sent twice.
+ */
+async function tryRecoverLateReply(db: AdminClient, input: DispatchInboundInput): Promise<DispatchInboundResult | null> {
+  const { message, accountId, contactId, conversationId } = input;
+  if (message.kind !== "interactive_reply" || !message.context_message_id || input.restrictToFlowIds) return null;
+  if (!isLateReplyRecoveryEnabled(accountId)) return null;
+  const trace = { meta_message_id: message.meta_message_id, prompt_whatsapp_message_id: message.context_message_id, reply_id: message.reply_id };
+  const rejected = async (runId: string, nodeKey: string, code: string) => {
+    await logEvent(db, runId, "node_entered", nodeKey, { reason: "late_reply_rejected", code, ...trace });
+    console.warn("[flows] late reply not recovered:", JSON.stringify({ code, flow_run_id: runId }));
+    return null;
+  };
+
+  let claimed: { runId: string } | null = null;
+  try {
+    const decision = await assessLateReply(db, {
+      accountId, contactId, conversationId,
+      replyId: message.reply_id, metaMessageId: message.meta_message_id, contextMessageId: message.context_message_id,
+    });
+    if (decision.kind === "not_applicable") return null;
+    if (decision.kind === "duplicate") return { consumed: true, outcome: "duplicate_inbound_ignored" };
+    if (decision.kind === "rejected") return rejected(decision.runId, decision.nodeKey, decision.code);
+
+    const { expired, flow, nodes, promptNodeKey, nextNodeKey, vars } = decision.plan;
+    if (!(await claimExpiredRun(db, accountId, expired.id))) return rejected(expired.id, promptNodeKey, "claim_lost");
+    claimed = { runId: expired.id };
+    await logEvent(db, expired.id, "reply_received", promptNodeKey, { ...trace, reply_kind: message.kind, late: true });
+
+    const result = await createAndStartFlowRun(
+      db, flow, contactId, conversationId, nodes,
+      {
+        meta_message_id: message.meta_message_id,
+        trigger_source: "late_reply",
+        recovered_from_run_id: expired.id,
+        // A called flow is continued on its own; the caller is not resumed.
+        ...(expired.current_flow_id ? { caller_not_resumed: expired.flow_id } : {}),
+      },
+      { nodeKey: nextNodeKey, vars },
+    );
+    if (result.kind !== "started") {
+      await releaseExpiredRun(db, accountId, expired.id);
+      return rejected(expired.id, promptNodeKey, result.kind);
+    }
+    await logEvent(db, expired.id, "node_entered", promptNodeKey, { reason: "late_reply_recovered", new_flow_run_id: result.run.id, next_node_key: nextNodeKey, outcome: result.advanceOutcome, ...trace });
+    console.log("[flows] late reply recovered:", JSON.stringify({ flow_run_id: expired.id, new_flow_run_id: result.run.id, outcome: result.advanceOutcome }));
+    return {
+      consumed: true,
+      flow_run_id: result.run.id,
+      outcome: result.advanceOutcome === "advanced" ? "started" : (result.advanceOutcome as DispatchInboundResult["outcome"]),
+    };
+  } catch (err) {
+    console.error("[flows] late reply recovery failed:", err instanceof Error ? err.message : err);
+    if (!claimed) return null;
+    await logEvent(db, claimed.runId, "error", null, { reason: "late_reply_failed", detail: err instanceof Error ? err.message : String(err), ...trace });
+    return { consumed: true, flow_run_id: claimed.runId, outcome: "no_match" };
+  }
 }
 
 async function startNewRun(

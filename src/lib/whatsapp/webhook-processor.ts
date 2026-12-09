@@ -843,6 +843,7 @@ async function processMessage(
           reply_id: interactiveReplyId,
           reply_title: contentText ?? '',
           meta_message_id: message.id,
+          ...(message.context?.id ? { context_message_id: message.context.id } : {}),
         }
       : {
           kind: 'text' as const,
