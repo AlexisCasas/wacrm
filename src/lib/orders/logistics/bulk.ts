@@ -1,5 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 
+import { ambiguousMatchEvidence, type AmbiguousMatchEvidence } from '@/lib/orders/incidents/ambiguous-match-evidence'
+import { maybeRecordAud02Incident } from '@/lib/orders/incidents/aud02-record'
+import { maybeResolveAud02Incident } from '@/lib/orders/incidents/aud02-resolve'
+import { advancedOrderIds, isCandidateSearchComplete, MAX_MATCH_CANDIDATES } from '@/lib/orders/logistics/candidate-search-capacity'
+
 import { denyUnlessLogisticsInDatabase, type LogisticsCaller } from '@/lib/orders/logistics/access'
 import { CONFIRMED_ORDER_COLUMNS, sanitizeSearch } from '@/lib/orders/confirmed-orders'
 import { fail, mapRpcError, readDocumentView, type DocumentView, type ServiceResult } from '@/lib/orders/logistics/documents'
@@ -27,7 +32,7 @@ export interface CandidateSummary {
 export type ProcessOutcome =
   | { outcome: 'associated'; association: 'auto'; order_id: string; signals: StrongSignal[] }
   | { outcome: 'already_associated'; association: string; order_id: string }
-  | { outcome: 'pending'; reason: PendingReason | 'ocr_failed' | 'association_refused'; ocr_error_code: OcrErrorCode | null; candidates: CandidateSummary[] }
+  | { outcome: 'pending'; reason: PendingReason | 'ocr_failed' | 'association_refused'; ocr_error_code: OcrErrorCode | null; candidates: CandidateSummary[]; audit_evidence?: AmbiguousMatchEvidence }
 
 interface OrderRow {
   id: string
@@ -55,26 +60,32 @@ const toSummary = (row: Record<string, unknown>, signals: StrongSignal[]): Candi
 /** Ids among `ids` whose logistic row exists and is already past `pending_voucher` (they are not candidates any more). */
 async function alreadyAdvanced(admin: SupabaseClient, accountId: string, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set()
-  const { data } = await admin.from('order_logistics').select('order_id, status').eq('account_id', accountId).in('order_id', ids)
-  return new Set(((data ?? []) as Array<{ order_id: string; status: string }>).filter((r) => r.status !== 'pending_voucher').map((r) => r.order_id))
+  const { data, error } = await admin.from('order_logistics').select('order_id, status').eq('account_id', accountId).in('order_id', ids)
+  // A failed lookup is NOT evidence that all orders are still pending.
+  // Fail closed before any automatic association RPC is invoked.
+  return advancedOrderIds(data as Array<{ order_id: string; status: string }> | null, error)
 }
 
-async function findCandidates(admin: SupabaseClient, accountId: string, usable: Partial<Record<StrongSignal, string>>): Promise<MatchCandidateOrder[]> {
+async function findCandidates(admin: SupabaseClient, accountId: string, usable: Partial<Record<StrongSignal, string>>): Promise<{ candidates: MatchCandidateOrder[]; complete: boolean }> {
   const filters: string[] = []
   if (usable.dni) filters.push(`dni.eq.${usable.dni}`)
   if (usable.phone) filters.push(`phone.eq.${usable.phone}`)
-  if (filters.length === 0) return []
+  if (filters.length === 0) return { candidates: [], complete: true }
   const { data, error } = await admin
     .from('order_confirmations')
     .select('id, dni, phone')
     .eq('account_id', accountId)
     .or(filters.join(','))
     .order('confirmed_at', { ascending: false })
-    .limit(50)
+    .limit(MAX_MATCH_CANDIDATES + 1)
   if (error) throw new Error('candidate_lookup_failed')
   const rows = (data ?? []) as Array<{ id: string; dni: string | null; phone: string }>
+  // Never make an AUTO association when the candidate search truncated.
+  // Another matching order may be beyond the limit, even if the first page
+  // has only one strong match after filtering out advanced orders.
+  if (!isCandidateSearchComplete(rows.length)) return { candidates: [], complete: false }
   const advanced = await alreadyAdvanced(admin, accountId, rows.map((r) => r.id))
-  return rows.filter((r) => !advanced.has(r.id))
+  return { candidates: rows.filter((r) => !advanced.has(r.id)), complete: true }
 }
 
 async function summarize(admin: SupabaseClient, accountId: string, hints: MatchCandidateHint[]): Promise<CandidateSummary[]> {
@@ -123,16 +134,29 @@ export async function processBulkDocument(
   }
 
   const { usable } = extractSignals(fields)
-  let candidates: MatchCandidateOrder[]
+  let search: { candidates: MatchCandidateOrder[]; complete: boolean }
   try {
-    candidates = await findCandidates(admin, ctx.accountId, usable)
+    search = await findCandidates(admin, ctx.accountId, usable)
   } catch {
     return fail(500, 'internal_error')
   }
-  const decision = decideMatch(fields, candidates)
+  if (!search.complete) {
+    // Existing pending reason, no new client contract. No guess, no OCR retry
+    // and absolutely no automatic association from an incomplete result set.
+    return { ok: true, status: 200, body: {
+      outcome: 'pending', reason: 'association_refused',
+      ocr_error_code: null, candidates: [],
+    } }
+  }
+  const decision = decideMatch(fields, search.candidates)
 
   if (decision.kind === 'pending') {
-    return { ok: true, status: 200, body: { outcome: 'pending', reason: decision.reason, ocr_error_code: null, candidates: await summarize(admin, ctx.accountId, decision.candidates) } }
+    const evidence = ambiguousMatchEvidence(decision)
+    // The incident feature is OFF by default. When explicitly enabled,
+    // record the ambiguous voucher in F3-01C via its already-authorized
+    // service-only RPC; any audit outage must not block manual association.
+    if (evidence) await maybeRecordAud02Incident(admin, ctx, documentId, evidence)
+    return { ok: true, status: 200, body: { outcome: 'pending', reason: decision.reason, ocr_error_code: null, candidates: await summarize(admin, ctx.accountId, decision.candidates), ...(evidence ? { audit_evidence: evidence } : {}) } }
   }
 
   const { data: assoc, error: assocError } = await admin.rpc('associate_order_document', {
@@ -175,6 +199,8 @@ export async function associateDocument(
   if (error) return mapRpcError(error)
   const out = (data ?? {}) as { ok?: boolean; changed?: boolean; reason?: string }
   if (out.ok !== true) return fail(409, out.reason ?? 'rejected')
+  // A person has decided: close the AUD-02 incident of this voucher, if one is open. Never blocks the association.
+  await maybeResolveAud02Incident(admin, ctx, documentId, orderId)
   const document = await readDocumentView(admin, ctx.accountId, documentId)
   if (!document) return fail(500, 'internal_error')
   return { ok: true, status: 200, body: { document, changed: out.changed !== false, order_id: orderId } }
@@ -197,8 +223,14 @@ export async function searchPendingOrders(ctx: LogisticsCaller, rawQuery: string
     return fail(500, 'internal_error')
   }
   const rows = (data ?? []) as unknown as OrderRow[]
-  const { data: advanced } = await ctx.supabase.from('order_logistics').select('order_id, status').eq('account_id', ctx.accountId).in('order_id', rows.map((r) => r.id))
-  const gone = new Set(((advanced ?? []) as Array<{ order_id: string; status: string }>).filter((r) => r.status !== 'pending_voucher').map((r) => r.order_id))
+  if (rows.length === 0) return { ok: true, status: 200, body: { orders: [] } }
+  const { data: advanced, error: advancedError } = await ctx.supabase.from('order_logistics').select('order_id, status').eq('account_id', ctx.accountId).in('order_id', rows.map((r) => r.id))
+  let gone: Set<string>
+  try {
+    gone = advancedOrderIds(advanced as Array<{ order_id: string; status: string }> | null, advancedError)
+  } catch {
+    return fail(500, 'internal_error')
+  }
   const orders = rows.filter((r) => !gone.has(r.id)).slice(0, 20).map((r) => toSummary(r as unknown as Record<string, unknown>, []))
   return { ok: true, status: 200, body: { orders } }
 }

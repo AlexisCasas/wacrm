@@ -37,6 +37,7 @@ const REASON_STATUS: Record<string, number> = {
   stale: 409,
   association_required: 409,
   order_locked: 409,
+  order_cancelled: 409,
   not_a_voucher: 400,
   reviewed_data_required: 422,
 }

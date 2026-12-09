@@ -1,0 +1,94 @@
+name: F3 Flow engine regression (Phase 3 migrations included)
+
+# The FLOW-01 comparison refuses a branch with new migrations, which Phase 3 has. This runs the SAME scripts and suites, test by test:
+# the production commit with its migrations against this branch with Phase 3's. Disposable databases, no secrets, no Meta, never deploys.
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/release/f3-production-line.txt'
+      - 'src/lib/flows/**'
+      - 'src/lib/whatsapp/webhook-processor.ts'
+      - 'qa/late-reply/**'
+      - '.github/workflows/flow01-late-reply-qa.yml'
+      - '.github/workflows/f3-flow-engine-regression.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: f3-flow-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: Engine suites, production commit vs Phase 3 candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: 'ci-dummy-meta-secret'
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Production commit checkout (same dependencies, engine untouched)
+        run: |
+          set -euo pipefail
+          sha="$(tr -d '[:space:]' < supabase/release/f3-production-line.txt)"
+          git merge-base --is-ancestor "$sha" HEAD
+          git diff --quiet "$sha" HEAD -- src/lib/flows src/lib/whatsapp/webhook-processor.ts qa/late-reply qa/flows-safe-save package.json package-lock.json
+          # migrations may only be ADDED: none that production has is edited or removed
+          test -z "$(git diff --name-status "$sha" HEAD -- supabase/migrations | grep -v '^A' || true)"
+          git worktree add --detach "$RUNNER_TEMP/base" "$sha"
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"
+      - name: Suites on the production commit
+        run: bash qa/late-reply/run-regression.sh "$RUNNER_TEMP/base" "$RUNNER_TEMP/out-base"
+      - name: Suites on this branch
+        run: bash qa/late-reply/run-regression.sh "$PWD" "$RUNNER_TEMP/out-head"
+      - name: Compare test by test
+        run: node qa/late-reply/compare.mjs "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-head"
+      - name: Why a test fails (both sides), for the record
+        if: always()
+        run: |
+          node -e '
+            const fs = require("node:fs")
+            for (const side of ["out-base", "out-head"]) {
+              for (const name of fs.readdirSync(`${process.env.RUNNER_TEMP}/${side}`).filter((n) => n.endsWith(".json"))) {
+                const report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/${side}/${name}`, "utf8"))
+                for (const file of report.testResults) for (const t of file.assertionResults) {
+                  if (t.status === "failed") console.log(`WHY ${side} ${t.title}\n${t.failureMessages.join("\n").slice(0, 2500)}`)
+                }
+              }
+            }'
+      # R09 stops on a step the database forbids (a message's sender cannot be changed), so its last cases never ran. In a throwaway checkout, the
+      # same case is built WITHOUT changing any row: the reference points at a customer message that already exists. Triggers stay as they are.
+      - name: R09 without its impossible step
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/r09" HEAD
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/r09/node_modules"
+          python3 - "$RUNNER_TEMP/r09/src/lib/flows/customer-reply.engine.http.test.ts" <<'PY'
+          import sys
+          p = sys.argv[1]
+          lines = open(p).read().split("\n")
+          hit = [i for i, l in enumerate(lines) if "// reference is not an outbound message" in l]
+          assert len(hit) == 1, hit
+          lines[hit[0]] = (
+            "    outcomes.push(await failedAtCheck((await prepared(async (r) => { const ref = r.vars.$refs[`${r.flow_id}#info`]; "
+            "const id = (await psql(`insert into public.messages (conversation_id, sender_type, content_type, content_text, message_id, status, created_at) "
+            "values ('${ref.conversation_id}','customer','text','x','wamid.in.${randomUUID()}','delivered','${ref.sent_at}') returning id`)).split('\\n')[0]; "
+            "await setVars(r.id, { $refs: { [`${r.flow_id}#info`]: { ...ref, message_id: id } } }) })).c))   // reference is a customer message"
+          )
+          open(p, "w").write("\n".join(lines))
+          PY
+          bash qa/late-reply/run-regression.sh "$RUNNER_TEMP/r09" "$RUNNER_TEMP/out-r09"
+          node -e '
+            const fs = require("node:fs")
+            const report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/out-r09/customer-reply.json`, "utf8"))
+            const t = report.testResults.flatMap((f) => f.assertionResults).find((a) => a.title.startsWith("R09"))
+            console.log(`R09_WITHOUT_IMPOSSIBLE_STEP=${t.status}`)
+            if (t.status !== "passed") { console.log(t.failureMessages.join("\n").slice(0, 2000)); process.exit(1) }'

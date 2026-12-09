@@ -94,11 +94,231 @@ jobs:
       - name: Verify the resulting schema
         run: supabase db query --local --file supabase/ci/verify-schema.sql
 
+      - name: Verify F3-01B stays OFF and test all five rules (psql, runner-only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null
+          status_env="$(supabase status -o env)"
+          db_url="$(printf '%s\n' "$status_env" | awk -F= '$1 == "DB_URL" {gsub(/^"/, "", $2); gsub(/"$/, "", $2); print $2}')"
+          [[ -n "$db_url" && "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "F3-01B: non-loopback DB prohibited"; exit 1; }
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-dark-test.sql
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-base-test.sql
+
+      - name: Race F3-01B detectors and human creation on disposable PostgreSQL
+        run: bash supabase/ci/logistics-detection-base-concurrency.sh
+
+      - name: Verify the manual delivery of a cancelled order is refused - SQL, roles, accounts, no side effects (F3-05B.1)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261215000000_manual_delivery_cancelled_guard.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261215000000_manual_delivery_cancelled_guard.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/manual-delivery-cancelled-test.sql
+
+      - name: Race the cancellation against the manual delivery, with real overlap (F3-05B.1)
+        run: bash supabase/ci/manual-delivery-cancelled-concurrency.sh
+
+      - name: Verify a cancelled order does not advance through the dispatch or the voucher review - SQL, roles, no side effects (F3-05B.3)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261216000000_cancelled_order_dispatch_voucher_guards.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261216000000_cancelled_order_dispatch_voucher_guards.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/cancelled-dispatch-voucher-test.sql
+
+      - name: Race the cancellation against the dispatch and the voucher review, with real overlap (F3-05B.3)
+        run: bash supabase/ci/cancelled-dispatch-voucher-concurrency.sh
+
+      - name: Verify a send that already left is recorded after a cancellation - SQL, roles, no side effects, no new send (F3-05B.4)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261217000000_record_sent_after_cancellation.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261217000000_record_sent_after_cancellation.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/record-sent-after-cancel-test.sql
+
+      - name: Race the recording of a send against the cancellation, with real overlap (F3-05B.4)
+        run: bash supabase/ci/record-sent-after-cancel-concurrency.sh
+
+      - name: Verify a voucher is neither attached to nor moved out of a cancelled order - SQL, roles, no side effects (F3-05B.6)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261218000000_associate_voucher_cancelled_guard.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261218000000_associate_voucher_cancelled_guard.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/associate-voucher-cancelled-test.sql
+
+      - name: Race the association against the cancellation of the target and of the source, crossed associations included (F3-05B.6)
+        run: bash supabase/ci/associate-voucher-cancelled-concurrency.sh
+
+      - name: Verify late-cancellation requests - situations, permissions, idempotency, no business effects (F3-03A)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261213000000_late_cancellation_requests.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-test.sql
+
+      - name: Race late-cancellation requests against each other, cancellation and delivery (F3-03A)
+        run: bash supabase/ci/late-cancellation-concurrency.sh
+
+      - name: Verify recovery candidates - rules, exclusions, supersession, idempotency, isolation, no business effects (F3-04A)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying the migration must be a no-op, twice
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261214000000_recovery_candidates.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261214000000_recovery_candidates.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/recovery-candidates-test.sql
+
+      - name: Race recovery-candidate identifications against each other, cancellation and delivery (F3-04A)
+        run: bash supabase/ci/recovery-candidates-concurrency.sh
+
+      - name: Verify the recovery-candidates inbox - reads per role and account, browser cannot write, nothing changes in the business (F3-UI-02)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/recovery-candidates-ui-test.sql
+
+      - name: Verify the late-cancellation screen - reads per role and account, the keys it sends, duplicates, no business effects (F3-UI-01)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-ui-test.sql
+
+      - name: Verify Shalom no-pickup detection - day boundaries, exclusions, idempotency, isolation, no communications (F3-02A)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261211000000_shalom_no_pickup_detection.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-no-pickup-test.sql
+
+      - name: Verify the Shalom arrival capture is isolated, recorded and repairable - SQL, roles, rollbacks (F3-02A isolation)
+        shell: bash
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-arrival-capture-isolation-test.sql
+
+      - name: Race Shalom no-pickup detectors against each other and against people (F3-02A)
+        run: bash supabase/ci/shalom-no-pickup-concurrency.sh
+
+      - name: Race the arrival repair against itself and against the capture trigger, with real overlap (F3-02A isolation, T9)
+        run: bash supabase/ci/shalom-arrival-capture-concurrency.sh
+
+      - name: Verify the advisor no-pickup notice - D+16, recipient, deduplication, permissions, no communications (F3-02B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261212000000_shalom_pickup_advisor_notice.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-advisor-test.sql
+
+      - name: Verify the notifications constraints are validated after the NOT VALID / VALIDATE split (F3-02B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # each file in its own transaction, twice: both must be re-runnable
+          for i in 1 2; do
+            psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261212000000_shalom_pickup_advisor_notice.sql
+            psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261212000001_shalom_pickup_advisor_validate.sql
+          done
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-advisor-constraints-check.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-advisor-constraints-nonempty-test.sql
+
+      - name: Race advisor notice runs against each other and against a delivery (F3-02B)
+        run: bash supabase/ci/shalom-pickup-advisor-concurrency.sh
+
+      - name: Verify the customer pickup reminders - D+12 and D+16, blockers, retries, permissions, nothing sent (F3-02B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270110000000_shalom_pickup_customer_notices.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-notices-test.sql
+
+      - name: Race the pickup reminders - two preparations, two senders, a delivery (F3-02B)
+        run: bash supabase/ci/shalom-pickup-notices-concurrency.sh
+
+      - name: Verify late cancellation execution, returns of cancelled orders and candidate targets (F3-03B / F3-04B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-execution-test.sql
+          bash supabase/ci/late-cancellation-execution-concurrency.sh
+
+      - name: Verify recovered products piece by piece (F3-04B / F3-04C)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-unit-lines-test.sql
+
+      - name: Verify the hardened detection (F3-01B.1) and that the five concurrent indexes are valid
+        shell: bash
+        run: |
+          set -euo pipefail
+          status_env="$(supabase status -o env)"
+          db_url="$(printf '%s\n' "$status_env" | awk -F= '$1 == "DB_URL" {gsub(/^"/, "", $2); gsub(/"$/, "", $2); print $2}')"
+          [[ -n "$db_url" && "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "F3-01B.1: non-loopback DB prohibited"; exit 1; }
+          # functions: re-applying both detection migrations in order is a no-op (single transaction is fine for them)
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261209000000_logistics_incident_detection.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261210000000_logistics_detection_hardening.sql
+          # indexes: CONCURRENTLY, so NOT in a single transaction; twice proves IF NOT EXISTS is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/migrations/20261210000001_logistics_detection_indexes.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/migrations/20261210000001_logistics_detection_indexes.sql
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-indexes-check.sql
+          # the same file inside a transaction MUST fail (documents why it is not applied with -1)
+          if psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20261210000001_logistics_detection_indexes.sql >/dev/null 2>&1; then echo "expected the single-transaction apply to fail"; exit 1; fi
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-hardening-test.sql
+
+      - name: Race the hardened detectors against each other and against people (F3-01B.1)
+        run: bash supabase/ci/logistics-detection-hardening-concurrency.sh
+
+      - name: Verify voucher staging and review (synthetic, ROLLBACK)
+        run: PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-voucher-replacement-staging.sql
+
+      - name: Verify Shalom corrected voucher on processed voucher-direct order (synthetic, ROLLBACK)
+        run: PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-voucher-replacement-direct-ready.sql
+
       - name: Verify customer-template ownership boundaries
         run: supabase db query --local --file supabase/ci/customer-template-isolation.sql
 
       - name: Verify restricted function owners can execute everything they call
         run: supabase db query --local --file supabase/ci/shalom-fix01-grants.sql
+
+      - name: Verify the rules that wait for a decision - off by default, criteria guards, exclusions, lifecycle, RLS (F3-01B AUD-04/05/06/09/11/13)
+        shell: bash
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270105000000_logistics_policy_detection.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270106000000_logistics_policy_runner.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270107000000_logistics_engine_runner.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-policy-detection-test.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-engine-runner-test.sql
+
+      - name: Race the policy detectors against each other and against a person (F3-01B)
+        run: bash supabase/ci/logistics-policy-detection-concurrency.sh
 
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql
@@ -135,6 +355,16 @@ jobs:
 
       - name: Verify contact deletion controls (FIX 04)
         run: supabase db query --local --file supabase/ci/verify-contact-delete-controls.sql
+
+      - name: Run the read-only production measurements on the disposable database (syntax, columns, no writes) (F3 ops)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ops/f3-readonly-measurements.sql
+
+      - name: Measure what the Shalom arrival-capture trigger adds to a write, synthetic rows, report only (F3-02A)
+        run: bash supabase/ci/shalom-capture-trigger-impact.sh
 
       - name: Verify Pago pendiente badge (schema, RLS by role and account, blocked browser writes, 24h expiry and resend)
         run: |

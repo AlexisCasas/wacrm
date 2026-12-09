@@ -1,0 +1,87 @@
+name: FLOW-01 late reply QA
+
+# Real engine + real 24 h sweep against a disposable Supabase on the runner. No secrets, no Meta, no production, never deploys.
+on:
+  pull_request:
+    paths:
+      - 'src/lib/flows/**'
+      - 'src/lib/whatsapp/webhook-processor.ts'
+      - 'qa/late-reply/**'
+      - '.github/workflows/flow01-late-reply-qa.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: flow01-qa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    name: Late replies on a disposable database
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: 'ci-dummy-meta-secret'
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Disposable Supabase with all migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "QA_SUPABASE_URL=$API_URL"
+            echo "QA_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "QA_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+      - name: psql client
+        run: command -v psql || (sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client)
+      - name: Late reply scenarios (must run, none skipped)
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/flows/late-reply.engine.http.test.ts --reporter=verbose --reporter=json --outputFile.json=/tmp/flow01.json
+          node -e "const r=require('/tmp/flow01.json'); console.log('passed', r.numPassedTests, 'failed', r.numFailedTests, 'skipped', r.numPendingTests); if (!r.numPassedTests || r.numPendingTests || r.numFailedTests) process.exit(1)"
+      - name: Existing Flow and webhook suites
+        run: npx vitest run src/lib/flows src/lib/whatsapp src/app/api/whatsapp/webhook src/app/api/flows
+
+  regression:
+    name: Engine suites, production commit vs branch
+    # This comparison is for branches WITHOUT migrations (FLOW-01's own scope). The Phase 3 integration branch has them by design and runs the
+    # same comparison, with them applied, in f3-flow-engine-regression.yml. Every other branch is unaffected.
+    if: github.head_ref != 'integ/f3-prod-line-20261208'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: 'ci-dummy-meta-secret'
+      PRODUCTION_SHA: 0e66686c5091933f7ad81fdd46f8d49eca12a5fb
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Production commit checkout (same dependencies, no new migrations in this branch)
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$PRODUCTION_SHA" HEAD
+          git diff --quiet "$PRODUCTION_SHA" HEAD -- supabase package.json package-lock.json
+          git worktree add --detach "$RUNNER_TEMP/base" "$PRODUCTION_SHA"
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"
+      - name: Suites on the production commit
+        run: bash qa/late-reply/run-regression.sh "$RUNNER_TEMP/base" "$RUNNER_TEMP/out-base"
+      - name: Suites on this branch
+        run: bash qa/late-reply/run-regression.sh "$PWD" "$RUNNER_TEMP/out-head"
+      - name: Compare test by test
+        run: node qa/late-reply/compare.mjs "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-head"

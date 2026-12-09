@@ -572,6 +572,172 @@
       "note": "Processed requires a validated voucher AND the customer voucher template sent for it; the carrier's at-origin alone no longer counts. Mapping and read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
     },
     {
+      "new_version": "20261208000000",
+      "new_file": "20261208000000_logistics_incidents.sql",
+      "sha256": "72e070d8bd615b5a5339b4fd84bfc82557256d1772efd27fd4ea10d730e90688",
+      "depends_on": [
+        "20261101000000",
+        "20261105000000",
+        "20261121000000",
+        "20261204000003",
+        "20261204000004",
+        "20261204000010",
+        "20261204000018"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01A: logistics incidents (catalogue AUD-01..14, per-account switch OFF by default, incidents, append-only history and evidence, management RPCs). Additive only; no existing object or row changes. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261209000000",
+      "new_file": "20261209000000_logistics_incident_detection.sql",
+      "sha256": "77b8ee7f90d060ef1d67ddda5bf88732cea5d90a5a3f456de23cc80619997148",
+      "depends_on": [
+        "20261208000000"
+      ],
+      "status": "pending (NOT applied in production)",
+      "note": "Fase 3 F3-01B: additive OFF-by-default incident detection, five explicitly controlled rules, no cron, triggers or activation. Requires isolated QA and explicit separate production approval. This is an inventory record only; never deploy or apply automatically."
+    },
+    {
+      "new_version": "20261210000000",
+      "new_file": "20261210000000_logistics_detection_hardening.sql",
+      "sha256": "5c33f965fb373e3dcaff639a1ec89b3663b11833eb7db27b188fa9ae069c084c",
+      "depends_on": [
+        "20261209000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01B.1: detection hardening (one evaluation per run, in-progress is not solved, history on new instances). The partial indexes moved to 20261210000001. No rule switch changes. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261210000001",
+      "new_file": "20261210000001_logistics_detection_indexes.sql",
+      "sha256": "5a2bb566df68e4d5a9fbd9472cf42eadc0e5362afab5fc03c682c3193e6c99ad",
+      "depends_on": [
+        "20261204000007",
+        "20261204000004",
+        "20261210000000"
+      ],
+      "status": "pending",
+      "execution_policy": "NO transaction: apply with autocommit (not psql -1); then run supabase/ci/logistics-detection-indexes-check.sql",
+      "note": "Fase 3 F3-01B.1: five partial indexes built CONCURRENTLY (no write lock). Table sizes in production are NOT measured. Requires separate production approval and an apply procedure that does not wrap the file in a transaction."
+    },
+    {
+      "new_version": "20261211000000",
+      "new_file": "20261211000000_shalom_no_pickup_detection.sql",
+      "sha256": "6095f19f028808f19a3b01d9ad5636c1f124b4205ee0b1f7a95dc910257c6dc5",
+      "depends_on": [
+        "20261204000011",
+        "20261204000013",
+        "20261204000015",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02A: first Shalom arrival history (captured by a new AFTER trigger on order_shipments as soon as it is applied, with backfill; ONLY class 22/23 errors of the arrival insert are isolated and recorded in order_shipment_arrival_capture_failures, everything else aborts as before; repair_arrival_captures retries) and AUD-10 no-pickup detection (off by default, day criterion unset, explicit service-role call only; no notification, message, cron or route). Requires green disposable-PostgreSQL CI, verification of the real Shalom date format and separate production approval."
+    },
+    {
+      "new_version": "20261212000000",
+      "new_file": "20261212000000_shalom_pickup_advisor_notice.sql",
+      "sha256": "c43898daa9c71a744805e9f6d77cc1369bad6b1565466544e4d665f80bcb8e10",
+      "depends_on": [
+        "20261204000009",
+        "20261204000012",
+        "20261211000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02B: internal no-pickup notice to the commercial advisor (own switch off, explicit service-role call only; no WhatsApp, cron, route or new access). Widens notifications_type_check (brief ACCESS EXCLUSIVE lock on notifications). Requires green disposable-PostgreSQL CI and separate production approval. Constraints added NOT VALID; validated by 20261212000001."
+    },
+    {
+      "new_version": "20261212000001",
+      "new_file": "20261212000001_shalom_pickup_advisor_validate.sql",
+      "sha256": "1a45a22178e50e3950508bd2c575c0de85fe3b9962e308c661f183e9bafa7af0",
+      "depends_on": [
+        "20261212000000"
+      ],
+      "status": "pending",
+      "execution_policy": "own transaction, separate from 20261212000000",
+      "note": "Fase 3 F3-02B: VALIDATE CONSTRAINT of the two notifications constraints (does not block writes). Production row counts of notifications NOT measured."
+    },
+    {
+      "new_version": "20261213000000",
+      "new_file": "20261213000000_late_cancellation_requests.sql",
+      "sha256": "f3029596e388469a9fe962d4fe9843d93e9060ec2a4e4d59786a7c2a053f8c98",
+      "depends_on": [
+        "20261204000009",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-03A: register a late-cancellation request and open its AUD-12 incident (off by default, service-role only; no route, cron, cancellation, money or message). Resolution is F3-03B (D03, D05). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261214000000",
+      "new_file": "20261214000000_recovery_candidates.sql",
+      "sha256": "0c9ebe0bda3fdb15295bac565758740a9514f6ed4f66a2336655183d1f9f4922",
+      "depends_on": [
+        "20261204000009",
+        "20261204000010",
+        "20261204000018",
+        "20261206000000",
+        "20261208000000",
+        "20261211000000",
+        "20261213000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-04A: identify orders for internal REVIEW as potential recovery/resale candidates (off by default, service-role only; no route, cron, reservation, resale, refund or message; a candidate is NOT a resellable product, there is no inventory). Needs D03, D04, D05 and D13 before anything further. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261215000000",
+      "new_file": "20261215000000_manual_delivery_cancelled_guard.sql",
+      "sha256": "0e9529fe71a305036d0c0ae26b07f33c52957ef0a16bc349fed155fd1c264f31",
+      "depends_on": [
+        "20261204000021",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.1 (R3): mark_order_delivered_manual refuses a cancelled order with order_cancelled, under the lock the cancellation takes; the function is otherwise byte for byte the one of 20261204000021 (no payment, cancellation or approval rule changes). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261216000000",
+      "new_file": "20261216000000_cancelled_order_dispatch_voucher_guards.sql",
+      "sha256": "a35a50a9428367c912a96b010fa362bcbbb5d82ebd477ddfb8d29507334dbb7f",
+      "depends_on": [
+        "20261204000004",
+        "20261204000007",
+        "20261204000019",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.3 (R6a-R6d): begin_template_dispatch, mark_template_dispatch_sending and review_order_document refuse a cancelled order with order_cancelled, under the lock the cancellation takes; each function is otherwise byte for byte its original. R6e (a send already in flight when the cancellation arrives) is NOT in this file. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261217000000",
+      "new_file": "20261217000000_record_sent_after_cancellation.sql",
+      "sha256": "783bae408fc46ff549b60b1654609c0a324092dff6de4a0999ac3a8fc371e686",
+      "depends_on": [
+        "20261204000007",
+        "20261204000019",
+        "20261206000000",
+        "20261216000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.4 (R6e): finish_template_dispatch and resolve_template_dispatch record a send that already left (sent, wamid, message id, history) when the order was cancelled meanwhile, WITHOUT completing the packaging or touching the order; each function is otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261218000000",
+      "new_file": "20261218000000_associate_voucher_cancelled_guard.sql",
+      "sha256": "659368a55d824e45b63a595f9e7a2b9a6ddfa6fe518093ce8dca824a8ffe360d",
+      "depends_on": [
+        "20261204000004",
+        "20261204000019",
+        "20261206000000",
+        "20261216000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.6: associate_order_document refuses (order_cancelled) a cancelled target OR source order, takes both per-order payments locks in ascending uuid order before the logistics lock and re-reads the document under the locks (stale); otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
       "new_version": "20261219000000",
       "new_file": "20261219000000_order_voucher_drafts.sql",
       "sha256": "5be68f954748f0bc2f3c6e6222801ec4195beef7c28cecab30b3130da2493bf8",
@@ -647,6 +813,133 @@
       ],
       "status": "pending",
       "note": "DNI lookup in Inbox: additive tenant+exact-DNI index for confirmed orders. No customer data exposure, schema rewrites or changes to existing queries. Deploy only after isolated regression and separate GO."
+    },
+    {
+      "new_version": "20270115000000",
+      "new_file": "20270115000000_shalom_voucher_replacement_staging.sql",
+      "sha256": "6a7b47fb5ac1a135ba7eb3266d3675fb4d21c9131af05c9c9956faea19e57f39",
+      "depends_on": [
+        "20261204000003",
+        "20261204000004",
+        "20261220000000",
+        "20261231000002"
+      ],
+      "status": "pending; QA only; not applied in production",
+      "note": "SHALOM-VR-02: independent table for replacement candidates and a service-role-only staging RPC, per-account flag OFF by default; no active voucher, logistics state, tracking, payments or messages altered. Requires new explicit production GO."
+    },
+    {
+      "new_version": "20270115000001",
+      "new_file": "20270115000001_shalom_voucher_replacement_review.sql",
+      "sha256": "1bf5d297b203f30c197af878d478d4fd47a533360cfdd06bb0bad255b62caf38",
+      "depends_on": [
+        "20270115000000"
+      ],
+      "status": "QA only, pending",
+      "note": "SHALOM-VR-03: manual guide/destination review and logical candidate withdrawal with append-only events. Does not activate replacement, alter the original validated voucher, order status, tracking, payments or Meta messages. Per-account flag OFF by default; needs explicit GO."
+    },
+    {
+      "new_version": "20270115000002",
+      "new_file": "20270115000002_shalom_voucher_replacement_activation.sql",
+      "sha256": "57d9baee2b61370134b676a1f161ffa46be886e1969c605c68dca3345ed799ca",
+      "depends_on": [
+        "20270115000001",
+        "20261220000000",
+        "20261227000000",
+        "20261207000002"
+      ],
+      "status": "QA only; activation server OFF; not applied in production",
+      "note": "SHALOM-VR-04: transactional promoted voucher and versioned guide with strict eligibility and same-destination precondition. Maintains Processado via ORIGINAL sent notice without fabricating V2 send, and narrowly exempts guarded voucher switch for packing/ready. Requires disposable DB regression and a separate production GO."
+    },
+    {
+      "new_version": "20270115000003",
+      "new_file": "20270115000003_shalom_voucher_destination_approval.sql",
+      "sha256": "9b3871c10ca88f3ac6685bf2ba4c62b7efcee2f79ab6cf9d4417abb2238bd1bb",
+      "depends_on": [
+        "20270115000002",
+        "20261206000000",
+        "20261204000019"
+      ],
+      "status": "QA only; disabled and not applied in production",
+      "note": "VR-05: supervisor-only, attested destination-change authorization; activation reuses existing edit_order_confirmation within voucher promotion transaction. Strict candidate/guide/version gates; order_edits audit and historic voucher preserved; per-account flag OFF by default. Separate GO required."
+    },
+    {
+      "new_version": "20270115000004",
+      "new_file": "20270115000004_shalom_voucher_send_race_guard.sql",
+      "sha256": "d28e05ac77e34913eb1d6468a9afc79f0649ccb243acd950aece377405918c8f",
+      "depends_on": [
+        "20261205000008",
+        "20261230000000",
+        "20270115000003"
+      ],
+      "status": "QA only; not applied to production; account flag OFF by default",
+      "note": "SHALOM-VR-06: additive BEFORE INSERT/UPDATE OF status guard for customer-template voucher/summary claim. Only opted-in replacement accounts: shares logistics advisory lock with V2 activation and rechecks current validated voucher. Rejects stale claims; preserves historical sent rows, current RPC bodies, dedicated owner and ACL."
+    },
+    {
+      "new_version": "20270115000005",
+      "new_file": "20270115000005_shalom_voucher_vr_audit_cascade_destination_length.sql",
+      "sha256": "28072ba3fd75b0c47878b755faa8c08d732454f7066c273549b8d61d80b58f0d",
+      "depends_on": [
+        "20261204000003",
+        "20270115000001",
+        "20270115000003"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-07 (QA-01): destination-authorization audit allows the cascade of its removed account/order only; reviewed destination limited to 150 like the order editor and the authorization."
+    },
+    {
+      "new_version": "20270115000006",
+      "new_file": "20270115000006_shalom_voucher_vr_keep_reviewed_dni.sql",
+      "sha256": "200abfcc4940acabba39a518f4cd07c67a448ffe7c4e93e6b55bdd724cd35768",
+      "depends_on": [
+        "20270115000003",
+        "20270115000005"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-08 (QA-01): activation keeps the DNI reviewed on the replaced voucher, so V2/V3 can be sent. Otherwise identical to the VR-05 function."
+    },
+    {
+      "new_version": "20270115000007",
+      "new_file": "20270115000007_shalom_voucher_vr_recipient_dni.sql",
+      "sha256": "0a8a1a6ee495f4373aa29134e784b079ca4ffa371dfaa553dbb2ded8167c6dd7",
+      "depends_on": [
+        "20261206000001",
+        "20270115000005",
+        "20270115000006"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-10 (QA-02): reviewed recipient DNI, Supervisor authorization when it changes, audited order edit."
+    },
+    {
+      "new_version": "20270115000008",
+      "new_file": "20270115000008_shalom_voucher_vr_payment_evidence_history.sql",
+      "sha256": "68e23eb999efa2702325aa43f03589a8edb3ca8fefd5b87ed2b94651afe69f1f",
+      "depends_on": [
+        "20261204000019",
+        "20270115000001"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-11 (QA-02): a voucher superseded by a replacement stays usable as the evidence of the payment that already cites it."
+    },
+    {
+      "new_version": "20270115000009",
+      "new_file": "20270115000009_shalom_voucher_vr_financial_evidence_scope.sql",
+      "sha256": "e0d301a88e3b3a2e1f4ff5bf4104807434a7201d2639023b247e86ac038f9518",
+      "depends_on": [
+        "20261204000019",
+        "20270115000008"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "VR-12 QA-03: only existing historical payment may retain its superseded voucher evidence; reject new payment with superseded or VR-replacement vouchers."
+    },
+    {
+      "new_version": "20270115000010",
+      "new_file": "20270115000010_shalom_voucher_vr_correct_payment_alias.sql",
+      "sha256": "9cebf2058340969dc7f7093b979fd233e5da9b2fb6d003862121cd4e6bd93b43",
+      "depends_on": [
+        "20270115000009"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "VR-13 QA-03: fixes the alias collision of 000009 that broke every payment correction and the NULL-evidence bypass of its exception; apply both in one transaction."
     }
   ]
 }

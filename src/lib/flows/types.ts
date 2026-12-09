@@ -534,6 +534,8 @@ export type ParsedInbound =
       /** The visible title of the tapped option (for logging). */
       reply_title: string;
       meta_message_id: string;
+      /** The wamid of the tapped message (`context.id`). Lets a late tap find the run that asked (late-reply.ts). */
+      context_message_id?: string;
     };
 
 export interface DispatchInboundInput {

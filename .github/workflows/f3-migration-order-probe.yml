@@ -1,0 +1,32 @@
+name: F3 production preservation
+
+# Integration line only. Until 2026-12-08 this guard described production as 759305fb (include-all against renumbering with supabase db push);
+# that premise is gone, so it cannot run here. The migration-order question against today's production is f3-prod-line-order-probe.yml.
+# What stays here is the preservation half, now against the revision in supabase/release/f3-production-line.txt, on EVERY pull request.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f3-production-preservation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preserved:
+    name: Current production files, messages, manifest and workflows are kept
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify production files, messages and manifest (explicit list of removed lines)
+        run: python3 scripts/qa/f3-verify-production-preserved.py
+
+      - name: Verify the EFFECTIVE production workflows survive (jobs, steps, triggers; only documented R1 drops)
+        run: python3 scripts/qa/f3-verify-effective-workflows.py "$(cat supabase/release/f3-production-line.txt)"

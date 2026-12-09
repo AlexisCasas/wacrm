@@ -105,3 +105,29 @@ describe('H2 protected poller fail-closed boundaries',()=>{
     expect(fetchTracking).not.toHaveBeenCalled()
   })
 })
+describe('effective batch of ten inside the same time window',()=>{
+  const ten=Array.from({length:10},(_,i)=>({...claims[0],order_id:'order-'+i,claim_token:'claim-'+i}))
+  const run=async(msPerQuery: number)=>{
+    vi.stubEnv('SHALOM_CUSTOMER_MESSAGES_ENABLED','false')
+    let clockMs=NOW.getTime()
+    const wall=vi.spyOn(Date,'now').mockImplementation(()=>clockMs)
+    const fetchTracking=vi.fn(async()=>{clockMs+=msPerQuery;return {httpStatus:200,body:{status:{transito:{completo:true}},order:{}}}})
+    const rpc=vi.fn(async(name:string,args:Record<string,unknown>)=>name==='claim_shipment_polls'?{data:ten.slice(0,Number(args.p_limit)),error:null}:response(name,args))
+    const r=await runShalomTick({rpc} as never,{...deps({name:'fake',fetchTracking}),cfg:readShalomConfig({SHALOM_CONFIG_JSON:JSON.stringify({batchSize:10,timeoutMs:15000,leaseSeconds:600})})})
+    wall.mockRestore()
+    return {r,rpc,fetchTracking}
+  }
+  it('queries all ten at normal latency',async()=>{
+    const {r,rpc,fetchTracking}=await run(2500)
+    expect(r).toMatchObject({claimed:10,applied:10,errors:0})
+    expect(r.circuitDenial).toBeUndefined()
+    expect(fetchTracking).toHaveBeenCalledTimes(10)
+    expect(rpc.mock.calls.some(([n])=>n==='release_shipment_claims')).toBe(false)
+  })
+  it('a slow provider stops at the deadline and releases what it did not reach',async()=>{
+    const {r,rpc,fetchTracking}=await run(16000)
+    expect(r).toMatchObject({claimed:10,applied:6,circuitDenial:'time_budget',errors:0})
+    expect(fetchTracking).toHaveBeenCalledTimes(6)
+    expect(rpc).toHaveBeenCalledWith('release_shipment_claims',{p_tokens:['claim-6','claim-7','claim-8','claim-9'],p_next_poll_at:null})
+  })
+})

@@ -18,6 +18,9 @@ const manifest = JSON.parse(readFileSync(resolve(root, 'supabase/release/migrati
 }
 const files = readdirSync(resolve(root, 'supabase/migrations')).filter((f) => f.endsWith('.sql')).sort()
 const version = (f: string) => f.split('_')[0]
+const phaseThree = JSON.parse(readFileSync(resolve(root, 'supabase/release/f3-final-migration-manifest.json'), 'utf8')) as {
+  migrations: Array<{ version: string; file: string; sha256: string }>
+}
 
 describe('release migration block', () => {
   it('the checker agrees (names, order, contiguity, uniqueness, checksums)', () => {
@@ -70,7 +73,15 @@ describe('release migration block', () => {
       post_release_migrations?: Array<{ version: string; file: string; sha256: string }>
     }
     expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file)))
-      .toEqual([ ...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file)].sort())
+      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file), ...phaseThree.migrations.map((m) => m.file)].sort())
+  })
+
+  it('registers the final Phase 3 migrations with immutable checksums', () => {
+    for (const m of phaseThree.migrations) {
+      expect(version(m.file)).toBe(m.version)
+      const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
+      expect(createHash('sha256').update(sql).digest('hex'), m.file).toBe(m.sha256)
+    }
   })
 
   it('registers the 18 Olva migrations separately with immutable checksums', () => {

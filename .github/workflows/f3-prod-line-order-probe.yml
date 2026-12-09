@@ -1,0 +1,33 @@
+name: F3 migration order on the current production line (disposable)
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/ci/f3-prod-line-order-probe.sh'
+      - '.github/workflows/f3-prod-line-order-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: f3-prod-line-order-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    name: F3 on top of the current production line
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Install psql
+        run: command -v psql >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+      - name: Rebuild the production line and apply Phase 3 on it
+        run: bash supabase/ci/f3-prod-line-order-probe.sh
+      - name: Stop disposable database without backup
+        if: always()
+        run: supabase stop --all --no-backup >/dev/null 2>&1 || true

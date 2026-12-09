@@ -19,9 +19,9 @@ concurrency:
 jobs:
   check:
     name: Lint, typecheck, test, build
-    outputs:
-      first_failed_test: ${{ steps.diagnose.outputs.first_failed_test }}
     runs-on: ubuntu-latest
+    outputs:
+      failure_hint: ${{ steps.failure_details.outputs.hint || 'no-failed-test-report' }}
     # Dummy env vars so `next build` doesn't fail when it reads the
     # public Supabase config at build time. These never leave CI and
     # never hit a real service — they just satisfy the `!` non-null
@@ -63,52 +63,58 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        id: vitest
-        run: npm test -- --reporter=default --reporter=json --outputFile.json=/tmp/wacrm-vitest-results.json
+      # Mandatory complete suite: all files executed once with one Vitest worker.
+      # Two-worker runs failed while identical serial runs passed on prior CI.
+      # Keep concurrency investigation explicit; never skip any test files.
+      - name: Test complete suite (serial mandatory regression gate)
+        id: full_suite
+        run: npm test -- --maxWorkers=1 --no-file-parallelism --reporter=default --reporter=json --outputFile.json="${RUNNER_TEMP}/f3-vitest-report.json"
 
-      - name: Summarize failed test titles (no test data or secrets)
-        id: diagnose
-        if: failure() && steps.vitest.outcome == 'failure'
-        shell: bash
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs')
-          const file = '/tmp/wacrm-vitest-results.json'
-          let entries = []
-          try {
-            const report = JSON.parse(fs.readFileSync(file, 'utf8'))
-            for (const suite of report.testResults ?? []) {
-              for (const test of suite.assertionResults ?? []) {
-                if (test.status !== 'failed') continue
-                const filename = (suite.name ?? '').replace(/^.*?(src\/)/, '$1')
-                entries.push(filename + ' :: ' + (test.fullName || test.title || 'unnamed'))
-              }
-            }
-          } catch {
-            entries = ['Vitest JSON report unavailable: inspect Test step output']
-          }
-          if (entries.length === 0) entries = ['Vitest failed without individual assertion details']
-          const safe = (value) => value.replace(/[^a-zA-Z0-9 _./:()\[\]-]/g, ' ').slice(0, 170)
-          const title = safe(entries[0])
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'first_failed_test=' + title + '\n')
-          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
-            '### Failing Vitest tests (names only)\n' + entries.slice(0, 20)
-              .map((entry) => '- ' + safe(entry)).join('\n') + '\n')
-          console.log('FAILED_TEST_COUNT=' + entries.length)
-          for (const entry of entries.slice(0, 20)) console.log('FAILED_TEST=' + safe(entry))
-          NODE
+      - name: Surface failed test filename as check name
+        id: failure_details
+        if: ${{ always() && steps.full_suite.outcome == 'failure' }}
+        run: node scripts/qa/f3-vitest-failure-label.mjs
+        env:
+          F3_VITEST_REPORT: ${{ runner.temp }}/f3-vitest-report.json
+
+      # Temporary diagnostic: record whether two-worker execution still fails.
+      # Nonblocking only because full serial suite is the mandatory gate above;
+      # do NOT treat this as evidence the parallel failure was fixed.
+      - name: Diagnose full suite with two workers (nonblocking)
+        if: ${{ success() }}
+        continue-on-error: true
+        run: npm test -- --maxWorkers=2
+
+      # Investigate the previously intermittent Vitest shard without making
+      # diagnostic runs gate the build; any unsharded failure remains blocking.
+      - name: Diagnose shard 3 subgroup 1/4 (nonblocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: bash scripts/qa/f3-diagnose-test-shard.sh 1
+
+      - name: Diagnose shard 3 subgroup 2/4 (nonblocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: bash scripts/qa/f3-diagnose-test-shard.sh 2
+
+      - name: Diagnose shard 3 subgroup 3/4 (nonblocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: bash scripts/qa/f3-diagnose-test-shard.sh 3
+
+      - name: Diagnose shard 3 subgroup 4/4 (nonblocking)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: bash scripts/qa/f3-diagnose-test-shard.sh 4
 
       - name: Build
         run: npm run build
 
-  diagnose:
-    name: "CI failed test - ${{ needs.check.outputs.first_failed_test }}"
-    if: always() && needs.check.result == 'failure' && needs.check.outputs.first_failed_test != ''
-    needs: check
+  failed_test_diagnostic:
+    name: "Vitest failed file — ${{ needs.check.outputs.failure_hint }}"
+    if: ${{ always() && needs.check.outputs.failure_hint != '' && needs.check.outputs.failure_hint != 'no-failed-test-report' }}
+    needs: [check]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
-      - name: Show summarized failed test
-        run: echo "The failed test name is displayed in this job title; no services are called."
+      - name: Report failing test file from JSON
+        run: echo "Failure label is available in the job name; main CI remains blocking."

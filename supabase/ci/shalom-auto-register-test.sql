@@ -308,8 +308,10 @@ BEGIN
     (SELECT CASE WHEN pg_temp.validate('h_canc-v', pg_temp.g('30000007', 'KK07')) LIKE 'ok:changed=false' AND pg_temp.sh('h_canc') = 'none' THEN 'inert' ELSE 'changed' END), 'inert');
   PERFORM pg_temp.auto(FALSE); PERFORM pg_temp.mko('h_canc2'); PERFORM pg_temp.voucher('h_canc2-v', 'h_canc2'); PERFORM pg_temp.auto(TRUE);
   INSERT INTO public.order_cancellations (account_id, order_id, reason, actor_user_id, actor_name) VALUES (pg_temp.uid('acc'), pg_temp.uid('h_canc2'), 'synthetic', pg_temp.uid('sup'), 'Sup');
+  -- Integrated line: the F3-05B.3 guard (20261216) refuses first with the structured reason order_cancelled; on the Olva-only line the same case surfaced later as a
+  -- trigger exception (ERR:...order_cancelled). Either way nothing is validated and no tracking is registered ('none').
   PERFORM pg_temp.expect('QA06 a pending voucher of a cancelled order cannot be validated at all',
-    (pg_temp.validate('h_canc2-v', pg_temp.g('30000077', 'KK77')) LIKE 'ERR:%order_cancelled%')::text || '|' || pg_temp.sh('h_canc2'), 'true|none');
+    (pg_temp.validate('h_canc2-v', pg_temp.g('30000077', 'KK77')) = 'no:order_cancelled')::text || '|' || pg_temp.sh('h_canc2'), 'true|none');
   f := pg_temp.fp();
   r := pg_temp.recon(TRUE);
   PERFORM pg_temp.expect('QA03 running the reconciliation again changes nothing (idempotent, no repeated audit)', pg_temp.fp(), f);
