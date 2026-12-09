@@ -1,0 +1,24 @@
+name: F3 recovery drill (synthetic, disposable)
+
+# Rehearses the backup / restore / migrate / roll back procedure of docs/operations/F3-RECOVERY-PROCEDURE.md on synthetic data.
+# It proves the PROCEDURE, not that a production backup exists or restores. No secrets, no production, never deploys.
+on:
+  pull_request:
+    paths:
+      - 'scripts/release/f3-*'
+      - 'supabase/migrations/**'
+      - '.github/workflows/f3-recovery-drill.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    name: Backup, restore, migrate and roll back
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: bash scripts/release/f3-recovery-drill.sh
