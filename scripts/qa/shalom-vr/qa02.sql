@@ -85,8 +85,8 @@ BEGIN
   IF pg_temp.act(f,2)->>'ok' IS DISTINCT FROM 'true' THEN RAISE EXCEPTION 'activation failed'; END IF;
   IF (SELECT evidence_document_id FROM public.order_payments WHERE id=v_pay) <> f.doc
      OR (SELECT paid_confirmed FROM public.order_financials WHERE order_id=f.ord) <> 4 THEN RAISE EXCEPTION 'history changed'; END IF;
-  IF NOT public.order_payments_check_evidence(f.acc,f.ord,f.doc) THEN RAISE EXCEPTION 'cited V1 no longer usable'; END IF;
-  IF NOT public.order_payments_check_evidence(f.acc,f.ord,f.cand) THEN RAISE EXCEPTION 'general rule changed for the current voucher'; END IF;
+  IF public.order_payments_check_evidence(f.acc,f.ord,f.doc) THEN RAISE EXCEPTION 'V1 incorrectly usable for a new payment'; END IF;
+  IF public.order_payments_check_evidence(f.acc,f.ord,f.cand) THEN RAISE EXCEPTION 'VR replacement incorrectly usable for a new payment'; END IF;
   IF (SELECT request_key FROM public.order_documents WHERE id=f.cand) <> 'vr4-'||f.cand THEN RAISE EXCEPTION 'correction marker changed'; END IF;
   RAISE NOTICE 'PASS VR11-SQL-1: payment, amount, balance and V1 evidence unchanged by the correction';
 
