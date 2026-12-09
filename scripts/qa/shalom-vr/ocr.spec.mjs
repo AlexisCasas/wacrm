@@ -73,7 +73,7 @@ test('OCR-01 browser: the worker reads the new voucher, corrects it and saves; V
   const g = guide()
   await form.getByLabel('Número Shalom').fill(g.number)
   await form.getByRole('button', { name: 'Guardar revisión' }).click()
-  await expect(section.getByText('Guía revisada. El reemplazo todavía no está activo.').or(section.getByText(/Lima/)).first()).toBeVisible({ timeout: 30_000 })
+  await expect(section.getByText('Guía revisada · pendiente de aprobación final')).toBeVisible({ timeout: 30_000 })
   await expect.poll(() => counts(orderId).candidate?.reviewed, { timeout: 30_000 }).toBe(true)
   const after = counts(orderId)
   expect(after.candidate).toMatchObject({ status: 'pending_review', reviewed: true, number: g.number })
