@@ -45,7 +45,7 @@ const REASON_KEYS: Record<Reason, 'reasons.not_found' | 'reasons.wrong_destinati
 }
 
 /** Only mounted when the server-side QA preview switch is enabled. */
-export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: string; onChanged?: () => void }) {
+export function VoucherReplacementRequest({ orderId, onChanged, revision }: { orderId: string; onChanged?: () => void; revision?: string }) {
   const t = useTranslations('OrderLogistics.voucherReplacement')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [open, setOpen] = useState(false)
@@ -69,7 +69,8 @@ export function VoucherReplacementRequest({ orderId, onChanged }: { orderId: str
   useEffect(() => {
     const id = window.setTimeout(() => void load(), 0)
     return () => window.clearTimeout(id)
-  }, [load])
+    // `revision` changes when the panel around us does (voucher, state or a customer send): read the preview again.
+  }, [load, revision])
 
   const reset = () => {
     setOpen(false)

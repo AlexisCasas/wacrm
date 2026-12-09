@@ -427,6 +427,8 @@ test('UI-01 browser: upload, review, authorize destination, activate and send V2
   await d.getByRole('button', { name: 'Enviar voucher', exact: true }).click()
   await expect(d.getByRole('button', { name: 'Voucher enviado', exact: true })).toBeVisible({ timeout: 30_000 })
   expect(metaCalls().slice(calls).map((c) => c.header.sha256)).toEqual([sha256(bytes)])
+  // the correction card must stop saying "pending" without reopening the order
+  await expect(section.getByText('El voucher corregido ya cuenta con un aviso de envío confirmado.')).toBeVisible({ timeout: 30_000 })
   await shot(d, 'vr-6-v2-enviado')
   expect(snapshot(id).order.destination).toBe('Chiclayo')
 })

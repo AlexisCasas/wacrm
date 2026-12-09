@@ -78,7 +78,8 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
           <div className="space-y-5">
             <StatusStepper status={data.logistics.status} hidePackaging={simplified} />
             <VoucherSection orderId={orderId} status={data.logistics.status} vouchers={data.vouchers} onChanged={() => void load()} simplified={simplified} />
-            {data.voucher_replacement_preview ? <VoucherReplacementRequest orderId={orderId} onChanged={() => void load()} /> : null}
+            {data.voucher_replacement_preview ? <VoucherReplacementRequest orderId={orderId} onChanged={() => void load()}
+              revision={[data.logistics.status, data.logistics.voucher_document_id, ...data.customer_dispatches.map((d) => d.status)].join(":")} /> : null}
             <CustomerTemplateActions
               orderId={orderId}
               voucherDocumentId={data.logistics.voucher_document_id ?? null}
