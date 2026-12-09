@@ -143,3 +143,55 @@ Para cada caso guardar resultado PASS/FAIL, SHA, captura anonimizada, registro S
 8. Siguen vigentes los puntos 3 a 6 de la sección E.
 
 **Veredicto:** **GO para preparar la integración**, sujeto al punto 1. **NO-GO para producción**: no autoriza merge ni despliegue.
+
+## G. QA-03: evidencia financiera (VR-12/VR-13) y compatibilidad con producción
+
+- Rama `qa/shalom-vr-qa01-qa03-20261208`. SHA probado `aa11864a8dba38e5372053889d3a50fdee241e17`, [ejecución 48211047197](https://github.com/AlexisCasas/wacrm/actions/runs/48211047197) (intento 3, todos los jobs en verde).
+- Base de comparación: producción `67144829` (FLOW-01). Producción cambió dos veces durante QA: `df7feaca` → `0e66686c` → `67144829`. Ambos commits se incorporaron a la rama QA; ninguno trae migraciones ni toca archivos de VR salvo textos en `messages/`.
+- Sustituye la sección F en lo relativo a Pagos: un voucher sustituido o nacido de una corrección ya **no** puede respaldar un pago nuevo, ni siquiera enviándolo a propósito.
+
+| Caso | Comprobación | Resultado |
+|---|---|---|
+| F-01 | V1 reemplazado no justifica un pago nuevo (SQL, API, concurrencia, tras V3) | **PASS** 4/4 |
+| F-02 | V2/V3 no justifican un pago nuevo | **PASS** 4/4 |
+| F-03 | El pago histórico se corrige conservando V1: idempotencia, saldos, auditoría, solo Supervisor, navegador | **PASS** 9/9 |
+| F-04 | Ningún otro pago reutiliza V1, incluido uno sin comprobante | **PASS** 5/5 |
+| F-05 | El voucher normal sigue sirviendo; las correcciones sin reemplazo funcionan como antes | **PASS** 4/4 |
+| F-06 | Aislamiento por cuenta y pedido; propietario, `SECURITY DEFINER`, `search_path` y permisos sin cambios | **PASS** 4/4 |
+| F-07 | VRQ-01 a VRQ-18, QA-02 y regresiones | **PASS** |
+
+| Regresión frente a `67144829` | Resultado |
+|---|---|
+| Integración (código y esquema nuevos) | 0 regresiones; Pagos 217/217; build, typecheck y lint PASS |
+| Código de producción sobre el esquema nuevo | 0 regresiones (ventana de despliegue y reversión de imagen) |
+| Aplicación de `000000`-`000010` sobre los propietarios de producción | PASS: una transacción como `supabase_admin`; como `postgres` falla |
+| Fallan igual en producción | 11 (las de QA-01) |
+| Omitidas por la suite | 263 |
+
+### Defectos encontrados y corregidos
+
+| Ejecución | Defecto | Corrección |
+|---|---|---|
+| [48202410358](https://github.com/AlexisCasas/wacrm/actions/runs/48202410358) (`4339618f`) FAIL | `000009` rompía **toda** corrección de pagos, con o sin reemplazo: el alias `a` chocaba con la variable `a` (4 regresiones) | `000010` |
+| [48204547001](https://github.com/AlexisCasas/wacrm/actions/runs/48204547001) (`8f016f06`) FAIL | Al corregir un pago sin comprobante, la comparación con `NULL` saltaba la validación y se podía adoptar un voucher sustituido del pedido | `000010` (`COALESCE(..., FALSE)`) |
+| Misma ejecución | Prueba VRQ-10: inyectaba su disparador como `postgres` en una tabla de `supabase_admin` | Solo la prueba |
+
+`000009` **nunca** debe aplicarse sin `000010` en la misma transacción.
+
+### Observaciones de la infraestructura de QA
+
+- En el intento 2 la comprobación de aislamiento falló (un proceso bloqueado alcanzó `api.github.com`). No se ejecutó ninguna prueba; causa no determinada; el intento 3 bloqueó todos los destinos.
+- En el intento 1, `calling-panel.test.tsx` falló una vez en la pasada «código de producción»; es una prueba de interfaz sin base de datos y pasó al repetir.
+
+### Riesgos residuales
+
+1. Si el pago que citaba V1 se anula o rechaza, V1 no se puede volver a usar: hay que subir un comprobante de pago. Un V1 no citado antes del reemplazo tampoco.
+2. Un pago registrado sobre V1 antes del reemplazo y aún sin confirmar se puede confirmar.
+3. La edición de pedido existente permite cambiar el DNI sin Supervisor. Si el DNI del pedido ya difería del de V1 y se mantiene el de V1, el pedido no cambia.
+4. DNI/carné de 8 a 12 dígitos; sin pasaportes con letras. Corregir un error de tipeo exige Supervisor.
+5. `messages/ko.json` no tiene los textos de VR.
+6. Los PR de Fase 3 (#279, #307) redefinen `review_order_document`; no se probaron junto con VR.
+7. Sin prueba sobre una copia de datos reales ni contra Meta o Shalom reales; navegador solo Chromium.
+8. Una cuenta con ediciones de pedido no se puede borrar (previo a VR).
+
+**Veredicto:** QA-03 **PASS**. **GO para preparar la integración**; **NO-GO para producción**. Propuesta en `SHALOM-VR-06-INTEGRATION-PROPOSAL.md`.
