@@ -283,7 +283,7 @@ export async function getPaymentsPanel(ctx: PaymentCaller, admin: SupabaseClient
     ctx.supabase.from('order_logistics').select('status').eq('account_id', ctx.accountId).eq('order_id', orderId).maybeSingle(),
     ctx.supabase.from('order_shipments').select('logistic_status, tracking_state, status_changed_at').eq('account_id', ctx.accountId).eq('order_id', orderId).maybeSingle(),
     ctx.supabase.from('order_manual_deliveries').select('delivered_at').eq('account_id', ctx.accountId).eq('order_id', orderId).maybeSingle(),
-    ctx.supabase.from('order_documents').select('id, original_filename, reviewed_data').eq('account_id', ctx.accountId).eq('order_id', orderId).eq('kind', 'voucher').eq('status', 'validated').maybeSingle(),
+    ctx.supabase.from('order_documents').select('id, request_key, original_filename, reviewed_data').eq('account_id', ctx.accountId).eq('order_id', orderId).eq('kind', 'voucher').eq('status', 'validated').maybeSingle(),
     admin.from('order_finalizations').select('finalized_at, return_state, cleared_at').eq('account_id', ctx.accountId).eq('order_id', orderId).maybeSingle(),
     ctx.supabase.from('order_cancellations').select('reason, actor_name, paid_confirmed, refund_required, shipment_stopped, customer_notice, cancelled_at').eq('account_id', ctx.accountId).eq('order_id', orderId).maybeSingle(),
     ctx.supabase.from('order_edits').select('id, actor_name, reason, changes, created_at').eq('account_id', ctx.accountId).eq('order_id', orderId).order('created_at', { ascending: false }).limit(20),
@@ -326,7 +326,10 @@ export async function getPaymentsPanel(ctx: PaymentCaller, admin: SupabaseClient
   const shalomDelivered = sh?.logistic_status === 'delivered' && sh.tracking_state === 'delivered'
   const status = (logistics.data as { status: string } | null)?.status
   const linked = new Set(rows.filter((p) => p.status === 'recorded' || p.status === 'confirmed').map((p) => p.evidence_document_id).filter(Boolean))
-  const v = voucher.data as { id: string; original_filename: string; reviewed_data: Record<string, string> | null } | null
+  const v = voucher.data as { id: string; request_key?: string | null; original_filename: string; reviewed_data: Record<string, string> | null } | null
+  // SHALOM-VR-11: a voucher produced by a logistics correction is never offered as a NEW payment proof. Activation names it
+  // `vr4-<document id>`; an ordinary upload cannot, because its id does not exist yet when the client picks the key.
+  const logisticsCorrection = v !== null && v.request_key === `vr4-${v.id}`
   const fz = finalization.data as { finalized_at: string; return_state: string; cleared_at: string | null } | null
   return {
     ok: true,
@@ -346,7 +349,7 @@ export async function getPaymentsPanel(ctx: PaymentCaller, admin: SupabaseClient
         can_mark_manual: f !== null && !shalomDelivered && md === null && status === 'ready_for_dispatch' && !(sh && ['active', 'requires_attention', 'delivered'].includes(sh.tracking_state)),
       },
       finalization: fz && fz.cleared_at === null ? { finalized_at: fz.finalized_at, return_state: fz.return_state } : null,
-      voucher_candidate: v && !linked.has(v.id) ? { id: v.id, filename: v.original_filename, amount_hint: normalizeAmount(v.reviewed_data?.amount ?? null) } : null,
+      voucher_candidate: v && !logisticsCorrection && !linked.has(v.id) ? { id: v.id, filename: v.original_filename, amount_hint: normalizeAmount(v.reviewed_data?.amount ?? null) } : null,
       is_supervisor: isSupervisor,
       order: { customer_name: orderRow.customer_name, dni: orderRow.dni, phone: orderRow.phone, product: orderRow.product, quantity: orderRow.quantity, order_description: orderRow.order_description, agency: orderRow.agency, destination: orderRow.destination, department: orderRow.department, seller_name: orderRow.seller_name, seller_user_id: orderRow.seller_user_id },
       items: ((itemRows ?? []) as unknown as Array<{ line_number: number; product_name: string; quantity: number; unit_price: number | string; catalog_product_id: string | null; item_type?: 'product' | 'accessory' }>).map((i) => ({ ...i, unit_price: Number(i.unit_price), item_type: i.item_type ?? 'product' })),

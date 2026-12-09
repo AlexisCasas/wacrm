@@ -1,0 +1,349 @@
+name: SHALOM-VR QA-01 + QA-02 + QA-03
+
+# GitHub-hosted runners only: disposable loopback Supabase, synthetic data, no repository secret, no PR, no deploy.
+# After the install/build phase the network is closed (scripts/qa/shalom-vr/egress.sh) and PROVEN closed; no test runs unless that proof passes.
+on:
+  push:
+    branches: ['qa/shalom-vr-qa01-**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shalom-vr-qa01-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROD_SHA: 67144829424d35cd216a68d08b742660bc7e547e
+  PR309_SHA: 74daaf16e41dacaf6a3a936ba74e907d39fe6e6c
+  QA03_SHA: aa11864a8dba38e5372053889d3a50fdee241e17
+  F3_SHA: 77464d05819a25c4168fc9412b71386a6c70175c
+  NODE_OPTIONS: --experimental-websocket
+  ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+  META_APP_SECRET: synthetic-only
+
+jobs:
+  functional:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Scope guard (production + the SHALOM-VR files only; app and SQL identical to QA-03)
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$PROD_SHA" HEAD
+          # the release branch squashes history, so PR 309 and QA-03 are compared by content
+          [ -z "$(git diff --name-only --diff-filter=DMRT "$PROD_SHA" HEAD -- supabase/migrations)" ] || { echo 'production migration edited' >&2; exit 1; }
+          [ -z "$(git diff --name-only --diff-filter=DMRT "$PR309_SHA" HEAD -- supabase/migrations)" ] || { echo 'PR 309 migration edited' >&2; exit 1; }
+          git diff --exit-code --stat "$QA03_SHA" HEAD -- src messages supabase/migrations supabase/ci supabase/release/migration-manifest.json package.json package-lock.json Dockerfile next.config.ts ops
+          git diff --name-status "$PROD_SHA" HEAD
+          other="$(git diff --name-only "$PROD_SHA" HEAD | grep -vE '^(\.github/workflows/(migrations|shalom-vr-qa01)\.yml|docs/operations/SHALOM-V|messages/(en|es)\.json|scripts/qa/shalom-vr/|src/app/api/orders/logistics/orders/\[orderId\]/voucher-replacement/|src/components/orders/logistics/(api\.ts|logistics-panel\.tsx|voucher-replacement-|customer-template-actions\.test\.tsx)|src/lib/orders/logistics/(voucher-replacement-|customer-templates|panel\.ts)|src/lib/orders/payments/service\.ts|supabase/ci/shalom-voucher-replacement-|supabase/migrations/202701150000|supabase/release/(migration-manifest\.json|shalom-vr-recovery\.sql))' || true)"
+          [ -z "$other" ] || { echo "files outside SHALOM-VR: $other" >&2; exit 1; }
+          node scripts/release/migration-ledger.cjs verify
+      - name: Disposable Supabase like production (VR migrations held back, then applied over mixed table ownership)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          held="$RUNNER_TEMP/vr"; mkdir -p "$held" qa-results
+          mv supabase/migrations/202701150000*.sql "$held/"
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          cp "$held"/202701150000*.sql supabase/migrations/
+          [ -z "$(git status --porcelain -- supabase/migrations)" ]
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "QA_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+      - name: Tools and production build (before the network is closed)
+        run: |
+          set -euo pipefail
+          npm run build
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          mkdir -p qa-results qa-screenshots
+      - name: Close the network and PROVE it (NO-GO if this fails)
+        id: egress
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-vr/egress.sh lock
+          bash scripts/qa/shalom-vr/egress.sh prove 2>&1 | tee qa-results/egress.txt
+          echo "Aislamiento de red demostrado|PASS" >> qa-results/steps.txt
+      - name: Apply VR over production-like table ownership
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-vr/egress.sh run bash scripts/qa/shalom-vr/prod-ownership.sh "$RUNNER_TEMP/vr" 2>&1 | tee qa-results/ownership.txt
+          echo "Aplicacion sobre propietarios como produccion|PASS" >> qa-results/steps.txt
+      - name: SQL - VR suites, cascade and destination limit
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          rc=0
+          for f in supabase/ci/shalom-voucher-replacement-staging.sql supabase/ci/shalom-voucher-replacement-direct-ready.sql scripts/qa/shalom-vr/cascade.sql scripts/qa/shalom-vr/qa02.sql scripts/qa/shalom-vr/qa03.sql scripts/qa/shalom-vr/qa03-audit.sql; do
+            if bash scripts/qa/shalom-vr/egress.sh run psql "$QA_DB_URL" -X -v ON_ERROR_STOP=1 -f "$f" 2>&1 | tee -a qa-results/sql.log; then
+              echo "$f|PASS" >> qa-results/steps.txt
+            else echo "$f|FAIL" >> qa-results/steps.txt; rc=1; fi
+          done
+          exit $rc
+      - name: Concurrency with two database sessions
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: QA_RESULTS="$PWD/qa-results/races.txt" bash scripts/qa/shalom-vr/egress.sh run bash scripts/qa/shalom-vr/concurrency.sh
+      - name: Synthetic accounts
+        id: seed
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: bash scripts/qa/shalom-vr/egress.sh run node scripts/qa/olva-fix01/seed.mjs
+      - name: Browser and API matrix
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl.json
+          SHOTS: ${{ github.workspace }}/qa-screenshots
+        run: |
+          set -uo pipefail
+          echo '{"mode":"ok"}' > "$META_MOCK_CONTROL"
+          rc=0
+          pw() { bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/shalom-vr/playwright.config.mjs "$1" || rc=1; }
+          echo "--- packaging / voucher-send browser regression with VR gates and account flags ON (first: it creates its own template)"
+          psql "$QA_DB_URL" -X -v ON_ERROR_STOP=1 -c "update public.order_logistics_settings set shalom_voucher_replacement_enabled=true, shalom_voucher_destination_change_enabled=true"
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION
+          if bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/pack-skip/playwright.config.mjs; then
+            echo "Regresion navegador pack-skip con VR encendido|PASS" >> qa-results/steps.txt
+          else echo "Regresion navegador pack-skip con VR encendido|FAIL" >> qa-results/steps.txt; rc=1; fi
+          bash scripts/qa/shalom-vr/start-app.sh && VR_RUN=off pw off.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW && VR_GATES=preview VR_RUN=gate-preview pw gates.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE && VR_GATES=preview-write VR_RUN=gate-write pw gates.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE && VR_GATES=preview-write-activate VR_RUN=gate-activate pw gates.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=matrix pw matrix.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=qa02 pw qa02.spec.mjs
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION && VR_RUN=qa03 pw qa03.spec.mjs
+          bash scripts/qa/olva-fix01/stop-server.sh
+          cp "$META_MOCK_LOG" qa-results/meta-mock.jsonl || true
+          exit $rc
+      - name: SQL recovery is refused once VR has data
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-vr/egress.sh run bash scripts/qa/shalom-vr/recovery-refused.sh 2>&1 | tee qa-results/recovery-refused.txt
+          echo "Recuperacion SQL rechazada con datos de VR|PASS" >> qa-results/steps.txt
+      - name: Matrix and firewall evidence
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          bash scripts/qa/shalom-vr/egress.sh report | tee qa-results/firewall-counters.txt
+          node scripts/qa/shalom-vr/report.mjs
+      - name: Upload evidence (synthetic data only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shalom-vr-qa01-functional
+          path: |
+            qa-results
+            qa-screenshots
+            app-vr.log
+          if-no-files-found: ignore
+
+  regression:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [baseline, integration, oldapp]   # oldapp = production code on the NEW schema (deploy window / image rollback)
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Keep the QA tools, then take the tree under test
+        run: |
+          set -euo pipefail
+          cp -r scripts/qa/shalom-vr "$RUNNER_TEMP/tools"
+          mkdir -p "$RUNNER_TEMP/vr" && cp supabase/migrations/202701150000*.sql "$RUNNER_TEMP/vr/"
+          cp supabase/release/migration-manifest.json "$RUNNER_TEMP/manifest.json"
+          if [ "${{ matrix.side }}" != integration ]; then git checkout --detach "$PROD_SHA"; fi
+          if [ "${{ matrix.side }}" = oldapp ]; then cp "$RUNNER_TEMP"/vr/*.sql supabase/migrations/; cp "$RUNNER_TEMP/manifest.json" supabase/release/migration-manifest.json; fi
+          ls supabase/migrations | tail -3
+          git log --oneline -1
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Disposable Supabase
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          mkdir -p out
+      - name: Production build (next/font needs the network, so it runs before the lock; no test runs here)
+        run: |
+          set -uo pipefail
+          if NEXT_PUBLIC_SUPABASE_URL="$LOCAL_URL" NEXT_PUBLIC_SUPABASE_ANON_KEY="$LOCAL_ANON" NEXT_TELEMETRY_DISABLED=1 npm run build > out/build.log 2>&1
+          then echo "build|PASS" >> out/static.txt; else echo "build|FAIL" >> out/static.txt; tail -40 out/build.log; fi
+      - name: Close the network and PROVE it
+        id: egress
+        run: |
+          set -euo pipefail
+          bash "$RUNNER_TEMP/tools/egress.sh" lock
+          bash "$RUNNER_TEMP/tools/egress.sh" prove 2>&1 | tee out/egress.txt
+      - name: SQL and concurrency suites
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/tools/egress.sh" run bash "$RUNNER_TEMP/tools/regression-sql.sh" "$PWD/out/sql.txt" "$PWD/out/sql-logs"
+      - name: Whole test suite, unit and real-stack
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/tools/egress.sh" run npx vitest run --no-file-parallelism --reporter=default --reporter=json --outputFile.json=out/vitest.json || true
+      - name: Typecheck and lint
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          step() { local n="$1"; shift; if bash "$RUNNER_TEMP/tools/egress.sh" run "$@" > "out/$n.log" 2>&1; then echo "$n|PASS" >> out/static.txt; else echo "$n|FAIL" >> out/static.txt; tail -40 "out/$n.log"; fi; }
+          step typecheck npx tsc --noEmit
+          step lint npx eslint
+          cat out/static.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shalom-vr-qa01-${{ matrix.side }}
+          path: out
+          if-no-files-found: ignore
+
+  compare:
+    needs: regression
+    if: ${{ !cancelled() && github.repository == 'AlexisCasas/wacrm' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: shalom-vr-qa01-baseline, path: baseline }
+      - uses: actions/download-artifact@v4
+        with: { name: shalom-vr-qa01-integration, path: integration }
+      - uses: actions/download-artifact@v4
+        with: { name: shalom-vr-qa01-oldapp, path: oldapp }
+      - run: node scripts/qa/shalom-vr/compare.mjs
+      - name: Production code on the new schema against production
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          mkdir -p back && cp -r baseline back/baseline && cp -r oldapp back/integration
+          cd back && node ../scripts/qa/shalom-vr/compare.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shalom-vr-qa01-regression
+          path: |
+            regression.md
+            back/regression.md
+
+  phase3:
+    # Phase 3 (PR 307) is NOT part of this release: this only proves both sets of migrations coexist, in either order.
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - name: Both orders of application, then the VR SQL suites
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          mapfile -t f3 < <(git diff --name-only --diff-filter=A "$PROD_SHA...$F3_SHA" -- supabase/migrations)
+          echo "Phase 3 migrations: ${#f3[@]}"; [ "${#f3[@]}" -gt 0 ]
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$DB_URL" in *@127.0.0.1:*) ;; *) echo 'Expected loopback database' >&2; exit 1;; esac
+          suites() {
+            for f in supabase/ci/shalom-voucher-replacement-staging.sql supabase/ci/shalom-voucher-replacement-direct-ready.sql scripts/qa/shalom-vr/cascade.sql scripts/qa/shalom-vr/qa02.sql scripts/qa/shalom-vr/qa03.sql scripts/qa/shalom-vr/qa03-audit.sql; do
+              psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null; echo "PASS ($1) $f"
+            done
+          }
+          for f in "${f3[@]}"; do git show "$F3_SHA:$f" | psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -f - >/dev/null; done  # no -1: one of them builds an index CONCURRENTLY
+          suites "VR then Phase 3"
+          for f in "${f3[@]}"; do git show "$F3_SHA:$f" > "$f"; done
+          supabase db reset --local >/dev/null
+          suites "Phase 3 then VR"
+
+  image:
+    # Candidate image of THIS commit, only after every control above passed. Artifact only: no registry, no deploy, no runtime secret.
+    needs: [functional, regression, compare, phase3]
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Build, offline smoke test and export
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo 'Expected HTTPS public URL' >&2; exit 1;; esac
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          tag="wacrm-app:shalom-vr-${GITHUB_SHA:0:12}"
+          # same public build arguments as the image production runs (FLOW-01 candidate build)
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=false \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=false \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|ENCRYPTION|PRIVATE|PASSWORD|WEBHOOK|DATABASE_URL|META_APP_SECRET|SHALOM_VOUCHER'; then
+            echo 'Server-only variable baked into the image' >&2; exit 1
+          fi
+          docker run -d --name smoke --network none -e PORT=3000 -e HOSTNAME=127.0.0.1 "$tag" >/dev/null
+          ok=false
+          for i in $(seq 1 35); do
+            if docker exec smoke node -e 'fetch("http://127.0.0.1:3000/login",{redirect:"manual",signal:AbortSignal.timeout(2500)}).then(r=>process.exit(r.status>=200&&r.status<400?0:1)).catch(()=>process.exit(1))'; then ok=true; break; fi
+            sleep 2
+          done
+          mkdir -p release; docker logs smoke > release/smoke.log 2>&1 || true; docker rm -f smoke >/dev/null
+          [ "$ok" = true ] || { echo 'login not served' >&2; exit 1; }
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          {
+            echo "SOURCE_SHA=$GITHUB_SHA"; echo "SOURCE_TREE=$tree"; echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "PLATFORM=linux/amd64"; echo "RUN_ID=$GITHUB_RUN_ID"; echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+            echo "OFFLINE_SMOKE=PASS"; echo "REGISTRY_PUSH=false"; echo "DEPLOYED=false"
+          } > release/manifest.txt
+          (cd release && sha256sum image.tar.gz manifest.txt > SHA256SUMS && sha256sum --check SHA256SUMS)
+          cat release/manifest.txt release/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shalom-vr-candidate-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14

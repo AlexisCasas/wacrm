@@ -813,6 +813,133 @@
       ],
       "status": "pending",
       "note": "DNI lookup in Inbox: additive tenant+exact-DNI index for confirmed orders. No customer data exposure, schema rewrites or changes to existing queries. Deploy only after isolated regression and separate GO."
+    },
+    {
+      "new_version": "20270115000000",
+      "new_file": "20270115000000_shalom_voucher_replacement_staging.sql",
+      "sha256": "6a7b47fb5ac1a135ba7eb3266d3675fb4d21c9131af05c9c9956faea19e57f39",
+      "depends_on": [
+        "20261204000003",
+        "20261204000004",
+        "20261220000000",
+        "20261231000002"
+      ],
+      "status": "pending; QA only; not applied in production",
+      "note": "SHALOM-VR-02: independent table for replacement candidates and a service-role-only staging RPC, per-account flag OFF by default; no active voucher, logistics state, tracking, payments or messages altered. Requires new explicit production GO."
+    },
+    {
+      "new_version": "20270115000001",
+      "new_file": "20270115000001_shalom_voucher_replacement_review.sql",
+      "sha256": "1bf5d297b203f30c197af878d478d4fd47a533360cfdd06bb0bad255b62caf38",
+      "depends_on": [
+        "20270115000000"
+      ],
+      "status": "QA only, pending",
+      "note": "SHALOM-VR-03: manual guide/destination review and logical candidate withdrawal with append-only events. Does not activate replacement, alter the original validated voucher, order status, tracking, payments or Meta messages. Per-account flag OFF by default; needs explicit GO."
+    },
+    {
+      "new_version": "20270115000002",
+      "new_file": "20270115000002_shalom_voucher_replacement_activation.sql",
+      "sha256": "57d9baee2b61370134b676a1f161ffa46be886e1969c605c68dca3345ed799ca",
+      "depends_on": [
+        "20270115000001",
+        "20261220000000",
+        "20261227000000",
+        "20261207000002"
+      ],
+      "status": "QA only; activation server OFF; not applied in production",
+      "note": "SHALOM-VR-04: transactional promoted voucher and versioned guide with strict eligibility and same-destination precondition. Maintains Processado via ORIGINAL sent notice without fabricating V2 send, and narrowly exempts guarded voucher switch for packing/ready. Requires disposable DB regression and a separate production GO."
+    },
+    {
+      "new_version": "20270115000003",
+      "new_file": "20270115000003_shalom_voucher_destination_approval.sql",
+      "sha256": "9b3871c10ca88f3ac6685bf2ba4c62b7efcee2f79ab6cf9d4417abb2238bd1bb",
+      "depends_on": [
+        "20270115000002",
+        "20261206000000",
+        "20261204000019"
+      ],
+      "status": "QA only; disabled and not applied in production",
+      "note": "VR-05: supervisor-only, attested destination-change authorization; activation reuses existing edit_order_confirmation within voucher promotion transaction. Strict candidate/guide/version gates; order_edits audit and historic voucher preserved; per-account flag OFF by default. Separate GO required."
+    },
+    {
+      "new_version": "20270115000004",
+      "new_file": "20270115000004_shalom_voucher_send_race_guard.sql",
+      "sha256": "d28e05ac77e34913eb1d6468a9afc79f0649ccb243acd950aece377405918c8f",
+      "depends_on": [
+        "20261205000008",
+        "20261230000000",
+        "20270115000003"
+      ],
+      "status": "QA only; not applied to production; account flag OFF by default",
+      "note": "SHALOM-VR-06: additive BEFORE INSERT/UPDATE OF status guard for customer-template voucher/summary claim. Only opted-in replacement accounts: shares logistics advisory lock with V2 activation and rechecks current validated voucher. Rejects stale claims; preserves historical sent rows, current RPC bodies, dedicated owner and ACL."
+    },
+    {
+      "new_version": "20270115000005",
+      "new_file": "20270115000005_shalom_voucher_vr_audit_cascade_destination_length.sql",
+      "sha256": "28072ba3fd75b0c47878b755faa8c08d732454f7066c273549b8d61d80b58f0d",
+      "depends_on": [
+        "20261204000003",
+        "20270115000001",
+        "20270115000003"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-07 (QA-01): destination-authorization audit allows the cascade of its removed account/order only; reviewed destination limited to 150 like the order editor and the authorization."
+    },
+    {
+      "new_version": "20270115000006",
+      "new_file": "20270115000006_shalom_voucher_vr_keep_reviewed_dni.sql",
+      "sha256": "200abfcc4940acabba39a518f4cd07c67a448ffe7c4e93e6b55bdd724cd35768",
+      "depends_on": [
+        "20270115000003",
+        "20270115000005"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-08 (QA-01): activation keeps the DNI reviewed on the replaced voucher, so V2/V3 can be sent. Otherwise identical to the VR-05 function."
+    },
+    {
+      "new_version": "20270115000007",
+      "new_file": "20270115000007_shalom_voucher_vr_recipient_dni.sql",
+      "sha256": "0a8a1a6ee495f4373aa29134e784b079ca4ffa371dfaa553dbb2ded8167c6dd7",
+      "depends_on": [
+        "20261206000001",
+        "20270115000005",
+        "20270115000006"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-10 (QA-02): reviewed recipient DNI, Supervisor authorization when it changes, audited order edit."
+    },
+    {
+      "new_version": "20270115000008",
+      "new_file": "20270115000008_shalom_voucher_vr_payment_evidence_history.sql",
+      "sha256": "68e23eb999efa2702325aa43f03589a8edb3ca8fefd5b87ed2b94651afe69f1f",
+      "depends_on": [
+        "20261204000019",
+        "20270115000001"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-11 (QA-02): a voucher superseded by a replacement stays usable as the evidence of the payment that already cites it."
+    },
+    {
+      "new_version": "20270115000009",
+      "new_file": "20270115000009_shalom_voucher_vr_financial_evidence_scope.sql",
+      "sha256": "e0d301a88e3b3a2e1f4ff5bf4104807434a7201d2639023b247e86ac038f9518",
+      "depends_on": [
+        "20261204000019",
+        "20270115000008"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "VR-12 QA-03: only existing historical payment may retain its superseded voucher evidence; reject new payment with superseded or VR-replacement vouchers."
+    },
+    {
+      "new_version": "20270115000010",
+      "new_file": "20270115000010_shalom_voucher_vr_correct_payment_alias.sql",
+      "sha256": "9cebf2058340969dc7f7093b979fd233e5da9b2fb6d003862121cd4e6bd93b43",
+      "depends_on": [
+        "20270115000009"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "VR-13 QA-03: fixes the alias collision of 000009 that broke every payment correction and the NULL-evidence bypass of its exception; apply both in one transaction."
     }
   ]
 }

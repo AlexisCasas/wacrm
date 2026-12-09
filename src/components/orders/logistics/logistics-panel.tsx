@@ -9,6 +9,7 @@ import { api, type OrderEventView, type PanelData } from "@/components/orders/lo
 import { PackagingSection } from "@/components/orders/logistics/packaging-section";
 import { StatusStepper, limaDateTime } from "@/components/orders/logistics/shared";
 import { VoucherSection } from "@/components/orders/logistics/voucher-section";
+import { VoucherReplacementRequest } from "@/components/orders/logistics/voucher-replacement-request";
 import { CustomerTemplateActions } from "@/components/orders/logistics/customer-template-actions";
 
 // The logistics side of ONE confirmed order, rendered inside the existing order detail (PR-02) and only when the server says the caller works
@@ -77,6 +78,8 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
           <div className="space-y-5">
             <StatusStepper status={data.logistics.status} hidePackaging={simplified} />
             <VoucherSection orderId={orderId} status={data.logistics.status} vouchers={data.vouchers} onChanged={() => void load()} simplified={simplified} />
+            {data.voucher_replacement_preview ? <VoucherReplacementRequest orderId={orderId} onChanged={() => void load()}
+              revision={[data.logistics.status, data.logistics.voucher_document_id, ...data.customer_dispatches.map((d) => d.status)].join(":")} /> : null}
             <CustomerTemplateActions
               orderId={orderId}
               voucherDocumentId={data.logistics.voucher_document_id ?? null}
