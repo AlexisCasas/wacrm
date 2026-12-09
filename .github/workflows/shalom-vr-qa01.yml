@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PROD_SHA: 0e66686c5091933f7ad81fdd46f8d49eca12a5fb
+  PROD_SHA: 67144829424d35cd216a68d08b742660bc7e547e
   PR309_SHA: 74daaf16e41dacaf6a3a936ba74e907d39fe6e6c
   NODE_OPTIONS: --experimental-websocket
   ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
@@ -160,8 +160,9 @@ jobs:
           set -euo pipefail
           cp -r scripts/qa/shalom-vr "$RUNNER_TEMP/tools"
           mkdir -p "$RUNNER_TEMP/vr" && cp supabase/migrations/202701150000*.sql "$RUNNER_TEMP/vr/"
+          cp supabase/release/migration-manifest.json "$RUNNER_TEMP/manifest.json"
           if [ "${{ matrix.side }}" != integration ]; then git checkout --detach "$PROD_SHA"; fi
-          if [ "${{ matrix.side }}" = oldapp ]; then cp "$RUNNER_TEMP"/vr/*.sql supabase/migrations/; fi
+          if [ "${{ matrix.side }}" = oldapp ]; then cp "$RUNNER_TEMP"/vr/*.sql supabase/migrations/; cp "$RUNNER_TEMP/manifest.json" supabase/release/migration-manifest.json; fi
           ls supabase/migrations | tail -3
           git log --oneline -1
       - uses: actions/setup-node@v7
