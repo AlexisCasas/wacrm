@@ -148,7 +148,7 @@ dejaron en el criterio más restrictivo.
 
 ## Diferencias que siguen abiertas frente al alcance (09/12/2026)
 
-- **F3-04B/C multiproducto (D15):** el producto retornado se verifica y reserva como **un paquete por pedido**, no por línea. Sin D15 no se definió venta parcial.
+- **F3-04B/C multiproducto:** desde `20270112000000` cada pieza se revisa, reserva y propone por separado; un pedido nuevo admite una sola pieza recuperada.
 - **F3-04C:** no existe operación de venta (bloqueada en la base): faltan autorización, condiciones legales y D11–D15.
 - **F3-01B:** AUD-04/05/06/09/11/13 apagadas sin criterio; AUD-15 sin fuente autorizada y completa de Shalom.
 - **F3-02B:** envío bloqueado (D08, convivencia D+15/D+16, plantillas sin verificar). El aviso al asesor no tiene ejecutor.

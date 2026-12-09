@@ -175,3 +175,11 @@ Ninguno tiene pantalla de activación.
 - **Recuperación: no demostrada.** El respaldo de base más reciente es `pr188-predeploy-20261130T203847Z/postgres.dump` (30/11), anterior a las
   migraciones aplicadas desde entonces. Se pidió no crear respaldos. El rollback de imagen existe (contenedor anterior conservado); no cubre la base.
 - **Sin verificar:** esquema productivo real frente al repositorio, variables productivas y plantillas de Meta (consultas no autorizadas).
+
+## 15. Cierre de bloqueos técnicos (09/12/2026): sigue **NO-GO**
+
+- `20270112000000` (Fase 3 pasa a 25 migraciones): inventario, reserva y propuesta por pieza, apagado.
+- Check de FLOW-01: su comparación para ramas sin migraciones se omite solo en la rama de integración, que ejecuta la equivalente.
+- Decisiones: `F3-DECISIONS-STATUS-20261209.md`. QA aislado: `F3-ISOLATED-QA-PLAN.md` (no ejecutado).
+- Recuperación: procedimiento en `F3-RECOVERY-PROCEDURE.md` y ensayo sintético en CI (en la rama de integración). La recuperación productiva
+  **no está demostrada**.
