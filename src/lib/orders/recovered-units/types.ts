@@ -50,9 +50,10 @@ export type ExpenseConcept = (typeof EXPENSE_CONCEPTS)[number]
 
 /** One returned case with every kind of money kept apart. Milestones inform; they authorise nothing. */
 export interface CaseLedger {
-  arrival_date: string
-  days_since_arrival: number
-  milestone: 'before_review' | 'review_offer' | 'abandonment_review'
+  /** Null for a parcel returned because the order was cancelled: it has no age. */
+  arrival_date: string | null
+  days_since_arrival: number | null
+  milestone: 'before_review' | 'review_offer' | 'abandonment_review' | 'cancellation_return'
   paid_confirmed: number
   payments_unconfirmed: number
   advance: { decision: 'yes' | 'no' | 'pending'; planned_amount: number | null } | null

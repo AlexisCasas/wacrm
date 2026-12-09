@@ -4,6 +4,7 @@
 // Nothing on this section cancels an order or moves money; the text says so next to the buttons.
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { LateCancellationExecutionSection } from "./late-cancellation-execution-section";
 import type { LateDecision, LateDecisionView, ReviewNoteKind } from "@/lib/orders/late-cancellation/decision-types";
 
 const KINDS: ReviewNoteKind[] = ["observation", "financial_followup", "physical_followup", "needs_clarification"];
@@ -198,6 +199,9 @@ export function LateCancellationDecisionSection({ requestId, locale, onDecisions
           </div>
         )}
       </section>
+      {(view.decisions[0]?.decision === "approved" || facts.cancelled) && (
+        <LateCancellationExecutionSection requestId={requestId} locale={locale} decisionVersion={view.decisions[0]?.version ?? 0} />
+      )}
       {error && <p role="alert" className="text-destructive">{error}</p>}
     </div>
   );

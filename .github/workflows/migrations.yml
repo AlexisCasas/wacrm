@@ -256,6 +256,14 @@ jobs:
       - name: Race the pickup reminders - two preparations, two senders, a delivery (F3-02B)
         run: bash supabase/ci/shalom-pickup-notices-concurrency.sh
 
+      - name: Verify late cancellation execution, returns of cancelled orders and candidate targets (F3-03B / F3-04B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-execution-test.sql
+          bash supabase/ci/late-cancellation-execution-concurrency.sh
+
       - name: Verify the hardened detection (F3-01B.1) and that the five concurrent indexes are valid
         shell: bash
         run: |

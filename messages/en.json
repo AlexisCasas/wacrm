@@ -4339,6 +4339,7 @@
       "title": "Money, dates and original customer",
       "arrival": "{days} days since the verified arrival",
       "milestone": {
+        "cancellation_return": "Return of a cancelled order",
         "before_review": "Before offer evaluation (D+20)",
         "review_offer": "Offer evaluation (D+20)",
         "abandonment_review": "Abandonment review (D+30)"

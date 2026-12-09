@@ -271,7 +271,7 @@ function CaseLedgerPanel({ caseId, area, onChanged }: { caseId: string; area: Vi
   return (
     <section aria-label={t("ledger.title")} className="space-y-2 rounded-md border border-border p-2">
       <p className="font-medium text-foreground">{t("ledger.title")}</p>
-      <p className="text-foreground">{t("ledger.arrival", { days: ledger.days_since_arrival })} · {t(`ledger.milestone.${ledger.milestone}`)}</p>
+      <p className="text-foreground">{ledger.days_since_arrival !== null && <>{t("ledger.arrival", { days: ledger.days_since_arrival })} · </>}{t(`ledger.milestone.${ledger.milestone}`)}</p>
       <ul className="text-muted-foreground">
         <li>{t("ledger.paid", { amount: soles(ledger.paid_confirmed), count: ledger.payments_unconfirmed })}</li>
         <li>{t("ledger.advance", { value: advance })}</li>
