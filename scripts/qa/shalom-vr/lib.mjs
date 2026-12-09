@@ -8,6 +8,8 @@ export { admin, seed, base }
 const dbUrl = process.env.QA_DB_URL
 if (!dbUrl || !/@127\.0\.0\.1:/.test(dbUrl)) throw new Error('Expected the disposable loopback database')
 export const sql = (query) => execFileSync('psql', [dbUrl, '-X', '-v', 'ON_ERROR_STOP=1', '-qAt', '-c', query], { encoding: 'utf8' }).trim()
+// DDL for failure injection: the logistics tables belong to supabase_admin, as in production.
+export const sqlAdmin = (query) => execFileSync('psql', [dbUrl.replace('//postgres:', '//supabase_admin:'), '-X', '-v', 'ON_ERROR_STOP=1', '-qAt', '-c', query], { encoding: 'utf8' }).trim()
 export const must = (r) => { if (r.error) throw new Error(JSON.stringify(r.error)); return r.data }
 
 const run = randomBytes(3).toString('hex')

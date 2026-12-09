@@ -3,7 +3,7 @@ import { test, expect, request as pwRequest } from '@playwright/test'
 import fs from 'node:fs'
 import { metaCalls, blockedCalls, setMode, sha256 } from '../olva-fix01/common.mjs'
 import {
-  admin, seed, base, sql, must, key, jpeg, guide, actor, accountSetup, mkOrder, validateV1, vr, sendVoucher, stage, action, preview, review,
+  admin, seed, base, sql, sqlAdmin, must, key, jpeg, guide, actor, accountSetup, mkOrder, validateV1, vr, sendVoucher, stage, action, preview, review,
   versions, activate, authorizeDestination, candidate, snapshot, evidence, anonymousId,
 } from './lib.mjs'
 
@@ -204,7 +204,7 @@ test('VRQ-10 a failure at the last step of the activation rolls back destination
   const v2 = await candidate(sup.page, id, { reason: 'customer_change', destination: 'Tacna' })
   await ok(await authorizeDestination(sup.page, id, v2.id))
   const before = snapshot(id)
-  sql(`create or replace function public.qa_boom() returns trigger language plpgsql as $f$ begin raise exception 'qa_injected_failure'; end $f$;
+  sqlAdmin(`create or replace function public.qa_boom() returns trigger language plpgsql as $f$ begin raise exception 'qa_injected_failure'; end $f$;
        create trigger qa_boom before insert on public.order_voucher_replacement_events for each row when (new.event_type='activated') execute function public.qa_boom()`)
   try {
     const r = await activate(sup.page, id, v2.id)
@@ -213,7 +213,7 @@ test('VRQ-10 a failure at the last step of the activation rolls back destination
     await evidence(info, 'after-failure', { before, after })
     expect(after).toEqual(before)
   } finally {
-    sql('drop trigger qa_boom on public.order_voucher_replacement_events; drop function public.qa_boom()')
+    sqlAdmin('drop trigger qa_boom on public.order_voucher_replacement_events; drop function public.qa_boom()')
   }
   await ok(await activate(sup.page, id, v2.id))
 })

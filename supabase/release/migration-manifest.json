@@ -768,12 +768,12 @@
     {
       "new_version": "20270115000010",
       "new_file": "20270115000010_shalom_voucher_vr_correct_payment_alias.sql",
-      "sha256": "35246d4a3e373003a8992ad948fa60d39e0d708113deed29fecc2f2edc6ee049",
+      "sha256": "9cebf2058340969dc7f7093b979fd233e5da9b2fb6d003862121cd4e6bd93b43",
       "depends_on": [
         "20270115000009"
       ],
       "status": "QA only; not applied to production",
-      "note": "VR-13 QA-03: fixes the alias collision of 000009 that broke every payment correction; apply both in one transaction."
+      "note": "VR-13 QA-03: fixes the alias collision of 000009 that broke every payment correction and the NULL-evidence bypass of its exception; apply both in one transaction."
     }
   ]
 }

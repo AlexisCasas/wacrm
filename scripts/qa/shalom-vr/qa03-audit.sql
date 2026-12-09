@@ -72,6 +72,17 @@ BEGIN
      THEN RAISE EXCEPTION 'voided evidence reused'; END IF;
   RAISE NOTICE 'PASS VR03-F04: after voiding, V1 cannot be taken by another payment';
 
+  -- no live payment cites V1 now, so only the rule can refuse it: a payment WITHOUT evidence must not adopt it
+  r := public.register_order_payment(f.acc,f.sup,f.ord,'q-'||f.ord,'1','other','Yape',NULL,now(),NULL,NULL);
+  rec := (r->>'payment_id')::uuid;
+  PERFORM public.confirm_order_payment(f.acc,f.sup,rec,1);
+  FOREACH v_state IN ARRAY ARRAY[f.doc::text, f.cand::text, v3::text, gen_random_uuid()::text] LOOP
+    r := public.correct_order_payment(f.acc,f.sup,rec,2,'adoptar comprobante ajeno','r-'||v_state,'1','other','Yape',NULL,now(),v_state::uuid,NULL);
+    IF r->>'reason' IS DISTINCT FROM 'invalid_evidence' THEN RAISE EXCEPTION 'payment without evidence adopted % : %', v_state, r; END IF;
+  END LOOP;
+  IF (SELECT status FROM public.order_payments WHERE id=rec) <> 'confirmed' THEN RAISE EXCEPTION 'refusal mutated the payment'; END IF;
+  RAISE NOTICE 'PASS VR03-F04: a payment without evidence cannot adopt V1, V2, V3 or an unknown document';
+
   -- another order of the SAME account
   INSERT INTO public.order_confirmations(id,account_id,conversation_id,customer_name,phone,product,quantity,price,destination,seller_name,confirmed_by_name,request_key,delivery_status)
     VALUES(ord2,f.acc,f.conv,'synthetic2','900000002','product',1,10,'Lima','seller','seller','vr-'||ord2,'held');

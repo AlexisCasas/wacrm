@@ -1,6 +1,9 @@
 -- SHALOM VR-13 (QA-03): 000009 broke EVERY payment correction, with or without a voucher replacement.
 -- Its table alias `a` collided with the PL/pgSQL record `a` (the actor), so the evidence check raised
--- `record "a" has no field "account_id"`. Same function, same signature, same rules; only the alias changes to `ra`.
+-- `record "a" has no field "account_id"`. The alias is now `ra`.
+-- It also closes a three-valued-logic hole: correcting a payment WITHOUT evidence made `p_evidence = NULL` unknown, so
+-- `IF NOT (...)` was skipped and a superseded voucher of the order was admitted. The exception is now COALESCE(..., FALSE).
+-- Same function, same signature, same rules otherwise.
 -- 000009 must never be applied without this file in the same transaction.
 CREATE OR REPLACE FUNCTION public.correct_order_payment(
   p_account UUID, p_actor UUID, p_payment UUID, p_expected_version INTEGER, p_reason TEXT, p_request_key TEXT, p_amount TEXT, p_kind TEXT, p_method TEXT,
@@ -47,14 +50,14 @@ BEGIN
   IF old.status <> 'confirmed' THEN RETURN jsonb_build_object('ok', FALSE, 'reason', 'not_correctable', 'status', old.status); END IF;
   IF NOT (
     public.order_payments_check_evidence(p_account, old.order_id, p_evidence)
-    OR (p_evidence IS NOT NULL AND p_evidence = old.evidence_document_id
+    OR COALESCE(p_evidence = old.evidence_document_id
       AND EXISTS (
         SELECT 1 FROM public.order_documents d
         JOIN public.order_voucher_replacement_activations ra
           ON ra.account_id=d.account_id AND ra.order_id=d.order_id AND ra.previous_document_id=d.id
         WHERE d.id=p_evidence AND d.account_id=p_account AND d.order_id=old.order_id
           AND d.kind='voucher' AND d.status='superseded'
-      ))
+      ), FALSE)
   ) THEN RETURN jsonb_build_object('ok', FALSE, 'reason', 'invalid_evidence'); END IF;
 
   UPDATE public.order_payments SET status = 'voided', voided_by = p_actor, voided_by_name = a.actor_name, voided_at = p_now, voided_reason = v_reason, row_version = row_version + 1 WHERE id = old.id;
