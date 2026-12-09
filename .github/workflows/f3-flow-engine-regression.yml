@@ -1,0 +1,48 @@
+name: F3 Flow engine regression (Phase 3 migrations included)
+
+# The FLOW-01 comparison refuses a branch with new migrations, which Phase 3 has. This runs the SAME scripts and suites, test by test:
+# the production commit with its migrations against this branch with Phase 3's. Disposable databases, no secrets, no Meta, never deploys.
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/release/f3-production-line.txt'
+      - 'src/lib/flows/**'
+      - '.github/workflows/f3-flow-engine-regression.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: f3-flow-engine-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    name: Engine suites, production commit vs Phase 3 candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: 'ci-dummy-meta-secret'
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Production commit checkout (same dependencies, engine untouched)
+        run: |
+          set -euo pipefail
+          sha="$(tr -d '[:space:]' < supabase/release/f3-production-line.txt)"
+          git merge-base --is-ancestor "$sha" HEAD
+          git diff --quiet "$sha" HEAD -- src/lib/flows package.json package-lock.json
+          git worktree add --detach "$RUNNER_TEMP/base" "$sha"
+          ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"
+      - name: Suites on the production commit
+        run: bash qa/late-reply/run-regression.sh "$RUNNER_TEMP/base" "$RUNNER_TEMP/out-base"
+      - name: Suites on this branch
+        run: bash qa/late-reply/run-regression.sh "$PWD" "$RUNNER_TEMP/out-head"
+      - name: Compare test by test
+        run: node qa/late-reply/compare.mjs "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-head"
