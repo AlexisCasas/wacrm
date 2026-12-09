@@ -121,3 +121,66 @@ jobs:
             qa-screenshots
             app-vr.log
           if-no-files-found: ignore
+
+  image:
+    # Candidate image of THIS commit, only after every control above passed. Artifact only: no registry, no deploy, no runtime secret.
+    needs: [functional]
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Build, offline smoke test and export
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ]
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo 'Expected HTTPS public URL' >&2; exit 1;; esac
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          tag="wacrm-app:shalom-vr-ocr-${GITHUB_SHA:0:12}"
+          # same public build arguments as the image production runs (FLOW-01 candidate build)
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED=true \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED=false \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED=false \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "io.wacrm.source-tree=$tree" -t "$tag" .
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$tag" | cut -d= -f1)"
+          if echo "$names" | grep -Eiq 'SERVICE_ROLE|ENCRYPTION|PRIVATE|PASSWORD|WEBHOOK|DATABASE_URL|META_APP_SECRET|SHALOM_VOUCHER'; then
+            echo 'Server-only variable baked into the image' >&2; exit 1
+          fi
+          docker run -d --name smoke --network none -e PORT=3000 -e HOSTNAME=127.0.0.1 "$tag" >/dev/null
+          ok=false
+          for i in $(seq 1 35); do
+            if docker exec smoke node -e 'fetch("http://127.0.0.1:3000/login",{redirect:"manual",signal:AbortSignal.timeout(2500)}).then(r=>process.exit(r.status>=200&&r.status<400?0:1)).catch(()=>process.exit(1))'; then ok=true; break; fi
+            sleep 2
+          done
+          mkdir -p release; docker logs smoke > release/smoke.log 2>&1 || true; docker rm -f smoke >/dev/null
+          [ "$ok" = true ] || { echo 'login not served' >&2; exit 1; }
+          docker save "$tag" | gzip -1 > release/image.tar.gz
+          {
+            echo "SOURCE_SHA=$GITHUB_SHA"; echo "SOURCE_TREE=$tree"; echo "IMAGE_TAG=$tag"
+            echo "IMAGE_ID=$(docker image inspect -f '{{.Id}}' "$tag")"
+            echo "PLATFORM=linux/amd64"; echo "RUN_ID=$GITHUB_RUN_ID"; echo "BUILT_AT_UTC=$(date -u +%FT%TZ)"
+            echo "OFFLINE_SMOKE=PASS"; echo "REGISTRY_PUSH=false"; echo "DEPLOYED=false"
+          } > release/manifest.txt
+          (cd release && sha256sum image.tar.gz manifest.txt > SHA256SUMS && sha256sum --check SHA256SUMS)
+          cat release/manifest.txt release/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shalom-vr-ocr-candidate-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
