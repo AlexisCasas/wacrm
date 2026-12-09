@@ -104,11 +104,17 @@ SELECT pg_temp.expect((SELECT quantity = 3 AND price = 110 FROM public.order_con
 SELECT pg_temp.expect(NOT has_function_privilege('authenticated', 'public.verify_non_pickup_unit(uuid,uuid,uuid,text,integer,boolean,text,text,integer,integer)', 'EXECUTE'),
   'people cannot call the verification directly');
 SELECT pg_temp.expect(NOT has_function_privilege('service_role', 'public.non_pickup_order_lines(uuid,uuid)', 'EXECUTE'), 'the line reader is internal');
-SELECT set_config('request.jwt.claims', json_build_object('sub', pg_temp.id('foreign'), 'role', 'authenticated')::text, TRUE);
-SELECT set_config('request.jwt.claim.sub', pg_temp.id('foreign')::text, TRUE);
-GRANT SELECT ON ru_ids TO authenticated;
-SET LOCAL ROLE authenticated;
-SELECT CASE WHEN (SELECT count(*) FROM public.non_pickup_recovered_units) = 0 THEN 'ok' ELSE (1 / 0)::text END;
-RESET ROLE;
+CREATE FUNCTION pg_temp.seen_by(who UUID) RETURNS BIGINT LANGUAGE plpgsql AS $$
+DECLARE n BIGINT;
+BEGIN
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', who, 'role', 'authenticated')::text, TRUE);
+  PERFORM set_config('request.jwt.claim.sub', who::text, TRUE);
+  SET LOCAL ROLE authenticated;
+  SELECT count(*) INTO n FROM public.non_pickup_recovered_units;
+  RESET ROLE;
+  RETURN n;
+END $$;
+SELECT pg_temp.expect(pg_temp.seen_by(pg_temp.id('logi')) = 3, 'Logistics of the account reads its three pieces');
+SELECT pg_temp.expect(pg_temp.seen_by(pg_temp.id('foreign')) = 0, 'another account reads none');
 SELECT 'NON_PICKUP_UNIT_LINES=PASS';
 ROLLBACK;
