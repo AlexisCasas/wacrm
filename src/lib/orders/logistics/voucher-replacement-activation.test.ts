@@ -69,7 +69,7 @@ describe('SHALOM-VR-04 isolated activation service',()=>{
     const f=fake({result:{...success,destination_changed:true}})
     const res=await activateReplacementCandidate(ctx,f.db,input())
     expect(res.ok).toBe(true)
-    if(res.ok)expect(res.body).toMatchObject({activated:true,changed:true,destination_changed:true,notice_pending:true})
+    if(res.ok)expect(res.body).toMatchObject({activated:true,changed:true,destination_changed:true,recipient_changed:false,notice_pending:true})
     expect(f.rpc).toHaveBeenCalledTimes(1)
   })
   it('does not report a destination correction for normal same-destination activations',async()=>{

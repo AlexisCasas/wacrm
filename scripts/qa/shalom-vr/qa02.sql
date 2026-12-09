@@ -1,13 +1,17 @@
 -- SHALOM-VR QA-02: recipient identity (VR-10) and Payments isolation (VR-11). Synthetic rows, everything rolled back.
 BEGIN;
 \ir fixture.sql
-CREATE OR REPLACE FUNCTION pg_temp.act(f record, p_cand_version int) RETURNS jsonb LANGUAGE sql AS $$
-  SELECT public.activate_shalom_voucher_replacement(f.acc,f.sup,f.ord,f.cand,p_cand_version,
-    (SELECT version FROM public.order_logistics WHERE order_id=f.ord),(SELECT identifier_version FROM public.order_shipments WHERE order_id=f.ord)) $$;
-CREATE OR REPLACE FUNCTION pg_temp.auth_rcpt(f record, p_actor uuid, p_reason text, p_ack boolean) RETURNS jsonb LANGUAGE sql AS $$
-  SELECT public.authorize_shalom_voucher_recipient(f.acc,p_actor,f.ord,f.cand,
+CREATE OR REPLACE FUNCTION pg_temp.act(f record, p_cand_version int) RETURNS jsonb LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN public.activate_shalom_voucher_replacement(f.acc,f.sup,f.ord,f.cand,p_cand_version,
+    (SELECT version FROM public.order_logistics WHERE order_id=f.ord),(SELECT identifier_version FROM public.order_shipments WHERE order_id=f.ord));
+END $$;
+CREATE OR REPLACE FUNCTION pg_temp.auth_rcpt(f record, p_actor uuid, p_reason text, p_ack boolean) RETURNS jsonb LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN public.authorize_shalom_voucher_recipient(f.acc,p_actor,f.ord,f.cand,
     (SELECT row_version FROM public.order_voucher_replacement_candidates WHERE id=f.cand),(SELECT version FROM public.order_logistics WHERE order_id=f.ord),
-    (SELECT identifier_version FROM public.order_shipments WHERE order_id=f.ord),p_reason,p_ack) $$;
+    (SELECT identifier_version FROM public.order_shipments WHERE order_id=f.ord),p_reason,p_ack);
+END $$;
 DO $$
 DECLARE f record; r jsonb; v_logi uuid := gen_random_uuid(); v text;
 BEGIN
