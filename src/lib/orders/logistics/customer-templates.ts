@@ -76,6 +76,9 @@ export function buildSummaryTemplateParams(input:{
 
 async function claim(admin:SupabaseClient,ctx:Pick<LogisticsCaller,'accountId'|'userId'>,orderId:string,kind:Kind):Promise<ServiceResult<Claim>>{
   const {data,error}=await admin.rpc('begin_order_customer_template',{p_account:ctx.accountId,p_actor:ctx.userId,p_order:orderId,p_kind:kind})
+  // An opt-in replacement can overtake a stale template claim between its reads.
+  // SQL rejects that claim; return a safe business conflict rather than a 500.
+  if(error?.code==='23514' && error.message==='stale_customer_voucher') return fail(409,'voucher_required')
   if(error)return mapRpcError(error)
   const out=(data??{}) as Record<string,unknown>&{ok?:boolean;reason?:string}
   if(out.ok!==true)return fail(reasonStatus[String(out.reason??'')]??409,String(out.reason??'rejected'),out.dispatch_id?{dispatch_id:out.dispatch_id}:undefined)

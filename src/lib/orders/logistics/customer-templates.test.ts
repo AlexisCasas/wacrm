@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { SupabaseClient } from '@supabase/supabase-js'
 
-import { buildSummaryTemplateParams } from './customer-templates'
+import { buildSummaryTemplateParams, sendOrderCustomerTemplate } from './customer-templates'
 
 describe('buildSummaryTemplateParams', () => {
   it('keeps the approved 10-variable contract for the order summary', () => {
@@ -31,5 +32,26 @@ describe('buildSummaryTemplateParams', () => {
       '123456',
       'ABC123',
     ])
+  })
+})
+
+describe('SHALOM-VR-06 stale manual voucher send guard', () => {
+  it('returns a safe 409 with no Meta calls when SQL rejects an outdated voucher', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: {
+      code: '23514', message: 'stale_customer_voucher',
+    } })
+    const sendMessage = vi.fn()
+    const admin = { rpc } as unknown as SupabaseClient
+    const ctx = {
+      accountId: '11111111-1111-4111-8111-111111111111',
+      userId: '22222222-2222-4222-8222-222222222222',
+      supabase: {} as SupabaseClient,
+    }
+    const result = await sendOrderCustomerTemplate(ctx, admin,
+      '33333333-3333-4333-8333-333333333333', 'voucher',
+      { sendMessage: sendMessage as never })
+    expect(result).toEqual({ ok: false, status: 409, error: 'voucher_required' })
+    expect(sendMessage).not.toHaveBeenCalled()
+    expect(rpc).toHaveBeenCalledTimes(1)
   })
 })
