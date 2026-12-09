@@ -279,7 +279,7 @@ jobs:
               psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null; echo "PASS ($1) $f"
             done
           }
-          for f in "${f3[@]}"; do git show "$F3_SHA:$f" | psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -1 -f - >/dev/null; done
+          for f in "${f3[@]}"; do git show "$F3_SHA:$f" | psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -f - >/dev/null; done  # no -1: one of them builds an index CONCURRENTLY
           suites "VR then Phase 3"
           for f in "${f3[@]}"; do git show "$F3_SHA:$f" > "$f"; done
           supabase db reset --local >/dev/null
