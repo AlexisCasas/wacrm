@@ -25,7 +25,7 @@ CREATE SCHEMA f3_before;
 CREATE TABLE f3_before.objects AS
   SELECT 'table' AS kind, c.oid::regclass::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'auth', 'storage') AND c.relkind = 'r'
   UNION ALL
-  SELECT 'function', p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public';
+  SELECT 'function', p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p');
 SQL
 rows() { psql_ -At <<'SQL'
 SELECT format('%s %s', name, (xpath('/row/h/text()', query_to_xml(format('SELECT md5(coalesce(string_agg(t::text, %L ORDER BY t::text), %L)) AS h FROM %s t', '|', '', name), FALSE, TRUE, '')))[1]::text)
