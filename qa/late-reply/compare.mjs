@@ -1,5 +1,5 @@
-// Test by test: the branch must give exactly the result the production commit gives. Usage: node compare.cjs <base-dir> <branch-dir>
-const fs = require('node:fs')
+// Test by test: the branch must give exactly the result the production commit gives. Usage: node compare.mjs <base-dir> <branch-dir>
+import fs from 'node:fs'
 const read = (dir) => {
   const results = new Map()
   for (const suite of ['customer-reply', 'durable-wait', 'replace-waiting-run', 'subflow-exec']) {

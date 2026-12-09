@@ -81,4 +81,4 @@ jobs:
       - name: Suites on this branch
         run: bash qa/late-reply/run-regression.sh "$PWD" "$RUNNER_TEMP/out-head"
       - name: Compare test by test
-        run: node qa/late-reply/compare.cjs "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-head"
+        run: node qa/late-reply/compare.mjs "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-head"

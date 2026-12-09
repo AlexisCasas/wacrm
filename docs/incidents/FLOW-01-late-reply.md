@@ -25,6 +25,7 @@ Limit for older menus only: an in-place SQL edit of `flow_nodes.config` keeps th
 - A called flow is continued on its own; the caller is not resumed (`caller_not_resumed` on the new run).
 - If the branch fails half way (Meta error), another tap does not retry: nothing is ever sent twice. A person can start the flow from the Inbox.
 - While another run is active, taps keep today's behaviour.
+- A recovered tap is consumed by the flow, like a tap within 24 h: `interactive_reply`, `new_message_received` and `keyword_match` automations do not also run for it.
 - Phone-less (BSUID) contacts and ManyChat inbound are unchanged.
 - There is no opt-out list in the product; "stop" is covered by blocked, paused and order confirmed.
 - Old offers can be sent again if the flow was never edited.
@@ -38,4 +39,4 @@ A customer message opens a 24 h service window, outside which only templates are
 2. Full: return to the previous image. No schema change to revert. `end_reason = stale_sweep_recovered` is ignored by older code.
 
 ## Tests
-`src/lib/flows/late-reply.engine.http.test.ts` (real engine and sweep, disposable Supabase, simulated sends), workflow `flow01-late-reply-qa.yml`.
+`src/lib/flows/late-reply.engine.http.test.ts` (real engine and sweep, disposable Supabase, simulated sends), workflow `flow01-late-reply-qa.yml`. The same workflow runs the existing engine integration suites on the production commit and on the branch and requires identical results (`qa/late-reply/`).
