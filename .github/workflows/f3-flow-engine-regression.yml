@@ -51,3 +51,16 @@ jobs:
         run: bash qa/late-reply/run-regression.sh "$PWD" "$RUNNER_TEMP/out-head"
       - name: Compare test by test
         run: node qa/late-reply/compare.mjs "$RUNNER_TEMP/out-base" "$RUNNER_TEMP/out-head"
+      - name: Why a test fails (both sides), for the record
+        if: always()
+        run: |
+          node -e '
+            const fs = require("node:fs")
+            for (const side of ["out-base", "out-head"]) {
+              for (const name of fs.readdirSync(`${process.env.RUNNER_TEMP}/${side}`).filter((n) => n.endsWith(".json"))) {
+                const report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/${side}/${name}`, "utf8"))
+                for (const file of report.testResults) for (const t of file.assertionResults) {
+                  if (t.status === "failed") console.log(`WHY ${side} ${t.title}\n${t.failureMessages.join("\n").slice(0, 2500)}`)
+                }
+              }
+            }'
