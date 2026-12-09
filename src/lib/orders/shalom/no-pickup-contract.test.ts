@@ -48,9 +48,9 @@ describe('F3-02A migration: off by default, additive, silent', () => {
   })
 
   it('only a Shalom date can be eligible; a WACRM observation is stored and nothing more', () => {
-    expect(code).toMatch(/a\.date_basis IS NULL OR a\.date_basis NOT IN \('zoned_timestamp', 'calendar_date'\) THEN 'no_reliable_date'/)
-    expect(code).toMatch(/shalom_no_pickup_detections_basis CHECK \(date_basis IN \('zoned_timestamp', 'calendar_date'\)\)/)
-    expect(code).toMatch(/order_shipment_arrivals_basis CHECK \(date_basis IN \('zoned_timestamp', 'calendar_date', 'first_observation', 'unrecognized'\)\)/)
+    expect(code).toMatch(/a\.date_basis IS NULL OR a\.date_basis NOT IN \('zoned_timestamp', 'calendar_date', 'local_timestamp'\) THEN 'no_reliable_date'/)
+    expect(code).toMatch(/shalom_no_pickup_detections_basis CHECK \(date_basis IN \('zoned_timestamp', 'calendar_date', 'local_timestamp'\)\)/)
+    expect(code).toMatch(/order_shipment_arrivals_basis CHECK \(date_basis IN \('zoned_timestamp', 'calendar_date', 'local_timestamp', 'first_observation', 'unrecognized'\)\)/)
   })
 
   it('the capture trigger isolates ONLY class 22/23 errors, records them and never swallows indiscriminately', () => {
@@ -105,9 +105,14 @@ describe('what the database rules rely on from the Shalom adapter', () => {
 // The two patterns the database uses to trust a text, read from the migration. This checks the patterns only, not the SQL around them.
 describe('which date texts the database may trust', () => {
   const patterns = [...sql.matchAll(/v_raw ~ '([^']+)'/g)].map((m) => new RegExp(m[1]))
-  const [calendar, zoned] = patterns
+  const [calendar, local, zoned] = patterns
 
-  it('has exactly a calendar-date and a zoned-timestamp pattern', () => expect(patterns).toHaveLength(2))
+  it('has exactly a calendar-date, a local-timestamp and a zoned-timestamp pattern', () => expect(patterns).toHaveLength(3))
+
+  it.each(['2026-07-02 10:00:00', '2026-07-02T10:00:00', '2026-07-02 10:00', '2026-07-02 10:00:00.123'])('local time, the form Shalom sends: %s', (t) => {
+    expect(local.test(t)).toBe(true)
+    expect(calendar.test(t) || zoned.test(t)).toBe(false)
+  })
 
   it.each(['2026-07-02'])('calendar date: %s', (t) => {
     expect(calendar.test(t)).toBe(true)
@@ -119,7 +124,7 @@ describe('which date texts the database may trust', () => {
     expect(calendar.test(t)).toBe(false)
   })
 
-  it.each(['05/07/2026', '5-7-2026', '2026/07/02', '2026-07-02 10:00:00', '2026-07-02T10:00:00', '2026-07-02 15:00:00Z', 'July 2, 2026', '2026', '1783000000', '[obj]'])(
+  it.each(['05/07/2026', '5-7-2026', '2026/07/02', '2026-07-02 15:00:00Z', 'July 2, 2026', '2026', '1783000000', '[obj]'])(
     'neither: %s',
     (t) => expect(patterns.some((p) => p.test(t))).toBe(false),
   )

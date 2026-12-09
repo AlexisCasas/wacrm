@@ -139,7 +139,8 @@
     "menuSignOut": "Cerrar sesión",
     "confirmedOrders": "Pedidos confirmados",
     "audioGuide": "Audios por producto",
-    "logisticsAudit": "Auditoría logística"
+    "logisticsAudit": "Auditoría logística",
+    "advances": "Adelantos"
   },
   "Header": {
     "dashboard": "Panel",
@@ -161,7 +162,9 @@
     "menuSignOut": "Cerrar sesión",
     "logisticsAudit": "Auditoría logística",
     "lateCancellations": "Cancelaciones tardías",
-    "recoveryCandidates": "Candidatos de recuperación"
+    "recoveryCandidates": "Candidatos de recuperación",
+    "advances": "Adelantos",
+    "recoveredUnits": "Productos retornados"
   },
   "ModeToggle": {
     "switchMode": "Cambiar a modo {mode}"
@@ -3705,6 +3708,7 @@
     "lateCancellationsLink": "Cancelaciones tardías",
     "recoveryCandidatesLink": "Revisión de recuperación",
     "noPickupLink": "Pedidos no recogidos",
+    "nonPickupTrackingLink": "Seguimiento D+20 / D+30",
     "allIncidentsLink": "Todas las incidencias",
     "navigation": "Secciones de auditoría logística",
     "noPickupEmpty": "No hay pedidos con incidencias de no recojo.",
@@ -3834,8 +3838,14 @@
       "resolution_required": "Falta la explicación.",
       "reason_required": "Falta el motivo.",
       "network": "No hubo respuesta. Puedes volver a pulsar: no se aplicará dos veces.",
-      "generic": "No se pudo completar la acción."
-    }
+      "generic": "No se pudo completar la acción.",
+      "advance_decision_pending": "El caso sigue abierto: registre primero la decisión sobre el adelanto en «Adelantos».",
+      "late_decision_pending": "El caso sigue abierto: registre primero la aprobación o el rechazo en «Cancelaciones tardías»."
+    },
+    "advancesLink": "Adelantos",
+    "recoveredUnitsLink": "Productos retornados",
+    "policyRulesLink": "Criterios de auditoría",
+    "pickupNoticesLink": "Avisos de recojo"
   },
   "LateCancellations": {
     "title": "Cancelaciones tardías",
@@ -4135,6 +4145,464 @@
       "cross_origin_refused": "La solicitud fue rechazada por seguridad. Recarga la página.",
       "network": "No hubo respuesta. Puedes volver a pulsar: no se aplicará dos veces.",
       "generic": "No se pudo completar la acción."
+    }
+  },
+  "CancellationRefunds": {
+    "title": "Devolución registrada",
+    "hint": "Registra una devolución ya realizada fuera de WACRM. WACRM no transfiere dinero ni cambia los pagos.",
+    "summary": "Previsto: {planned} · Devuelto: {recorded} · Pendiente: {remaining}",
+    "record": "Registrar devolución",
+    "recordedToast": "Devolución registrada",
+    "proof": "Ver comprobante",
+    "void": "Anular registro",
+    "voidReason": "Motivo de la anulación",
+    "confirmVoid": "Anular",
+    "voided": "Anulado por {who}: {reason}",
+    "field": {
+      "amount": "Monto (S/)",
+      "method": "Medio",
+      "operation_number": "N.º de operación",
+      "refunded_on": "Fecha de devolución",
+      "note": "Detalle",
+      "file": "Comprobante (PDF o imagen, máx. 8 MB)"
+    },
+    "err": {
+      "generic": "No se pudo completar la operación",
+      "duplicate_refund": "Esa operación o ese comprobante ya está registrado",
+      "exceeds_paid": "El monto supera lo pendiente de devolver",
+      "file_too_large": "El archivo es demasiado grande",
+      "unsupported_file_type": "Formato de archivo no permitido",
+      "supervisor_required": "Solo Supervisor puede hacerlo",
+      "request_conflict": "Revisa los datos e inténtalo de nuevo",
+      "exceeds_planned": "El monto supera lo previsto: corrija primero la decisión",
+      "decision_required": "La decisión sobre el adelanto debe ser «Sí»",
+      "unreconciled_payments": "Hay pagos sin conciliar"
+    },
+    "blocked": {
+      "decision_required": "Para registrar una devolución, la decisión debe ser «Sí».",
+      "unreconciled_payments": "Concilie los pagos pendientes antes de registrar una devolución."
+    }
+  },
+  "Advances": {
+    "title": "Adelanto del cliente",
+    "hint": "Registra lo que se decidió y, aparte, lo que realmente se devolvió. WACRM no transfiere ni retiene dinero.",
+    "money": "Pagado confirmado: {paid} · Devuelto: {refunded}",
+    "unconfirmed": "Hay {count} pago(s) sin confirmar: concílielos antes de registrar una devolución.",
+    "retentionPending": "«No devolver» no autoriza retener el dinero: la validación contractual y financiera sigue pendiente.",
+    "pendingKeepsOpen": "El caso se mantiene abierto: no se devuelve ni se retiene nada.",
+    "save": "Guardar decisión",
+    "savedToast": "Decisión guardada",
+    "history": "Historial ({count})",
+    "choice": {
+      "yes": "Sí, se devolverá el adelanto",
+      "no": "No, no se devolverá",
+      "pending": "Pendiente de decisión"
+    },
+    "decision": {
+      "none": "Sin decisión registrada",
+      "yesAmount": "Se devolverá {amount}",
+      "no": "No se devolverá",
+      "pending": "Pendiente de decisión",
+      "yes": "Se devolverá"
+    },
+    "field": {
+      "amount": "Monto previsto a devolver (S/)",
+      "reason": "Motivo",
+      "correctionReason": "Motivo del cambio",
+      "support": "Sustento (opcional)",
+      "supportRequired": "Sustento"
+    },
+    "area": {
+      "logistics": "Logística",
+      "supervisor": "Supervisor",
+      "collections": "Cobranza"
+    },
+    "context": {
+      "cancellation": "Cancelación",
+      "late_cancellation": "Cancelación tardía",
+      "non_pickup": "No recogido"
+    },
+    "err": {
+      "generic": "No se pudo guardar",
+      "stale_version": "Otra persona cambió la decisión: revise y vuelva a guardar",
+      "exceeds_paid": "El monto supera lo pagado y confirmado",
+      "no_confirmed_payment": "No hay pagos confirmados que devolver",
+      "below_refunded": "El monto previsto no puede ser menor a lo ya devuelto",
+      "refund_already_recorded": "Ya hay una devolución registrada",
+      "no_advance_case": "Este pedido no tiene un caso abierto",
+      "request_conflict": "Revise los datos e inténtelo de nuevo"
+    },
+    "trayTitle": "Adelantos",
+    "trayHint": "Pedidos cancelados, con cancelación tardía o no recogidos.",
+    "filterLabel": "Filtrar",
+    "filter": {
+      "open": "Por resolver",
+      "yes": "Se devuelve",
+      "no": "No se devuelve",
+      "all": "Todos"
+    },
+    "loading": "Cargando…",
+    "empty": "No hay pedidos en esta lista",
+    "unavailable": "Esta función no está disponible para su usuario o cuenta",
+    "manage": "Gestionar",
+    "close": "Cerrar",
+    "more": "Ver más"
+  },
+  "RecoveredUnits": {
+    "pieceOf": "unidad {index} de {total}",
+    "title": "Productos retornados",
+    "hint": "Verifique el producto recibido, resérvelo para un solo comprador y prepare la propuesta de venta.",
+    "noSale": "La venta real está desactivada: falta definir quién la autoriza.",
+    "loading": "Cargando…",
+    "unavailable": "Esta función no está disponible para su usuario o cuenta",
+    "ready": "",
+    "empty": "No hay retornos físicos confirmados",
+    "manage": "Gestionar",
+    "close": "Cerrar",
+    "more": "Ver más",
+    "originalPrice": "Precio original: {price}",
+    "blockersTitle": "Impide la venta",
+    "heldFor": "Reservado para {who} hasta {until}",
+    "verify": "Verificar producto",
+    "reserve": "Reservar",
+    "release": "Liberar reserva",
+    "proposal": "Propuesta de venta",
+    "saveProposal": "Guardar propuesta",
+    "addExpense": "Agregar gasto",
+    "remove": "Quitar",
+    "search": "Buscar",
+    "savedToast": "Guardado",
+    "linked": "Pedido nuevo vinculado: {id}",
+    "notLinked": "Sin pedido nuevo vinculado. Créelo en Comercial con el flujo habitual y vincúlelo aquí.",
+    "yes": "Sí",
+    "no": "No",
+    "stage": {
+      "returned": "Retornado, por verificar",
+      "available": "Disponible",
+      "not_available": "No disponible",
+      "reserved": "Reservado",
+      "resold": "Revendido"
+    },
+    "condition": {
+      "intact": "Íntegro",
+      "damaged": "Dañado",
+      "incomplete": "Incompleto"
+    },
+    "field": {
+      "reason": "Motivo u observación",
+      "matches": "¿Corresponde al pedido?",
+      "condition": "Estado",
+      "heldFor": "Reservado para",
+      "hours": "Horas",
+      "price": "Precio negociado (S/)",
+      "concept": "Concepto del gasto",
+      "amount": "Monto (S/)",
+      "search": "Buscar pedido nuevo por cliente"
+    },
+    "blocker": {
+      "original_pickup": "El cliente original recogió el pedido",
+      "ambiguous_payment": "Hay pagos sin confirmar",
+      "not_available": "El producto no está disponible",
+      "case_not_returned": "El retorno no está confirmado",
+      "advance_decision_open": "Falta decidir sobre el adelanto",
+      "authorization_pending": "Autorización de venta no definida",
+      "not_verified": "Falta verificar el producto",
+      "original_customer_returned": "El cliente original volvió a aparecer",
+      "legal_conditions_pending": "Condiciones legales sin verificar"
+    },
+    "err": {
+      "unit_required": "Indique cuál unidad del pedido se está revisando.",
+      "invalid_unit": "Esa unidad no existe en el pedido.",
+      "generic": "No se pudo completar la operación",
+      "stale_version": "Otra persona cambió el registro: revise y vuelva a intentarlo",
+      "return_not_confirmed": "El retorno físico no está confirmado",
+      "unit_reserved": "Libere la reserva antes de volver a verificar",
+      "already_reserved": "Ya está reservado",
+      "not_reserved": "La reserva no está vigente",
+      "invalid_new_order": "Ese pedido no se puede vincular",
+      "blocked": "No se puede continuar: revise los bloqueos",
+      "logistics_verifier_required": "Solo Logística verifica el producto",
+      "logistics_or_supervisor_required": "Solo Logística o Supervisor reservan",
+      "request_conflict": "Revise los datos e inténtelo de nuevo",
+      "already_recorded": "Ya estaba registrado",
+      "nothing_to_dismiss": "No hay un aviso abierto",
+      "duplicate_expense": "Ese comprobante ya está registrado",
+      "supervisor_required": "Solo Supervisor puede hacerlo"
+    },
+    "ledger": {
+      "title": "Dinero, plazos y cliente original",
+      "arrival": "{days} días desde la llegada verificada",
+      "milestone": {
+        "cancellation_return": "Retorno por anulación",
+        "before_review": "Antes de la evaluación de oferta (D+20)",
+        "review_offer": "En evaluación de oferta (D+20)",
+        "abandonment_review": "En revisión de abandono (D+30)"
+      },
+      "paid": "Cobrado confirmado: {amount} · pagos sin confirmar: {count}",
+      "advance": "Decisión sobre el adelanto: {value}",
+      "undecided": "sin decidir",
+      "advanceValue": {
+        "yes": "devolver",
+        "no": "no devolver",
+        "pending": "pendiente"
+      },
+      "refunded": "Devuelto (registrado): {amount}",
+      "expensesTotal": "Gastos realizados: {amount} (no se cargan a nadie)",
+      "concept": {
+        "outbound_freight": "Flete de ida",
+        "return_freight": "Flete de retorno",
+        "storage": "Almacenaje",
+        "other": "Otro gasto"
+      },
+      "expenseKind": "Tipo de gasto",
+      "expenseAmount": "Importe del gasto (S/)",
+      "expenseDate": "Fecha del gasto",
+      "expenseReference": "Comprobante o referencia",
+      "addExpense": "Registrar gasto realizado",
+      "void": "Anular gasto",
+      "customerWaiting": "El cliente original volvió a aparecer: no se puede reservar ni proponer.",
+      "kind": {
+        "reappeared": "El cliente volvió",
+        "dismissed": "Bloqueo levantado"
+      },
+      "note": "Nota sobre el cliente o la anulación",
+      "reportCustomer": "El cliente original apareció",
+      "dismissCustomer": "Levantar el bloqueo del cliente"
+    }
+  },
+  "LogisticsPolicyRules": {
+    "engineTitle": "Detectores ya construidos",
+    "engineOff": "Apagado",
+    "engineRunnerOn": "La ejecución periódica está activada para estos detectores.",
+    "engineRunnerOff": "Sin ejecución periódica. Aquí solo puede simular; encenderlos requiere una operación del responsable del sistema.",
+    "title": "Criterios de auditoría",
+    "subtitle": "Reglas que esperan una decisión del negocio. Todas empiezan apagadas.",
+    "loading": "Cargando criterios",
+    "states": {
+      "disabled": "La auditoría logística no está activada en esta cuenta.",
+      "forbidden": "Solo un propietario o administrador de logística puede ver los criterios.",
+      "error": "No se pudieron cargar los criterios."
+    },
+    "runnerOff": "La ejecución periódica está apagada: guardar o activar una regla no genera incidencias por sí solo.",
+    "runnerOn": "La ejecución periódica está encendida para esta cuenta.",
+    "detectFrom": "Solo se abren incidencias de pedidos confirmados desde {date}.",
+    "detectFromMissing": "Falta la fecha de inicio de detección; sin ella ninguna regla se ejecuta.",
+    "status": {
+      "pending": "Pendiente de criterio aprobado",
+      "ready": "Aprobada y apagada",
+      "active": "Activa"
+    },
+    "describe": {
+      "AUD-04": "Un campo exigido está vacío en la etapa alcanzada por el pedido.",
+      "AUD-05": "Pedido confirmado sin voucher, envío, agencia ni pago.",
+      "AUD-06": "Voucher validado sin iniciar el embalaje. Excluye los pedidos que lo omiten y las otras agencias.",
+      "AUD-09": "Guía Shalom sin una respuesta correcta desde hace demasiado tiempo.",
+      "AUD-11": "Pago registrado que nadie confirmó ni rechazó. No cambia saldos.",
+      "AUD-13": "Voucher que contradice la guía, o la misma guía en dos pedidos."
+    },
+    "hours": "Plazo en horas",
+    "undecided": "Sin decidir",
+    "notRequired": "No se exige",
+    "fields": {
+      "dni": "DNI",
+      "department": "Departamento",
+      "order_description": "Descripción del pedido",
+      "shalom_guide": "Guía Shalom"
+    },
+    "stages": {
+      "confirmed": "Desde la confirmación",
+      "voucher_validated": "Desde el voucher validado",
+      "packing": "Desde el embalaje",
+      "ready_for_dispatch": "Desde listo para despacho"
+    },
+    "immutableNote": "Un pedido confirmado no se puede editar: un dato del pedido que falte no podrá completarse después. Solo la guía puede añadirse.",
+    "signals": {
+      "voucher_contradiction": "El voucher validado contradice la guía",
+      "shared_guide": "La misma guía en dos pedidos vigentes"
+    },
+    "approvedBy": "Responsable de la aprobación",
+    "reference": "Referencia de la aprobación",
+    "simulate": "Simular",
+    "saveOff": "Guardar sin activar",
+    "saveActive": "Guardar cambios",
+    "activate": "Activar",
+    "deactivate": "Desactivar",
+    "needsApproval": "Para activar faltan el criterio, el responsable y la referencia.",
+    "lastRun": "Última ejecución: {time} · resultado {outcome} · fallos seguidos {failures}",
+    "simulationTitle": "Simulación (no crea nada)",
+    "simulationTotals": "Crearía {create}, reabriría {reopen}, enlazaría {link} y marcaría {clear} como desaparecidas.",
+    "simulationOther": "Ya registradas: {tracked} · aún dentro del plazo: {notDue} · anteriores a la fecha de inicio: {before} · {ms} ms",
+    "blockers": {
+      "disabled": "Hoy no se ejecutaría: la auditoría está apagada.",
+      "detect_from_required": "Hoy no se ejecutaría: falta la fecha de inicio.",
+      "source_disabled": "Hoy no se ejecutaría: la fuente de datos está apagada.",
+      "source_unavailable": "Hoy no se ejecutaría: las consultas a Shalom están en pausa."
+    },
+    "outcomes": {
+      "create": "nueva",
+      "reopen": "se reabriría",
+      "link": "ya hay una incidencia"
+    },
+    "errors": {
+      "stale": "Otra persona cambió esta regla. Recargue la página.",
+      "approval_required": "Faltan el criterio, el responsable o la referencia.",
+      "criterion_invalid": "El criterio no es válido.",
+      "simulation_timeout": "La simulación tardó demasiado y se canceló.",
+      "forbidden": "No tiene permiso para cambiar esta regla.",
+      "admin_required": "No tiene permiso para cambiar esta regla.",
+      "internal_error": "No se pudo completar la acción."
+    }
+  },
+  "PickupNotices": {
+    "title": "Avisos de recojo",
+    "subtitle": "Recordatorios al cliente de pedidos sin recoger en Shalom, y aviso interno al asesor.",
+    "loading": "Cargando avisos",
+    "states": {
+      "disabled": "Los avisos de recojo no están activados en esta cuenta.",
+      "forbidden": "Solo Logística y Supervisor pueden ver los avisos.",
+      "error": "No se pudieron cargar los avisos."
+    },
+    "sendingState": "Estado del envío",
+    "sendingOff": "Envío real desactivado: aquí solo se preparan y simulan avisos.",
+    "sendingOn": "Envío real activado para esta cuenta.",
+    "notifyFrom": "Se consideran llegadas desde el {date}.",
+    "notifyFromMissing": "Falta la fecha de inicio: no se puede preparar nada.",
+    "notSynced": "sin sincronizar",
+    "noTemplate": "sin plantilla",
+    "existingNotices": "El aviso de llegada y el recordatorio D+15 siguen funcionando como antes y no se gestionan aquí.",
+    "simulate": "Simular",
+    "prepare": "Preparar avisos",
+    "prepared": "Preparados: {created} nuevos. Listos: {ready}. Bloqueados: {blocked}.",
+    "simulationTitle": "Resultado de la simulación",
+    "simulationNote": "No se ha guardado ni enviado nada.",
+    "filter": "Filtrar avisos",
+    "list": "Lista de avisos",
+    "empty": "No hay avisos.",
+    "truncated": "Se muestran los 100 más recientes.",
+    "detail": "Guía {guide} · llegada {arrival} · corresponde {due} · destinatario {recipient} · intentos {attempt}",
+    "history": "Historial",
+    "byPerson": "por una persona",
+    "retry": "Reintentar",
+    "confirmSent": "Sí salió",
+    "confirmNotSent": "No salió",
+    "done": {
+      "retry": "Reintento registrado. No se envía desde esta pantalla.",
+      "confirm_sent": "Registrado como enviado.",
+      "confirm_not_sent": "Registrado como no enviado."
+    },
+    "advisorTitle": "Avisos internos al asesor (D+16)",
+    "advisorRead": "Leído por el asesor",
+    "advisorUnread": "Enviado, sin leer",
+    "advisorSkip": {
+      "no_advisor": "Sin asesor asignado",
+      "not_member": "El asesor ya no es miembro",
+      "not_commercial": "El asesor no es del área Comercial"
+    },
+    "errors": {
+      "generic": "No se pudo completar la operación.",
+      "disabled": "Los avisos están desactivados.",
+      "notify_from_required": "Falta la fecha de inicio.",
+      "source_disabled": "El seguimiento Shalom está apagado.",
+      "permanent_error": "Es un error permanente: no se puede reintentar.",
+      "no_longer_eligible": "El pedido ya no cumple las condiciones.",
+      "not_failed": "El aviso ya no está en estado fallido.",
+      "not_uncertain": "El aviso ya no está en duda.",
+      "feature_disabled": "Función desactivada."
+    },
+    "kind": {
+      "d12_customer": "Recordatorio D+12",
+      "d16_customer": "Recordatorio D+16"
+    },
+    "decision": {
+      "undecided": "sin decisión",
+      "approved": "aprobado",
+      "rejected": "rechazado"
+    },
+    "status": {
+      "blocked": "Bloqueado",
+      "pending": "Preparado",
+      "claimed": "Reservado para envío",
+      "sending": "Enviando",
+      "sent": "Enviado",
+      "failed": "Falló",
+      "uncertain": "Envío dudoso",
+      "excluded": "Ya no corresponde"
+    },
+    "view": {
+      "all": "Todos",
+      "blocked": "Bloqueados",
+      "ready": "Pendientes de envío",
+      "sent": "Enviados",
+      "failed": "Fallos y dudosos",
+      "excluded": "Descartados"
+    },
+    "reason": {
+      "decision_pending": "Falta aprobar este aviso",
+      "decision_rejected": "Este aviso fue rechazado",
+      "template_not_configured": "Sin plantilla configurada",
+      "invalid_params_config": "Variables de plantilla no permitidas",
+      "template_not_found": "La plantilla no está sincronizada",
+      "template_not_approved": "Meta no la tiene como aprobada",
+      "template_category_not_utility": "La plantilla no es de categoría Utilidad",
+      "template_unsupported_components": "La plantilla exige cabecera o botón con datos que este aviso no envía",
+      "template_params_mismatch": "El número de variables no coincide",
+      "template_changed": "La plantilla cambió desde que se preparó",
+      "no_conversation": "El pedido no tiene conversación",
+      "covered_by_d15_reminder": "Ya lo cubre el recordatorio D+15",
+      "send_disabled": "Envío desactivado en la cuenta",
+      "no_reliable_date": "Shalom no dio una fecha de llegada fiable",
+      "delivery_ambiguous": "Entrega dudosa en Shalom",
+      "tracking_attention": "El seguimiento necesita revisión",
+      "tracking_stale": "Sin respuesta correcta de Shalom hoy",
+      "not_due": "Todavía no corresponde",
+      "cancelled": "Pedido anulado",
+      "picked_up": "Pedido recogido",
+      "closed": "Pedido cerrado",
+      "guide_change_ambiguous": "La guía cambió después de llegar",
+      "guide_changed": "La guía cambió",
+      "not_at_destination": "Ya no figura en destino",
+      "window_passed": "Pasó el plazo de este aviso",
+      "shipment_missing": "El envío ya no existe",
+      "meta_rejected": "Meta rechazó el envío",
+      "meta_rate_limited": "Meta limitó el ritmo de envío",
+      "meta_unreachable": "Sin respuesta de Meta: puede haber salido",
+      "persist_failed": "Salió pero no se guardó en el chat",
+      "transport_error": "Fallo del transporte: puede haber salido",
+      "send_unknown_error": "Error desconocido: puede haber salido",
+      "lookup_failed": "No se pudo leer el pedido",
+      "lease_expired_while_sending": "El proceso se interrumpió al enviar",
+      "confirmed_not_sent": "Una persona confirmó que no salió"
+    },
+    "delivery": {
+      "delivered": "Entregado",
+      "read": "Leído",
+      "accepted_not_delivered": "Aceptado, sin entrega confirmada",
+      "needs_delivery_evidence": "Sin evidencia de entrega",
+      "delivery_failed_after_acceptance": "Meta informó fallo de entrega",
+      "inconsistent_evidence": "Evidencia incoherente"
+    },
+    "event": {
+      "prepared": "Preparado",
+      "ready": "Listo para envío",
+      "blocked": "Bloqueado",
+      "excluded": "Descartado",
+      "claimed": "Reservado",
+      "released": "Liberado",
+      "sending": "Enviando",
+      "sent": "Aceptado por WhatsApp",
+      "failed": "Falló",
+      "uncertain": "Envío dudoso",
+      "retry_scheduled": "Reintento programado",
+      "retry": "Reintento solicitado",
+      "confirm_sent": "Confirmado como enviado",
+      "confirm_not_sent": "Confirmado como no enviado"
+    },
+    "result": {
+      "ready": "listo",
+      "blocked": "bloqueado",
+      "not_due": "aún no corresponde",
+      "excluded": "no corresponde",
+      "recorded": "ya registrado"
     }
   }
 }

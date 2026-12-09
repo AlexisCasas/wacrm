@@ -106,7 +106,16 @@ function verify() {
   for (const f of files.filter((f) => f.startsWith('20261222'))) {
     if (!carrierMigrations.some((r) => r.file === f)) problems.push('unregistered carrier migration: ' + f)
   }
-  const known = new Set([...carrierVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
+  // Final Phase 3 migrations: their own inventory, checksum-bound like the others.
+  const phaseThree = JSON.parse(fs.readFileSync(path.join(repo, 'supabase', 'release', 'f3-final-migration-manifest.json'), 'utf8')).migrations || []
+  for (const r of phaseThree) {
+    const p = path.join(repo, 'supabase', 'migrations', r.file)
+    if (!fs.existsSync(p)) problems.push('missing phase 3 migration ' + r.file)
+    else if (crypto.createHash('sha256').update(fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n')).digest('hex') !== r.sha256) {
+      problems.push('checksum mismatch ' + r.file)
+    }
+  }
+  const known = new Set([...phaseThree.map((r) => r.version), ...carrierVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
   const unknownAfterBaseline = files.filter((f) => versionOf(f) > m.historical_main_max && !known.has(versionOf(f)))
   if (unknownAfterBaseline.length) problems.push(`migrations not described by the manifest: ${unknownAfterBaseline.join(', ')}`)
   if (problems.length) fail(`VERIFY FAILED\n - ${problems.join('\n - ')}`, 2)

@@ -12,3 +12,10 @@ export type DetectionRefusal = (typeof DETECTION_REFUSALS)[number]
 export type DetectionRunResult =
   | { ok: true; rule: DetectionRuleCode; created: number; reopened: number; linked: number; cleared: number; has_more: boolean }
   | { ok: false; reason: DetectionRefusal }
+
+// Rules that wait for a business decision (migration 20270105000000_logistics_policy_detection). Prepared, never enabled by default:
+// each needs its own criterion and the reference of its approval. A separate runner; the engine above is unchanged.
+export const POLICY_RULE_CODES = ['AUD-04', 'AUD-05', 'AUD-06', 'AUD-09', 'AUD-11', 'AUD-13'] as const satisfies readonly IncidentTypeCode[]
+export type PolicyRuleCode = (typeof POLICY_RULE_CODES)[number]
+
+export const POLICY_DETECTION_REFUSALS = [...DETECTION_REFUSALS, 'source_unavailable'] as const

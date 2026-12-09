@@ -2191,5 +2191,34 @@
       "internal_error": "Internal error, try again"
     },
     "chipCancelled": "Cancelled"
+  },
+  "CancellationRefunds": {
+    "title": "환불 기록",
+    "hint": "WACRM 외부에서 이미 처리한 환불을 기록합니다. WACRM은 송금하거나 결제를 변경하지 않습니다.",
+    "summary": "환불 대상: {required} · 기록됨: {recorded} · 남음: {remaining}",
+    "record": "환불 기록",
+    "recordedToast": "환불이 기록되었습니다",
+    "proof": "증빙 보기",
+    "void": "기록 취소",
+    "voidReason": "취소 사유",
+    "confirmVoid": "취소",
+    "voided": "{who} 취소: {reason}",
+    "field": {
+      "amount": "금액 (S/)",
+      "method": "수단",
+      "operation_number": "거래 번호",
+      "refunded_on": "환불 날짜",
+      "note": "세부 내용",
+      "file": "증빙 (PDF 또는 이미지, 최대 8MB)"
+    },
+    "err": {
+      "generic": "작업을 완료할 수 없습니다",
+      "duplicate_refund": "해당 거래 또는 증빙은 이미 기록되어 있습니다",
+      "exceeds_paid": "남은 환불 금액을 초과합니다",
+      "file_too_large": "파일이 너무 큽니다",
+      "unsupported_file_type": "허용되지 않는 파일 형식입니다",
+      "supervisor_required": "슈퍼바이저만 가능합니다",
+      "request_conflict": "데이터를 확인하고 다시 시도하세요"
+    }
   }
 }

@@ -27,7 +27,11 @@ const refuse = (status: number, error: string) => NextResponse.json({ error }, {
  *   - Sec-Fetch-Site present and not same-origin -> 403 (absent is accepted: older browsers; it never replaces the Origin check)
  *   - Content-Type other than application/json   -> 415 (parameters such as charset are fine)
  */
-export function refuseCrossOrigin(request: Request, env?: Record<string, string | undefined>): NextResponse | null {
+export function refuseCrossOrigin(
+  request: Request,
+  env?: Record<string, string | undefined>,
+  contentType: 'application/json' | 'multipart/form-data' = 'application/json',
+): NextResponse | null {
   const trusted = trustedOrigin(env)
   if (!trusted) {
     console.error('[incidents] action refused: the site URL is not configured')
@@ -37,6 +41,6 @@ export function refuseCrossOrigin(request: Request, env?: Record<string, string 
   const site = request.headers.get('sec-fetch-site')
   if (site !== null && site !== 'same-origin') return refuse(403, 'cross_origin_refused')
   const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-  if (type !== 'application/json') return refuse(415, 'json_required')
+  if (type !== contentType) return refuse(415, contentType === 'application/json' ? 'json_required' : 'multipart_required')
   return null
 }

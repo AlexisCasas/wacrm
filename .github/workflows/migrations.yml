@@ -244,6 +244,33 @@ jobs:
       - name: Race advisor notice runs against each other and against a delivery (F3-02B)
         run: bash supabase/ci/shalom-pickup-advisor-concurrency.sh
 
+      - name: Verify the customer pickup reminders - D+12 and D+16, blockers, retries, permissions, nothing sent (F3-02B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270110000000_shalom_pickup_customer_notices.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/shalom-pickup-notices-test.sql
+
+      - name: Race the pickup reminders - two preparations, two senders, a delivery (F3-02B)
+        run: bash supabase/ci/shalom-pickup-notices-concurrency.sh
+
+      - name: Verify late cancellation execution, returns of cancelled orders and candidate targets (F3-03B / F3-04B)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/late-cancellation-execution-test.sql
+          bash supabase/ci/late-cancellation-execution-concurrency.sh
+
+      - name: Verify recovered products piece by piece (F3-04B / F3-04C)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/non-pickup-unit-lines-test.sql
+
       - name: Verify the hardened detection (F3-01B.1) and that the five concurrent indexes are valid
         shell: bash
         run: |
@@ -264,6 +291,22 @@ jobs:
 
       - name: Race the hardened detectors against each other and against people (F3-01B.1)
         run: bash supabase/ci/logistics-detection-hardening-concurrency.sh
+
+      - name: Verify the rules that wait for a decision - off by default, criteria guards, exclusions, lifecycle, RLS (F3-01B AUD-04/05/06/09/11/13)
+        shell: bash
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270105000000_logistics_policy_detection.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270106000000_logistics_policy_runner.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270107000000_logistics_engine_runner.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-policy-detection-test.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-engine-runner-test.sql
+
+      - name: Race the policy detectors against each other and against a person (F3-01B)
+        run: bash supabase/ci/logistics-policy-detection-concurrency.sh
 
       - name: Verify WhatsApp Calling sessions, permissions, deduplication and tenant isolation
         run: supabase db query --local --file scripts/qa/whatsapp-calling/verify.sql

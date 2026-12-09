@@ -5,7 +5,9 @@ name: F3-01C minimal audit integration (disposable Supabase)
 on:
   pull_request:
     paths:
+      - 'scripts/qa/install-chromium.sh'
       - 'src/lib/orders/incidents/**'
+      - 'src/lib/orders/logistics/bulk.ts'
       - 'src/app/api/orders/incidents/**'
       - 'src/components/orders/incidents/**'
       - 'scripts/qa/f3-minimal-browser-smoke.mjs'
@@ -135,11 +137,17 @@ jobs:
           NODE_OPTIONS: --experimental-websocket
         run: |
           set -euo pipefail
-          npx vitest run src/lib/orders/incidents/inbox.qa.test.ts --no-file-parallelism --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa.log"
+          npx vitest run src/lib/orders/incidents/inbox.qa.test.ts src/lib/orders/incidents/aud02-resolve.qa.test.ts --no-file-parallelism --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/qa.log"
           if grep -qE "[0-9]+ (skipped|todo)" "$RUNNER_TEMP/qa.log"; then echo "integration tests were skipped"; exit 1; fi
 
       # Browser smoke is limited to the two screens shipped in the minimal PR.
       # Browser tooling, screenshots, and fixture accounts stay on this disposable runner.
+      - name: Cache the Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.55.1-chromium
+
       - name: Install isolated Chromium tooling
         timeout-minutes: 8
         run: |
@@ -148,7 +156,7 @@ jobs:
           test ! -e node_modules/tsx
           ln -s "$RUNNER_TEMP/f3-browser-tools/node_modules/playwright" node_modules/playwright
           ln -s "$RUNNER_TEMP/f3-browser-tools/node_modules/tsx" node_modules/tsx
-          "$RUNNER_TEMP/f3-browser-tools/node_modules/.bin/playwright" install --with-deps chromium
+          bash scripts/qa/install-chromium.sh "$RUNNER_TEMP/f3-browser-tools/node_modules/.bin/playwright"
 
       - name: Browser smoke audit and no-pickup (synthetic actors)
         timeout-minutes: 12

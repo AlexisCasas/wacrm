@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "purpose": "F3-01B AUD-01..AUD-14 readiness ledger; passing its structural test is NOT a claim F3 is complete",
+  "states": {
+    "engine": "Implemented only in F3-01B detector; needs approved enablement and isolated VPS QA",
+    "separate": "Implemented in a separately gated module or integration; not part of the F3-01B detector",
+    "pending": "Not accepted: must not be counted as covered. 'prepared' points at code that is off and waits for the blocker"
+  },
+  "catalog": [
+    {
+      "code": "AUD-01",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    },
+    {
+      "code": "AUD-02",
+      "state": "separate",
+      "evidence": "src/lib/orders/incidents/aud02-record.ts",
+      "owner": "F3-01B-bulk",
+      "blocker": "Incidents OFF by default and not activated in production. Recorded during bulk matching; resolved only by a later manual association (aud02-resolve.ts), never when another logistics person holds it"
+    },
+    {
+      "code": "AUD-03",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    },
+    {
+      "code": "AUD-04",
+      "state": "pending",
+      "blocker": "D10: which field is required at which stage (DNI can never be required to confirm). Prepared, off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
+    },
+    {
+      "code": "AUD-05",
+      "state": "pending",
+      "blocker": "D09: hours without progress, and approval of what counts as progress. Prepared, off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
+    },
+    {
+      "code": "AUD-06",
+      "state": "pending",
+      "blocker": "D09: hours from validated voucher without packaging; criterion for other agencies. Prepared, off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
+    },
+    {
+      "code": "AUD-07",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    },
+    {
+      "code": "AUD-08",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    },
+    {
+      "code": "AUD-09",
+      "state": "pending",
+      "blocker": "D09: hours since the last good Shalom answer; no rule for agencies without tracking. Prepared, off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
+    },
+    {
+      "code": "AUD-10",
+      "state": "separate",
+      "evidence": "supabase/migrations/20261211000000_shalom_no_pickup_detection.sql",
+      "owner": "F3-02A",
+      "blocker": "Real Shalom date and isolated VPS QA still required"
+    },
+    {
+      "code": "AUD-11",
+      "state": "pending",
+      "blocker": "Financial definition of uncertain payment not approved (prepared signal: recorded and unconfirmed for N hours). Off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
+    },
+    {
+      "code": "AUD-12",
+      "state": "separate",
+      "evidence": "supabase/migrations/20261213000000_late_cancellation_requests.sql",
+      "owner": "F3-03A",
+      "blocker": "Request only; D03/D05 needed for final resolution"
+    },
+    {
+      "code": "AUD-13",
+      "state": "pending",
+      "blocker": "Definition of inconsistent match not approved (prepared signals: voucher contradiction, shared guide). Off",
+      "prepared": "supabase/migrations/20270105000000_logistics_policy_detection.sql"
+    },
+    {
+      "code": "AUD-14",
+      "state": "engine",
+      "evidence": "src/lib/orders/incidents/detection.ts"
+    }
+  ],
+  "conditional": {
+    "code": "AUD-15",
+    "state": "not_in_base_catalog",
+    "blocker": "D16: authorized exhaustive Shalom guide source"
+  },
+  "completion": "NO_GO until all 14 codes have executed accepted behavior, all policy gates approved, VPS QA certified, F3-03B/F3-04B/F3-04C implemented, and explicit deploy GO."
+}

@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "scope": "phase-three-final",
+  "note": "Additive, every account OFF by default. Not applied to any environment; needs its own production approval. Numbered after the production line (max 20261231000010).",
+  "migrations": [
+    {
+      "version": "20270101000000",
+      "file": "20270101000000_non_pickup_tracking.sql",
+      "sha256": "a47aaa05f8ca61f58cd365cb5e5d6b8459315e263700d78efd11cec66b542693"
+    },
+    {
+      "version": "20270102000000",
+      "file": "20270102000000_order_cancellation_refunds.sql",
+      "sha256": "e8a57bd9a33d9f3df3f90d63764a05742b0dd8e62f86741ed1d92008bc3a5106"
+    },
+    {
+      "version": "20270103000000",
+      "file": "20270103000000_advance_refund_decisions.sql",
+      "sha256": "45b0737d2664ab2666eb052468822d7c9c77b6c49d3509b296dd25c6ba32c828"
+    },
+    {
+      "version": "20270104000000",
+      "file": "20270104000000_non_pickup_recovered_units.sql",
+      "sha256": "e063314e3c982cda6638dfedf20d7e0fed4da990d09763b59967fa54360b5e3c"
+    },
+    {
+      "version": "20270105000000",
+      "file": "20270105000000_logistics_policy_detection.sql",
+      "sha256": "3d86586cee795fb1cb94b82381f88b16305f1abf04013aeefcb38088f8e4122a"
+    },
+    {
+      "version": "20270106000000",
+      "file": "20270106000000_logistics_policy_runner.sql",
+      "sha256": "bb3a25b4a01e00f5adcf271fa618e14559cb1f27b029c9688b5c4377d49a4301"
+    },
+    {
+      "version": "20270107000000",
+      "file": "20270107000000_logistics_engine_runner.sql",
+      "sha256": "ed6aded5b693039dc73fa5698792c0a205815398d339519c9d8630f417723c0f"
+    },
+    {
+      "version": "20270108000000",
+      "file": "20270108000000_late_cancellation_decisions.sql",
+      "sha256": "91c3669d07ec44ac100bb4103148f065ab6b7b8e4f5300bb3f3b79f690fe4e92"
+    },
+    {
+      "version": "20270109000000",
+      "file": "20270109000000_non_pickup_resale_guards.sql",
+      "sha256": "4e240a52c450d7dc12f80a53e45f7a5f67782862cb265ac9783c2cccd28a8eb6"
+    },
+    {
+      "version": "20270110000000",
+      "file": "20270110000000_shalom_pickup_customer_notices.sql",
+      "sha256": "0eeb8ba2e26b2c6ac4424cf746e53a418126ae8e05902359de8ff4ccd7d24db7"
+    },
+    {
+      "version": "20270111000000",
+      "file": "20270111000000_late_cancellation_execution_and_returns.sql",
+      "sha256": "bc65286cf1fd1e898f65b43450c88a7580fff3969ef41675b6f0a2f5b7d61308"
+    },
+    {
+      "version": "20270112000000",
+      "file": "20270112000000_non_pickup_units_per_line.sql",
+      "sha256": "6f7aa52b61cf00eb7ce5635ccc30cc5dca459565590a8a06d31218790609f372"
+    }
+  ]
+}

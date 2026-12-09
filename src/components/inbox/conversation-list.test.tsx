@@ -587,11 +587,16 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
     // The seeded conversation's contact also carries a "Favoritos" badge
     // chip, so the plain text is ambiguous — the dropdown option is the
     // only one with the menuitemcheckbox role.
+    await waitFor(() => expect(h.tagsFetchCount).toBe(1));
     fireEvent.click(screen.getByText("tags"));
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Favoritos" }));
-    // Selecting the tag filters the list down to the matching conversation
-    // (still visible — it has "Favoritos").
-    expect(await screen.findByText("Has Favoritos")).toBeInTheDocument();
+    const favoritosOption = await screen.findByRole("menuitemcheckbox", { name: "Favoritos" });
+    fireEvent.click(favoritosOption);
+    // Wait for React to commit selectedTagIds before refreshing the catalog.
+    // An un-awaited click can race with the rerender in the mandatory
+    // full-suite runner even though the filter itself is correct.
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "Favoritos" }))
+      .toHaveAttribute("aria-checked", "true"));
+    expect(screen.getByText("Has Favoritos")).toBeInTheDocument();
 
     h.tagsCatalog = [...h.tagsCatalog, { id: "t3", name: "Reclamo", color: "#ec4899" }];
     rerender(
@@ -605,8 +610,18 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
       />,
     );
 
-    // The selection (and therefore the filtered result) survives the
-    // catalog refresh triggered by the version bump.
-    expect(await screen.findByText("Has Favoritos")).toBeInTheDocument();
+    // Wait for the refreshed catalog to finish and confirm the selected tag
+    // remains checked, not just that the pre-refresh conversation still exists.
+    await waitFor(() => expect(h.tagsFetchCount).toBe(2));
+    // Radix may keep the checkbox menu open after selection. Do not click the
+    // trigger unconditionally: that would close an already-open menu.
+    if (!screen.queryByRole("menuitemcheckbox", { name: "Favoritos" })) {
+      fireEvent.click(screen.getByText("tags"));
+    }
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "Favoritos" }))
+      .toHaveAttribute("aria-checked", "true"));
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "Reclamo" }))
+      .toHaveAttribute("aria-checked", "false"));
+    expect(screen.getByText("Has Favoritos")).toBeInTheDocument();
   });
 });

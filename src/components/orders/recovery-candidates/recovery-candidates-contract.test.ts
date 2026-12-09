@@ -93,14 +93,17 @@ describe('what the screen, the routes and the service can do', () => {
     expect(service).not.toMatch(/order_payments|order_financials|cancel_order_confirmation|stop_order_shipment|confirm_order_payment|order_template|mark_order_delivered|messages|conversations/)
   })
 
-  it('nothing in the application identifies candidates, and no script or cron reaches the F3-04A functions', () => {
+  it('identification is reached from one server file only, and no script or cron reaches the F3-04A functions', () => {
     const all = (dir: string): string[] => {
       return readdirSync(join(root, dir)).flatMap((f) => (statSync(join(root, dir, f)).isDirectory() ? all(`${dir}/${f}`) : [`${dir}/${f}`]))
     }
     const callers = [...all('src'), ...all('scripts')]
       .filter((f) => /\.(ts|tsx|js|cjs|mjs|sh)$/.test(f) && !/\.(test|spec)\.(ts|tsx)$/.test(f))
       .filter((f) => /identify_recovery_candidates|recovery_candidates_add/.test(stripComments(read(f))))
-    expect(callers).toEqual([])
+    expect(callers).toEqual(['src/lib/orders/recovery-candidates/identify.ts'])
+    const route = stripComments(read('src/app/api/orders/recovery-candidates/identify/route.ts'))
+    expect(route).not.toMatch(/export async function GET/)
+    expect(route.indexOf('refuseCrossOrigin(request)')).toBeLessThan(route.indexOf('authorizeRecovery()'))
     const scripts = all('scripts').filter((f) => /dismiss_recovery_candidate|recovery_candidate_blockers/.test(read(f)))
     expect(scripts).toEqual([])
   })
