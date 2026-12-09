@@ -181,5 +181,4 @@ Ninguno tiene pantalla de activación.
 - `20270112000000` (Fase 3 pasa a 25 migraciones): inventario, reserva y propuesta por pieza, apagado.
 - Check de FLOW-01: su comparación para ramas sin migraciones se omite solo en la rama de integración, que ejecuta la equivalente.
 - Decisiones: `F3-DECISIONS-STATUS-20261209.md`. QA aislado: `F3-ISOLATED-QA-PLAN.md` (no ejecutado).
-- Recuperación: procedimiento en `F3-RECOVERY-PROCEDURE.md` y ensayo sintético en CI (en la rama de integración). La recuperación productiva
-  **no está demostrada**.
+- Recuperación: el dueño prohibió crear respaldos (09/12/2026); el ensayo con volcados se retiró. Ver `F3-DEPLOY-RUNBOOK.md` §7–8 en la rama de integración. Sigue **NO-GO**.
