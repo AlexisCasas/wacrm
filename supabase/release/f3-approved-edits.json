@@ -65,7 +65,19 @@
   "src/components/orders/confirmed-orders-workspace.test.tsx": [
     "    const f = vi.fn(async (url: string) => (/\\/api\\/orders\\/(shalom|payments)\\//.test(String(url)) ? new Response('{}', { status: 403 }) : new Response(JSON.stringify(pages.shift()))))"
   ],
-  "src/components/orders/confirmed-orders-workspace.tsx": [],
+  "src/components/orders/confirmed-orders-workspace.tsx": [
+    "  // Deep link (?order=<id>), used by the PR-05 \"En destino\" alert notification: open that order once it is in the loaded list (more pages are",
+    "  // loaded while it is not found; it gives up when the list ends).",
+    "    } else if (cursor && !loadingMore) void loadMore();",
+    "    else deepLink.current = null;",
+    "    // eslint-disable-next-line react-hooks/exhaustive-deps",
+    "  }, [orders, state, cursor, loadingMore]);",
+    "  // Deep link: an alert can point at an order in any state, so it opens the view with every state.",
+    "  useEffect(() => {",
+    "    if (deepLink.current) setStateFilter(ALL);",
+    "  }, []);",
+    ""
+  ],
   "src/components/orders/payments/order-admin-section.tsx": [],
   "src/lib/orders/logistics/bulk.qa.test.ts": [],
   "src/lib/orders/logistics/bulk.ts": [
