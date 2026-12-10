@@ -293,9 +293,9 @@ export function ConfirmedOrdersWorkspace() {
     setCursor(result.body.next_cursor ?? null);
   };
 
-  // Deep link (?order=<id>), used by the PR-05 "En destino" alert notification: open that order once it is in the loaded list (more pages are
-  // loaded while it is not found; it gives up when the list ends).
+  // Open exact orders outside the loaded list, without changing the user's filters.
   const deepLink = useRef<string | null>(typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("order"));
+  const [deepLinkError, setDeepLinkError] = useState(false);
   useEffect(() => {
     const id = deepLink.current;
     if (!id || state !== "ready") return;
@@ -303,10 +303,36 @@ export function ConfirmedOrdersWorkspace() {
     if (found) {
       deepLink.current = null;
       setSelected(found);
-    } else if (cursor && !loadingMore) void loadMore();
-    else deepLink.current = null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orders, state, cursor, loadingMore]);
+      return;
+    }
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await fetch(`/api/orders/confirmed/${encodeURIComponent(id)}`, { cache: "no-store", signal: controller.signal });
+        if (!res.ok) {
+          if (!controller.signal.aborted) {
+            deepLink.current = null;
+            setDeepLinkError(true);
+          }
+          return;
+        }
+        const body = (await res.json()) as { order?: ConfirmedOrder };
+        if (!controller.signal.aborted) {
+          deepLink.current = null;
+          if (body.order?.id === id) {
+            setDetached(body.order);
+            setSelected(body.order);
+          } else setDeepLinkError(true);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          deepLink.current = null;
+          setDeepLinkError(true);
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [orders, state]);
 
   // A logistics / Shalom / payment action changed something: read the first page again WITHOUT blanking the screen. If the open order left the view
   // because of that change, it is read by its own id so the drawer (and the work being done in it) stays on the same order with its new state.
@@ -340,11 +366,6 @@ export function ConfirmedOrdersWorkspace() {
     setDetached(kept);
     setState("ready");
   }, [fetchPage]);
-
-  // Deep link: an alert can point at an order in any state, so it opens the view with every state.
-  useEffect(() => {
-    if (deepLink.current) setStateFilter(ALL);
-  }, []);
 
   const toggleAbandoned = () => {
     const on = !abandonedOnly;
@@ -467,6 +488,7 @@ export function ConfirmedOrdersWorkspace() {
 
   return (
     <section className={`space-y-4 transition-[margin] ${selected ? "xl:mr-[404px]" : ""}`} aria-labelledby="confirmed-orders-title">
+      {deepLinkError && <p role="alert" className="text-sm text-destructive">No se pudo abrir el pedido solicitado. Verifica que exista y tengas acceso.</p>}
       <div className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary" aria-hidden>
           <PackageCheck className="size-5" />

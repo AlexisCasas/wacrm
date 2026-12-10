@@ -951,6 +951,14 @@
       ],
       "status": "QA only; not applied to production",
       "note": "F3 historical audit: additive; read-only classification, supervisor-authorised incorporation and follow-up that is OFF by default. Needs its own production approval; apply before the image that reads the board view."
+    },
+    {
+      "new_version": "20270121000000",
+      "new_file": "20270121000000_logistics_audit_exclude_balance.sql",
+      "sha256": "659d9be43adeb726424f8d91402fbae229ed63f3d2993d69ac5ed5d456ce7d62",
+      "depends_on": ["20270120000000"],
+      "status": "QA only; not applied to production",
+      "note": "Exclude AUD-14 from logistics audit; no financial writes or incident deletions."
     }
   ]
 }
