@@ -3752,6 +3752,24 @@
     "chipCancelled": "Cancelled"
   },
   "LogisticsIncidents": {
+    "dismiss": "Dismiss",
+    "dismissLabel": "Why this is not a real incident",
+    "metricIncidents": "Incidents",
+    "metricOrders": "Orders affected",
+    "metricHistorical": "Historical",
+    "overviewScope": "Every incident matching the filters. One order can have several.",
+    "originFilter": "Origin",
+    "allOrigins": "Historical and new",
+    "origin": {"historical": "Historical", "new": "New"},
+    "workState": {"open": "Unsolved", "pending": "Pending", "investigating": "Under investigation", "in_progress": "In progress", "reopened": "Reopened", "resolved": "Resolved", "dismissed": "Dismissed", "all": "All states"},
+    "dateBy": "Filter by date of",
+    "dateProblem": "Problem date",
+    "dateDetected": "Detection date",
+    "dateFrom": "From",
+    "dateTo": "To",
+    "historicalTag": "Historical",
+    "problemSince": "problem since {date}",
+    "conditionGone": "The data no longer shows the problem: verify and close.",
     "colShalom": "Recorded Shalom status",
     "noShalomState": "No data",
     "documentsShown": "Recent documents available: {count} (up to 20)",
@@ -3901,6 +3919,7 @@
       "evidence": "Packing evidence"
     },
     "done": {
+      "dismiss": "Incident dismissed.",
       "take": "Incident taken.",
       "assign": "Responsible assigned.",
       "resolve": "Incident resolved.",
@@ -3908,6 +3927,7 @@
       "evidence": "Evidence added."
     },
     "errors": {
+      "already_resolved": "The incident was already closed.",
       "stale_version": "The incident changed while you were looking at it. Refresh and decide again.",
       "resolved": "The incident is already resolved.",
       "supervisor_required": "Only a Supervisor can do this.",

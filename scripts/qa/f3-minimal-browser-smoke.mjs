@@ -88,6 +88,10 @@ async function smoke(role, actor, width) {
       ensure(new URL(page.url()).pathname === route.path, role + ' ' + route.name + ': redirected to ' + new URL(page.url()).pathname)
       await page.waitForTimeout(500)
       ensure((await page.locator('body').innerText()).length > 50, role + ' ' + route.name + ': blank page')
+      // unsolved view with server counts: incidents and affected orders are separate numbers
+      currentStage = role + '/' + width + '/' + route.name + '/counts'
+      await page.getByText(/^(Pedidos afectados|Orders affected)$/).waitFor({ timeout: 15000 })
+      await page.getByText(/^(Sin solucionar|Unsolved)$/).first().waitFor({ timeout: 15000 })
       currentStage = role + '/' + width + '/' + route.name + '/layout'
       // A deliberately wide table must scroll inside its card, not drag the
       // whole mobile page. documentElement.scrollWidth alone also counts

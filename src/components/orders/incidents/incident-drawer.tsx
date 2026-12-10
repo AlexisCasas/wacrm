@@ -19,14 +19,14 @@ import {
 
 import { STATUS_TONE, limaDateTime, shortReference } from "./format";
 
-type Form = "resolve" | "reopen" | "evidence" | null;
+type Form = "resolve" | "reopen" | "evidence" | "dismiss" | null;
 
 const KNOWN_ERRORS = [
-  "stale_version", "resolved", "advance_decision_pending", "late_decision_pending", "supervisor_required", "invalid_assignee", "not_in_progress", "not_resolved", "active_duplicate",
+  "stale_version", "resolved", "already_resolved", "advance_decision_pending", "late_decision_pending", "supervisor_required", "invalid_assignee", "not_in_progress", "not_resolved", "active_duplicate",
   "forbidden", "feature_disabled", "operational_role_required", "invalid_evidence", "evidence_required", "resolution_required", "reason_required",
 ];
 /** Refusals that mean "what you are looking at is no longer true": offer to reload. */
-const OUTDATED = ["stale_version", "resolved", "not_in_progress", "not_resolved", "active_duplicate"];
+const OUTDATED = ["stale_version", "resolved", "already_resolved", "not_in_progress", "not_resolved", "active_duplicate"];
 
 export function IncidentDrawer({
   incidentId,
@@ -211,6 +211,7 @@ export function IncidentDrawer({
               <div className="flex flex-wrap gap-2">
                 {permissions.take && <Button size="sm" disabled={busy} onClick={() => void send("take", {})}>{t("take")}</Button>}
                 {permissions.resolve && <Button size="sm" variant="outline" disabled={busy} onClick={() => close("resolve")}>{t("resolve")}</Button>}
+                {permissions.dismiss && <Button size="sm" variant="outline" disabled={busy} onClick={() => close("dismiss")}>{t("dismiss")}</Button>}
                 {permissions.reopen && <Button size="sm" variant="outline" disabled={busy} onClick={() => close("reopen")}>{t("reopen")}</Button>}
                 {permissions.evidence && <Button size="sm" variant="outline" disabled={busy} onClick={() => close("evidence")}>{t("addEvidence")}</Button>}
               </div>
@@ -236,20 +237,23 @@ export function IncidentDrawer({
                     const items = evidenceItems();
                     if (form === "resolve") void send("resolve", { resolution: text.trim(), ...(items.length ? { evidence: items } : {}) });
                     else if (form === "reopen") void send("reopen", { reason: text.trim(), evidence: items });
+                    else if (form === "dismiss") void send("dismiss", { reason: text.trim() });
                     else void send("evidence", { evidence: items });
                   }}
                 >
                   {form !== "evidence" && (
                     <label className="block space-y-1">
-                      <span className="text-xs text-muted-foreground">{t(form === "resolve" ? "resolutionLabel" : "reasonLabel")}</span>
+                      <span className="text-xs text-muted-foreground">{t(form === "resolve" ? "resolutionLabel" : form === "dismiss" ? "dismissLabel" : "reasonLabel")}</span>
                       <Textarea value={text} maxLength={MAX_REASON} rows={3} onChange={(e) => setText(e.target.value)} />
                     </label>
                   )}
-                  <label className="block space-y-1">
-                    <span className="text-xs text-muted-foreground">{t(form === "resolve" ? "evidenceNoteOptional" : "evidenceNote")}</span>
-                    <Textarea value={note} maxLength={MAX_EVIDENCE_NOTE} rows={2} onChange={(e) => setNote(e.target.value)} />
-                  </label>
-                  {detail.documents.length > 0 && (
+                  {form !== "dismiss" && (
+                    <label className="block space-y-1">
+                      <span className="text-xs text-muted-foreground">{t(form === "resolve" ? "evidenceNoteOptional" : "evidenceNote")}</span>
+                      <Textarea value={note} maxLength={MAX_EVIDENCE_NOTE} rows={2} onChange={(e) => setNote(e.target.value)} />
+                    </label>
+                  )}
+                  {form !== "dismiss" && detail.documents.length > 0 && (
                     <label className="block space-y-1">
                       <span className="text-xs text-muted-foreground">{t("evidenceDocument")}</span>
                       <select value={documentId} onChange={(e) => setDocumentId(e.target.value)} className="h-8 w-full rounded-lg border border-input bg-card px-2 text-sm">
@@ -264,7 +268,7 @@ export function IncidentDrawer({
                     <Button
                       type="submit"
                       size="sm"
-                      disabled={busy || (form !== "evidence" && !text.trim()) || (form !== "resolve" && evidenceItems().length === 0)}
+                      disabled={busy || (form !== "evidence" && !text.trim()) || (form !== "resolve" && form !== "dismiss" && evidenceItems().length === 0)}
                     >
                       {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
                       {t("confirm")}

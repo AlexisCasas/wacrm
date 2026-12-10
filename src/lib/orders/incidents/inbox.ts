@@ -15,6 +15,8 @@ import { isUuid } from '@/lib/orders/logistics/files'
 import {
   INBOX_EVIDENCE_KINDS,
   INCIDENT_ACTIONS,
+  INCIDENT_ORIGINS,
+  INCIDENT_STATE_FILTERS,
   MAX_EVIDENCE_NOTE,
   MAX_EVIDENCE_PER_ACTION,
   MAX_REASON,
@@ -23,6 +25,7 @@ import {
   type IncidentDetail,
   type IncidentList,
   type IncidentListItem,
+  type IncidentOverview,
   type IncidentPermissions,
   type InboxEvidenceKind,
 } from './inbox-types'
@@ -64,6 +67,16 @@ const LIST_COLUMNS =
   'id, type_code, subject_kind, order_id, document_id, cause, priority, status, assignee_user_id, assignee_name, detected_at, updated_at, row_version, reopen_count'
 
 type IncidentRow = Omit<IncidentListItem, 'type_title' | 'customer_name'>
+
+const BOARD_COLUMNS = `${LIST_COLUMNS}, work_state, origin, problem_at, problem_at_known, condition_present`
+
+/** The instant a Lima calendar day starts, `days` later. Null when the text is not a real day. */
+function limaDay(value: string, days = 0): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
+  const start = new Date(`${value}T05:00:00Z`)
+  if (Number.isNaN(start.getTime()) || start.toISOString().slice(0, 10) !== value) return null
+  return new Date(start.getTime() + days * 86_400_000).toISOString()
+}
 
 const oneOf = <T extends string>(list: readonly T[], value: string): value is T => (list as readonly string[]).includes(value)
 
@@ -119,11 +132,42 @@ export async function listIncidents(ctx: AccountContext, params: URLSearchParams
   const range = q ? idPrefixRange(q) : null
   if (q && !range) return fail(400, 'invalid_search')
 
+  // The board view (working state, origin, problem date) is only read when the caller asks with `state`.
+  const state = params.get('state') ?? ''
+  if (state && !oneOf(INCIDENT_STATE_FILTERS, state)) return fail(400, 'invalid_status')
+  const origin = params.get('origin') ?? ''
+  if (origin && !oneOf(INCIDENT_ORIGINS, origin)) return fail(400, 'invalid_origin')
+  const dates: Record<'detected_from' | 'detected_to' | 'problem_from' | 'problem_to', string | null> = {
+    detected_from: null,
+    detected_to: null,
+    problem_from: null,
+    problem_to: null,
+  }
+  for (const key of Object.keys(dates) as Array<keyof typeof dates>) {
+    const value = params.get(key)
+    if (!value) continue
+    // `to` includes the whole day
+    dates[key] = limaDay(value, key.endsWith('_to') ? 1 : 0)
+    if (!dates[key]) return fail(400, 'invalid_date')
+  }
+  const board = Boolean(state)
+  if (!board && (origin || Object.values(dates).some(Boolean))) return fail(400, 'state_required')
+
   const rawCursor = params.get('cursor')
   const cursor = rawCursor ? decodeCursor(rawCursor) : null
   if (rawCursor && !cursor) return fail(400, 'invalid_cursor')
 
-  let query = ctx.supabase.from('logistics_incidents').select(LIST_COLUMNS).eq('account_id', ctx.accountId)
+  let query = ctx.supabase
+    .from(board ? 'logistics_incident_board' : 'logistics_incidents')
+    .select(board ? BOARD_COLUMNS : LIST_COLUMNS)
+    .eq('account_id', ctx.accountId)
+  if (state === 'open') query = query.neq('status', 'resolved')
+  else if (state && state !== 'all') query = query.eq('work_state', state)
+  if (origin) query = query.eq('origin', origin)
+  if (dates.detected_from) query = query.gte('detected_at', dates.detected_from)
+  if (dates.detected_to) query = query.lt('detected_at', dates.detected_to)
+  if (dates.problem_from) query = query.gte('problem_at', dates.problem_from)
+  if (dates.problem_to) query = query.lt('problem_at', dates.problem_to)
   if (status) query = query.eq('status', status)
   if (type) query = query.eq('type_code', type)
   if (priority) query = query.eq('priority', priority)
@@ -139,6 +183,27 @@ export async function listIncidents(ctx: AccountContext, params: URLSearchParams
   const page = rows.slice(0, limit)
   const [titles, context] = await Promise.all([typeTitles(ctx.supabase), orderContext(ctx, [...new Set(page.flatMap((r) => (r.order_id ? [r.order_id] : [])))])])
   const last = page[page.length - 1]
+  let overview: IncidentOverview | null = null
+  if (board && !cursor) {
+    const counted = await ctx.supabase.rpc('logistics_incident_overview', {
+      p_account: ctx.accountId,
+      p_state: state === 'all' ? null : state,
+      p_type: type || null,
+      p_priority: priority || null,
+      p_assignee: assignee && assignee !== 'none' ? (assignee === 'me' ? ctx.userId : assignee) : null,
+      p_unassigned: assignee === 'none',
+      p_origin: origin || null,
+      p_detected_from: dates.detected_from,
+      p_detected_to: dates.detected_to,
+      p_problem_from: dates.problem_from,
+      p_problem_to: dates.problem_to,
+      p_ref_lo: range?.lo ?? null,
+      p_ref_hi: range?.hi ?? null,
+    })
+    // counts are an extra: the list still works without them, and they are never guessed
+    if (counted.error) console.error('[incidents] overview failed:', counted.error.code)
+    else overview = counted.data as IncidentOverview
+  }
   return {
     ok: true,
     status: 200,
@@ -150,6 +215,7 @@ export async function listIncidents(ctx: AccountContext, params: URLSearchParams
         product: r.order_id ? (context.orders.get(r.order_id)?.product ?? null) : null,
         shalom_status: r.order_id ? (context.shipmentStatuses.get(r.order_id) ?? null) : null,
       })),
+      ...(board ? { overview } : {}),
       next_cursor: rows.length > limit && last ? encodeCursor({ t: last.detected_at, id: last.id }) : null,
       me: ctx.userId,
     },
@@ -193,6 +259,7 @@ export function permissionsFor(
     resolve: incident.status === 'in_progress' && (supervisor || mine),
     reopen: incident.status === 'resolved',
     evidence: open,
+    dismiss: open && supervisor,
   }
 }
 
@@ -385,6 +452,10 @@ export async function runIncidentAction(ctx: AccountContext, admin: SupabaseClie
     const resolution = text(body.resolution)
     if (!resolution) return fail(400, 'resolution_required')
     call = ['resolve_logistics_incident', { ...base, p_expected_version: version, p_resolution: resolution, p_evidence: evidence }]
+  } else if (request === 'dismiss') {
+    const reason = text(body.reason)
+    if (!reason || reason.length > 480) return fail(400, 'reason_required')
+    call = ['dismiss_logistics_incident', { ...base, p_expected_version: version, p_reason: reason }]
   } else if (request === 'reopen') {
     const reason = text(body.reason)
     if (!reason) return fail(400, 'reason_required')

@@ -8,12 +8,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { IncidentAssignee, IncidentList, IncidentListItem } from "@/lib/orders/incidents/inbox-types";
-import { INCIDENT_PRIORITIES, INCIDENT_STATUSES, INCIDENT_TYPE_CODES } from "@/lib/orders/incidents/types";
+import { INCIDENT_ORIGINS, INCIDENT_STATE_FILTERS, type IncidentAssignee, type IncidentList, type IncidentListItem, type IncidentOverview } from "@/lib/orders/incidents/inbox-types";
+import { INCIDENT_PRIORITIES, INCIDENT_TYPE_CODES } from "@/lib/orders/incidents/types";
 
 import { IncidentDrawer } from "./incident-drawer";
 import { PhaseThreeNav } from "./phase-three-nav";
-import { PRIORITY_TONE, STATUS_TONE, limaDateTime, shortReference } from "./format";
+import { PRIORITY_TONE, STATUS_TONE, WORK_STATE_TONE, limaDateTime, shortReference } from "./format";
 
 // "Auditoría logística" inbox (F3-01C). It only shows what the server returns: filtering, paging and every rule live there and in the database.
 // It does not depend on the detectors: incidents opened by people or by a past run look the same.
@@ -21,13 +21,18 @@ import { PRIORITY_TONE, STATUS_TONE, limaDateTime, shortReference } from "./form
 const ALL = "__all__";
 type LoadState = "loading" | "ready" | "disabled" | "forbidden" | "error";
 interface Filters {
-  status: string;
+  state: string;
+  origin: string;
   type: string;
   priority: string;
   assignee: string;
   q: string;
+  dateBy: "detected" | "problem";
+  from: string;
+  to: string;
 }
-const NO_FILTERS: Filters = { status: ALL, type: ALL, priority: ALL, assignee: ALL, q: "" };
+// The screen opens on what is still unsolved; solved and dismissed ones stay one filter away.
+const NO_FILTERS: Filters = { state: "open", origin: ALL, type: ALL, priority: ALL, assignee: ALL, q: "", dateBy: "problem", from: "", to: "" };
 
 export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } = {}) {
   const t = useTranslations("LogisticsIncidents");
@@ -38,6 +43,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
   const [incidents, setIncidents] = useState<IncidentListItem[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>("loading");
+  const [overview, setOverview] = useState<IncidentOverview | null>(null);
   const [badSearch, setBadSearch] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [assignees, setAssignees] = useState<IncidentAssignee[]>([]);
@@ -48,9 +54,11 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
 
   const fetchPage = useCallback(
     async (after: string | null) => {
-      const params = new URLSearchParams();
-      for (const key of ["status", "type", "priority", "assignee"] as const) if (filters[key] !== ALL) params.set(key, filters[key]);
+      const params = new URLSearchParams({ state: filters.state });
+      for (const key of ["origin", "type", "priority", "assignee"] as const) if (filters[key] !== ALL) params.set(key, filters[key]);
       if (filters.q) params.set("q", filters.q);
+      if (filters.from) params.set(`${filters.dateBy}_from`, filters.from);
+      if (filters.to) params.set(`${filters.dateBy}_to`, filters.to);
       if (after) params.set("cursor", after);
       try {
         const res = await fetch(`/api/orders/incidents?${params.toString()}`, { cache: "no-store" });
@@ -77,12 +85,14 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
       if (seq !== sequence.current) return;
       if (result.kind === "ok") {
         setIncidents(result.body.incidents);
+        setOverview(result.body.overview ?? null);
         setCursor(result.body.next_cursor);
         setLastLoadedAt(new Date());
         setState("ready");
         return;
       }
       setIncidents([]);
+      setOverview(null);
       setCursor(null);
       if (result.kind === "invalid_search") {
         setBadSearch(true);
@@ -125,7 +135,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
 
   const set = (key: keyof Filters) => (value: string | null) => value && setFilters((f) => ({ ...f, [key]: value }));
   const filtering = JSON.stringify(filters) !== JSON.stringify(noPickupView ? { ...NO_FILTERS, type: 'AUD-10' } : NO_FILTERS);
-  // These counts describe only the records loaded from the current filter/page; they are not global KPIs.
+  // Server counts of everything that matches the filters. Without them, only the loaded rows are counted, and the caption says so.
   const visibleHigh = incidents.filter((i) => i.priority === "high").length;
   const visibleUnassigned = incidents.filter((i) => !i.assignee_user_id).length;
   const visibleInProgress = incidents.filter((i) => i.status === "in_progress").length;
@@ -171,13 +181,23 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
 
       {state === "ready" && (
         <section aria-label={t("summaryTitle")} className="space-y-2">
-          <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-            {[
-              [t("metricVisible"), incidents.length],
-              [t("metricHigh"), visibleHigh],
-              [t("metricUnassigned"), visibleUnassigned],
-              [t("metricInProgress"), visibleInProgress],
-            ].map(([label, value]) => (
+          <div className={`grid grid-cols-2 gap-2 ${overview ? "md:grid-cols-3 xl:grid-cols-6" : "xl:grid-cols-4"}`}>
+            {(overview
+              ? [
+                  [t("metricIncidents"), overview.incidents],
+                  [t("metricOrders"), overview.orders],
+                  [t("metricHigh"), overview.high],
+                  [t("metricUnassigned"), overview.unassigned],
+                  [t("metricInProgress"), overview.in_progress],
+                  [t("metricHistorical"), overview.historical],
+                ]
+              : [
+                  [t("metricVisible"), incidents.length],
+                  [t("metricHigh"), visibleHigh],
+                  [t("metricUnassigned"), visibleUnassigned],
+                  [t("metricInProgress"), visibleInProgress],
+                ]
+            ).map(([label, value]) => (
               <div key={label} className="rounded-xl border border-border bg-card px-4 py-3">
                 <p className="text-xs text-muted-foreground">{label}</p>
                 <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
@@ -185,7 +205,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
             ))}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span>{t("summaryScope")}</span>
+            <span>{t(overview ? "overviewScope" : "summaryScope")}</span>
             <div className="flex items-center gap-2">
               {lastLoadedAt && <span>{t("lastLoaded", { time: limaDateTime(lastLoadedAt.toISOString(), locale) })}</span>}
               <Button type="button" size="sm" variant="outline" onClick={() => setReload((n) => n + 1)}>
@@ -211,10 +231,25 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
               <Search className="size-4" aria-hidden />
             </Button>
           </form>
-          {filter("status", t("statusFilter"), [[ALL, t("allStatuses")], ...INCIDENT_STATUSES.map((s): [string, string] => [s, t(`status.${s}`)])], filters.status === ALL ? t("allStatuses") : t(`status.${filters.status}`))}
+          {filter("state", t("statusFilter"), INCIDENT_STATE_FILTERS.map((s): [string, string] => [s, t(`workState.${s}`)]), t(`workState.${filters.state}`))}
+          {filter("origin", t("originFilter"), [[ALL, t("allOrigins")], ...INCIDENT_ORIGINS.map((o): [string, string] => [o, t(`origin.${o}`)])], filters.origin === ALL ? t("allOrigins") : t(`origin.${filters.origin}`))}
           {!noPickupView && filter("type", t("typeFilter"), [[ALL, t("allTypes")], ...INCIDENT_TYPE_CODES.map((c): [string, string] => [c, typeLabel(c)])], filters.type === ALL ? t("allTypes") : typeLabel(filters.type))}
           {filter("priority", t("priorityFilter"), [[ALL, t("allPriorities")], ...INCIDENT_PRIORITIES.map((p): [string, string] => [p, t(`priority.${p}`)])], filters.priority === ALL ? t("allPriorities") : t(`priority.${filters.priority}`))}
           {filter("assignee", t("assigneeFilter"), [[ALL, t("allAssignees")], ["me", t("mine")], ["none", t("unassigned")], ...assignees.map((a): [string, string] => [a.user_id, a.name])], assigneeLabel(filters.assignee))}
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <select
+              aria-label={t("dateBy")}
+              value={filters.dateBy}
+              onChange={(e) => setFilters((f) => ({ ...f, dateBy: e.target.value as Filters["dateBy"] }))}
+              className="h-10 rounded-lg border border-input bg-card px-2 text-sm text-foreground"
+            >
+              <option value="problem">{t("dateProblem")}</option>
+              <option value="detected">{t("dateDetected")}</option>
+            </select>
+            <Input type="date" aria-label={t("dateFrom")} value={filters.from} max={filters.to || undefined} onChange={(e) => setFilters((f) => ({ ...f, from: e.target.value }))} className="h-10 w-40 rounded-lg" />
+            <span aria-hidden>–</span>
+            <Input type="date" aria-label={t("dateTo")} value={filters.to} min={filters.from || undefined} onChange={(e) => setFilters((f) => ({ ...f, to: e.target.value }))} className="h-10 w-40 rounded-lg" />
+          </div>
           <Button
             type="button"
             variant="ghost"
@@ -263,6 +298,13 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
                     <td className="px-3 py-2">
                       <p className="font-medium text-foreground">{typeLabel(i.type_code)}</p>
                       {i.cause ? <p className="line-clamp-2 text-xs text-muted-foreground">{i.cause}</p> : null}
+                      {i.origin === "historical" ? (
+                        <p className="text-xs text-muted-foreground">
+                          {t("historicalTag")}
+                          {i.problem_at_known && i.problem_at ? ` · ${t("problemSince", { date: limaDateTime(i.problem_at, locale) })}` : ""}
+                        </p>
+                      ) : null}
+                      {i.condition_present === false && i.status !== "resolved" ? <p className="text-xs text-amber-600 dark:text-amber-400">{t("conditionGone")}</p> : null}
                     </td>
                     <td className="px-3 py-2 text-xs">
                       {i.order_id ? (
@@ -278,7 +320,13 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
                     <td className="whitespace-nowrap px-3 py-2 text-xs">{shalomLabel(i.shalom_status)}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs tabular-nums">{t("ageDays", { days: incidentAgeDays(i.detected_at) })}</td>
                     <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${PRIORITY_TONE[i.priority]}`}>{t(`priority.${i.priority}`)}</span></td>
-                    <td className="px-3 py-2"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_TONE[i.status]}`}>{t(`status.${i.status}`)}</span></td>
+                    <td className="px-3 py-2">
+                      {stateStillTrue(i) ? (
+                        <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${WORK_STATE_TONE[i.work_state!]}`}>{t(`workState.${i.work_state}`)}</span>
+                      ) : (
+                        <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${STATUS_TONE[i.status]}`}>{t(`status.${i.status}`)}</span>
+                      )}
+                    </td>
                     <td className="px-3 py-2 text-xs">{i.assignee_name ?? t("unassigned")}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs">{limaDateTime(i.detected_at, locale)}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs">{limaDateTime(i.updated_at, locale)}</td>
@@ -314,6 +362,13 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
       )}
     </section>
   );
+}
+
+/** After an action the row carries the fresh status but the working state of the last list: show it only while both agree. */
+function stateStillTrue(i: IncidentListItem): boolean {
+  if (!i.work_state) return false;
+  const closed = i.work_state === "resolved" || i.work_state === "dismissed";
+  return closed === (i.status === "resolved") && (i.work_state === "in_progress") === (i.status === "in_progress");
 }
 
 function Notice({ text, children }: { text: string; children?: React.ReactNode }) {

@@ -135,6 +135,52 @@ describe('incidents inbox: list', () => {
   })
 })
 
+describe('incidents inbox: unsolved first, history and real counts', () => {
+  const overview = { incidents: 7, orders: 5, high: 2, unassigned: 3, in_progress: 1, historical: 4 }
+
+  it('opens on what is still unsolved and shows the server counts, incidents apart from orders', async () => {
+    server.list = () => json({ incidents: [row()], next_cursor: null, me: 'me', overview })
+    render(<IncidentsWorkspace />)
+    await screen.findByRole('table')
+    expect(listUrls().at(-1)).toContain('state=open')
+    expect(screen.getByText('metricIncidents').nextSibling?.textContent).toBe('7')
+    expect(screen.getByText('metricOrders').nextSibling?.textContent).toBe('5')
+    expect(screen.queryByText('metricVisible')).toBeNull()
+  })
+
+  it('marks a historical one, its start date, and a problem the data no longer shows', async () => {
+    server.list = () =>
+      json({ incidents: [row({ origin: 'historical', work_state: 'pending', problem_at: '2026-11-01T10:00:00Z', problem_at_known: true, condition_present: false })], next_cursor: null, me: 'me' })
+    render(<IncidentsWorkspace />)
+    const table = await screen.findByRole('table')
+    expect(within(table).getByText(/historicalTag/).textContent).toContain('problemSince')
+    expect(within(table).getByText('conditionGone')).toBeTruthy()
+    expect(within(table).getByText('workState.pending')).toBeTruthy()
+  })
+
+  it('sends the date range for the chosen date', async () => {
+    render(<IncidentsWorkspace />)
+    await screen.findByRole('table')
+    fireEvent.change(screen.getByLabelText('dateFrom'), { target: { value: '2026-11-01' } })
+    await waitFor(() => expect(listUrls().at(-1)).toContain('problem_from=2026-11-01'))
+    fireEvent.change(screen.getByLabelText('dateBy'), { target: { value: 'detected' } })
+    await waitFor(() => expect(listUrls().at(-1)).toContain('detected_from=2026-11-01'))
+  })
+
+  it('dismissing needs a reason and sends only that', async () => {
+    server.detail = () => json(detailBody({}, { dismiss: true }))
+    const drawer = await openDrawer()
+    fireEvent.click(await within(drawer).findByRole('button', { name: 'dismiss' }))
+    const confirm = within(drawer).getByRole('button', { name: 'confirm' }) as HTMLButtonElement
+    expect(confirm.disabled).toBe(true)
+    fireEvent.change(within(drawer).getByRole('textbox'), { target: { value: 'pedido de prueba' } })
+    fireEvent.click(confirm)
+    await waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0]).toMatchObject({ action: 'dismiss', reason: 'pedido de prueba', expected_version: 1 })
+    expect(posts()[0].evidence).toBeUndefined()
+  })
+})
+
 describe('incidents inbox: detail and actions', () => {
   it('shows order, history, evidence and only the offered actions', async () => {
     const drawer = await openDrawer()

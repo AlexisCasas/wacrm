@@ -3752,6 +3752,24 @@
     "chipCancelled": "Anulado"
   },
   "LogisticsIncidents": {
+    "dismiss": "Descartar",
+    "dismissLabel": "Por qué no es una incidencia real",
+    "metricIncidents": "Incidencias",
+    "metricOrders": "Pedidos afectados",
+    "metricHistorical": "Históricas",
+    "overviewScope": "Todas las incidencias que cumplen los filtros. Un pedido puede tener varias.",
+    "originFilter": "Origen",
+    "allOrigins": "Históricas y nuevas",
+    "origin": {"historical": "Históricas", "new": "Nuevas"},
+    "workState": {"open": "Sin solucionar", "pending": "Pendiente", "investigating": "En investigación", "in_progress": "En gestión", "reopened": "Reabierta", "resolved": "Solucionada", "dismissed": "Descartada", "all": "Todos los estados"},
+    "dateBy": "Filtrar por fecha de",
+    "dateProblem": "Fecha del problema",
+    "dateDetected": "Fecha de detección",
+    "dateFrom": "Desde",
+    "dateTo": "Hasta",
+    "historicalTag": "Histórica",
+    "problemSince": "problema desde {date}",
+    "conditionGone": "Los datos ya no muestran el problema: verificar y cerrar.",
     "colShalom": "Estado registrado en Shalom",
     "noShalomState": "Sin datos",
     "documentsShown": "Documentos recientes disponibles: {count} (máximo 20)",
@@ -3901,6 +3919,7 @@
       "evidence": "Evidencia de embalaje"
     },
     "done": {
+      "dismiss": "Incidencia descartada.",
       "take": "Incidencia tomada.",
       "assign": "Responsable asignado.",
       "resolve": "Incidencia resuelta.",
@@ -3908,6 +3927,7 @@
       "evidence": "Evidencia añadida."
     },
     "errors": {
+      "already_resolved": "La incidencia ya estaba cerrada.",
       "stale_version": "La incidencia cambió mientras la veías. Actualiza los datos y vuelve a decidir.",
       "resolved": "La incidencia ya está resuelta.",
       "supervisor_required": "Solo Supervisor puede hacer esto.",
