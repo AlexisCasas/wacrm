@@ -256,3 +256,11 @@ SELECT i.id, i.account_id, i.type_code, i.subject_kind, i.subject_id, i.cause_ke
 
 REVOKE ALL ON public.logistics_incident_board FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.logistics_incident_board TO authenticated, service_role;
+
+-- Keyler-only operational policy: the live detector must not recreate financial AUD-14 cases.
+-- Preserve the historical incident rows and keep every other rule and account unchanged.
+UPDATE public.logistics_incident_rules
+   SET enabled = FALSE
+ WHERE account_id = '4d04a2e0-62b8-4508-a046-4b125aa2e8db'::uuid
+   AND type_code = 'AUD-14'
+   AND enabled = TRUE;
