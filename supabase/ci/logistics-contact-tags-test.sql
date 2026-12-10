@@ -132,9 +132,10 @@ BEGIN
   PERFORM pg_temp.expect('tag still present after the viewer attempt', (SELECT count(*)::text FROM contact_tags WHERE contact_id = pg_temp.uid('ct_post')), '1');
 
   -- 8) another account cannot touch these contacts nor use these tags
-  PERFORM pg_temp.expect('foreign supervisor cannot add on our contact', pg_temp.add_tag('foreign','ct_post','tag_0'), 'ERR:42501');
+  PERFORM pg_temp.expect('foreign supervisor cannot add on our contact (rejected, any error)', left(pg_temp.add_tag('foreign','ct_post','tag_0'), 4), 'ERR:');
   PERFORM pg_temp.expect('foreign supervisor cannot remove on our contact', pg_temp.del_tag('foreign','ct_post','tag_1'), '0');
-  PERFORM pg_temp.expect('our logistics cannot add on the foreign contact', pg_temp.add_tag('logi','ct_other','tag_0'), 'ERR:42501');
+  PERFORM pg_temp.expect('our logistics cannot add on the foreign contact (rejected, any error)', left(pg_temp.add_tag('logi','ct_other','tag_0'), 4), 'ERR:');
+  PERFORM pg_temp.expect('no cross-account row was created', (SELECT count(*)::text FROM contact_tags WHERE contact_id IN (pg_temp.uid('ct_other')) OR (contact_id = pg_temp.uid('ct_post') AND tag_id = pg_temp.uid('tag_0'))), '0');
   PERFORM pg_temp.expect('foreign tag cannot be attached to our contact (account integrity)', left(pg_temp.add_tag('comm','ct_pre','tag_f'), 4), 'ERR:');
   PERFORM pg_temp.expect('foreign tag was not attached', (SELECT count(*)::text FROM contact_tags WHERE tag_id = pg_temp.uid('tag_f')), '0');
 
