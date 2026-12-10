@@ -45,12 +45,12 @@ EXCEPTION WHEN OTHERS THEN RETURN 'ERR:' || SQLSTATE;
 END $$;
 -- search as an authenticated member of the account
 CREATE FUNCTION pg_temp.search(p_caller text, p_account text, p_phones text[]) RETURNS uuid[] LANGUAGE plpgsql AS $$
-DECLARE c uuid := pg_temp.uid(p_caller); r uuid[];
+DECLARE c uuid := pg_temp.uid(p_caller); a uuid := pg_temp.uid(p_account); r uuid[];
 BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('sub', c, 'role', 'authenticated')::text, TRUE);
   PERFORM set_config('request.jwt.claim.sub', c::text, TRUE);
   SET LOCAL ROLE authenticated;
-  SELECT COALESCE(array_agg(contact_id ORDER BY contact_id), '{}') INTO r FROM public.search_order_contacts_by_phone_window(pg_temp.uid(p_account), p_phones);
+  SELECT COALESCE(array_agg(contact_id ORDER BY contact_id), '{}') INTO r FROM public.search_order_contacts_by_phone_window(a, p_phones);
   RESET ROLE;
   RETURN r;
 EXCEPTION WHEN OTHERS THEN RESET ROLE; RETURN NULL;
