@@ -262,6 +262,26 @@ describe.skipIf(!URL_ || !KEY || !DB_URL)('FLOW-01 late replies (disposable data
     })
   })
 
+  describe('a newer run that the system replaced is not a person', () => {
+    // A newer, already closed run of the same contact, as the keyword / manual replacement and the agent takeover leave it.
+    const newerRun = (c: Contact, status: string, reason: string) => psql(`insert into public.flow_runs (flow_id, account_id, user_id, contact_id, conversation_id, status, end_reason, current_node_key, vars, started_at, ended_at)
+      select flow_id, account_id, user_id, contact_id, conversation_id, '${status}', '${reason}', current_node_key, '{}'::jsonb, now(), now() from public.flow_runs where contact_id='${c.contactId}' order by started_at limit 1`)
+
+    it.each(['replaced_by_keyword_flow', 'replaced_by_manual_flow'])('%s: the tap is still answered', async (reason) => {
+      const w = await world(A); const { c, wamid } = await expired(w)
+      await newerRun(c, 'paused_by_agent', reason)
+      expect(await tap(w, c, wamid)).toMatchObject({ consumed: true })
+      expect(bodies(c)).toEqual([MENU, ...CATALOG])
+    })
+    it.each([['paused_by_agent', 'agent_replied'], ['paused_by_agent', 'order_confirmed'], ['handed_off', 'fallback_exhausted']])('%s / %s: still refused', async (status, reason) => {
+      const w = await world(A); const { c, wamid } = await expired(w)
+      await newerRun(c, status, reason)
+      expect(await tap(w, c, wamid)).toEqual({ consumed: false, outcome: 'no_match' })
+      expect(bodies(c)).toEqual([MENU])
+      expect(await codes((await runs(c)).find((r) => r.end_reason === 'stale_sweep')!.id)).toEqual(['agent_intervened'])
+    })
+  })
+
   describe('reasons not to answer', () => {
     const refuses = async (code: string, arrange: (w: World, c: Contact) => Promise<unknown>, opts: Parameters<typeof tap>[4] = {}, replyId = 'yes') => {
       const w = await world(A); const { c, wamid } = await expired(w)
