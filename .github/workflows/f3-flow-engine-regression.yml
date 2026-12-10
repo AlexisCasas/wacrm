@@ -40,7 +40,8 @@ jobs:
           set -euo pipefail
           sha="$(tr -d '[:space:]' < supabase/release/f3-production-line.txt)"
           git merge-base --is-ancestor "$sha" HEAD
-          git diff --quiet "$sha" HEAD -- src/lib/flows src/lib/whatsapp/webhook-processor.ts qa/late-reply qa/flows-safe-save package.json package-lock.json
+          # late-reply.ts (+ its test) is the one reviewed engine change allowed here: PR fix/stale-button-recovery (late-reply guard), proven by flow01-late-reply-qa.yml
+          git diff --quiet "$sha" HEAD -- src/lib/flows ':(exclude)src/lib/flows/late-reply.ts' ':(exclude)src/lib/flows/late-reply.engine.http.test.ts' src/lib/whatsapp/webhook-processor.ts qa/late-reply qa/flows-safe-save package.json package-lock.json
           # migrations may only be ADDED: none that production has is edited or removed
           test -z "$(git diff --name-status "$sha" HEAD -- supabase/migrations | grep -v '^A' || true)"
           git worktree add --detach "$RUNNER_TEMP/base" "$sha"

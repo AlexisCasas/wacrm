@@ -65,7 +65,7 @@ jobs:
     env:
       ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
       META_APP_SECRET: 'ci-dummy-meta-secret'
-      PRODUCTION_SHA: 0e66686c5091933f7ad81fdd46f8d49eca12a5fb
+      PRODUCTION_SHA: ecb2e1d38ba06ef7c0a27d9a343d723d1b97cecd
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false, fetch-depth: 0 }
