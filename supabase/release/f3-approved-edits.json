@@ -153,7 +153,7 @@
     "",
     "  const contactTags = useMemo(() => contact?.tags ?? [], [contact?.tags]);",
     "",
-    "",
+    "    fetchContactData();",
     "  // Tag catalog — loaded once per account (not per contact). Every",
     "  // account member can read `tags` (viewer+), so this never 403s for",
     "  // a role that can only view tags.",
