@@ -98,5 +98,20 @@
   "supabase/ci/shalom-auto-register-test.sql": [
     "    (pg_temp.validate('h_canc2-v', pg_temp.g('30000077', 'KK77')) LIKE 'ERR:%order_cancelled%')::text || '|' || pg_temp.sh('h_canc2'), 'true|none');"
   ],
-  ".github/workflows/flow01-late-reply-qa.yml": []
+  ".github/workflows/flow01-late-reply-qa.yml": [],
+  "src/app/api/whatsapp/send/route.ts": [],
+  "src/components/contacts/contact-detail-view.tsx": [
+    "import { useState, useEffect, useCallback } from 'react';",
+    "    if (!contactId) return;"
+  ],
+  "src/components/inbox/message-thread.tsx": [],
+  "src/components/inbox/template-picker.tsx": [
+    "import { useEffect, useMemo, useState } from \"react\";",
+    "  return { bodyVars, headerVarCount, urlButtonSlots };",
+    "      slots.urlButtonSlots.length === 0;",
+    "    if (!selected) return;"
+  ],
+  "src/lib/whatsapp/send-message.test.ts": [],
+  "src/lib/whatsapp/send-message.ts": [],
+  "src/lib/whatsapp/template-send-builder.test.ts": []
 }
