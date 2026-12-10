@@ -431,9 +431,10 @@ describe('ConfirmedOrdersWorkspace: calculated state, default filter and what it
     ['not_found', /red-500/],
   ] as const
   const listUrls = (f: ReturnType<typeof vi.fn>) => f.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/orders/confirmed?'))
-  const server = (byQuery: (url: URL) => unknown[], abandoned: string[] | null = null) => {
+  const server = (byQuery: (url: URL) => unknown[], abandoned: string[] | null = null, directOrder: ReturnType<typeof order> | null = null) => {
     const f = vi.fn().mockImplementation(async (url: string) => {
       if (url.startsWith('/api/orders/confirmed?')) return new Response(JSON.stringify({ orders: byQuery(new URL('http://x' + url)), next_cursor: null }))
+      if (directOrder && url === `/api/orders/confirmed/${directOrder.id}`) return new Response(JSON.stringify({ order: directOrder }))
       if (abandoned && url === '/api/orders/shalom/abandoned') return new Response(JSON.stringify({ order_ids: abandoned }))
       return new Response('{}', { status: 404 })
     })
@@ -508,10 +509,11 @@ describe('ConfirmedOrdersWorkspace: calculated state, default filter and what it
     const target = order({ ui_status: 'at_destination' })
     window.history.replaceState(null, '', `/confirmed-orders?order=${target.id}`)
     try {
-      server((url) => (url.searchParams.get('state') === 'confirmed' ? [] : [target]))
+      const f = server((url) => (url.searchParams.get('state') === 'confirmed' ? [] : [target]), null, target)
       render(<ConfirmedOrdersWorkspace />)
       const drawer = await screen.findByRole('dialog', { name: 'detailTitle' })
       expect(within(drawer).getByText('stateBadge.at_destination')).toBeTruthy()
+      expect(f.mock.calls.some(([url]) => url === `/api/orders/confirmed/${target.id}`)).toBe(true)
     } finally {
       window.history.replaceState(null, '', '/')
     }
@@ -601,19 +603,17 @@ describe('ConfirmedOrdersWorkspace: alerts that point at a removed order', () =>
     vi.stubGlobal('fetch', f)
     return f
   }
-  // reads of the "all states" view only: the default view is read once before a deep link or "En abandono" switches to it
+  // A missing direct link is fetched once by exact ID rather than paging through unrelated orders.
   const pages = (f: ReturnType<typeof vi.fn>) => f.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith('/api/orders/confirmed?') && !u.includes('state=')).length
 
-  it('deep link ?order=<removed>: reads to the end of the list once, opens nothing, shows no error', async () => {
+  it('deep link ?order=<removed>: performs one exact lookup, opens nothing and shows a clear error', async () => {
     window.history.replaceState(null, '', `/confirmed-orders?order=${REMOVED}`)
     try {
       const f = server([])
       render(<ConfirmedOrdersWorkspace />)
-      expect(await screen.findByText('Cliente Tres')).toBeTruthy()
-      await new Promise((r) => setTimeout(r, 50))
-      expect(pages(f)).toBe(2)
-      expect(screen.queryByText('detailTitle')).toBeNull()
-      expect(screen.queryByText('error')).toBeNull()
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo abrir el pedido solicitado')
+      expect(f.mock.calls.filter(([url]) => url === `/api/orders/confirmed/${REMOVED}`)).toHaveLength(1)
+      expect(screen.queryByRole('dialog', { name: 'detailTitle' })).toBeNull()
     } finally {
       window.history.replaceState(null, '', '/')
     }
