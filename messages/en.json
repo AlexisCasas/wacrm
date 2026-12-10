@@ -506,7 +506,17 @@
       "finalUrl": "Final URL: {url}",
       "back": "Back",
       "cancel": "Cancel",
-      "send": "Send template"
+      "send": "Send template",
+      "photoLabel": "Header photo",
+      "photoChoose": "Choose photo",
+      "photoChange": "Change photo",
+      "photoRemove": "Remove photo",
+      "photoPreviewAlt": "Photo preview",
+      "photoRequiredHint": "This template needs a photo (JPG or PNG, max 5 MB). Pick a different one for each send.",
+      "photoUnsupported": "Unsupported format. Use a JPG or PNG image.",
+      "photoTooLarge": "The photo is too large (max 5 MB).",
+      "photoUnreadable": "The photo could not be read. Try another one.",
+      "photoUploadFailed": "Could not upload the photo: {reason}"
     },
     "sidebar": {
       "originTitle": "Customer origin",

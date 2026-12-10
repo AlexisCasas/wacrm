@@ -2,7 +2,9 @@
 
 import { ContactPhoneLine } from "@/components/contacts/contact-phone-line";
 import { hasPhone } from "@/lib/contacts/display";
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { deleteAccountMedia } from '@/lib/storage/upload-media';
+import { TEMPLATE_IMAGE_BUCKET as CHAT_MEDIA_BUCKET } from '@/lib/whatsapp/template-image-header';
 import { createClient } from '@/lib/supabase/client';
 import { addContactTag, deleteContactTag } from '@/lib/contacts/tag-api';
 import { useAuth } from '@/hooks/use-auth';
@@ -72,6 +74,7 @@ export function ContactDetailView({
   // with this contact by sending an approved template. The send route
   // find-or-creates the conversation, so no inbound message is required.
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const sendingTemplateRef = useRef(false);
   const [sendingTemplate, setSendingTemplate] = useState(false);
 
   // Details tab
@@ -342,7 +345,8 @@ export function ContactDetailView({
     template: MessageTemplate,
     values: TemplateSendValues,
   ) {
-    if (!contactId) return;
+    if (!contactId || sendingTemplateRef.current) return;
+    sendingTemplateRef.current = true;
     setSendingTemplate(true);
     try {
       const res = await fetch('/api/whatsapp/send', {
@@ -359,6 +363,7 @@ export function ContactDetailView({
             body: values.body,
             headerText: values.headerText,
             buttonParams: values.buttonParams,
+            headerMediaUrl: values.headerMediaUrl,
           },
           template_params: values.body,
         }),
@@ -368,6 +373,9 @@ export function ContactDetailView({
       if (!res.ok) {
         const reason = payload?.error || `HTTP ${res.status}`;
         toast.error(t('toastTemplateFailed', { reason }));
+        if (values.headerMediaPath && res.status >= 400 && res.status < 500) {
+          void deleteAccountMedia(CHAT_MEDIA_BUCKET, values.headerMediaPath).catch(() => {});
+        }
         return;
       }
 
@@ -376,6 +384,7 @@ export function ContactDetailView({
       const reason = err instanceof Error ? err.message : 'network error';
       toast.error(t('sendTemplateFailed', { reason }));
     } finally {
+      sendingTemplateRef.current = false;
       setSendingTemplate(false);
     }
   }

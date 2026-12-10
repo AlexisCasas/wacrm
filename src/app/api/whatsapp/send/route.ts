@@ -172,6 +172,7 @@ export async function POST(request: Request) {
         templateLanguage: template_language,
         templateParams: template_params,
         templateMessageParams: template_message_params,
+        requireTemplateImageHeader: true,
         interactivePayload: interactive_payload,
         replyToMessageId: reply_to_message_id,
         voiceNote: voice_note === true,

@@ -506,7 +506,17 @@
       "finalUrl": "URL final: {url}",
       "back": "Atrás",
       "cancel": "Cancelar",
-      "send": "Enviar plantilla"
+      "send": "Enviar plantilla",
+      "photoLabel": "Fotografía del encabezado",
+      "photoChoose": "Elegir fotografía",
+      "photoChange": "Cambiar fotografía",
+      "photoRemove": "Quitar fotografía",
+      "photoPreviewAlt": "Vista previa de la fotografía",
+      "photoRequiredHint": "Esta plantilla requiere una fotografía (JPG o PNG, máx. 5 MB). Elige una distinta en cada envío.",
+      "photoUnsupported": "Formato no admitido. Usa una imagen JPG o PNG.",
+      "photoTooLarge": "La fotografía es demasiado grande (máx. 5 MB).",
+      "photoUnreadable": "No se pudo leer la fotografía. Prueba con otra.",
+      "photoUploadFailed": "No se pudo subir la fotografía: {reason}"
     },
     "sidebar": {
       "originTitle": "Origen del cliente",
