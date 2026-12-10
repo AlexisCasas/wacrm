@@ -233,7 +233,7 @@ export function IncidentsWorkspace({ initialType }: { initialType?: "AUD-10" } =
           </form>
           {filter("state", t("statusFilter"), INCIDENT_STATE_FILTERS.map((s): [string, string] => [s, t(`workState.${s}`)]), t(`workState.${filters.state}`))}
           {filter("origin", t("originFilter"), [[ALL, t("allOrigins")], ...INCIDENT_ORIGINS.map((o): [string, string] => [o, t(`origin.${o}`)])], filters.origin === ALL ? t("allOrigins") : t(`origin.${filters.origin}`))}
-          {!noPickupView && filter("type", t("typeFilter"), [[ALL, t("allTypes")], ...INCIDENT_TYPE_CODES.map((c): [string, string] => [c, typeLabel(c)])], filters.type === ALL ? t("allTypes") : typeLabel(filters.type))}
+          {!noPickupView && filter("type", t("typeFilter"), [[ALL, t("allTypes")], ...INCIDENT_TYPE_CODES.filter((c) => c !== 'AUD-14').map((c): [string, string] => [c, typeLabel(c)])], filters.type === ALL ? t("allTypes") : typeLabel(filters.type))}
           {filter("priority", t("priorityFilter"), [[ALL, t("allPriorities")], ...INCIDENT_PRIORITIES.map((p): [string, string] => [p, t(`priority.${p}`)])], filters.priority === ALL ? t("allPriorities") : t(`priority.${filters.priority}`))}
           {filter("assignee", t("assigneeFilter"), [[ALL, t("allAssignees")], ["me", t("mine")], ["none", t("unassigned")], ...assignees.map((a): [string, string] => [a.user_id, a.name])], assigneeLabel(filters.assignee))}
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

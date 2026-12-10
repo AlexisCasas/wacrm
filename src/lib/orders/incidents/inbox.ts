@@ -161,6 +161,8 @@ export async function listIncidents(ctx: AccountContext, params: URLSearchParams
     .from(board ? 'logistics_incident_board' : 'logistics_incidents')
     .select(board ? BOARD_COLUMNS : LIST_COLUMNS)
     .eq('account_id', ctx.accountId)
+    // Preserve historical financial rows without exposing AUD-14 in the logistics inbox.
+    .neq('type_code', 'AUD-14')
   if (state === 'open') query = query.neq('status', 'resolved')
   else if (state && state !== 'all') query = query.eq('work_state', state)
   if (origin) query = query.eq('origin', origin)
