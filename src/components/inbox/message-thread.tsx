@@ -894,6 +894,8 @@ export function MessageThread({
     }
   }, [conversation, contact, blocking, onContactBlocked, t]);
 
+  const templateSendsInFlight = useRef<Set<string>>(new Set());
+
   const handleOpenTemplates = useCallback(() => {
     setTemplateModalOpen(true);
   }, []);
@@ -905,9 +907,17 @@ export function MessageThread({
         body: string[];
         headerText?: string;
         buttonParams?: Record<number, string>;
+        headerMediaUrl?: string;
+        headerMediaPath?: string;
       },
     ) => {
       if (!conversation) return;
+
+      // Single-flight per conversation+template: a double click or a quick
+      // re-open of the popup can never emit the same send twice.
+      const flightKey = `${conversation.id}:${template.name}:${template.language}`;
+      if (templateSendsInFlight.current.has(flightKey)) return;
+      templateSendsInFlight.current.add(flightKey);
 
       const renderedBody = renderTemplateBody(template.body_text, values.body);
       const tempId = `temp-${Date.now()}`;
@@ -941,6 +951,7 @@ export function MessageThread({
               body: values.body,
               headerText: values.headerText,
               buttonParams: values.buttonParams,
+              headerMediaUrl: values.headerMediaUrl,
             },
             template_params: values.body,
             content_text: renderedBody,
@@ -955,17 +966,26 @@ export function MessageThread({
           toast.error(t("sendTemplateFailed", { reason }));
           onUpdateMessage(tempId, { status: "failed" });
           onMessageActivityFailed(optimisticMsg);
+          // A 4xx was refused before Meta: the staged photo was never used.
+          // A 5xx may have reached Meta (uncertain) — keep the object, never retry.
+          if (values.headerMediaPath && res.status >= 400 && res.status < 500) {
+            void deleteAccountMedia(CHAT_MEDIA_BUCKET, values.headerMediaPath).catch(() => {});
+          }
           return;
         }
 
         onMessageActivityConfirmed(tempId);
         onUpdateMessage(tempId, { status: "sent" });
       } catch (err) {
+        // Network-level failure: the request may or may not have reached
+        // Meta. No automatic retry; the agent must check the thread first.
         console.error("Failed to send template:", err);
         const reason = err instanceof Error ? err.message : "network error";
         toast.error(t("sendTemplateFailed", { reason }));
         onUpdateMessage(tempId, { status: "failed" });
         onMessageActivityFailed(optimisticMsg);
+      } finally {
+        templateSendsInFlight.current.delete(flightKey);
       }
     },
     [conversation, addOwnOptimisticMessage, onMessageActivityConfirmed, onMessageActivityFailed, onUpdateMessage],

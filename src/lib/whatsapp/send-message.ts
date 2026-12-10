@@ -39,6 +39,7 @@ import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';
 import { isRecipientNotAllowedError } from '@/lib/whatsapp/phone-utils';
 import type { MessageTemplate } from '@/types';
+import { checkTemplateImageHeader } from '@/lib/whatsapp/template-image-header';
 import {
   resolveTemplateRow,
   templateBodyParams,
@@ -88,6 +89,13 @@ export interface SendMessageParams {
   templateParams?: string[];
   /** Structured template params (header/body/buttons). */
   templateMessageParams?: unknown;
+  /**
+   * Dashboard-only opt-in: when the template has an IMAGE header, the sender must
+   * supply a fresh account-owned photo (headerMediaUrl / headerMediaId). Refused
+   * BEFORE Meta is called. Flows, the public API and order automations leave this
+   * unset and keep their own media handling.
+   */
+  requireTemplateImageHeader?: boolean;
   /** Structured payload for `messageType === 'interactive'`. */
   interactivePayload?: InteractiveMessagePayload | null;
   replyToMessageId?: string | null;
@@ -291,6 +299,7 @@ export async function sendMessageToConversation(
     templateLanguage,
     templateParams,
     templateMessageParams,
+    requireTemplateImageHeader,
     interactivePayload,
     replyToMessageId,
     voiceNote,
@@ -474,6 +483,16 @@ export async function sendMessageToConversation(
     }
     templateRow = resolved.row;
     sendLanguage = resolved.language;
+    if (requireTemplateImageHeader && templateRow) {
+      const check = checkTemplateImageHeader({
+        headerType: templateRow.header_type,
+        messageParams: templateMessageParams,
+        accountId,
+      });
+      if (!check.ok) {
+        throw new SendMessageError(check.code, check.message, 400);
+      }
+    }
   }
 
   const attempt = async (phone: WaTarget): Promise<string> => {

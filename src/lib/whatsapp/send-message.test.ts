@@ -425,6 +425,127 @@ describe('sendMessageToConversation — template persistence (#483)', () => {
 });
 
 // ============================================================
+// IMAGE-header templates: the dashboard must supply a fresh account photo.
+// ============================================================
+
+const IMAGE_TEMPLATE_ROW = {
+  ...TEMPLATE_ROW,
+  id: 'tpl-img',
+  name: 'foto_derivacion_pedido',
+  language: 'es',
+  body_text: 'Adjuntamos la fotografía de tu pedido.',
+  header_type: 'image',
+  header_media_url: null,
+  header_handle: '4::sample-handle',
+};
+
+const OWN_PHOTO =
+  'https://supabase.test/storage/v1/object/public/chat-media/account-acct-1/1700-foto.jpg';
+
+describe('sendMessageToConversation — IMAGE header template (dashboard guard)', () => {
+  const base = {
+    conversationId: 'cv-1',
+    messageType: 'template',
+    templateName: 'foto_derivacion_pedido',
+    templateLanguage: 'es',
+    requireTemplateImageHeader: true,
+  } satisfies SendMessageParams;
+
+  beforeEach(() => {
+    sendTemplateMessage.mockClear();
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://supabase.test');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('valid photo: reaches Meta with headerMediaUrl and persists the sent message', async () => {
+    const captured: CapturedWrites = {};
+    const result = await sendMessageToConversation(
+      sendPathDb([IMAGE_TEMPLATE_ROW], captured),
+      'acct-1',
+      { ...base, templateMessageParams: { body: [], headerMediaUrl: OWN_PHOTO } }
+    );
+    expect(result.whatsappMessageId).toBe('wamid.1');
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1);
+    const arg = (sendTemplateMessage.mock.calls[0] as unknown as [{ messageParams: { headerMediaUrl: string } }])[0];
+    expect(arg.messageParams.headerMediaUrl).toBe(OWN_PHOTO);
+    expect(captured.message?.template_name).toBe('foto_derivacion_pedido');
+    expect(captured.message?.status).toBe('sent');
+  });
+
+  it('no photo: rejected with 400 BEFORE Meta, nothing persisted', async () => {
+    const captured: CapturedWrites = {};
+    await expect(
+      sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], captured), 'acct-1', {
+        ...base,
+        templateMessageParams: { body: [] },
+      })
+    ).rejects.toMatchObject({ status: 400, code: 'image_required' });
+    expect(sendTemplateMessage).not.toHaveBeenCalled();
+    expect(captured.message).toBeUndefined();
+  });
+
+  it.each([
+    ['another account', 'https://supabase.test/storage/v1/object/public/chat-media/account-other/x.jpg'],
+    ['another bucket', 'https://supabase.test/storage/v1/object/public/flow-media/account-acct-1/x.jpg'],
+    ['another host', 'https://evil.test/storage/v1/object/public/chat-media/account-acct-1/x.jpg'],
+    ['plain http', 'http://supabase.test/storage/v1/object/public/chat-media/account-acct-1/x.jpg'],
+    ['traversal', 'https://supabase.test/storage/v1/object/public/chat-media/account-acct-1/../account-other/x.jpg'],
+    ['garbage', 'not a url'],
+  ])('invalid URL (%s): rejected before Meta', async (_label, url) => {
+    await expect(
+      sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], {}), 'acct-1', {
+        ...base,
+        templateMessageParams: { body: [], headerMediaUrl: url },
+      })
+    ).rejects.toMatchObject({ status: 400, code: 'image_invalid' });
+    expect(sendTemplateMessage).not.toHaveBeenCalled();
+  });
+
+  it('invalid Media ID rejected; numeric Media ID accepted', async () => {
+    await expect(
+      sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], {}), 'acct-1', {
+        ...base,
+        templateMessageParams: { body: [], headerMediaId: 'abc;drop' },
+      })
+    ).rejects.toMatchObject({ code: 'image_invalid' });
+    expect(sendTemplateMessage).not.toHaveBeenCalled();
+    await sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], {}), 'acct-1', {
+      ...base,
+      templateMessageParams: { body: [], headerMediaId: '1234567890' },
+    });
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('uncertain Meta result is surfaced as an error, never retried automatically', async () => {
+    sendTemplateMessage.mockRejectedValueOnce(new Error('socket hang up'));
+    await expect(
+      sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], {}), 'acct-1', {
+        ...base,
+        templateMessageParams: { body: [], headerMediaUrl: OWN_PHOTO },
+      })
+    ).rejects.toBeInstanceOf(Error);
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('text templates and callers without the flag are unchanged', async () => {
+    await sendMessageToConversation(sendPathDb([TEMPLATE_ROW], {}), 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'template',
+      templateName: 'order_update',
+      requireTemplateImageHeader: true,
+      templateParams: ['A', 'B'],
+    });
+    // Flows / API / order automations: flag unset → no guard, own media rules.
+    await sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], {}), 'acct-1', {
+      ...base,
+      requireTemplateImageHeader: undefined,
+      templateMessageParams: { body: [] },
+    });
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(2);
+  });
+});
+
+// ============================================================
 // P0.1 — voice_note passes `voice` through to sendMediaMessage.
 // ============================================================
 
