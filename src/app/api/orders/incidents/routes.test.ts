@@ -14,6 +14,7 @@ interface Call {
   table: string
   select?: string
   eq: Array<[string, unknown]>
+  neq: Array<[string, unknown]>
   is: Array<[string, unknown]>
   in: Array<[string, unknown[]]>
   or: string[]
@@ -33,14 +34,17 @@ const h = vi.hoisted(() => ({
 }))
 
 function builder(table: string) {
-  const call: Call = { table, eq: [], is: [], in: [], or: [], order: [] }
+  const call: Call = { table, eq: [], neq: [], is: [], in: [], or: [], order: [] }
   ;(h.calls as Call[]).push(call)
   // honour the eq filters, so a foreign or unrelated id really finds nothing
-  const matching = () => (h.rows[table] ?? []).filter((row) => call.eq.every(([c, v]) => !(c in row) || row[c] === v))
+  const matching = () => (h.rows[table] ?? []).filter((row) =>
+    call.eq.every(([c, v]) => !(c in row) || row[c] === v)
+    && call.neq.every(([c, v]) => !(c in row) || row[c] !== v))
   const result = () => (h.errors[table] ? { data: null, error: h.errors[table] } : { data: matching().slice(0, call.limit), error: null })
   const b: Record<string, unknown> = {
     select: (s: string) => ((call.select = s), b),
     eq: (c: string, v: unknown) => (call.eq.push([c, v]), b),
+    neq: (c: string, v: unknown) => (call.neq.push([c, v]), b),
     is: (c: string, v: unknown) => (call.is.push([c, v]), b),
     in: (c: string, v: unknown[]) => (call.in.push([c, v]), b),
     or: (f: string) => (call.or.push(f), b),
@@ -167,6 +171,17 @@ describe('list: server-side filters, limits and pagination', () => {
     expect(calls('order_confirmations')[0].eq).toEqual([['account_id', ACC]])
     expect(body.incidents[0]).toMatchObject({ type_title: 'Plantilla fallida', customer_name: 'Cliente Sintético' })
     expect(body.me).toBe(ME)
+  })
+
+  it('excludes financial AUD-14 incidents from logistics list without changing other categories', async () => {
+    const financial = incident({ id: 'c0000000-0000-4000-8000-000000000009', type_code: 'AUD-14' })
+    h.rows.logistics_incidents = [incident(), financial]
+    const response = await list()
+    expect(response.status).toBe(200)
+    const body = await response.json()
+    expect(body.incidents).toHaveLength(1)
+    expect(body.incidents[0].type_code).toBe('AUD-07')
+    expect(calls('logistics_incidents')[0].neq).toEqual([['type_code', 'AUD-14']])
   })
 
   it('shows only stored shipment context for the session account and a paged order', async () => {
