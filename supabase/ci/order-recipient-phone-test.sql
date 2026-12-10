@@ -83,7 +83,8 @@ SELECT pg_temp.chk('order own phone is not stored twice', (pg_temp.setp('logi', 
 SELECT pg_temp.chk('change replaces the old value', (pg_temp.setp('logi', 'order_a', '900000004')::jsonb ->> 'changed') = 'true'
   AND pg_temp.search('owner', 'acc', ARRAY['51900000003']) = '{}' AND pg_temp.search('owner', 'acc', ARRAY['900000004']) = ARRAY[pg_temp.uid('contact_a')]);
 SELECT pg_temp.chk('audit keeps old and new', (SELECT count(*) FROM order_edits WHERE order_id = pg_temp.uid('order_a') AND changes->'recipient_phone'->>'old' = '+51 900 000 003' AND changes->'recipient_phone'->>'new' = '900000004') = 1);
-SELECT pg_temp.chk('blank clears it', (pg_temp.setp('logi', 'order_a', '')::jsonb ->> 'changed') = 'true' AND (SELECT count(*) FROM order_recipient_phones) = 0);
+SELECT pg_temp.chk('blank clears it', (pg_temp.setp('logi', 'order_a', '')::jsonb ->> 'changed') = 'true');
+SELECT pg_temp.chk('the row is gone', (SELECT count(*) FROM order_recipient_phones) = 0);
 
 -- 5. isolation: a member of another account never sees the row nor finds the contact through it
 SELECT pg_temp.setp('logi', 'order_a', '900000003');
