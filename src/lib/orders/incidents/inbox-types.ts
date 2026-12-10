@@ -5,8 +5,16 @@ import type { IncidentArea, IncidentEventType, IncidentEvidenceKind, IncidentPri
 export const INBOX_EVIDENCE_KINDS = ['note', 'order_document', 'payment', 'logistics_event', 'shipment_event'] as const
 export type InboxEvidenceKind = (typeof INBOX_EVIDENCE_KINDS)[number]
 
-export const INCIDENT_ACTIONS = ['take', 'assign', 'resolve', 'reopen', 'evidence'] as const
+export const INCIDENT_ACTIONS = ['take', 'assign', 'resolve', 'reopen', 'evidence', 'dismiss'] as const
 export type IncidentAction = (typeof INCIDENT_ACTIONS)[number]
+
+/** Working states of the screen. They are derived in the database from the three stored statuses: no status was added. */
+export const INCIDENT_WORK_STATES = ['pending', 'investigating', 'in_progress', 'reopened', 'resolved', 'dismissed'] as const
+export type IncidentWorkState = (typeof INCIDENT_WORK_STATES)[number]
+/** `open` = everything still unsolved. */
+export const INCIDENT_STATE_FILTERS = ['open', ...INCIDENT_WORK_STATES, 'all'] as const
+export const INCIDENT_ORIGINS = ['historical', 'new'] as const
+export type IncidentOrigin = (typeof INCIDENT_ORIGINS)[number]
 
 export const MAX_EVIDENCE_PER_ACTION = 5
 export const MAX_EVIDENCE_NOTE = 1000
@@ -34,9 +42,29 @@ export interface IncidentListItem {
   updated_at: string
   row_version: number
   reopen_count: number
+  /** The next five only come from the board view (requests with `state`). */
+  work_state?: IncidentWorkState
+  origin?: IncidentOrigin
+  problem_at?: string
+  /** False when no source records when the problem started: `problem_at` is then the detection date. */
+  problem_at_known?: boolean
+  /** False when the data no longer shows the problem. It still needs a person to verify and close it. */
+  condition_present?: boolean | null
+}
+
+/** Counts of every incident matching the filters, not of the loaded page. */
+export interface IncidentOverview {
+  incidents: number
+  orders: number
+  high: number
+  unassigned: number
+  in_progress: number
+  historical: number
 }
 
 export interface IncidentList {
+  /** Null when the counts could not be read; absent when not requested. */
+  overview?: IncidentOverview | null
   incidents: IncidentListItem[]
   next_cursor: string | null
   me: string
@@ -92,6 +120,8 @@ export interface IncidentPermissions {
   resolve: boolean
   reopen: boolean
   evidence: boolean
+  /** Supervisors: close it as not being a real incident. */
+  dismiss?: boolean
 }
 
 export interface IncidentDetail {

@@ -940,6 +940,27 @@
       ],
       "status": "QA only; not applied to production",
       "note": "VR-13 QA-03: fixes the alias collision of 000009 that broke every payment correction and the NULL-evidence bypass of its exception; apply both in one transaction."
+    },
+    {
+      "new_version": "20270120000000",
+      "new_file": "20270120000000_logistics_history_audit.sql",
+      "sha256": "da523a65ed5875b3e7f8a3fe129a85b85ead9f1fb7cc957b36ecf7a38d166353",
+      "depends_on": [
+        "20270107000000",
+        "20270115000010"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "F3 historical audit: additive; read-only classification, supervisor-authorised incorporation and follow-up that is OFF by default. Needs its own production approval; apply before the image that reads the board view."
+    },
+    {
+      "new_version": "20270125000000",
+      "new_file": "20270125000000_order_recipient_phone.sql",
+      "sha256": "490917c9c05952a55c0c938b196acdf9cb0d349f0abcf25896c3f9169956d826",
+      "depends_on": [
+        "20270120000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "Recipient phone of an order kept apart from the WhatsApp phone (new table, service-role writer, Inbox phone search with a second indexed lookup). Independent of Phase 3; rollback in supabase/release/order-recipient-phone-rollback.sql."
     }
   ]
 }

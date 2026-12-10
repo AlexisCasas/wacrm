@@ -1,0 +1,68 @@
+name: F3 historical audit QA (disposable Supabase)
+
+# Real PostgreSQL on a GitHub-hosted runner, synthetic data only. No repository secret, no remote database, no deploy.
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/ci/logistics-history-*'
+      - 'scripts/f3-history/**'
+      - 'src/lib/orders/incidents/**'
+      - 'src/app/api/orders/incidents/**'
+      - 'src/components/orders/incidents/**'
+      - '.github/workflows/f3-history-audit-qa.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f3-history-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database:
+    name: Classification, incorporation, follow-up, concurrency, volume
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
+        with:
+          version: 2.113.0
+      - name: Start a disposable database with every migration
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase db start >"$RUNNER_TEMP/start.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/start.log"; exit 1; }
+      - name: Behaviour, permissions and isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          echo "DB_URL_LOCAL=$db_url" >> "$GITHUB_ENV"
+          # re-applying is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270120000000_logistics_history_audit.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-history-test.sql
+      - name: The read-only simulation script runs the same query
+        run: |
+          set -euo pipefail
+          bash scripts/f3-history/simulate.sh 00000000-0000-4000-8000-000000000000 "$RUNNER_TEMP/sim.csv" psql "$DB_URL_LOCAL"
+          head -1 "$RUNNER_TEMP/sim.csv" | grep -q '^type_code,'
+      - name: Regression of the earlier Phase 3 rules
+        run: |
+          set -euo pipefail
+          for f in logistics-incidents-test logistics-detection-hardening-test logistics-policy-detection-test logistics-engine-runner-test; do
+            echo "== $f"
+            psql "$DB_URL_LOCAL" -X -q -v ON_ERROR_STOP=1 -f "supabase/ci/$f.sql"
+          done
+      - name: Volume (10,000 orders)
+        run: psql "$DB_URL_LOCAL" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/logistics-history-performance.sql
+      - name: Concurrent incorporation and live detection
+        run: bash supabase/ci/logistics-history-concurrency.sh "$DB_URL_LOCAL"
+      - name: Stop
+        if: always()
+        run: supabase stop --no-backup >/dev/null 2>&1 || true

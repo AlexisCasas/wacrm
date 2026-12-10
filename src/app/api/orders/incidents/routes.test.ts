@@ -297,12 +297,12 @@ describe('detail', () => {
   })
 
   it.each([
-    ['supervisor', 'detected', null, { take: true, assign: true, resolve: false, reopen: false, evidence: true }],
-    ['supervisor', 'in_progress', OTHER, { take: true, assign: true, resolve: true, reopen: false, evidence: true }],
-    ['logistics', 'detected', null, { take: true, assign: false, resolve: false, reopen: false, evidence: true }],
-    ['logistics', 'in_progress', ME, { take: false, assign: false, resolve: true, reopen: false, evidence: true }],
-    ['logistics', 'in_progress', OTHER, { take: false, assign: false, resolve: false, reopen: false, evidence: true }],
-    ['logistics', 'resolved', OTHER, { take: false, assign: false, resolve: false, reopen: true, evidence: false }],
+    ['supervisor', 'detected', null, { take: true, assign: true, resolve: false, reopen: false, evidence: true, dismiss: true }],
+    ['supervisor', 'in_progress', OTHER, { take: true, assign: true, resolve: true, reopen: false, evidence: true, dismiss: true }],
+    ['logistics', 'detected', null, { take: true, assign: false, resolve: false, reopen: false, evidence: true, dismiss: false }],
+    ['logistics', 'in_progress', ME, { take: false, assign: false, resolve: true, reopen: false, evidence: true, dismiss: false }],
+    ['logistics', 'in_progress', OTHER, { take: false, assign: false, resolve: false, reopen: false, evidence: true, dismiss: false }],
+    ['logistics', 'resolved', OTHER, { take: false, assign: false, resolve: false, reopen: true, evidence: false, dismiss: false }],
   ])('offers to %s on %s (responsible %s) what the database would accept', async (area, status, assignee, expected) => {
     h.area = area
     h.rows.logistics_incidents = [incident({ status, assignee_user_id: assignee })]

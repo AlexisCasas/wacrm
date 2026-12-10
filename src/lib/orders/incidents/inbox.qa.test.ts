@@ -568,4 +568,40 @@ describe.skipIf(!ENABLED)('F3-01C.1 · incidents inbox against a real stack', { 
       expect(page.headers.get('x-frame-options')).toBe('DENY')
     })
   })
+
+  // ---------------------------------------------------------------- unsolved view, real counts and dismissal (historical audit)
+  describe('H. board view against real PostgREST and RLS', () => {
+    type Board = { incidents: Array<{ id: string; status: string; work_state: string; origin: string }>; overview: { incidents: number; orders: number } }
+    const board = async (actor: QaActor, query: string) => (await list(actor, query)).body as unknown as Board
+
+    it('open lists only the unsolved ones and counts incidents apart from orders', async () => {
+      const { data } = await w.admin.from('logistics_incidents').select('order_id, status').eq('account_id', w.acc).neq('status', 'resolved')
+      const rows = (data ?? []) as Array<{ order_id: string | null }>
+      const open = await board(w.sup, '?state=open&limit=50')
+      expect(open.incidents.every((i) => i.status !== 'resolved' && i.origin === 'new')).toBe(true)
+      expect(open.overview.incidents).toBe(rows.length)
+      expect(open.overview.orders).toBe(new Set(rows.flatMap((r) => (r.order_id ? [r.order_id] : []))).size)
+      expect(open.overview.orders).toBeLessThan(open.overview.incidents)
+    })
+
+    it('filters by origin and by detection date', async () => {
+      expect((await board(w.sup, '?state=all&origin=historical')).overview.incidents).toBe(0)
+      expect((await board(w.sup, '?state=all&detected_to=2020-01-01')).incidents).toEqual([])
+      expect((await list(w.sup, '?state=all&detected_from=2026-13-40')).status).toBe(400)
+    })
+
+    it('another account counts only its own; commercial gets nothing', async () => {
+      expect((await board(w.foreign, '?state=all')).overview.incidents).toBe(1)
+      expect((await list(w.comm, '?state=open')).status).toBe(403)
+    })
+
+    it('only a supervisor dismisses, and it leaves the unsolved view without losing its history', async () => {
+      const id = await newIncident('dismissable', { subject: ids.orderB })
+      expect((await act(w.logi, id, { action: 'dismiss', expected_version: 1, reason: 'no es real' })).status).toBe(409)
+      expect((await act(w.sup, id, { action: 'dismiss', expected_version: 1, reason: 'no es real' })).status).toBe(200)
+      expect((await board(w.sup, '?state=open&limit=50')).incidents.map((i) => i.id)).not.toContain(id)
+      expect((await board(w.sup, '?state=dismissed')).incidents.map((i) => i.id)).toEqual([id])
+      expect((await history(id)).length).toBeGreaterThanOrEqual(3)
+    })
+  })
 })
