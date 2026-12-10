@@ -15,6 +15,8 @@ import { useAuth } from "@/hooks/use-auth";
 import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
 import { InboxCarrierShipping } from "@/components/inbox/inbox-carrier-shipping";
 import { FinalizeOrderButton } from "@/components/inbox/finalize-order-button";
+import { ContactTagsSection } from "@/components/inbox/contact-tags-section";
+import type { Contact, Tag } from "@/types";
 
 interface ConversationOrder {
   order_id: string;
@@ -35,8 +37,14 @@ const money = (value: number) => `S/ ${value.toFixed(2)}`;
 
 export function LogisticsSidebar({
   conversationId,
+  contact = null,
+  onTagsChanged,
+  onTagCreated,
 }: {
   conversationId: string | null;
+  contact?: Contact | null;
+  onTagsChanged?: (contactId: string, tags: Tag[]) => void;
+  onTagCreated?: (tag: Tag) => void;
 }) {
   const [orders, setOrders] = useState<ConversationOrder[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState("");
@@ -120,6 +128,18 @@ export function LogisticsSidebar({
           />
         ) : null}
       </div>
+
+      {/* Same shared tag section Commercial uses: assign/remove existing
+          tags (agent+). Creating tag definitions stays admin+ inside it. */}
+      {contact ? (
+        <div className="border-b px-5 py-3">
+          <ContactTagsSection
+            contact={contact}
+            onTagsChanged={onTagsChanged}
+            onTagCreated={onTagCreated}
+          />
+        </div>
+      ) : null}
 
       <div className="flex-1 overflow-y-auto px-4 py-4">
         {!conversationId ? (

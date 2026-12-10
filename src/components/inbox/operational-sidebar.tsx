@@ -40,7 +40,14 @@ export function OperationalSidebar({
   );
 
   if (role === "logistics") {
-    return <LogisticsSidebar conversationId={conversationId} />;
+    return (
+    <LogisticsSidebar
+      conversationId={conversationId}
+      contact={contact}
+      onTagsChanged={onTagsChanged}
+      onTagCreated={onTagCreated}
+    />
+  );
   }
 
   if (role !== "supervisor") {
@@ -90,7 +97,12 @@ export function OperationalSidebar({
         {supervisorView === "commercial" ? (
           commercialPanel
         ) : (
-          <LogisticsSidebar conversationId={conversationId} />
+          <LogisticsSidebar
+            conversationId={conversationId}
+            contact={contact}
+            onTagsChanged={onTagsChanged}
+            onTagCreated={onTagCreated}
+          />
         )}
       </div>
     </div>

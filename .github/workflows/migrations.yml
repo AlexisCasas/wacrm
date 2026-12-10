@@ -105,6 +105,14 @@ jobs:
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-dark-test.sql
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-detection-base-test.sql
 
+      - name: Verify Logistics can manage contact tags only inside its authorized stage (LOGISTICS-TAGS-01)
+        run: |
+          set -euo pipefail
+          status_env="$(supabase status -o env)"
+          db_url="$(printf '%s\n' "$status_env" | awk -F= '$1 == "DB_URL" {gsub(/^"/, "", $2); gsub(/"$/, "", $2); print $2}')"
+          [[ -n "$db_url" && "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "non-loopback DB prohibited"; exit 1; }
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-contact-tags-test.sql
+
       - name: Race F3-01B detectors and human creation on disposable PostgreSQL
         run: bash supabase/ci/logistics-detection-base-concurrency.sh
 

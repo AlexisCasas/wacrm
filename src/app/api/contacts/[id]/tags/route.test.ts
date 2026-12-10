@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   requireRole: vi.fn(),
   add: vi.fn(),
   remove: vi.fn(),
+  guard: vi.fn(),
 }));
 
 vi.mock('@/lib/auth/account', () => ({
@@ -11,6 +12,10 @@ vi.mock('@/lib/auth/account', () => ({
   toErrorResponse: vi.fn(() =>
     Response.json({ error: 'auth failed' }, { status: 403 })
   ),
+}));
+
+vi.mock('@/lib/contacts/tag-access', () => ({
+  assertLogisticsCanManageContactTags: mocks.guard,
 }));
 
 vi.mock('@/lib/contacts/tag-events', () => ({
@@ -52,6 +57,8 @@ beforeEach(() => {
   mocks.requireRole.mockReset();
   mocks.add.mockReset();
   mocks.remove.mockReset();
+  mocks.guard.mockReset();
+  mocks.guard.mockResolvedValue(undefined);
   mocks.requireRole.mockResolvedValue(context);
 });
 
@@ -91,5 +98,33 @@ describe('/api/contacts/[id]/tags', () => {
       contactId: 'contact-1',
       tagId: 'tag-1',
     });
+  });
+
+  it('runs the logistics conversation guard with the caller identity on add and remove', async () => {
+    mocks.add.mockResolvedValue({ added: true, dispatched: false });
+    mocks.remove.mockResolvedValue(undefined);
+
+    await POST(request('POST', { tag_id: 'tag-1' }), params);
+    await DELETE(request('DELETE', { tag_id: 'tag-1' }), params);
+
+    expect(mocks.guard).toHaveBeenCalledTimes(2);
+    expect(mocks.guard).toHaveBeenCalledWith(context.supabase, {
+      userId: 'user-1',
+      accountId: 'account-1',
+      contactId: 'contact-1',
+    });
+  });
+
+  it('does not write when the guard rejects (unauthorized conversation)', async () => {
+    const { ContactTagWriteError } = await import('@/lib/contacts/tag-write');
+    mocks.guard.mockRejectedValue(new ContactTagWriteError('Contact not found', 404));
+
+    const add = await POST(request('POST', { tag_id: 'tag-1' }), params);
+    const del = await DELETE(request('DELETE', { tag_id: 'tag-1' }), params);
+
+    expect(add.status).toBe(404);
+    expect(del.status).toBe(404);
+    expect(mocks.add).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
   });
 });

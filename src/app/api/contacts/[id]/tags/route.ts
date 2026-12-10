@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
+import { assertLogisticsCanManageContactTags } from '@/lib/contacts/tag-access';
 import { addContactTagAndDispatch } from '@/lib/contacts/tag-events';
 import {
   ContactTagWriteError,
@@ -32,6 +33,12 @@ export async function POST(
       return NextResponse.json({ error: 'tag_id required' }, { status: 400 });
     }
 
+    await assertLogisticsCanManageContactTags(ctx.supabase, {
+      userId: ctx.userId,
+      accountId: ctx.accountId,
+      contactId,
+    });
+
     const result = await addContactTagAndDispatch({
       db: ctx.supabase,
       accountId: ctx.accountId,
@@ -59,6 +66,12 @@ export async function DELETE(
     if (!tagId) {
       return NextResponse.json({ error: 'tag_id required' }, { status: 400 });
     }
+
+    await assertLogisticsCanManageContactTags(ctx.supabase, {
+      userId: ctx.userId,
+      accountId: ctx.accountId,
+      contactId,
+    });
 
     await removeContactTag(ctx.supabase, {
       accountId: ctx.accountId,
