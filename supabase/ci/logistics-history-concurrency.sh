@@ -35,14 +35,27 @@ BEGIN
 END $$;
 SQL
 
+incidents() { q "SELECT concat_ws(',', count(*), count(DISTINCT subject_id)) FROM logistics_incidents WHERE account_id = (SELECT acc FROM hist_race)"; }
+manifest=$(mktemp); trap 'rm -f "$manifest"' EXIT
+q "SELECT items FROM hist_race" >"$manifest"
+incorporate() { PSQL="psql $db_url" bash "$(dirname "$0")/../../scripts/f3-history/incorporate.sh" "$(q 'SELECT acc FROM hist_race')" "$(q 'SELECT sup FROM hist_race')" "$manifest" "$(q 'SELECT sha FROM hist_race')" "synthetic authorization" "$@"; }
+
+# the operator script: the dry run writes nothing
+incorporate >/dev/null
+[ "$(incidents)" = "0,0" ] || { echo "FAIL: the dry run wrote incidents: $(incidents)"; exit 1; }
+echo "PASS: incorporate.sh dry run wrote nothing"
+
 operator() { for _ in 1 2 3 4 5 6; do q "SELECT incorporate_logistics_history(acc, sup, items, sha, 'race', 25) FROM hist_race" >/dev/null; done; }
 detector() { for _ in 1 2 3 4 5 6; do q "SELECT run_logistics_detection(acc, 'AUD-14', 30) FROM hist_race" >/dev/null; done; }
 operator & p1=$!
-operator & p2=$!
+incorporate --commit >/dev/null & p2=$!
 detector & p3=$!
 wait $p1; wait $p2; wait $p3
 
-result=$(q "SELECT concat_ws(',', count(*), count(DISTINCT subject_id)) FROM logistics_incidents WHERE account_id = (SELECT acc FROM hist_race)")
+result=$(incidents)
 [ "$result" = "120,120" ] || { echo "FAIL: expected 120 incidents for 120 orders, got $result"; exit 1; }
+echo "PASS: 120 incidents, no duplicate, under two operators (one through incorporate.sh) and the live detector"
+incorporate --commit | grep -q '"created": 0' || { echo "FAIL: running the script again created something"; exit 1; }
+[ "$(incidents)" = "120,120" ] || { echo "FAIL: a second run changed the count"; exit 1; }
+echo "PASS: incorporate.sh run again created nothing"
 q "DROP TABLE public.hist_race" >/dev/null
-echo "PASS: 120 incidents, no duplicate, under two operators and the live detector"
