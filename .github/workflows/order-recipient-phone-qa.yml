@@ -1,0 +1,56 @@
+name: Order recipient phone QA (disposable Supabase)
+
+# Real PostgreSQL on a GitHub-hosted runner, synthetic data only. No repository secret, no remote database, no deploy.
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20270125000000_order_recipient_phone.sql'
+      - 'supabase/ci/order-recipient-phone-*'
+      - 'supabase/release/order-recipient-phone-rollback.sql'
+      - '.github/workflows/order-recipient-phone-qa.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: order-recipient-phone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database:
+    name: Behaviour, permissions, index, rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1
+        with:
+          version: 2.113.0
+      - name: Start a disposable database with every migration
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase db start >"$RUNNER_TEMP/start.log" 2>&1 || { tail -n 60 "$RUNNER_TEMP/start.log"; exit 1; }
+      - name: Behaviour, permissions and isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          echo "DB_URL_LOCAL=$db_url" >> "$GITHUB_ENV"
+          # re-applying is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270125000000_order_recipient_phone.sql
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/order-recipient-phone-test.sql
+      - name: Rollback restores the previous search and removes the table, then the migration applies again
+        run: |
+          set -euo pipefail
+          psql "$DB_URL_LOCAL" -X -q -v ON_ERROR_STOP=1 -f supabase/release/order-recipient-phone-rollback.sql
+          test "$(psql "$DB_URL_LOCAL" -X -At -c "select to_regclass('public.order_recipient_phones') is null")" = t
+          psql "$DB_URL_LOCAL" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270125000000_order_recipient_phone.sql
+          psql "$DB_URL_LOCAL" -X -v ON_ERROR_STOP=1 -f supabase/ci/order-recipient-phone-test.sql
+      - name: Stop
+        if: always()
+        run: supabase stop --no-backup >/dev/null 2>&1 || true
