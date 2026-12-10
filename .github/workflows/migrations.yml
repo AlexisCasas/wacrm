@@ -113,7 +113,10 @@ jobs:
           [[ -n "$db_url" && "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "non-loopback DB prohibited"; exit 1; }
           # Production tables are exposed to the API roles (Supabase default). This disposable database is not, so grant the same table
           # privileges the app has in production; row-level security is what the test exercises and stays enforced.
-          psql "$db_url" -X -v ON_ERROR_STOP=1 -c "GRANT USAGE ON SCHEMA public TO anon, authenticated; GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated"
+          # Scoped to the tables this test reads/writes and revoked right after, so later steps that assert "no grant" are unaffected.
+          tags_tables="public.conversations, public.messages, public.message_reactions, public.contacts, public.contact_tags, public.tags, public.profiles"
+          trap 'psql "$db_url" -X -c "REVOKE ALL ON $tags_tables FROM anon, authenticated"' EXIT
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -c "GRANT SELECT, INSERT, UPDATE, DELETE ON $tags_tables TO anon, authenticated"
           psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/logistics-contact-tags-test.sql
 
       - name: Race F3-01B detectors and human creation on disposable PostgreSQL
