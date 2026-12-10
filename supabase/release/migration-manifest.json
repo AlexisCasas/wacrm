@@ -940,6 +940,17 @@
       ],
       "status": "QA only; not applied to production",
       "note": "VR-13 QA-03: fixes the alias collision of 000009 that broke every payment correction and the NULL-evidence bypass of its exception; apply both in one transaction."
+    },
+    {
+      "new_version": "20270120000000",
+      "new_file": "20270120000000_logistics_history_audit.sql",
+      "sha256": "da523a65ed5875b3e7f8a3fe129a85b85ead9f1fb7cc957b36ecf7a38d166353",
+      "depends_on": [
+        "20270107000000",
+        "20270115000010"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "F3 historical audit: additive; read-only classification, supervisor-authorised incorporation and follow-up that is OFF by default. Needs its own production approval; apply before the image that reads the board view."
     }
   ]
 }
