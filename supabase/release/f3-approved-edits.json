@@ -63,7 +63,16 @@
     "  const visibleNavItems = confirmedOrdersAllowed === true ? [...withAudio, confirmedOrdersNavItem] : withAudio;"
   ],
   "src/components/orders/confirmed-orders-workspace.test.tsx": [
-    "    const f = vi.fn(async (url: string) => (/\\/api\\/orders\\/(shalom|payments)\\//.test(String(url)) ? new Response('{}', { status: 403 }) : new Response(JSON.stringify(pages.shift()))))"
+    "    const f = vi.fn(async (url: string) => (/\\/api\\/orders\\/(shalom|payments)\\//.test(String(url)) ? new Response('{}', { status: 403 }) : new Response(JSON.stringify(pages.shift()))))",
+    "  const server = (byQuery: (url: URL) => unknown[], abandoned: string[] | null = null) => {",
+    "      server((url) => (url.searchParams.get('state') === 'confirmed' ? [] : [target]))",
+    "  // reads of the \"all states\" view only: the default view is read once before a deep link or \"En abandono\" switches to it",
+    "  it('deep link ?order=<removed>: reads to the end of the list once, opens nothing, shows no error', async () => {",
+    "      expect(await screen.findByText('Cliente Tres')).toBeTruthy()",
+    "      await new Promise((r) => setTimeout(r, 50))",
+    "      expect(pages(f)).toBe(2)",
+    "      expect(screen.queryByText('detailTitle')).toBeNull()",
+    "      expect(screen.queryByText('error')).toBeNull()"
   ],
   "src/components/orders/confirmed-orders-workspace.tsx": [
     "  // Deep link (?order=<id>), used by the PR-05 \"En destino\" alert notification: open that order once it is in the loaded list (more pages are",
