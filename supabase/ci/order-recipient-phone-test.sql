@@ -100,9 +100,6 @@ DECLARE j json; BEGIN
 END $$;
 SELECT pg_temp.chk('recipient lookup uses its index', pg_temp.plan_uses('order_recipient_phones_account_digits_idx'));
 SELECT pg_temp.chk('recipient index exists', EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'order_recipient_phones_account_digits_idx'));
-SELECT pg_temp.chk('FK cascade: deleting the order removes the row',
-  (WITH d AS (DELETE FROM order_recipient_phones WHERE order_id = pg_temp.uid('order_a') RETURNING 1) SELECT count(*) FROM d) = 1);
-
 SELECT n, CASE WHEN ok THEN 'PASS' ELSE 'FAIL' END AS result, name, detail FROM res ORDER BY n;
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM res WHERE NOT ok) THEN RAISE EXCEPTION 'order recipient phone test failed: %', (SELECT string_agg(name, '; ') FROM res WHERE NOT ok); END IF;

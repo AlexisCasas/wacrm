@@ -37,7 +37,8 @@ rows >"$work/rows.before"; fingerprint >"$work/objects.before"
 
 psql_ -At <supabase/release/f3-preflight.sql | grep -q 'F3_PREFLIGHT=PASS' || { echo "preflight did not pass"; exit 1; }
 
-added="$(git diff --name-only --diff-filter=A "$prod" HEAD -- supabase/migrations | sort)"
+# migrations of other features (independent of Phase 3, with their own rollback and QA) are not part of this test
+added="$(git diff --name-only --diff-filter=A "$prod" HEAD -- supabase/migrations | grep -v '_order_recipient_phone\.sql$' | sort)"
 apply() { if grep -qE '^CREATE (UNIQUE )?INDEX CONCURRENTLY' "$1"; then psql_ <"$1"; else psql_ -1 <"$1"; fi; }
 last="$(tail -1 <<<"$added")"
 while read -r f; do
