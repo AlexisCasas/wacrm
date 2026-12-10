@@ -20,6 +20,13 @@ export const LATE_REPLY_ACCOUNT_IDS_ENV = "FLOW_LATE_REPLY_ACCOUNT_IDS";
 export const EXPIRED_END_REASON = "stale_sweep";
 export const RECOVERED_END_REASON = "stale_sweep_recovered";
 
+/**
+ * A newer run closed as `paused_by_agent` is a person's takeover ONLY when it says so (`agent_replied`, `order_confirmed`...). The two
+ * reasons below mean the SYSTEM parked it because the customer (or an operator) started another flow: not a human conversation, so
+ * they must not make an older menu's tap unanswerable. In production the keyword one alone is ~8 000 runs a month.
+ */
+const SYSTEM_REPLACED_END_REASONS: ReadonlySet<string> = new Set(["replaced_by_keyword_flow", "replaced_by_manual_flow"]);
+
 /** Meta only accepts free-form messages within 24 h of the customer's last message; the margin covers a long branch. */
 const SERVICE_WINDOW_MS = 23 * 60 * 60 * 1000;
 
@@ -186,7 +193,7 @@ export async function assessLateReply(db: SupabaseClient, input: LateReplyInput,
   // 6. What happened to the contact since: a later run that a person took over, or that already got past this same question, wins.
   const flowId = run.current_flow_id ?? run.flow_id;
   const newer = runs.filter((r) => r.id !== run.id && Date.parse(r.started_at) > Date.parse(run.started_at));
-  if (newer.some((r) => r.status === "handed_off" || r.status === "paused_by_agent")) return reject("agent_intervened");
+  if (newer.some((r) => r.status === "handed_off" || (r.status === "paused_by_agent" && !SYSTEM_REPLACED_END_REASONS.has(r.end_reason ?? "")))) return reject("agent_intervened");
   const sameQuestion = newer.filter((r) => r.flow_id === flowId || r.flow_id === run.flow_id || r.current_flow_id === flowId);
   if (sameQuestion.length > 0) {
     const answered = (await must<Array<{ payload: { reply_id?: string | null } }> | null>(

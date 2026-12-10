@@ -19,6 +19,28 @@ RESCOPED_JOBS = {
     ('flow01-late-reply-qa.yml', 'regression'): ("github.head_ref != 'integ/f3-prod-line-20261208'", 'f3-flow-engine-regression.yml'),
 }
 
+# The production commit a job compares against may be moved forward as production itself moves (the pinned commit must stay a production
+# commit; nothing else in that env may change). (workflow, job) -> the env keys that may differ.
+PINNED_ENV_KEYS = {
+    ('flow01-late-reply-qa.yml', 'regression'): {'PRODUCTION_SHA'},
+}
+
+# The one step whose command may differ from production: the "no new migrations" comparison must not count the guard's own approved list.
+PINNED_STEP_RUN = {
+    ('flow01-late-reply-qa.yml', 'regression', 'Production commit checkout (same dependencies, no new migrations in this branch)'): (
+        'set -euo pipefail\n'
+        'git merge-base --is-ancestor "$PRODUCTION_SHA" HEAD\n'
+        'git diff --quiet "$PRODUCTION_SHA" HEAD -- supabase \':(exclude)supabase/release/f3-approved-edits.json\' package.json package-lock.json\n'
+        'git worktree add --detach "$RUNNER_TEMP/base" "$PRODUCTION_SHA"\n'
+        'ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"\n'
+    ),
+}
+
+def same_env(wf, jn, a, b):
+    allowed = PINNED_ENV_KEYS.get((wf, jn), set())
+    strip = lambda e: {k: v for k, v in (e or {}).items() if k not in allowed}
+    return strip(a) == strip(b)
+
 def show(rev, path):
     try:
         return subprocess.check_output(['git', 'show', f'{rev}:{path}'], stderr=subprocess.DEVNULL).decode()
@@ -63,6 +85,8 @@ for label, rev in [('production', prod)] + [('phase3', r) for r in sys.argv[2:3]
                 if condition is None or mj.get('if') != condition or not os.path.exists('.github/workflows/' + replacement):
                     problems.append(f'{label}: {wf} job {jn} changed if')
             for k in ('runs-on', 'needs', 'timeout-minutes', 'permissions', 'strategy', 'services', 'env'):
+                if k == 'env' and same_env(wf, jn, job.get(k), mj.get(k)):
+                    continue
                 if job.get(k) != mj.get(k) and (wf, 'job', jn) not in ALLOWED_DROPS:
                     problems.append(f'{label}: {wf} job {jn} changed {k}')
             ms = steps(mj)
@@ -73,6 +97,8 @@ for label, rev in [('production', prod)] + [('phase3', r) for r in sys.argv[2:3]
                         problems.append(f'{label}: {wf}/{jn} lost step "{sn}"')
                     continue
                 for k in ('run', 'uses', 'with', 'env', 'if', 'shell', 'timeout-minutes', 'continue-on-error', 'working-directory'):
+                    if k == 'run' and PINNED_STEP_RUN.get((wf, jn, sn)) == ms[sn].get(k):
+                        continue
                     if st.get(k) != ms[sn].get(k):
                         problems.append(f'{label}: {wf}/{jn} step "{sn}" changed {k}')
 print(json.dumps(checked))
