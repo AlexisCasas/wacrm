@@ -99,6 +99,17 @@ CREATE FUNCTION pg_temp.del_tag(p_caller text, p_contact text, p_tag text) RETUR
 CREATE FUNCTION pg_temp.guard(p_caller text, p_contact text) RETURNS text LANGUAGE sql AS $$
   SELECT pg_temp.run(p_caller, 'select count(*) from public.conversations where contact_id = ' || quote_literal(pg_temp.uid(p_contact))) $$;
 
+CREATE FUNCTION pg_temp.diag(p_caller text, p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE c uuid := pg_temp.uid(p_caller); n bigint;
+BEGIN
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', c, 'role', 'authenticated')::text, TRUE);
+  PERFORM set_config('request.jwt.claim.sub', c::text, TRUE);
+  SET LOCAL ROLE authenticated;
+  BEGIN EXECUTE p_sql INTO n; RESET ROLE; RETURN n::text;
+  EXCEPTION WHEN OTHERS THEN RESET ROLE; RETURN 'DIAG:' || SQLERRM; END;
+END $$;
+DO $$ BEGIN RAISE NOTICE '%', pg_temp.diag('logi', 'select count(*) from public.conversations where contact_id = ' || quote_literal(pg_temp.uid('ct_post'))); END $$;
+
 DO $$
 BEGIN
   -- 3) logistics can add / remove existing tags on a contact in its stage

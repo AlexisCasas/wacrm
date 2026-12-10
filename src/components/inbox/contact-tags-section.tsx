@@ -88,6 +88,7 @@ export function ContactTagsSection({
     setShowCreateForm(false);
     setNewTagName("");
     setTogglingTagId(null);
+  }, [contact?.id]);
 
   const filteredTags = useMemo(() => {
     const q = tagSearch.trim().toLowerCase();

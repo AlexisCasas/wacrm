@@ -98,8 +98,9 @@ export function ContactSidebar({ contact, onTagsChanged, onTagCreated, onContact
   // Load on contact change. setDeals/setNotes run inside an async
   // Supabase callback, not synchronously in the effect body.
   useEffect(() => {
-    fetchContactData();
+    void Promise.resolve().then(fetchContactData);
   }, [fetchContactData]);
+
   const handleCopyPhone = useCallback(async () => {
     if (!contact || !hasPhone(contact)) return;
     await navigator.clipboard.writeText(contact.phone);
