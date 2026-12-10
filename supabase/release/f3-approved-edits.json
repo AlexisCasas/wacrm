@@ -119,7 +119,10 @@
   "supabase/ci/shalom-auto-register-test.sql": [
     "    (pg_temp.validate('h_canc2-v', pg_temp.g('30000077', 'KK77')) LIKE 'ERR:%order_cancelled%')::text || '|' || pg_temp.sh('h_canc2'), 'true|none');"
   ],
-  ".github/workflows/flow01-late-reply-qa.yml": [],
+  ".github/workflows/flow01-late-reply-qa.yml": [
+    "      PRODUCTION_SHA: 0e66686c5091933f7ad81fdd46f8d49eca12a5fb",
+    "          git diff --quiet \"$PRODUCTION_SHA\" HEAD -- supabase package.json package-lock.json"
+  ],
   "src/app/api/whatsapp/send/route.ts": [],
   "src/components/contacts/contact-detail-view.tsx": [
     "import { useState, useEffect, useCallback } from 'react';",

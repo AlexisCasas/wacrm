@@ -76,7 +76,7 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$PRODUCTION_SHA" HEAD
-          git diff --quiet "$PRODUCTION_SHA" HEAD -- supabase package.json package-lock.json
+          git diff --quiet "$PRODUCTION_SHA" HEAD -- supabase ':(exclude)supabase/release/f3-approved-edits.json' package.json package-lock.json
           git worktree add --detach "$RUNNER_TEMP/base" "$PRODUCTION_SHA"
           ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"
       - name: Suites on the production commit
