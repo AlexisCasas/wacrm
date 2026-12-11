@@ -72,13 +72,19 @@ export function ShalomSection({ orderId }: { orderId: string }) {
 
   const run = async (kind: NonNullable<typeof busy>, path: string, payload: unknown, okMessage?: string) => {
     setBusy(kind);
-    const r = await postJson<{ queried?: boolean }>(path, payload);
+    const r = await postJson<{ queried?: boolean; outcome?: string | null }>(path, payload);
     setBusy(null);
     if (!r.ok) {
       toast.error(errorText(r.body.error));
       return false;
     }
-    if (okMessage) toast.success(okMessage);
+    if (kind === "refresh") {
+      // HTTP 200 only acknowledges the request; it does not prove a provider call.
+      if (r.body?.queried === false) toast.message(t("refreshQueuedToast"));
+      else if (r.body?.queried === true && r.body.outcome === "ok") toast.success(t("refreshedToast"));
+      else if (r.body?.queried === true && typeof r.body.outcome === "string" && r.body.outcome !== "ok") toast.warning(t("refreshFailedToast"));
+      else toast.warning(t("refreshUnconfirmedToast"));
+    } else if (okMessage) toast.success(okMessage);
     await load();
     notifyShipmentChanged(orderId);
     return true;
@@ -310,7 +316,7 @@ export function ShalomSection({ orderId }: { orderId: string }) {
 
       {!closed ? (
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-[11px]" disabled={busy !== null || Boolean(s.suspended_at)} onClick={() => void run("refresh", base, { action: "refresh" }, t("refreshedToast"))}>
+          <Button type="button" size="sm" variant="outline" className="h-7 gap-1 text-[11px]" disabled={busy !== null || Boolean(s.suspended_at)} onClick={() => void run("refresh", base, { action: "refresh" })}>
             {busy === "refresh" ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" aria-hidden />}
             {t("refresh")}
           </Button>
