@@ -478,5 +478,13 @@
     "FROM node:20-alpine AS deps",
     "FROM node:20-alpine AS builder",
     "FROM node:20-alpine AS runner"
+  ],
+  "src/components/orders/shalom/shalom-section.tsx": [
+    "    const r = await postJson<{ queried?: boolean }>(path, payload);",
+    "    if (okMessage) toast.success(okMessage);",
+    "          <Button type=\"button\" size=\"sm\" variant=\"outline\" className=\"h-7 gap-1 text-[11px]\" disabled={busy !== null || Boolean(s.suspended_at)} onClick={() => void run(\"refresh\", base, { action: \"refresh\" }, t(\"refreshedToast\"))}>"
+  ],
+  "src/components/orders/shalom/shalom-ui.test.tsx": [
+    "    const f = stubFetch((url, init) => (init?.method === 'POST' ? { body: { queried: true } } : { body: panel() }))"
   ]
 }

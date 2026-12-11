@@ -138,7 +138,7 @@ describe('ShalomSection · the guide, its status and the actions', () => {
   })
 
   it.each([
-    { body: { queried: true, outcome: 'ok' }, method: 'success', key: 'refreshedToast' },
+    { body: { queried: true, outcome: 'ok' }, method: 'success', key: 'refreshOkToast' },
     { body: { queried: false, outcome: null }, method: 'message', key: 'refreshQueuedToast' },
     { body: { queried: true, outcome: 'rate_limited' }, method: 'warning', key: 'refreshFailedToast' },
     { body: { queried: true, outcome: 'timeout' }, method: 'warning', key: 'refreshFailedToast' },

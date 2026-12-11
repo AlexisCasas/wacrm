@@ -81,7 +81,7 @@ export function ShalomSection({ orderId }: { orderId: string }) {
     if (kind === "refresh") {
       // HTTP 200 only acknowledges the request; it does not prove a provider call.
       if (r.body?.queried === false) toast.message(t("refreshQueuedToast"));
-      else if (r.body?.queried === true && r.body.outcome === "ok") toast.success(t("refreshedToast"));
+      else if (r.body?.queried === true && r.body.outcome === "ok") toast.success(t("refreshOkToast"));
       else if (r.body?.queried === true && typeof r.body.outcome === "string" && r.body.outcome !== "ok") toast.warning(t("refreshFailedToast"));
       else toast.warning(t("refreshUnconfirmedToast"));
     } else if (okMessage) toast.success(okMessage);
