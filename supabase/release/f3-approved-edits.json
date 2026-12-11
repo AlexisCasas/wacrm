@@ -473,5 +473,10 @@
   "src/lib/flows/late-reply.engine.http.test.ts": [],
   "src/lib/flows/late-reply.ts": [
     "  if (newer.some((r) => r.status === \"handed_off\" || r.status === \"paused_by_agent\")) return reject(\"agent_intervened\");"
+  ],
+  "Dockerfile": [
+    "FROM node:20-alpine AS deps",
+    "FROM node:20-alpine AS builder",
+    "FROM node:20-alpine AS runner"
   ]
 }
