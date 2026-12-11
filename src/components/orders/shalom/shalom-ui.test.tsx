@@ -110,7 +110,7 @@ describe('ShalomSection · the guide, its status and the actions', () => {
   })
 
   it('refresh posts the action; correct posts the new guide with the version it edits; stop is hidden unless the server says the person is a supervisor', async () => {
-    const f = stubFetch((url, init) => (init?.method === 'POST' ? { body: { queried: true } } : { body: panel() }))
+    const f = stubFetch((url, init) => (init?.method === 'POST' ? { body: { queried: true, outcome: 'ok' } } : { body: panel() }))
     render(<ShalomSection orderId={ORDER} />)
     fireEvent.click(await screen.findByRole('button', { name: /refresh/ }))
     await waitFor(() => expect(posted(f, '/shalom/orders/')).toContainEqual({ action: 'refresh' }))
@@ -135,6 +135,28 @@ describe('ShalomSection · the guide, its status and the actions', () => {
     expect(posted(f, '/shalom/orders/')).toEqual([])
     fireEvent.click(stop)
     await waitFor(() => expect(posted(f, '/shalom/orders/')).toEqual([{ action: 'stop', reason: 'manual' }]))
+  })
+
+  it.each([
+    { body: { queried: true, outcome: 'ok' }, method: 'success', key: 'refreshOkToast' },
+    { body: { queried: false, outcome: null }, method: 'message', key: 'refreshQueuedToast' },
+    { body: { queried: true, outcome: 'rate_limited' }, method: 'warning', key: 'refreshFailedToast' },
+    { body: { queried: true, outcome: 'timeout' }, method: 'warning', key: 'refreshFailedToast' },
+    { body: { queried: true, outcome: 'unknown_state' }, method: 'warning', key: 'refreshFailedToast' },
+    { body: { queried: true, outcome: 'not_found' }, method: 'warning', key: 'refreshFailedToast' },
+    { body: { queried: true, outcome: null }, method: 'warning', key: 'refreshUnconfirmedToast' },
+    { body: {}, method: 'warning', key: 'refreshUnconfirmedToast' },
+    { body: { queried: 'true', outcome: 'ok' }, method: 'warning', key: 'refreshUnconfirmedToast' },
+  ] as const)('refresh reports $key rather than treating HTTP 200 as provider success ($body)', async ({ body, method, key }) => {
+    const { toast } = await import('sonner')
+    vi.clearAllMocks()
+    const f = stubFetch((url, init) => (init?.method === 'POST' ? { body } : { body: panel() }))
+    render(<ShalomSection orderId={ORDER} />)
+    fireEvent.click(await screen.findByRole('button', { name: /refresh/ }))
+    await waitFor(() => expect(toast[method]).toHaveBeenCalledWith(key))
+    if (method !== 'success') expect(toast.success).not.toHaveBeenCalled()
+    await waitFor(() => expect(f.mock.calls.filter(([, init]) => init?.method !== 'POST').length).toBeGreaterThanOrEqual(2))
+    expect(posted(f, '/shalom/orders/')).toEqual([{ action: 'refresh' }])
   })
 
   it('an API error is shown through the error text and the section stays usable', async () => {
