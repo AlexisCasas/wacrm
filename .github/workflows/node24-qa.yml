@@ -137,6 +137,16 @@ jobs:
           echo "node20 control exit=$rc20, node24 exit=$rc24"
           exit 0
 
+      - name: Production image (Dockerfile as committed) loads sharp and poppler (hard gate)
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint node wacrm-app:node24-qa -e "
+            const sharp=require('sharp');
+            sharp({create:{width:8,height:8,channels:3,background:'#fff'}}).png().toBuffer()
+              .then(b=>{if(!b.length)process.exit(1);console.log('sharp ok, libvips',sharp.versions.vips);})
+              .catch(e=>{console.error(e.message);process.exit(1);});"
+          docker run --rm --entrypoint pdftoppm wacrm-app:node24-qa -v 2>&1 | head -1
+
       - name: Image runs Node 24 (hard gate)
         run: |
           v=$(docker run --rm --entrypoint node wacrm-app:node24-qa -v)

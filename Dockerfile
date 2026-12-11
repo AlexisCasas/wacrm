@@ -69,6 +69,8 @@ RUN apk add --no-cache poppler-utils \
 COPY --from=builder --chown=nextjs:nextjs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nextjs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nextjs /app/public ./public
+# sharp needs its native libvips; Next standalone tracing omits it (Node 24 has no wasm fallback)
+COPY --from=builder --chown=nextjs:nextjs /app/node_modules/@img ./node_modules/@img
 
 USER nextjs
 EXPOSE 3000
