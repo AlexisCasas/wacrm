@@ -1,0 +1,104 @@
+name: Node 24 - browser QA hang diagnosis (app runtime vs Playwright runner)
+
+# DIAGNOSTIC ONLY (PR #323). The logistics browser QA passes on Node 20 (~5 min) and hangs on Node 24. This matrix separates the runtime of the app under
+# test (next start) from the runtime of the Playwright runner/seed, to tell a Node 24 application regression from a test-harness incompatibility.
+# Disposable local Supabase, synthetic data, no secrets, nothing deployed.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/node24-browser-diagnose.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: app Node ${{ matrix.app }} / Playwright Node ${{ matrix.pw }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: 24, pw: 24 }
+          - { app: 24, pw: 20 }
+          - { app: 20, pw: 24 }
+    env:
+      NODE_OPTIONS: --experimental-websocket
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ matrix.app }}', cache: npm }
+      - run: npm ci
+      - name: Start a disposable stack with every migration
+        run: |
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Export the local stack settings (loopback only)
+        run: |
+          eval "$(supabase status -o env)"
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "DB_URL=$DB_URL"
+            echo "NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100"
+            echo "ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000"
+            echo "META_APP_SECRET=qa-synthetic"
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ matrix.pw }}' }
+      - name: Seed synthetic data (Playwright-side runtime)
+        run: node -v && node scripts/qa/logistics-tags-browser/seed.mjs
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ matrix.app }}' }
+      - name: Build and start the app (app-side runtime)
+        run: |
+          node -v
+          npm run build
+          nohup npx next start -p 3100 > app.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && exit 0; sleep 2; done
+          cat app.log; exit 1
+      - uses: actions/setup-node@v7
+        with: { node-version: '${{ matrix.pw }}' }
+      - name: Install Playwright (not a repo dependency)
+        run: |
+          node -v
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          bash scripts/qa/install-chromium.sh node_modules/.bin/playwright
+      - name: Probe the app over HTTP while nothing else runs
+        run: |
+          for p in /login /api/health/ready; do echo "$p -> $(curl -s -o /dev/null -m 10 -w '%{http_code} %{time_total}s' http://127.0.0.1:3100$p)"; done
+          echo "app node: $(cat /proc/$(pgrep -f 'next-server|next start' | head -1)/cmdline 2>/dev/null | tr '\0' ' ' | cut -c1-80)"
+      - name: Functional QA (10 min cap, verbose)
+        timeout-minutes: 10
+        env:
+          SHOTS: qa-screenshots
+          DEBUG: pw:api
+        run: |
+          node -v
+          npx playwright test -c scripts/qa/logistics-tags-browser/playwright.config.mjs --reporter=list 2>&1 | tail -n 400
+      - name: Evidence on failure or hang
+        if: always()
+        run: |
+          echo "--- processes"; ps -eo pid,etimes,pcpu,rss,cmd --sort=-pcpu | head -12 | cut -c1-150
+          echo "--- app.log"; tail -n 40 app.log
+          echo "--- probe after"; curl -s -o /dev/null -m 10 -w '/login %{http_code} %{time_total}s\n' http://127.0.0.1:3100/login || echo "app not answering"
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-diagnose-app${{ matrix.app }}-pw${{ matrix.pw }}
+          path: |
+            qa-screenshots
+            playwright-report
+            app.log
+            test-results
+          if-no-files-found: warn
