@@ -1,0 +1,86 @@
+# QUALIFICATION COPY for Node 24 (PR #323): same steps as f3-browser-qa.yml, Node 24 runtime, triggered only by this file or manually. Nothing is deployed.
+name: Node 24 - F3 non-pickup, refunds, late cancellations and candidates browser QA (Playwright)
+
+# Disposable Supabase + the real app built on the runner, synthetic data only, no secrets, nothing outside the runner.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/node24-f3-browser-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: F3 screens in a browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --experimental-websocket
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: npm ci
+      - name: Start a disposable stack with every migration
+        run: |
+          printf '\n[api]\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Export the local stack settings (loopback only)
+        run: |
+          eval "$(supabase status -o env)"
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "DB_URL=$DB_URL"
+            echo "NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100"
+            echo "ENCRYPTION_KEY=0000000000000000000000000000000000000000000000000000000000000000"
+            echo "META_APP_SECRET=qa-synthetic"
+            # periodic runner of the audit rules: server switch on in this disposable runner only; accounts and rules stay off
+            echo "AUTOMATION_CRON_SECRET=qa-synthetic-cron"
+            echo "LOGISTICS_POLICY_RUNNER_ENABLED=true"
+          } >> "$GITHUB_ENV"
+      - name: Seed synthetic data
+        run: node scripts/qa/f3-browser/seed.mjs
+      - name: Build and start the app
+        run: |
+          npm run build
+          nohup npx next start -p 3100 > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && exit 0; sleep 2; done
+          cat app.log; exit 1
+      - name: Cache the Playwright browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.52.0-chromium
+
+      - name: Install Playwright (not a repo dependency)
+        run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          bash scripts/qa/install-chromium.sh node_modules/.bin/playwright
+      - name: Functional QA
+        env:
+          SHOTS: qa-screenshots
+        run: npx playwright test -c scripts/qa/f3-browser/playwright.config.mjs
+      - name: Pickup reminders end to end against the disposable database (WhatsApp simulated)
+        run: F3_NOTICES_E2E=1 npx vitest run src/lib/orders/pickup-notices/end-to-end.test.ts
+      - name: Upload screenshots and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: f3-browser-qa-evidence
+          path: |
+            qa-screenshots
+            playwright-report
+            app.log
+            test-results
+          if-no-files-found: warn
