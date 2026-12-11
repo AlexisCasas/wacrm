@@ -75,6 +75,41 @@ jobs:
             --build-arg NEXT_PUBLIC_SITE_URL=https://ci.example.invalid \
             -t wacrm-app:node20-control .
 
+      - name: Build Node 24 sharp variants (A system vips, B copy @img from builder)
+        run: |
+          BA='--build-arg NEXT_PUBLIC_SUPABASE_URL=https://ci.example.supabase.co --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY=ci-dummy-anon-key --build-arg NEXT_PUBLIC_SITE_URL=https://ci.example.invalid'
+          # A: system libvips from Alpine
+          sed 's#poppler-utils \\#poppler-utils vips \\#' Dockerfile > Dockerfile.varA
+          grep -n 'vips' Dockerfile.varA
+          docker build -f Dockerfile.varA $BA -t wacrm-app:node24-varA .
+          # B: bring the complete @img packages (native libvips) from the builder stage
+          sed 's#^COPY --from=builder --chown=nextjs:nextjs /app/public ./public#&\nCOPY --from=builder --chown=nextjs:nextjs /app/node_modules/@img ./node_modules/@img#' Dockerfile > Dockerfile.varB
+          grep -n '@img' Dockerfile.varB
+          docker build -f Dockerfile.varB $BA -t wacrm-app:node24-varB .
+
+      - name: Compare sharp in variants A and B (diagnostic)
+        run: |
+          set +e
+          probe='
+            const fs=require("fs");
+            try{console.log("libvips lib:", JSON.stringify(fs.readdirSync("node_modules/@img/sharp-libvips-linuxmusl-x64/lib")));}catch(e){console.log("libvips lib: MISSING");}
+            try {
+              const sharp=require("sharp");
+              console.log("libvips version", sharp.versions.vips);
+              sharp({create:{width:8,height:8,channels:3,background:"#fff"}}).png().toBuffer()
+                .then(b=>console.log("sharp ok", b.length))
+                .catch(e=>{console.log("sharp runtime error:", e.message.split("\n")[0]); process.exitCode=1;});
+            } catch(e){ console.log("sharp load error:", e.message.split("\n").slice(0,2).join(" | ")); process.exitCode=1; }
+          '
+          for img in node24-varA node24-varB; do
+            echo "===== $img ====="
+            docker run --rm --entrypoint node wacrm-app:$img -e "$probe"; echo "sharp probe exit: $?"
+            docker run --rm --entrypoint pdftoppm wacrm-app:$img -v 2>&1 | head -1
+            docker image inspect wacrm-app:$img --format 'size={{.Size}}'
+          done
+          docker image inspect wacrm-app:node20-control --format 'control size={{.Size}}'
+          exit 0
+
       - name: Compare sharp, libvips and poppler in both images (diagnostic)
         run: |
           set +e
