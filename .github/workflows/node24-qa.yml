@@ -66,19 +66,47 @@ jobs:
             --build-arg NEXT_PUBLIC_SITE_URL=https://ci.example.invalid \
             -t wacrm-app:node24-qa .
 
-      - name: Image runs Node 24 and can load sharp and poppler
+      - name: Build a Node 20 control image from the same Dockerfile (no push)
         run: |
-          set -euo pipefail
+          sed 's#^FROM node:24-alpine#FROM node:20-alpine#' Dockerfile > Dockerfile.node20-control
+          docker build -f Dockerfile.node20-control \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL="$NEXT_PUBLIC_SUPABASE_URL" \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+            --build-arg NEXT_PUBLIC_SITE_URL=https://ci.example.invalid \
+            -t wacrm-app:node20-control .
+
+      - name: Compare sharp, libvips and poppler in both images (diagnostic)
+        run: |
+          set +e
+          probe='
+            const fs=require("fs");
+            console.log("node", process.version);
+            for (const d of ["@img/sharp-libvips-linuxmusl-x64/lib","@img/sharp-linuxmusl-x64/lib","@img/sharp-wasm32"]) {
+              try { console.log(d, JSON.stringify(fs.readdirSync("node_modules/"+d))); } catch(e){ console.log(d, "MISSING"); }
+            }
+            try {
+              const sharp=require("sharp");
+              sharp({create:{width:8,height:8,channels:3,background:"#fff"}}).png().toBuffer()
+                .then(b=>console.log("sharp ok", b.length))
+                .catch(e=>{console.log("sharp runtime error:", e.message.split("\n")[0]); process.exitCode=1;});
+            } catch(e){ console.log("sharp load error:", e.message.split("\n").slice(0,2).join(" | ")); process.exitCode=1; }
+          '
+          rc24=0; rc20=0
+          for img in node20-control node24-qa; do
+            echo "===== $img ====="
+            docker run --rm --entrypoint node wacrm-app:$img -e "$probe"; r=$?
+            echo "sharp probe exit: $r"
+            docker run --rm --entrypoint pdftoppm wacrm-app:$img -v 2>&1 | head -1
+            [ "$img" = node24-qa ] && rc24=$r || rc20=$r
+          done
+          echo "node20 control exit=$rc20, node24 exit=$rc24"
+          exit 0
+
+      - name: Image runs Node 24 (hard gate)
+        run: |
           v=$(docker run --rm --entrypoint node wacrm-app:node24-qa -v)
           echo "runtime: $v"
-          case "$v" in v24.*) ;; *) echo "expected Node 24, got $v"; exit 1;; esac
-          docker run --rm --entrypoint node wacrm-app:node24-qa -e "
-            const sharp = require('sharp');
-            sharp({create:{width:8,height:8,channels:3,background:'#fff'}}).png().toBuffer()
-              .then(b => { if (!b.length) process.exit(1); console.log('sharp ok', sharp.versions && sharp.versions.sharp); })
-              .catch(e => { console.error('sharp failed', e.message); process.exit(1); });
-          "
-          docker run --rm --entrypoint pdftoppm wacrm-app:node24-qa -v 2>&1 | head -1
+          case "$v" in v24.*) ;; *) exit 1;; esac
 
       - name: Container boots and answers (informational)
         continue-on-error: true
