@@ -370,5 +370,5 @@ AS $$
      WHERE x.applies ORDER BY x.n LIMIT 1
    ) v
    WHERE NOT public.fin03_is_closed(p_account,e.order_id)
-$;
+$$;
 COMMIT;
