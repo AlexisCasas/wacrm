@@ -105,7 +105,7 @@ WITH params AS (
 ), manifest AS (
  SELECT order_id, payment_action,tracking_action,balance,tracking_state,logistic_status,manual_delivered,shipment_id,next_poll_at,ordinary_open,blockers,
    jsonb_build_object('order_id',order_id,'closed_at',closed_at,'closed_by',closed_by,'original_routing_result',routing_result,
-    'total',total::text,'ledger_paid',ledger_paid::text,'projected_paid',projected_paid::text,'balance',balance::text,
+    'total',total::text,'ledger_hash',ledger_hash,'ledger_paid',ledger_paid::text,'projected_paid',projected_paid::text,'balance',balance::text,
     'financial_status',financial_status,'financial_version',financial_version,'payment_action',payment_action,'tracking_action',tracking_action,
     'date_of_collection',NULL,'requires_unknown_date_support',payment_action='reconcile_balance',
     'tracking_state',tracking_state,'last_carrier_status',logistic_status,'manual_delivery',manual_delivered,'manual_tracking',manual_tracking,
