@@ -112,8 +112,13 @@ def cmd_open(a):
     json.dump({'run_id': run, 'manifest': os.path.abspath(a.manifest), 'manifest_sha256': a.manifest_sha256.lower(), 'account': acc, 'eligible': len(q), 'eligible_PEN': str(total)}, open(state_path(), 'w'))
     os.chmod(state_path(), 0o600); print('run opened: ' + run)
 
+def require_open_run(st):
+    if psql("select (finished_at is null)::text from public.fin08_reconciliation_runs where id = :'run'::uuid", run=st['run_id']) != 'true':
+        die('the run is closed (or does not exist): open a new one with a fresh manifest', 7)
+
 def cmd_batch(a):
     st = load_state(); m = load_manifest(st); acc = st['account']
+    require_open_run(st)
     if a.execute: uuid_env('ACTOR_USER_ID')
     items = done_orders(st['run_id']); processed = {o for o, _, _ in items}
     reconciled = sum(1 for _, oc, _ in items if oc == 'reconciled')
