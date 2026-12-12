@@ -95,7 +95,10 @@ BEGIN
     VALUES (v_order, pg_temp.uid('acc'), v_conv, 'BS ' || p_key, '900000000', 'Prod', 1, 10, 'Lima', 'Seller', 'Seller', 'BS-' || p_key, 'held');
   INSERT INTO messages (id, conversation_id, sender_type, content_type, content_text) VALUES (v_msg, v_conv, 'customer', 'text', 'synthetic');
   INSERT INTO ids VALUES (p_key, v_order);
-  PERFORM pg_temp.mk_shipment(p_key, p_logistic, p_state);
+  PERFORM pg_temp.mk_shipment(p_key, p_logistic, CASE WHEN p_state = 'stopped' THEN 'active' ELSE p_state END);
+  IF p_state = 'stopped' THEN
+    UPDATE order_shipments SET tracking_state = 'stopped', stop_reason = 'synthetic', stopped_by = pg_temp.uid('sup'), stopped_at = '2026-07-04T00:00:00Z', next_poll_at = NULL WHERE order_id = v_order;
+  END IF;
   INSERT INTO order_shipment_messages (id, account_id, order_id, destination_episode, kind, status, conversation_id, template_name, template_language, attempt, next_attempt_at, claim_token, lease_until, wamid)
     VALUES (v_lm, pg_temp.uid('acc'), v_order, 1, 'destination_arrival_customer', p_status, v_conv, 'pedido_llegada_destino', 'es', 1, NULL,
             CASE WHEN p_status IN ('claimed', 'sending') THEN gen_random_uuid() END, CASE WHEN p_status IN ('claimed', 'sending') THEN now() + interval '10 minutes' END, p_wamid);

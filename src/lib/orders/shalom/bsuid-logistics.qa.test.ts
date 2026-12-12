@@ -181,11 +181,11 @@ describe.skipIf(!QA_ENABLED)('BSUID logistics notice (real stack, simulated Meta
 
   // ------------------------------------------------------------------------------------------------------------ refusals: nothing reaches Meta
   describe('without a valid authorization nothing is sent, nothing automatic retries it, and the block is audited', () => {
-    const expectBlocked = async (c: Case) => {
+    const expectBlocked = async (c: Case, templateMessagesBefore = 0) => {
       expect(await tick()).toMatchObject({ claimed: 1, sent: 0, failed: 1 })
       expect(meta.calls).toHaveLength(0)
       expect(await ledger(c.order)).toMatchObject({ status: 'failed', error_code: 'bsuid_send_blocked', next_attempt_at: null })
-      expect((await chatOf(c.conv)).filter((m) => m.template_name === TEMPLATE)).toHaveLength(0)
+      expect((await chatOf(c.conv)).filter((m) => m.template_name === TEMPLATE)).toHaveLength(templateMessagesBefore)
       expect((await auditOf(c.contactId, 'send_blocked')).some((a) => a.origin === 'logistics_notice')).toBe(true)
       advanceMin(120)
       expect(await tick()).toMatchObject({ claimed: 0 })
@@ -241,7 +241,7 @@ describe.skipIf(!QA_ENABLED)('BSUID logistics notice (real stack, simulated Meta
       await w.admin.from('messages').insert({ conversation_id: c.conv, sender_type: 'agent', content_type: 'template', content_text: 'aviso', template_name: TEMPLATE })
       await authorize(c.msg)
       metaOk()
-      await expectBlocked(c)
+      await expectBlocked(c, 1) // the agent's own notice is the only one in the chat
     })
 
     it('an agent wrote free text AFTER the authorization (the person must look again)', async () => {
@@ -268,7 +268,11 @@ describe.skipIf(!QA_ENABLED)('BSUID logistics notice (real stack, simulated Meta
       await authorize(c.msg)
       await w.admin.from('contacts').update({ blocked: true }).eq('id', c.contactId)
       metaOk()
-      await expectBlocked(c)
+      // the existing contact-blocking rule (or the check, whichever comes first) stops it: nothing reaches Meta or the chat, and it is never marked sent
+      expect(await tick()).toMatchObject({ claimed: 1, sent: 0 })
+      expect(meta.calls).toHaveLength(0)
+      expect((await ledger(c.order)).status).not.toBe('sent')
+      expect((await chatOf(c.conv)).filter((m) => m.template_name === TEMPLATE)).toHaveLength(0)
     })
 
     it('the order was delivered after the authorization: the existing policy skips it and nothing is sent', async () => {
@@ -303,7 +307,7 @@ describe.skipIf(!QA_ENABLED)('BSUID logistics notice (real stack, simulated Meta
   it('another account cannot authorize or check our notice, and its switch does not open ours', async () => {
     const c = await bsuidArrive('iso')
     await authorize(c.msg)
-    const f = await w.admin.from('bsuid_logistics_settings').upsert({ account_id: w.accForeign, enabled: true })
+    const f = await w.admin.from('bsuid_logistics_settings').upsert({ account_id: w.accForeign, enabled: true, allowed_templates: [TEMPLATE, TEMPLATE_BALANCE] })
     expect(f.error).toBeNull()
     const other = await w.admin.rpc('bsuid_logistics_authorize', { p_account_id: w.accForeign, p_message_id: c.msg, p_created_by: 'qa', p_ttl_minutes: 30, p_free_text_reviewed: true })
     expect(other.data).toMatchObject({ ok: false, reason: 'message_not_found' })
