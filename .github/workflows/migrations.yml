@@ -456,6 +456,13 @@ jobs:
           fi
           bash scripts/qa/shalom-h1/run-sql.sh
 
+      - name: Prove the FIN-08 pilot/batch runner end to end - manifest gates, progressive batches, verification, close (FIN-08, commits its fixture: keep it late)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          bash scripts/qa/fin08/run-runner-e2e.sh "$db_url"
+
       - name: Prove ROLLBACK.sql on a disposable database (audit trail intact, schema restored) - run LAST
         run: bash scripts/qa/voucher-drafts/verify-rollback.sh
 
