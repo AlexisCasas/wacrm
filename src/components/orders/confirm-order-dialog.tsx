@@ -52,7 +52,7 @@ type Step = "form" | "preview";
 const FIELD_LABELS: { key: keyof OrderFormValues; label: string; optional?: boolean; multiline?: boolean }[] = [
   { key: "customer_name", label: "customerName" },
   { key: "phone", label: "phone" },
-  { key: "dni", label: "dni", optional: true },
+  { key: "dni", label: "identityDocument", optional: true },
   { key: "product", label: "product", multiline: true },
   { key: "quantity", label: "quantity" },
   { key: "price", label: "price" },
@@ -245,7 +245,7 @@ export function ConfirmOrderDialog({ open, onOpenChange, contact, conversationId
                   <p className="text-xs text-muted-foreground">{t("lineCatalogRequired")}</p>
                 ) : null}
                 {err(key) ? <p className="text-xs text-destructive">{err(key)}</p> : null}
-                {key === "dni" && validation.warnings.dni ? <p className="text-xs text-muted-foreground">{t("warningDni")}</p> : null}
+                {key === "dni" && validation.warnings.dni ? <p className="text-xs text-muted-foreground">{t("warningIdentityDocument")}</p> : null}
               </div>
             ))}
 
@@ -302,7 +302,7 @@ export function ConfirmOrderDialog({ open, onOpenChange, contact, conversationId
                 ? ([
                     ["customerName", validation.value.customer_name],
                     ["phone", validation.value.phone],
-                    ["dni", validation.value.dni || "—"],
+                    ["identityDocument", validation.value.dni || "—"],
                     ["product", validation.value.product],
                     ["quantity", String(validation.value.quantity)],
                     ["price", `S/ ${validation.value.price}`],

@@ -2169,7 +2169,8 @@
     "editsTitle": "Edit history",
     "field": {
       "customer_name": "Buyer / recipient",
-      "dni": "DNI / Foreign resident ID",
+      "dni": "DNI",
+      "identityDocument": "DNI / 외국인 등록증",
       "phone": "Phone",
       "destination": "Destination",
       "agency": "Agency",

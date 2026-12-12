@@ -87,7 +87,9 @@
     "  }, []);",
     ""
   ],
-  "src/components/orders/payments/order-admin-section.tsx": [],
+  "src/components/orders/payments/order-admin-section.tsx": [
+    "                {t(`field.${k}`)}"
+  ],
   "src/lib/orders/logistics/bulk.qa.test.ts": [],
   "src/lib/orders/logistics/bulk.ts": [
     "  | { outcome: 'pending'; reason: PendingReason | 'ocr_failed' | 'association_refused'; ocr_error_code: OcrErrorCode | null; candidates: CandidateSummary[] }",
@@ -509,5 +511,46 @@
   "src/lib/orders/payments/service.ts": [
     "  paid_at: string",
     "const PAYMENT_COLUMNS = 'id, request_key, amount, kind, method, operation_number, paid_at, status, evidence_document_id, notes, supersedes_payment_id, overpayment_reason, registered_by_name, registered_at, confirmed_by_name, confirmed_at, rejected_reason, voided_reason, voided_at, row_version'"
+  ],
+  "src/app/api/inbox/confirmed-dni-search/route.test.ts": [
+    "  it(\"rejects incomplete or malformed identifiers without a database query\", async () => {",
+    "    for (const dni of [\"123\", \"123456789\", \"1234567x\", \"%1234567\"]) {"
+  ],
+  "src/app/api/inbox/confirmed-dni-search/route.ts": [
+    "    const dni = body && typeof body === \"object\" && !Array.isArray(body) && \"dni\" in body",
+    "    if (typeof dni !== \"string\" || !/^\\d{8}$/.test(dni)) {"
+  ],
+  "src/components/inbox/conversation-list.tsx": [
+    "        // Never scan all messages for an 8-digit identifier, or query on every keystroke.",
+    "        if (!canSearchConfirmedDni || !/^\\d{8}$/.test(submittedDni)) {",
+    "                  DNI de pedido",
+    "          <form className=\"flex gap-2\" onSubmit={(event) => { event.preventDefault(); setSubmittedDni(dniInput); }}>",
+    "              maxLength={8}",
+    "              onChange={(event) => { setDniInput(event.target.value.replace(/\\D/g, \"\").slice(0, 8)); setSubmittedDni(\"\"); }}",
+    "              placeholder=\"DNI de pedido (8 dígitos)\"",
+    "              aria-label=\"DNI de pedido\"",
+    "            <Button type=\"submit\" aria-label=\"Buscar DNI\" disabled={!/^\\d{8}$/.test(dniInput)} size=\"sm\">"
+  ],
+  "src/components/inbox/logistics-order-editor.test.tsx": [
+    "    fireEvent.change(screen.getByText('DNI').parentElement!.querySelector('input')!, { target: { value: '00000000' } })",
+    "    expect(posts).toEqual([{ action: 'edit_order', fields: { dni: '00000000' }, reason: 'Actualización desde panel de Logística' }])"
+  ],
+  "src/components/inbox/logistics-order-editor.tsx": [
+    "              DNI"
+  ],
+  "src/lib/orders/fields.test.ts": [
+    "  it('warns, but does not block, on a DNI that is not 8 digits', () => {",
+    "    const v = validateOrderInput({ ...base, dni: '1234' })",
+    "    expect(v.warnings.dni).toBe('not_8_digits')",
+    "    expect(validateOrderInput({ ...base, dni: '12345678' }).warnings.dni).toBeUndefined()"
+  ],
+  "src/lib/orders/fields.ts": [
+    "//   * DNI is empty in 0.4 % and not 8 digits in 2.9 %: optional, with a warning (InkaClick only links a customer DNI when it has 8 digits).",
+    "  if (dni && !/^\\d{8}$/.test(dni)) warnings.dni = 'not_8_digits'"
+  ],
+  "src/components/orders/confirm-order-dialog.tsx": [
+    "  { key: \"dni\", label: \"dni\", optional: true },",
+    "                {key === \"dni\" && validation.warnings.dni ? <p className=\"text-xs text-muted-foreground\">{t(\"warningDni\")}</p> : null}",
+    "                    [\"dni\", validation.value.dni || \"—\"],"
   ]
 }

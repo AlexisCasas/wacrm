@@ -10,3 +10,6 @@ Base: 12d5a081467e26e07093bafa553a48c3e7420dbb (main, release PR #343).
 Pruebas sintéticas de 8, 9, 10 y 12 dígitos, ceros iniciales, espacios externos, documentos inválidos, permisos y búsqueda exacta. Verificar CI antes de autorizar el despliegue.
 ## Despliegue / rollback
 No desplegar ni fusionar hasta verificar CI y revisión. No ejecutar migraciones por DOC-01. Preparar imagen desde SHA aprobado sobre línea actual de producción, verificar health y probar búsqueda con un documento sintético o caso autorizado. Revertir imagen si falla; no se requiere rollback de datos.
+
+## DOC-01-FIX — Preservación de producción
+Se registran únicamente las líneas retiradas de los siete archivos DOC-01 y las referencias de etiquetas del diálogo de confirmación y del editor administrativo. Los valores originales de todos los catálogos de producción se conservan; se agregan claves identityDocument y warningIdentityDocument. No se modifica el verificador ni la revisión de producción de referencia. Se mantiene el idioma de respaldo existente para Orders en ko. CI pendiente de esta revisión.
