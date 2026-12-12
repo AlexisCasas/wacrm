@@ -1,0 +1,11 @@
+# FIN-04 — Exclusión de auditoría logística (candidato aislado)
+
+Base FIN-03 #331, 4aec550f (9 checks sustantivos PASS). No migración productiva, sin datos reales ni llamadas externas.
+
+- FIN-04A: predicado de cierre formal para motor clásico, policy, no pickup y auditoría histórica. Incluye cierres legados al leer; FIN-06 debe sustituir existencia de fila por estado vigente.
+- FIN-04B: al cerrar V2, resolver incidencias logísticas ordinarias con motivo pedido_finalizado y eventos de sistema, conservando asignación existente; si estaba sin asignar, transición explícita del sistema. Limpia detección vinculada, sin borrar evidencia. Guard de nuevas incidencias/reapertura y lock fail-fast por pedido. Reintentar ante concurrencia, no declarar éxito parcial.
+- FIN-04C/D: no pickup queda closed; los evaluadores de incidentes, avisos al asesor y al cliente dejan de considerarlo elegible. Listado no pickup excluye candidatos sin expediente. Se conservan expedientes ya abiertos como excepción (in_review, offered, referred, in_return, returned), y su AUD-10 asociado; no se inventa devolución, reventa o reembolso. Los avisos pendientes V2 se suprimen por FIN-03.
+- FIN-04E: histórico excluye hallazgos logísticos de cerrados, incluidos NEW-01 sin seguimiento, sin excluir eventos ya resueltos del historial. Se preservan indicadores financieros/reembolsos/cancelación contradictoria NEW-02/03/04 y AUD-11/12; no ocultar obligaciones. Tablero excluye incidencias ordinarias abiertas de cierres legados, sin resolverlas todavía; FIN-07 decidirá mutaciones con manifest aprobado.
+- El guard de creación cubre carreras de incidentes; quedan por completar grafo de locks de detectores, no pickup, preparadores de avisos y workers, validaciones pre-envío y legacy reconciliation antes del release. El guard puede hacer fallar una corrida concurrente con cierre (retry); no se silencian errores.
+- SECURITY INVOKER para predicados del tablero: respetar RLS de cierres/documentos; verificar roles. Los procedimientos existentes mantienen ACL. Pruebas sobre Supabase loopback; no activar el candidato sin FIN-05/06/08.
+- FIN-07 revalida excepciones financieras y expedientes independientes. No se cambia umbral de días, flags ni avisos ya enviados. No incorporar SQL al ledger de migraciones hasta integración definitiva.
