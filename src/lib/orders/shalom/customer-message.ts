@@ -77,7 +77,7 @@ async function finish(admin: SupabaseClient, m: ClaimedMessage, deps: MessageDep
 }
 
 /** Failures a retry cannot fix by itself (configuration / data): they wait for a person instead of burning the automatic attempts. */
-const NO_AUTO_RETRY = new Set(['template_not_configured', 'template_not_found', 'template_not_approved', 'template_malformed', 'template_params_mismatch', 'invalid_params_config', 'order_without_conversation', 'pending_balance_unavailable', 'balance_not_trusted', 'payment_instructions_not_configured'])
+const NO_AUTO_RETRY = new Set(['template_not_configured', 'template_not_found', 'template_not_approved', 'template_malformed', 'template_params_mismatch', 'invalid_params_config', 'order_without_conversation', 'pending_balance_unavailable', 'balance_not_trusted', 'payment_instructions_not_configured', 'bsuid_send_blocked'])
 
 /** Sends ONE claimed message. Never throws: every problem becomes a recorded outcome. */
 export async function sendClaimedMessage(admin: SupabaseClient, m: ClaimedMessage, deps: MessageDeps): Promise<'sent' | 'failed' | 'uncertain' | 'skipped' | 'error'> {
@@ -149,7 +149,8 @@ export async function sendClaimedMessage(admin: SupabaseClient, m: ClaimedMessag
       templateLanguage: resolved.language,
       templateParams: built.params,
       templateMessageParams: { body: built.params },
-      origin: 'automated',
+      origin: 'logistics_notice',
+      logisticsNotice: { messageId: m.id, templateName: tName, conversationId: m.conversation_id },
     })
   } catch (error) {
     const verdict = classifySendError(error)
