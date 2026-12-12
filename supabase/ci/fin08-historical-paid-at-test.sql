@@ -213,7 +213,7 @@ SELECT pg_temp.expect('b: held for the post-close change', (SELECT blockers::tex
 
 -- ===== run lifecycle =====
 SELECT pg_temp.expect('run1 totals',
-  (SELECT string_agg(k || '=' || v, ',' ORDER BY k) FROM jsonb_each_text((SELECT public.fin08_close_reconciliation_run(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('run1'))))),
+  (SELECT string_agg(key || '=' || value, ',' ORDER BY key) FROM jsonb_each_text((SELECT public.fin08_close_reconciliation_run(pg_temp.uid('acc'), pg_temp.uid('sup'), pg_temp.uid('run1'))))),
   'no_new_payment=1,reconciled=2,skipped_changed=1,skipped_held=2');
 SELECT pg_temp.expect('a closed run takes no more orders', pg_temp.sqlstate_of($q$ SELECT pg_temp.rec('e', 'run1') $q$), '22023');
 SELECT pg_temp.expect('the items are append-only', pg_temp.sqlstate_of($q$ DELETE FROM fin08_reconciliation_items $q$), '42501');
