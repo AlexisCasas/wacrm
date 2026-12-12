@@ -197,7 +197,7 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
           # re-applying is a no-op
-          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270127000000_fin08_historical_paid_at.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270128000000_fin08_historical_paid_at.sql
           psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/fin08-historical-paid-at-test.sql
           # the read-only dry-run V2 runs against the migrated schema and sees the new column (empty account, nothing is written)
           psql "$db_url" -X -qAt -v ON_ERROR_STOP=1 -v account_id=00000000-0000-4000-8000-000000000008 -v closed_before=2030-01-01T00:00:00Z -v pen_verified=false \
