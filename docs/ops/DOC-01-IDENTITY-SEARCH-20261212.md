@@ -16,3 +16,9 @@ Se registran únicamente las líneas retiradas de los siete archivos DOC-01 y la
 
 ### Regresión API de confirmación
 Se actualiza la expectativa histórica not_8_digits a not_numeric para datos no numéricos. Se comprueba que documentos numéricos de 8, 9, 10 y 12 dígitos llegan íntegros al RPC y no generan advertencias de longitud. No se modifica la API en este correctivo.
+
+## DOC-01E.1 — Artefacto candidato (solo GitHub)
+- Código funcional aprobado: cd7468c8b95634de7ee5cbd947a2d6d955d576c5; CI 13 PASS, 1 diagnóstico omitido.
+- La imagen se construye desde el SHA exacto del PR #344, con una comprobación que impide cambios de aplicación/configuración respecto al SHA aprobado (solo permite este workflow y este documento).
+- Conserva la línea de release PR #343 y la referencia conocida stage01. Compara el fingerprint público y exige los nueve flags manual-carrier explícitos. Node 24, linux/amd64, smoke sin red, verificación de metadatos y SHA256 de imagen y manifiesto.
+- Artefacto doc-01-candidate-<SHA> (retención 7 días). No fusionar ni desplegar en este incremento. En DOC-01E.2, verificar la imagen realmente activa y su revisión, árbol y flags; comparar ledger de migraciones con el candidato, porque PR #343 incorpora migraciones ajenas a DOC-01. Si existe deriva, bloquear despliegue. No se ejecutan migraciones por DOC-01.
