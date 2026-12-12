@@ -117,7 +117,7 @@ SELECT jsonb_build_object(
  'schema','FIN07_DRY_RUN_V1','mode','read_only','apply_allowed',false,
  'account_id',q.account_id,'account_exists',q.account_exists,'closed_before',q.closed_before,'audit_at',q.audit_at,
  'pen_verified',q.pen_verified,'payment_model_currency','PEN','payments_enabled',q.payments_enabled,'logistics_enabled',q.logistics_enabled,
- 'lifecycle_schema',:has_lifecycle::boolean,
+ 'lifecycle_schema',:'has_lifecycle'::boolean,
  'summary',jsonb_build_object(
   'closures',count(m.order_id),'held',count(*) FILTER(WHERE m.payment_action='hold'),
   'eligible_balance_orders',count(*) FILTER(WHERE m.payment_action='reconcile_balance'),
