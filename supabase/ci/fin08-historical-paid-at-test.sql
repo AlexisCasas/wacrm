@@ -94,29 +94,29 @@ INSERT INTO order_payments (account_id, order_id, request_key, amount, kind, pai
 
 -- facts exactly as the dry-run would compute them, before the role switch
 CREATE FUNCTION pg_temp.facts(p_key text) RETURNS jsonb LANGUAGE plpgsql AS $$
-DECLARE r jsonb;
+DECLARE r jsonb; v_acc uuid := pg_temp.uid('acc'); v_order uuid := pg_temp.uid(p_key);
 BEGIN
   SET LOCAL ROLE service_role;
-  r := public.fin08_historical_facts(pg_temp.uid('acc'), pg_temp.uid(p_key));
+  r := public.fin08_historical_facts(v_acc, v_order);
   RESET ROLE;
   RETURN r;
 END $$;
 
 CREATE FUNCTION pg_temp.open_run(p_actor text, p_ref text, p_name text) RETURNS uuid LANGUAGE plpgsql AS $$
-DECLARE v_run uuid;
+DECLARE v_run uuid; v_acc uuid := pg_temp.uid('acc'); v_actor uuid := pg_temp.uid(p_actor);
 BEGIN
   SET LOCAL ROLE service_role;
-  v_run := public.fin08_open_reconciliation_run(pg_temp.uid('acc'), pg_temp.uid(p_actor), repeat('a', 64), repeat('b', 64), now(), p_ref);
+  v_run := public.fin08_open_reconciliation_run(v_acc, v_actor, repeat('a', 64), repeat('b', 64), now(), p_ref);
   RESET ROLE;
   INSERT INTO ids VALUES (p_name, v_run);
   RETURN v_run;
 END $$;
 
 CREATE FUNCTION pg_temp.rec(p_key text, p_run text, p_hash text DEFAULT NULL, p_total text DEFAULT NULL, p_actor text DEFAULT 'sup') RETURNS jsonb LANGUAGE plpgsql AS $$
-DECLARE f jsonb := pg_temp.facts(p_key); r jsonb;
+DECLARE f jsonb := pg_temp.facts(p_key); r jsonb; v_acc uuid := pg_temp.uid('acc'); v_actor uuid := pg_temp.uid(p_actor); v_order uuid := pg_temp.uid(p_key); v_run uuid := pg_temp.uid(p_run);
 BEGIN
   SET LOCAL ROLE service_role;
-  r := public.fin08_reconcile_historical_order(pg_temp.uid('acc'), pg_temp.uid(p_actor), pg_temp.uid(p_key), pg_temp.uid(p_run), (f->>'closed_at')::timestamptz,
+  r := public.fin08_reconcile_historical_order(v_acc, v_actor, v_order, v_run, (f->>'closed_at')::timestamptz,
                                               COALESCE(p_total, f->>'total'), COALESCE(p_hash, f->>'ledger_hash'));
   RESET ROLE;
   RETURN r;
