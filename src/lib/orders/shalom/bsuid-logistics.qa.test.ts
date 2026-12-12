@@ -133,7 +133,7 @@ describe.skipIf(!QA_ENABLED)('BSUID logistics notice (real stack, simulated Meta
     resetBsuidScopeCache()
     // park rows left by earlier tests so a tick only touches the notice under test
     await w.admin.from('order_shipment_messages').update({ next_attempt_at: '2999-01-01T00:00:00Z' }).eq('account_id', w.acc).in('status', ['pending', 'failed'])
-    await setSwitch({ enabled: true, allowed_templates: [TEMPLATE, TEMPLATE_BALANCE], max_per_hour: 10 })
+    await setSwitch({ enabled: true, auto_authorize: false, allowed_templates: [TEMPLATE, TEMPLATE_BALANCE], max_per_hour: 10 })
     // the hourly cap is per account: age what earlier tests consumed so each test starts from an empty window
     await w.admin.from('bsuid_logistics_authorizations').update({ consumed_at: new Date(Date.now() - 2 * 3600_000).toISOString() }).eq('account_id', w.acc).not('consumed_at', 'is', null)
   })
@@ -336,6 +336,75 @@ describe.skipIf(!QA_ENABLED)('BSUID logistics notice (real stack, simulated Meta
     const results = await Promise.all([check(c, token), check(c, token), check(c, token)])
     expect(results.filter((r) => r === 'ok')).toHaveLength(1)
     expect(results.filter((r) => r === 'not_authorized')).toHaveLength(2)
+  })
+
+  // ------------------------------------------------------------------------------------------------------------ automatic mode (20270127000000)
+  describe('automatic mode: authorizes itself only when nobody but the customer wrote, every other control and the cap unchanged', () => {
+    it('on: a notice with no authorization is sent once, persisted in the original conversation, marked automatic and audited', async () => {
+      await setSwitch({ auto_authorize: true })
+      const c = await bsuidArrive('auto-ok')
+      metaOk()
+      expect(await tick()).toMatchObject({ claimed: 1, sent: 1, failed: 0, uncertain: 0 })
+      expect(meta.calls).toHaveLength(1)
+      expect(JSON.stringify(meta.calls[0])).toContain(c.bsuid)
+      expect((await chatOf(c.conv)).filter((m) => m.template_name === TEMPLATE)).toHaveLength(1)
+      expect(await ledger(c.order)).toMatchObject({ status: 'sent' })
+      const rows = await authRows(c.msg)
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toMatchObject({ created_by: 'auto', free_text_reviewed: false })
+      expect(rows[0].consumed_at).toBeTruthy()
+      expect((await auditOf(c.contactId, 'logistics_notice_allowed'))[0].detail).toMatchObject({ mode: 'auto' })
+      expect(await tick()).toMatchObject({ claimed: 0 })
+      expect(meta.calls).toHaveLength(1)
+    })
+
+    it('off (default): the same notice is refused, nothing is created', async () => {
+      const c = await bsuidArrive('auto-off')
+      metaOk()
+      expect(await tick()).toMatchObject({ claimed: 1, sent: 0, failed: 1 })
+      expect(meta.calls).toHaveLength(0)
+      expect(await authRows(c.msg)).toHaveLength(0)
+    })
+
+    it('on, but an agent wrote free text since the arrival: refused, nothing created, nothing sent', async () => {
+      await setSwitch({ auto_authorize: true })
+      const c = await bsuidArrive('auto-agent')
+      await w.admin.from('messages').insert({ conversation_id: c.conv, sender_type: 'agent', content_type: 'text', content_text: 'ya te avisé que llegó' })
+      metaOk()
+      expect(await tick()).toMatchObject({ claimed: 1, sent: 0, failed: 1 })
+      expect(meta.calls).toHaveLength(0)
+      expect(await authRows(c.msg)).toHaveLength(0)
+      expect(await ledger(c.order)).toMatchObject({ status: 'failed', error_code: 'bsuid_send_blocked' })
+    })
+
+    it('on: two workers at the same moment on the same notice: ONE Meta call and one authorization', async () => {
+      await setSwitch({ auto_authorize: true })
+      const c = await bsuidArrive('auto-two')
+      meta.impl = async () => { await new Promise((r) => setTimeout(r, 150)); return { messageId: `wamid.${randomBytes(6).toString('hex')}` } }
+      const [a, b] = await Promise.all([tick(), tick()])
+      expect(a.sent + b.sent).toBe(1)
+      expect(meta.calls).toHaveLength(1)
+      expect(await authRows(c.msg)).toHaveLength(1)
+    })
+
+    it('on: three simultaneous checks of one claim: exactly one passes, the others get nothing', async () => {
+      await setSwitch({ auto_authorize: true })
+      const c = await bsuidArrive('auto-three')
+      const { token } = await sending(c)
+      const results = await Promise.all([check(c, token), check(c, token), check(c, token)])
+      expect(results.filter((r) => r === 'ok')).toHaveLength(1)
+      expect(results.filter((r) => r === 'not_authorized')).toHaveLength(2)
+      expect(await authRows(c.msg)).toHaveLength(1)
+    })
+
+    it('on: the hourly cap holds (cap 2, five notices checked at the same moment: 2 ok, 3 rate_limited)', async () => {
+      await setSwitch({ auto_authorize: true, max_per_hour: 2 })
+      const cases = await Promise.all([1, 2, 3, 4, 5].map((i) => bsuidArrive(`auto-cap-${i}`)))
+      const tokens = await Promise.all(cases.map((c) => sending(c)))
+      const results = await Promise.all(cases.map((c, i) => check(c, tokens[i].token)))
+      expect(results.filter((r) => r === 'ok')).toHaveLength(2)
+      expect(results.filter((r) => r === 'rate_limited')).toHaveLength(3)
+    })
   })
 
   it('simultaneous checks of DIFFERENT notices never overshoot the hourly cap', async () => {

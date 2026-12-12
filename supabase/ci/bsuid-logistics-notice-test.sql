@@ -255,6 +255,42 @@ SELECT pg_temp.expect('hourly cap reached: rate_limited', pg_temp.chk('c'), 'rat
 UPDATE bsuid_logistics_settings SET max_per_hour = 10 WHERE account_id = pg_temp.uid('acc');
 SELECT pg_temp.expect('under the cap again: ok', pg_temp.chk('c'), 'ok');
 
+-- AUTOMATIC MODE (20270127000000): off by default, strict rule when on, every other control unchanged
+SELECT pg_temp.expect('auto_authorize is off by default', (SELECT auto_authorize::text FROM bsuid_logistics_settings WHERE account_id = pg_temp.uid('acc')), 'false');
+SELECT pg_temp.mk_case('au0', 'PE.QALOGAUTO00000001');
+SELECT pg_temp.expect('auto off: no authorization means not_authorized', pg_temp.chk('au0'), 'not_authorized');
+UPDATE bsuid_logistics_settings SET auto_authorize = TRUE WHERE account_id = pg_temp.uid('acc');
+SELECT pg_temp.expect('auto on: only the customer wrote, so it authorizes itself', pg_temp.chk('au0'), 'ok');
+SELECT pg_temp.expect('auto: the authorization is marked automatic and consumed with the claim', (SELECT (created_by = 'auto' AND consumed_at IS NOT NULL AND consumed_claim_token IS NOT NULL AND free_text_reviewed = FALSE)::text
+  FROM bsuid_logistics_authorizations WHERE message_id = pg_temp.uid('lm_au0')), 'true');
+SELECT pg_temp.expect('auto: the audit says mode auto', (SELECT detail->>'mode' FROM contact_identity_audit WHERE contact_id = pg_temp.uid('bc_au0') AND event = 'logistics_notice_allowed'), 'auto');
+SELECT pg_temp.expect('auto: single use per attempt (a second worker with the same claim gets nothing)', pg_temp.chk('au0'), 'not_authorized');
+SELECT pg_temp.expect('auto: exactly one authorization exists for the notice', (SELECT count(*) FROM bsuid_logistics_authorizations WHERE message_id = pg_temp.uid('lm_au0'))::text, '1');
+
+SELECT pg_temp.mk_case('au1', 'PE.QALOGAUTO00000002');
+INSERT INTO messages (conversation_id, sender_type, content_type, content_text) VALUES (pg_temp.uid('bconv_au1'), 'agent', 'text', 'ya llegó, recógelo');
+SELECT pg_temp.expect('auto: an agent text since the arrival makes it ineligible', pg_temp.chk('au1'), 'auto_not_eligible');
+SELECT pg_temp.expect('auto: nothing was created for the ineligible notice', (SELECT count(*) FROM bsuid_logistics_authorizations WHERE message_id = pg_temp.uid('lm_au1'))::text, '0');
+
+SELECT pg_temp.mk_case('au2', 'PE.QALOGAUTO00000003');
+INSERT INTO messages (conversation_id, sender_type, content_type, content_text, template_name) VALUES (pg_temp.uid('bconv_au2'), 'agent', 'template', 'x', 'pedido_llegada_destino');
+SELECT pg_temp.expect('auto: an equivalent template already given is refused before anything', pg_temp.chk('au2'), 'equivalent_notice_exists');
+
+SELECT pg_temp.mk_case('au3', 'PE.QALOGAUTO00000004', 'sending', NULL, 'in_transit');
+SELECT pg_temp.expect('auto: not at destination is still refused', pg_temp.chk('au3'), 'not_at_destination');
+SELECT pg_temp.mk_case('au4', 'PE.QALOGAUTO00000005', 'sending', NULL, 'at_destination', 'stopped');
+SELECT pg_temp.expect('auto: a suspended tracking is still refused', pg_temp.chk('au4'), 'not_at_destination');
+
+UPDATE bsuid_logistics_settings SET max_per_hour = 1 WHERE account_id = pg_temp.uid('acc');
+SELECT pg_temp.mk_case('au5', 'PE.QALOGAUTO00000006');
+SELECT pg_temp.expect('auto: the hourly cap still applies', pg_temp.chk('au5'), 'rate_limited');
+UPDATE bsuid_logistics_settings SET max_per_hour = 10 WHERE account_id = pg_temp.uid('acc');
+SELECT pg_temp.expect('auto: under the cap it goes through', pg_temp.chk('au5'), 'ok');
+
+SELECT pg_temp.mk_case('au6', 'PE.QALOGAUTO00000007', 'sending', 'wamid.synthetic');
+SELECT pg_temp.expect('auto: previous send evidence is still refused', pg_temp.chk('au6'), 'previous_send_evidence');
+UPDATE bsuid_logistics_settings SET auto_authorize = FALSE WHERE account_id = pg_temp.uid('acc');
+
 -- closure (append-only table: last)
 SELECT pg_temp.mk_case('d', 'PE.QALOG0000000004');
 SELECT pg_temp.expect('authorize d', pg_temp.authorize('d'), 'ok');
