@@ -3229,6 +3229,7 @@
     "description": "Completa o corrige los datos. Solo se envía a InkaClick después de que confirmes.",
     "customerName": "Nombre completo",
     "dni": "DNI",
+    "identityDocument": "DNI / Carné de extranjería",
     "phone": "Teléfono",
     "product": "Producto",
     "quantity": "Cantidad",
@@ -3280,6 +3281,7 @@
     "errorValidation": "Revisa los campos marcados.",
     "errorReference": "El contacto o el vendedor no son válidos para esta cuenta.",
     "warningDni": "El DNI no tiene 8 dígitos. Aun así puedes confirmar.",
+    "warningIdentityDocument": "El documento contiene caracteres no numéricos. Revisa el dato antes de confirmar.",
     "errors": {
       "required": "Obligatorio",
       "too_long": "Demasiado largo",
@@ -3723,6 +3725,7 @@
     "field": {
       "customer_name": "Comprador / destinatario",
       "dni": "DNI",
+      "identityDocument": "DNI / Carné de extranjería",
       "phone": "Teléfono",
       "destination": "Destino",
       "agency": "Agencia",

@@ -1,10 +1,11 @@
 // "Confirmar pedido": validation and normalisation of the 13 business fields. Pure, no I/O.
 import { validateOrderItems, type OrderItem } from './items'
 import { normalizePrice } from './money'
+import { normalizeOrderDocumentSearch } from './document-search'
 export { normalizePrice } from './money'
 //
 // Evidence behind what is required (InkaClick `confirmed_orders`, 4 054 orders, 2026-10-31):
-//   * DNI is empty in 0.4 % and not 8 digits in 2.9 %: optional, with a warning (InkaClick only links a customer DNI when it has 8 digits).
+//   * DNI is empty in 0.4 % and not 8 digits in 2.9 %: optional; WACRM supports variable-length numeric documents. Historical InkaClick linkage was limited to 8 digits.
 //   * Destination is empty in 0.1 % and Seller was NULL in 83 % of the historical rows; both are required here (the seller is chosen from a
 //     catalogue, and a missing destination makes the package undeliverable).
 //   * `precio` is the order TOTAL (InkaClick computes `pago_restante = precio - pago_inicial`), and a price of 0 would flag it as paid.
@@ -84,7 +85,7 @@ export function validateOrderInput(input: OrderInput): OrderValidation {
   else if (customer_name.length > 150) errors.customer_name = 'too_long'
 
   const dni = text(input.dni).replace(/\s+/g, '')
-  if (dni && !/^\d{8}$/.test(dni)) warnings.dni = 'not_8_digits'
+  if (dni && normalizeOrderDocumentSearch(dni) === null) warnings.dni = 'not_numeric'
 
   const phone = normalizePeruPhone(input.phone)
   if (!text(input.phone)) errors.phone = 'required'

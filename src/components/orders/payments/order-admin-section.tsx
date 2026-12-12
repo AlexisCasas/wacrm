@@ -112,7 +112,7 @@ export function OrderAdminSection({ orderId, panel, onChanged }: { orderId: stri
           <div className="grid grid-cols-2 gap-2">
             {TEXT_FIELDS.map((k) => (
               <label key={k} className={`space-y-1 text-[11px] text-muted-foreground ${k === "order_description" ? "col-span-2" : ""}`}>
-                {t(`field.${k}`)}
+                {t(k === "dni" ? "field.identityDocument" : `field.${k}`)}
                 <Input value={text[k]} onChange={(e) => setText({ ...text, [k]: e.target.value })} maxLength={k === "order_description" ? 1000 : 150} className="h-8 text-xs" />
               </label>
             ))}

@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeOrderDocumentSearch } from "@/lib/orders/document-search";
 import { contactLabel } from "@/lib/contacts/display";
 import {
   MAX_ORDER_MATCH_CONTACTS,
@@ -325,8 +326,8 @@ export function ConversationList({
       };
 
       if (searchMode === "dni") {
-        // Never scan all messages for an 8-digit identifier, or query on every keystroke.
-        if (!canSearchConfirmedDni || !/^\d{8}$/.test(submittedDni)) {
+        // Never scan all messages for a document identifier, or query on every keystroke.
+        if (!canSearchConfirmedDni || normalizeOrderDocumentSearch(submittedDni) === null) {
           data = [] as InboxRows;
           setDniOrdersFound(0);
           setDniTruncated(false);
@@ -782,25 +783,24 @@ export function ConversationList({
                   Conversaciones
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => { setSearchMode("dni"); setSearch(""); setSubmittedDni(""); }}>
-                  DNI de pedido
+                  DNI / Carné de extranjería
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
         </div>
         {searchMode === "dni" && canSearchConfirmedDni && (
-          <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setSubmittedDni(dniInput); }}>
+          <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); setSubmittedDni(normalizeOrderDocumentSearch(dniInput) ?? ""); }}>
             <Input
               inputMode="numeric"
-              maxLength={8}
               autoComplete="off"
               value={dniInput}
-              onChange={(event) => { setDniInput(event.target.value.replace(/\D/g, "").slice(0, 8)); setSubmittedDni(""); }}
-              placeholder="DNI de pedido (8 dígitos)"
-              aria-label="DNI de pedido"
+              onChange={(event) => { setDniInput(event.target.value); setSubmittedDni(""); }}
+              placeholder="DNI / Carné de extranjería"
+              aria-label="DNI / Carné de extranjería"
               className="min-w-0 flex-1 border-border bg-muted text-sm"
             />
-            <Button type="submit" aria-label="Buscar DNI" disabled={!/^\d{8}$/.test(dniInput)} size="sm">
+            <Button type="submit" aria-label="Buscar documento" disabled={normalizeOrderDocumentSearch(dniInput) === null} size="sm">
               <Search className="h-4 w-4" />
             </Button>
           </form>

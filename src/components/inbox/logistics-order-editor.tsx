@@ -435,7 +435,7 @@ export function LogisticsOrderEditor({
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="mb-1 block text-xs text-muted-foreground">
-              DNI
+              DNI / Carné de extranjería
             </label>
             <Input
               value={form.dni}

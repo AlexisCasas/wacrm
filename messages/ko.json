@@ -2170,6 +2170,7 @@
     "field": {
       "customer_name": "Buyer / recipient",
       "dni": "DNI",
+      "identityDocument": "DNI / 외국인 등록증",
       "phone": "Phone",
       "destination": "Destination",
       "agency": "Agency",

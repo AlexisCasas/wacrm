@@ -41,8 +41,8 @@ describe("confirmed DNI Inbox lookup", () => {
     h.access = { kind: "ok", visibleFrom: null };
     h.rows = []; h.error = null; h.calls = []; h.authCalls = 0;
   });
-  it("rejects incomplete or malformed identifiers without a database query", async () => {
-    for (const dni of ["123", "123456789", "1234567x", "%1234567"]) {
+  it("rejects empty or malformed identifiers without a database query", async () => {
+    for (const dni of ["", "   ", null, 12345678, "1234567x", "%1234567", "12 34", "1".repeat(513)]) {
       expect((await POST(req(dni))).status).toBe(400);
     }
     expect(h.authCalls).toBe(0);
@@ -66,6 +66,12 @@ describe("confirmed DNI Inbox lookup", () => {
     expect(h.calls).toContainEqual(["confirmed_at","2026-12-01T00:00:00Z"]);
     expect(await response.json()).toEqual({contact_ids:["contact-a"],conversation_ids:["conv-a"],orders_found:2,truncated:false});
     expect(response.headers.get("cache-control")).toBe("no-store, private");
+  });
+  it.each(["12345678", "001234567", "1234567890", "123456789012", " 001234567 "])("accepts a variable-length document %s without losing leading zeros", async (dni) => {
+    const response = await POST(req(dni));
+    expect(response.status).toBe(200);
+    expect(h.calls).toContainEqual(["dni", dni.trim()]);
+    expect(h.calls).toContainEqual(["account_id", "tenant-1"]);
   });
   it("caps results and announces truncation", async () => {
     h.rows = Array.from({length:51},(_,i)=>({contact_id:`contact-${i}`,conversation_id:null}));

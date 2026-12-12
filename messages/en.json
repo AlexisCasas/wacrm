@@ -3229,6 +3229,7 @@
     "description": "Complete or correct the data. It is sent to InkaClick only after you confirm.",
     "customerName": "Full name",
     "dni": "DNI",
+    "identityDocument": "DNI / Foreign resident ID",
     "phone": "Phone",
     "product": "Product",
     "quantity": "Quantity",
@@ -3280,6 +3281,7 @@
     "errorValidation": "Check the highlighted fields.",
     "errorReference": "The contact or the seller is not valid for this account.",
     "warningDni": "The DNI does not have 8 digits. You can still confirm.",
+    "warningIdentityDocument": "The ID contains nonnumeric characters. Review it before confirming.",
     "errors": {
       "required": "Required",
       "too_long": "Too long",
@@ -3723,6 +3725,7 @@
     "field": {
       "customer_name": "Buyer / recipient",
       "dni": "DNI",
+      "identityDocument": "DNI / Foreign resident ID",
       "phone": "Phone",
       "destination": "Destination",
       "agency": "Agency",

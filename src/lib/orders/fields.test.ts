@@ -28,11 +28,17 @@ describe('validateOrderInput', () => {
     expect(v.value).toMatchObject({ phone: '51900000001', quantity: 2, price: '150.50', agency: 'Shalom', dni: '', department: '', order_description: '' })
   })
 
-  it('warns, but does not block, on a DNI that is not 8 digits', () => {
-    const v = validateOrderInput({ ...base, dni: '1234' })
+  it.each(['12345678', '001234567', '1234567890', '123456789012'])('keeps variable-length document %s without a warning', (dni) => {
+    const v = validateOrderInput({ ...base, dni })
     expect(v.ok).toBe(true)
-    expect(v.warnings.dni).toBe('not_8_digits')
-    expect(validateOrderInput({ ...base, dni: '12345678' }).warnings.dni).toBeUndefined()
+    expect(v.value?.dni).toBe(dni)
+    expect(v.warnings.dni).toBeUndefined()
+  })
+
+  it('warns without blocking on legacy nonnumeric documents', () => {
+    const v = validateOrderInput({ ...base, dni: '1234X' })
+    expect(v.ok).toBe(true)
+    expect(v.warnings.dni).toBe('not_numeric')
   })
 
   it.each(['customer_name', 'phone', 'product', 'quantity', 'price', 'destination'] as const)('%s is required', (field) => {
