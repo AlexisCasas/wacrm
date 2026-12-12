@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
+import { normalizeOrderDocumentSearch } from "@/lib/orders/document-search";
 import { resolveConfirmedOrdersAccess } from "@/lib/orders/confirmed-orders";
 
 // Narrow, session-scoped lookup only. Never return the DNI or order/customer details.
@@ -21,9 +22,10 @@ export async function POST(request: Request) {
     if (raw.length > 512) return NextResponse.json({ error: "invalid_request" }, { status: 400 });
     let body: unknown;
     try { body = JSON.parse(raw); } catch { return NextResponse.json({ error: "invalid_request" }, { status: 400 }); }
-    const dni = body && typeof body === "object" && !Array.isArray(body) && "dni" in body
+    const rawDni = body && typeof body === "object" && !Array.isArray(body) && "dni" in body
       ? (body as { dni: unknown }).dni : null;
-    if (typeof dni !== "string" || !/^\d{8}$/.test(dni)) {
+    const dni = normalizeOrderDocumentSearch(rawDni);
+    if (dni === null) {
       return NextResponse.json({ error: "invalid_dni" }, { status: 400 });
     }
 

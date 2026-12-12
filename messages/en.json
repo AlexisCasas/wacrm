@@ -3228,7 +3228,7 @@
     "previewTitle": "Review the order",
     "description": "Complete or correct the data. It is sent to InkaClick only after you confirm.",
     "customerName": "Full name",
-    "dni": "DNI",
+    "dni": "DNI / Foreign resident ID",
     "phone": "Phone",
     "product": "Product",
     "quantity": "Quantity",
@@ -3279,7 +3279,7 @@
     "errorGeneric": "Couldn't confirm the order. Please try again.",
     "errorValidation": "Check the highlighted fields.",
     "errorReference": "The contact or the seller is not valid for this account.",
-    "warningDni": "The DNI does not have 8 digits. You can still confirm.",
+    "warningDni": "The ID contains nonnumeric characters. Review it before confirming.",
     "errors": {
       "required": "Required",
       "too_long": "Too long",
@@ -3722,7 +3722,7 @@
     "editsTitle": "Edit history",
     "field": {
       "customer_name": "Buyer / recipient",
-      "dni": "DNI",
+      "dni": "DNI / Foreign resident ID",
       "phone": "Phone",
       "destination": "Destination",
       "agency": "Agency",
@@ -4514,7 +4514,7 @@
     "undecided": "Not decided",
     "notRequired": "Not required",
     "fields": {
-      "dni": "DNI",
+      "dni": "DNI / Foreign resident ID",
       "department": "Department",
       "order_description": "Order description",
       "shalom_guide": "Shalom guide"

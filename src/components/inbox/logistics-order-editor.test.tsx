@@ -63,10 +63,10 @@ describe('LogisticsOrderEditor: saving never rewrites what the person did not ch
   it('an order without lines: changing the DNI sends only the DNI (no lines are invented)', async () => {
     const posts = serve(panelData())
     await open()
-    fireEvent.change(screen.getByText('DNI').parentElement!.querySelector('input')!, { target: { value: '00000000' } })
+    fireEvent.change(screen.getByText('DNI / Carné de extranjería').parentElement!.querySelector('input')!, { target: { value: '001234567' } })
     save()
     await waitFor(() => expect(h.ok).toHaveBeenCalled())
-    expect(posts).toEqual([{ action: 'edit_order', fields: { dni: '00000000' }, reason: 'Actualización desde panel de Logística' }])
+    expect(posts).toEqual([{ action: 'edit_order', fields: { dni: '001234567' }, reason: 'Actualización desde panel de Logística' }])
   })
 
   it('a total that does not divide by the quantity is shown and kept as it is', async () => {

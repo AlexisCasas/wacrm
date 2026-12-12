@@ -2169,7 +2169,7 @@
     "editsTitle": "Edit history",
     "field": {
       "customer_name": "Buyer / recipient",
-      "dni": "DNI",
+      "dni": "DNI / Foreign resident ID",
       "phone": "Phone",
       "destination": "Destination",
       "agency": "Agency",
