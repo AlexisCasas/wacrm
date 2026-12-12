@@ -1,5 +1,5 @@
 -- ============================================================
--- 20270127000000_fin08_historical_paid_at  (FIN-08)
+-- 20270128000000_fin08_historical_paid_at  (FIN-08)
 --
 -- Supervised reconciliation of the historical balance of orders that were closed administratively BEFORE the financial ledger could close them.
 -- The collection date of that money is UNKNOWN and is never invented: order_payments.paid_at becomes nullable ONLY for source = 'historical_formal_close'

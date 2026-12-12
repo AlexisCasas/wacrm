@@ -973,9 +973,9 @@
       "note": "SHALOM-P05: additive switch, per-message single-use authorization and check for BSUID logistics notices; inert until a row exists."
     },
     {
-      "new_version": "20270127000000",
-      "new_file": "20270127000000_fin08_historical_paid_at.sql",
-      "sha256": "1ba888c3b75e51a4178b644be286c4fbbc84c76a4b7ad58d63a89943d4ce94c4",
+      "new_version": "20270128000000",
+      "new_file": "20270128000000_fin08_historical_paid_at.sql",
+      "sha256": "20ca8560e031f05079ba795eb7cab6e2c37ea5024c90c7b8480e1e5aca10cbdd",
       "depends_on": [
         "20270126000000"
       ],

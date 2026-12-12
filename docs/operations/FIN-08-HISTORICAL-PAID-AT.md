@@ -1,6 +1,6 @@
 # FIN-08 — Historical reconciliation with an UNKNOWN collection date
 
-Base: production P05 (`433347458e7c`). Migration `20270127000000_fin08_historical_paid_at.sql`, test `supabase/ci/fin08-historical-paid-at-test.sql`, dry-run V2 `scripts/qa/fin07/dry-run-v2.sql` (derived from the audited FIN-07 script, git blob `29f9fb18`). Nothing is applied or deployed by this change; the migration is inert until a run is opened.
+Base: production P05 (`433347458e7c`). Migration `20270128000000_fin08_historical_paid_at.sql`, test `supabase/ci/fin08-historical-paid-at-test.sql`, dry-run V2 `scripts/qa/fin07/dry-run-v2.sql` (derived from the audited FIN-07 script, git blob `29f9fb18`). Nothing is applied or deployed by this change; the migration is inert until a run is opened.
 
 ## What it does
 - `order_payments.paid_at` becomes nullable **only** for `source='historical_formal_close'` (CHECK `order_payments_paid_at_shape`): precision `unknown`, original closure (`historical_closure_at`), run reference, no method / operation / voucher, kind `balance` or `full`. `register_order_payment` and `correct_order_payment` are unchanged and still reject a NULL date.
@@ -13,7 +13,7 @@ Base: production P05 (`433347458e7c`). Migration `20270127000000_fin08_historica
 
 ## Scope notes
 - Tracking stops and ordinary incident closure belong to FIN-03/FIN-04 (not installed). Only delivered orders are eligible here, and delivered orders have no polling to stop.
-- Apply order (not done here): image that tolerates a NULL date, then the migration (rehearsal first), then a fresh dry-run V2 manifest, a one-order pilot, then small batches.
+- Apply order (not done here): the migration first (rehearsal first), then the image (it selects `paid_at_precision`, so it needs the migrated schema; the previous image works with the migrated schema while no NULL date exists), then a fresh dry-run V2 manifest, a one-order pilot, then small batches.
 - Production has four applied migrations that are not in this tree (`shalom_historical_silent` x2, `customer_template_isolation`, `order_recipient_phone`); this migration touches none of their objects.
 
 ## Rollback (evidence preserving)
@@ -21,4 +21,4 @@ Base: production P05 (`433347458e7c`). Migration `20270127000000_fin08_historica
 1. It REFUSES (SQLSTATE 55000) while any live historical payment or any `financial_origin='historical_formal_close'` order exists: the old finalization function would finalize and route those orders.
 2. Undo the money first, order by order, with the existing `void_order_payment` (supervisor). That also returns the origin to `normal`; a voided payment stays as evidence (date NULL).
 3. The script restores `order_payments_guard`, `order_payments_recalc` and `order_payments_evaluate_finalization` and drops the five `fin08_*` entry points. Tables, columns, constraints, events and every audit row are KEPT (a nullable `paid_at` cannot be made NOT NULL again while voided historical rows exist).
-4. A new image is not needed: the application tolerates a NULL date and never writes one. Tested by `supabase/ci/fin08-rollback-test.sql`.
+4. The previous image keeps working after the rollback: the application never writes a NULL date. Tested by `supabase/ci/fin08-rollback-test.sql`.

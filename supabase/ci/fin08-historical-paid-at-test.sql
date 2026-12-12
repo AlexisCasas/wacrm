@@ -1,4 +1,4 @@
--- Behaviour test for 20270127000000_fin08_historical_paid_at (FIN-08). Run against a database with ALL migrations applied:
+-- Behaviour test for 20270128000000_fin08_historical_paid_at (FIN-08). Run against a database with ALL migrations applied:
 --   psql -X -v ON_ERROR_STOP=1 -f supabase/ci/fin08-historical-paid-at-test.sql
 -- One transaction that ends in ROLLBACK, synthetic data only.
 \set ON_ERROR_STOP on
