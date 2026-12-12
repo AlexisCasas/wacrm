@@ -1,0 +1,118 @@
+name: FIN-05 isolated finalization UI QA
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/qa/fin02/**'
+      - 'scripts/qa/fin03/**'
+      - 'scripts/qa/fin04/**'
+      - 'scripts/qa/fin05/**'
+      - 'src/lib/orders/fin05/**'
+      - 'src/components/inbox/finalize-order-v2-button.tsx'
+      - 'src/app/api/orders/logistics/orders/[orderId]/admin-close-v2/route.ts'
+      - 'src/lib/orders/incidents/fin04-candidate.qa.test.ts'
+      - 'src/lib/orders/shalom/fin03-candidate.qa.test.ts'
+      - 'src/lib/orders/payments/fin02-candidate.qa.test.ts'
+      - '.github/workflows/fin05-candidate-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fin05:
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Start disposable loopback Supabase with existing migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          test "$API_URL" = "http://127.0.0.1:55321"
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+      - name: Apply candidate and rollback fault injection to local database only
+        run: |
+          set -euo pipefail
+          db="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          case "$db" in postgresql://*@127.0.0.1:*|postgresql://*@localhost:*) ;; *) echo 'Non-loopback database rejected'; exit 1;; esac
+          psql "$db" -X -v ON_ERROR_STOP=1 -f scripts/qa/fin02/candidate.sql
+          psql "$db" -X -v ON_ERROR_STOP=1 -f scripts/qa/fin03/candidate.sql
+          psql "$db" -X -v ON_ERROR_STOP=1 -f scripts/qa/fin04/candidate.sql
+          psql "$db" -X -v ON_ERROR_STOP=1 -f scripts/qa/fin02/fault-injection.sql
+          psql "$db" -X -v ON_ERROR_STOP=1 -c "NOTIFY pgrst, 'reload schema';"
+      - name: FIN-02 real-stack synthetic tests
+        env:
+          FIN02_CANDIDATE_QA: 'true'
+        run: npx vitest run src/lib/orders/payments/fin02-candidate.qa.test.ts --no-file-parallelism
+      - name: FIN-03 synthetic tracking and notice tests
+        env:
+          FIN03_CANDIDATE_QA: 'true'
+        run: npx vitest run src/lib/orders/shalom/fin03-candidate.qa.test.ts --no-file-parallelism
+      - name: FIN-04 synthetic exclusion tests
+        env:
+          FIN04_CANDIDATE_QA: 'true'
+        run: npx vitest run src/lib/orders/incidents/fin04-candidate.qa.test.ts --no-file-parallelism
+      - name: Existing administrative closure regression
+        run: npx vitest run src/lib/orders/admin-close.qa.test.ts --no-file-parallelism
+      - name: Candidate request contract
+        run: npx vitest run src/lib/orders/fin05/contract.test.ts
+      - name: Mount candidate at existing button position ONLY in disposable checkout
+        run: |
+          set -euo pipefail
+          printf 'export { FinalizeOrderV2Button as FinalizeOrderButton } from "./finalize-order-v2-button"\n' > src/components/inbox/finalize-order-button.tsx
+      - name: Build candidate against local Supabase
+        env:
+          FIN05_CANDIDATE_QA: 'true'
+        run: npm run build
+      - name: Seed synthetic accounts
+        run: node scripts/qa/olva-fix01/seed.mjs
+      - name: Install Chromium
+        run: |
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - name: FIN-05 real browser and route QA
+        env:
+          FIN05_CANDIDATE_QA: 'true'
+          META_MOCK_LOG: ${{ runner.temp }}/meta-fin05.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl-fin05.json
+        run: |
+          set -euo pipefail
+          echo '{"mode":"ok"}' > "$META_MOCK_CONTROL"
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/olva-fix01/meta-mock.cjs" nohup npx next start -p 3100 > app-fin05.log 2>&1 &
+          echo $! > app.pid
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          npx playwright test -c scripts/qa/fin05/playwright.config.mjs
+      - name: Stop server
+        if: always()
+        run: bash scripts/qa/olva-fix01/stop-server.sh
+      - name: Upload synthetic browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fin05-qa-evidence
+          path: |
+            scripts/qa/fin05/test-results
+            scripts/qa/fin05/playwright-report
+          if-no-files-found: ignore
