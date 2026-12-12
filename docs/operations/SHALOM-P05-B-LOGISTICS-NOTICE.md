@@ -38,3 +38,13 @@ No existe una vía segura que conserve trazabilidad e idempotencia sin código n
 
 ## Rollback (conserva evidencia)
 Apagar `bsuid_logistics_settings.enabled`, revocar las autorizaciones abiertas (`bsuid_logistics_revoke_open`) y restaurar la imagen anterior. Las tablas, las autorizaciones consumidas y las filas de auditoría **se conservan**; eliminarlas es una decisión posterior y explícita, nunca la primera medida.
+
+## P05-D: automatic authorization with a hard cap (opt-in, off by default)
+
+Migration `20270127000000` (additive, depends on `20270126000000`): `bsuid_logistics_settings.auto_authorize` (default false) and a replaced `bsuid_logistics_send_check`.
+
+When it is ON for an account and the send check finds no usable authorization, it creates one (`created_by = 'auto'`, 5 minutes) **only if nobody but the customer has written in the conversation since the notice was due** (no agent text, template or flow). Otherwise it answers `auto_not_eligible` and the notice stays `failed` for a person. Everything else is unchanged and still applies: binding to kind, template, language, conversation, contact and active BSUID, claim token and live lease, active tracking at En destino, no closure, cancellation, duplicate or equivalent notice, single use **per attempt**, and the per-account hourly cap `max_per_hour` (serialized by the advisory lock; `rate_limited` leaves the notice `failed` for a person). The audit row carries `mode: auto`.
+
+Not covered by design: a notice given outside the CRM (a call, a personal chat) is invisible to the rule; turn the mode on only where that is acceptable.
+
+Rollback (evidence kept): `UPDATE public.bsuid_logistics_settings SET auto_authorize = false, enabled = false; SELECT public.bsuid_logistics_revoke_open(<account>);` and, if needed, restore the previous image. No table or audit row is dropped.

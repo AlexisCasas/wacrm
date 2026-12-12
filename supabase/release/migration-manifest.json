@@ -971,6 +971,16 @@
       ],
       "status": "QA only; not applied to production",
       "note": "SHALOM-P05: additive switch, per-message single-use authorization and check for BSUID logistics notices; inert until a row exists."
+    },
+    {
+      "new_version": "20270127000000",
+      "new_file": "20270127000000_bsuid_logistics_auto_authorize.sql",
+      "sha256": "ee5b987e5a8c824518fd82e995d213782baff5042838dde8f9fd7ce5395bbff6",
+      "depends_on": [
+        "20270126000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-P05-D: opt-in automatic authorization (off by default) for BSUID logistics notices; strict rule, same controls and hourly cap."
     }
   ]
 }
