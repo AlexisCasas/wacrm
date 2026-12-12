@@ -26,8 +26,9 @@ function world(opts: { pilot?: boolean; phone?: string } = {}) {
   if (opts.pilot !== false) process.env[PILOT] = `${ACC}:${PN}:${WABA}`; else delete process.env[PILOT]
   h.db.tables.contacts.push({ id: 'contact-1', account_id: ACC, user_id: 'owner', phone: opts.phone ?? '', phone_optional: !opts.phone, name: 'Ana', blocked: false })
   h.db.tables.contact_identities.push({ id: 'i1', account_id: ACC, contact_id: 'contact-1', kind: 'bsuid', value: BSUID, superseded_at: null, send_authorized_remaining: 0 })
-  const real = h.db.client.rpc.bind(h.db.client)
-  ;(h.db.client as unknown as { rpc: unknown }).rpc = async (name: string, args: Record<string, unknown>) => {
+  const client = h.db.client as unknown as { rpc: (n: string, a: Record<string, unknown>) => Promise<unknown> }
+  const real = client.rpc.bind(client)
+  client.rpc = async (name: string, args: Record<string, unknown>) => {
     if (name === 'bsuid_logistics_send_check') {
       verdictArgs.push(args)
       return verdictError ? { data: null, error: { code: 'XX000', message: 'simulated' } } : { data: verdict, error: null }
