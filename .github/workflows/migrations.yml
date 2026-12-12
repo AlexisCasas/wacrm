@@ -456,7 +456,7 @@ jobs:
           fi
           bash scripts/qa/shalom-h1/run-sql.sh
 
-      - name: Prove the FIN-08 pilot/batch runner end to end - manifest gates, progressive batches, verification, close (FIN-08, commits its fixture: keep it late)
+      - name: Prove the FIN-08 pilot/batch runner end to end - manifest gates, progressive batches, verification, close (FIN-08; its fixture is committed, so it runs late)
         run: |
           set -euo pipefail
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
