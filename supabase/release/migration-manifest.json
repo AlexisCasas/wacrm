@@ -981,6 +981,17 @@
       ],
       "status": "QA only; not applied to production",
       "note": "FIN-08: nullable paid_at ONLY for source historical_formal_close (precision unknown), financial_origin, append-only audit, supervised per-order reconciliation (money only). Inert until a run is opened."
+    },
+    {
+      "new_version": "20270129000000",
+      "new_file": "20270129000000_closed_order_stops_tracking.sql",
+      "sha256": "b714dda94ffaf1691f758297b782395d8431f4bf1b2a4ca522dbd1a58062bfe1",
+      "depends_on": [
+        "20261229000000",
+        "20261223000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-LOAD-01: closing an order stops its Shalom tracking (trigger, reason admin_closed) and claim_shipment_polls skips closed orders. Closed orders leave the day-20/30 no-pickup detection by owner decision. No backfill."
     }
   ]
 }

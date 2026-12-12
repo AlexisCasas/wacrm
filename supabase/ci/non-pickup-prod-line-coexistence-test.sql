@@ -79,25 +79,28 @@ SELECT pg_temp.expect((SELECT shalom = 'd20:at_destination:active:abandoned,d30:
 SELECT pg_temp.expect(pg_temp.names('review_offer') = 'd20', 'D+20 is En evaluacion de oferta while Shalom says abandoned: ' || pg_temp.names('review_offer'));
 SELECT pg_temp.expect(pg_temp.names('abandonment_review') = 'd30', 'D+30: ' || pg_temp.names('abandonment_review'));
 
--- d30 gets a case BEFORE the closure, d20 only AFTER it.
+-- This file also runs on a production-line database WITHOUT the SHALOM-LOAD-01 migration, so every expectation that depends on the closure stopping tracking is conditional.
+CREATE FUNCTION pg_temp.stops() RETURNS boolean LANGUAGE sql AS $$ SELECT to_regprocedure('public.order_admin_closure_stop_tracking()') IS NOT NULL $$;
+-- d30 gets a case BEFORE the closure. SHALOM-LOAD-01: closing an order stops its tracking, and a stopped guide leaves the day-20/30 detection (outcome 'closed'),
+-- so d20 (no case) leaves the tray at the closure while d30 stays through its own case.
 SELECT pg_temp.expect((public.open_non_pickup_case(pg_temp.id('acc'), pg_temp.id('logi'), pg_temp.id('d30'), 'seguimiento') ->> 'ok')::boolean, 'open d30');
 SELECT pg_temp.expect((public.close_order_administratively(pg_temp.id('acc'), pg_temp.id('logi'), pg_temp.id(k)) ->> 'changed')::boolean, 'close ' || k)
   FROM unnest(ARRAY['d20', 'd30']) k;
 SELECT pg_temp.expect((SELECT count(*) = 2 FROM public.order_admin_closures WHERE account_id = pg_temp.id('acc')), 'two closures');
-SELECT pg_temp.expect(pg_temp.names('active') = 'd20,d30', 'administrative closure hides nothing: ' || pg_temp.names('active'));
-SELECT pg_temp.expect((public.open_non_pickup_case(pg_temp.id('acc'), pg_temp.id('logi'), pg_temp.id('d20'), 'seguimiento') ->> 'ok')::boolean, 'open after closure');
-SELECT pg_temp.expect(pg_temp.names('active') = 'd20,d30', 'both still active: ' || pg_temp.names('active'));
+SELECT pg_temp.expect(pg_temp.names('active') = CASE WHEN pg_temp.stops() THEN 'd30' ELSE 'd20,d30' END, 'closure keeps the case, drops the uncased closed order: ' || pg_temp.names('active'));
+SELECT pg_temp.expect(pg_temp.shalom_state() = CASE WHEN pg_temp.stops() THEN 'd20:at_destination:stopped:abandoned,d30:at_destination:stopped:abandoned' ELSE 'd20:at_destination:active:abandoned,d30:at_destination:active:abandoned' END, 'closure stopped both guides: ' || pg_temp.shalom_state());
+SELECT pg_temp.expect(pg_temp.names('active') = CASE WHEN pg_temp.stops() THEN 'd30' ELSE 'd20,d30' END, 'd30 still active through its case: ' || pg_temp.names('active'));
 
 -- Only the tray's own resolution removes a case from the active list.
 SELECT pg_temp.expect(
   public.apply_non_pickup_case_action(pg_temp.id('acc'), pg_temp.id('logi'), c.id, 'co-resolve-0001', c.row_version, 'resolve', 'atendido', NULL)
     ->> 'status' = 'resolved', 'resolve d30')
   FROM public.non_pickup_cases c WHERE c.order_id = pg_temp.id('d30');
-SELECT pg_temp.expect(pg_temp.names('active') = 'd20', 'only resolved leaves: ' || pg_temp.names('active'));
+SELECT pg_temp.expect(pg_temp.names('active') = CASE WHEN pg_temp.stops() THEN '' ELSE 'd20' END, 'only resolved leaves: ' || pg_temp.names('active'));
 SELECT pg_temp.expect(pg_temp.names('resolved') = 'd30', 'history keeps it');
 
--- The production state is exactly as the production rule left it.
-SELECT pg_temp.expect(pg_temp.shalom_state() = (SELECT shalom FROM co_before), 'shalom state untouched: ' || pg_temp.shalom_state());
+-- The only change to the production state is the tracking stop caused by the closure.
+SELECT pg_temp.expect(pg_temp.shalom_state() = CASE WHEN pg_temp.stops() THEN 'd20:at_destination:stopped:abandoned,d30:at_destination:stopped:abandoned' ELSE (SELECT shalom FROM co_before) END, 'only the closure changed the shalom state: ' || pg_temp.shalom_state());
 
 ROLLBACK;
 SELECT 'F3_NR_PROD_LINE_COEXISTENCE_PASS' AS result;

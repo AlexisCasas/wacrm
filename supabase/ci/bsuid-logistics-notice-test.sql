@@ -259,7 +259,9 @@ SELECT pg_temp.expect('under the cap again: ok', pg_temp.chk('c'), 'ok');
 SELECT pg_temp.mk_case('d', 'PE.QALOG0000000004');
 SELECT pg_temp.expect('authorize d', pg_temp.authorize('d'), 'ok');
 INSERT INTO order_admin_closures (order_id, account_id, closed_by, closed_by_name, routing_result) VALUES (pg_temp.uid('d'), pg_temp.uid('acc'), pg_temp.uid('sup'), 'QA', 'returned');
-SELECT pg_temp.expect('administratively closed order', pg_temp.chk('d'), 'order_closed');
+-- with SHALOM-LOAD-01 the closure also stops the guide, so the destination check answers first; either way the notice is refused
+SELECT pg_temp.expect('administratively closed order', pg_temp.chk('d'),
+  CASE WHEN to_regprocedure('public.order_admin_closure_stop_tracking()') IS NOT NULL THEN 'not_at_destination' ELSE 'order_closed' END);
 
 SELECT 'ALL ' || n || ' CHECKS PASSED' FROM counted;
 ROLLBACK;
