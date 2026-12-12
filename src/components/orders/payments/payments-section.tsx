@@ -233,7 +233,7 @@ export function PaymentsSection({ orderId }: { orderId: string }) {
               <span className="font-medium text-foreground">{soles(p.amount)} <span className="font-normal text-muted-foreground">· {t(`kind.${p.kind}`)}{p.method ? ` · ${p.method}` : ""}</span></span>
               <span className={`rounded-full bg-muted px-2 py-0.5 text-[10px] ${p.status === "confirmed" ? "text-emerald-400" : p.status === "voided" || p.status === "rejected" ? "text-muted-foreground line-through" : "text-amber-300"}`}>{t(`pstatus.${p.status}`)}</span>
             </div>
-            <p className="text-[11px] text-muted-foreground">{t("paidOn", { at: when(p.paid_at) })} · {t("by", { name: p.registered_by_name })}{p.operation_number ? ` · ${t("operation")} ${p.operation_number}` : ""}</p>
+            <p className="text-[11px] text-muted-foreground">{p.paid_at ? t("paidOn", { at: when(p.paid_at) }) : t("paidOnUnknown")} · {t("by", { name: p.registered_by_name })}{p.operation_number ? ` · ${t("operation")} ${p.operation_number}` : ""}</p>
             {p.rejected_reason ? <p className="text-[11px] text-muted-foreground">{t("reasonLine", { reason: p.rejected_reason })}</p> : null}
             {p.voided_reason ? <p className="text-[11px] text-muted-foreground">{t("reasonLine", { reason: p.voided_reason })}</p> : null}
             {p.overpayment_reason ? <p className="text-[11px] text-amber-200/80">{t("overpaymentLine", { reason: p.overpayment_reason })}</p> : null}

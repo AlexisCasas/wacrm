@@ -215,7 +215,9 @@ export interface PaymentView {
   kind: string
   method: string | null
   operation_number: string | null
-  paid_at: string
+  /** NULL only for a historical reconciliation (paid_at_precision 'unknown'): the collection date is NOT known and is never invented. */
+  paid_at: string | null
+  paid_at_precision?: 'exact' | 'unknown'
   status: 'recorded' | 'confirmed' | 'rejected' | 'voided'
   evidence_document_id: string | null
   notes: string | null
@@ -230,7 +232,7 @@ export interface PaymentView {
   voided_at: string | null
   row_version: number
 }
-const PAYMENT_COLUMNS = 'id, request_key, amount, kind, method, operation_number, paid_at, status, evidence_document_id, notes, supersedes_payment_id, overpayment_reason, registered_by_name, registered_at, confirmed_by_name, confirmed_at, rejected_reason, voided_reason, voided_at, row_version'
+const PAYMENT_COLUMNS = 'id, request_key, amount, kind, method, operation_number, paid_at, paid_at_precision, status, evidence_document_id, notes, supersedes_payment_id, overpayment_reason, registered_by_name, registered_at, confirmed_by_name, confirmed_at, rejected_reason, voided_reason, voided_at, row_version'
 
 export interface PaymentEventView {
   id: string

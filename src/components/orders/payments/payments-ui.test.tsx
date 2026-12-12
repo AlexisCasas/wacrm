@@ -85,6 +85,13 @@ describe('PaymentsSection · Total / Pagado / Saldo / Estado', () => {
     expect(screen.queryByText(/finalized/)).toBeNull()
   })
 
+  it('a historical reconciliation has NO collection date: it says so instead of inventing one', async () => {
+    stubFetch(() => ({ body: panel({ paid_confirmed: 100, pending_balance: 0, financial_status: 'paid', payments: [payment({ amount: 60, kind: 'balance', method: null, paid_at: null, paid_at_precision: 'unknown', status: 'confirmed' })] }) }))
+    render(<PaymentsSection orderId={ORDER} />)
+    expect(await screen.findByText(/^paidOnUnknown/)).toBeTruthy()
+    expect(screen.queryByText(/^paidOn:/)).toBeNull()
+  })
+
   it('delivered + balance is NOT finalized; delivered + paid shows the finalization', async () => {
     stubFetch(() => ({ body: panel({ paid_confirmed: 30, pending_balance: 70, financial_status: 'partially_paid', delivery: { delivered: true, source: 'manual', delivered_at: '2027-02-01T10:00:00Z', can_mark_manual: false } }) }))
     const a = render(<PaymentsSection orderId={ORDER} />)

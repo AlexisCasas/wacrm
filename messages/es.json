@@ -3583,6 +3583,7 @@
       "voided": "Anulado"
     },
     "paidOn": "Pagó el {at}",
+    "paidOnUnknown": "Cobro por cierre formal histórico · fecha de cobro no registrada",
     "by": "registró {name}",
     "operation": "Operación",
     "reasonLine": "Motivo: {reason}",

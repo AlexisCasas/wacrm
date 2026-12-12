@@ -971,6 +971,16 @@
       ],
       "status": "QA only; not applied to production",
       "note": "SHALOM-P05: additive switch, per-message single-use authorization and check for BSUID logistics notices; inert until a row exists."
+    },
+    {
+      "new_version": "20270127000000",
+      "new_file": "20270127000000_fin08_historical_paid_at.sql",
+      "sha256": "1ba888c3b75e51a4178b644be286c4fbbc84c76a4b7ad58d63a89943d4ce94c4",
+      "depends_on": [
+        "20270126000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "FIN-08: nullable paid_at ONLY for source historical_formal_close (precision unknown), financial_origin, append-only audit, supervised per-order reconciliation (money only). Inert until a run is opened."
     }
   ]
 }
