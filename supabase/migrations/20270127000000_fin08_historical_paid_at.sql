@@ -13,7 +13,7 @@
 --     no message, no guide, no routing. Undo = the existing void_order_payment (supervisor), which also restores financial_origin = 'normal'.
 -- Additive: no existing row is updated, nothing is backfilled, and the migration is inert until a run is opened.
 -- ============================================================
-begin;
+-- (no BEGIN / COMMIT: the migration runner wraps the file in ONE transaction, so a failure leaves nothing behind)
 
 -- ---------- order_payments: nullable paid_at only for the historical source ----------
 alter table public.order_payments alter column paid_at drop not null;
@@ -490,5 +490,3 @@ begin
   end loop;
 end
 $g$;
-
-commit;
