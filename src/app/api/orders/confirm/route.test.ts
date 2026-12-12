@@ -215,10 +215,18 @@ describe('POST /api/orders/confirm', () => {
     expect(rpc).not.toHaveBeenCalled()
   })
 
-  it('warns about a malformed DNI but still creates the order', async () => {
+  it.each(['12345678', '001234567', '1234567890', '123456789012'])('creates an order with document %s unchanged and without a length warning', async (dni) => {
     rpc.mockResolvedValue({ data: [{ order_id: 'o-2', created: true }], error: null })
-    const res = await post({ ...valid, dni: '12' })
+    const res = await post({ ...valid, dni })
     expect(res.status).toBe(201)
-    expect((await res.json()).warnings).toEqual({ dni: 'not_8_digits' })
+    expect((await res.json()).warnings).toEqual({})
+    expect(rpc.mock.calls[0][1].p_fields.dni).toBe(dni)
+  })
+
+  it('warns about a nonnumeric document but still creates the order', async () => {
+    rpc.mockResolvedValue({ data: [{ order_id: 'o-2', created: true }], error: null })
+    const res = await post({ ...valid, dni: '12X' })
+    expect(res.status).toBe(201)
+    expect((await res.json()).warnings).toEqual({ dni: 'not_numeric' })
   })
 })

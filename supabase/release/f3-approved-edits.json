@@ -552,5 +552,10 @@
     "  { key: \"dni\", label: \"dni\", optional: true },",
     "                {key === \"dni\" && validation.warnings.dni ? <p className=\"text-xs text-muted-foreground\">{t(\"warningDni\")}</p> : null}",
     "                    [\"dni\", validation.value.dni || \"—\"],"
+  ],
+  "src/app/api/orders/confirm/route.test.ts": [
+    "  it('warns about a malformed DNI but still creates the order', async () => {",
+    "    const res = await post({ ...valid, dni: '12' })",
+    "    expect((await res.json()).warnings).toEqual({ dni: 'not_8_digits' })"
   ]
 }

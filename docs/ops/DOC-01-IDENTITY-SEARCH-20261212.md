@@ -13,3 +13,6 @@ No desplegar ni fusionar hasta verificar CI y revisión. No ejecutar migraciones
 
 ## DOC-01-FIX — Preservación de producción
 Se registran únicamente las líneas retiradas de los siete archivos DOC-01 y las referencias de etiquetas del diálogo de confirmación y del editor administrativo. Los valores originales de todos los catálogos de producción se conservan; se agregan claves identityDocument y warningIdentityDocument. No se modifica el verificador ni la revisión de producción de referencia. Se mantiene el idioma de respaldo existente para Orders en ko. CI pendiente de esta revisión.
+
+### Regresión API de confirmación
+Se actualiza la expectativa histórica not_8_digits a not_numeric para datos no numéricos. Se comprueba que documentos numéricos de 8, 9, 10 y 12 dígitos llegan íntegros al RPC y no generan advertencias de longitud. No se modifica la API en este correctivo.
