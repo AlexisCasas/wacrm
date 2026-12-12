@@ -136,7 +136,10 @@
     "    if (!selected) return;"
   ],
   "src/lib/whatsapp/send-message.test.ts": [],
-  "src/lib/whatsapp/send-message.ts": [],
+  "src/lib/whatsapp/send-message.ts": [
+    "import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';",
+    "    target = await resolveContactTarget(db, accountId, contact, { origin, actor });"
+  ],
   "src/lib/whatsapp/template-send-builder.test.ts": [],
   "src/app/api/contacts/[id]/tags/route.ts": [],
   "src/app/api/contacts/[id]/tags/route.test.ts": [],
@@ -486,5 +489,14 @@
   ],
   "src/components/orders/shalom/shalom-ui.test.tsx": [
     "    const f = stubFetch((url, init) => (init?.method === 'POST' ? { body: { queried: true } } : { body: panel() }))"
+  ],
+  "src/lib/orders/shalom/customer-message.ts": [
+    "const NO_AUTO_RETRY = new Set(['template_not_configured', 'template_not_found', 'template_not_approved', 'template_malformed', 'template_params_mismatch', 'invalid_params_config', 'order_without_conversation', 'pending_balance_unavailable', 'balance_not_trusted', 'payment_instructions_not_configured'])",
+    "      origin: 'automated',"
+  ],
+  "src/lib/whatsapp/recipient.ts": [
+    "export type SendOrigin = 'manual_reply' | 'automated' | 'flow'",
+    "export type BsuidSendBlockCode = 'bsuid_disabled' | 'bsuid_automated_blocked' | 'bsuid_not_authorized' | 'bsuid_check_failed' | 'bsuid_flow_not_authorized'",
+    "  opts: { origin: SendOrigin; actor?: ManualSendActor; flowRun?: { id: string; modality: FlowSendModality } } | { origin: RecipientPreflightOrigin; flowId: string },"
   ]
 }

@@ -956,9 +956,21 @@
       "new_version": "20270121000000",
       "new_file": "20270121000000_logistics_audit_exclude_balance.sql",
       "sha256": "683cc035fe6b496a375eef9d48941f516597c70e9e9ba2d60b591fe76d36c857",
-      "depends_on": ["20270120000000"],
+      "depends_on": [
+        "20270120000000"
+      ],
       "status": "QA only; not applied to production",
       "note": "Exclude AUD-14 from logistics audit and disable live AUD-14 for Keyler only; no payment changes or incident deletions."
+    },
+    {
+      "new_version": "20270126000000",
+      "new_file": "20270126000000_bsuid_logistics_notice.sql",
+      "sha256": "b0354ff096a7739354fd3fb85f7f5139fe0e40566432572ad82e5b3721e3e77b",
+      "depends_on": [
+        "20270121000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-P05: additive switch, per-message single-use authorization and check for BSUID logistics notices; inert until a row exists."
     }
   ]
 }
