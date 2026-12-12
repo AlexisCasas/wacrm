@@ -82,15 +82,18 @@ END $$;
 
 -- a BSUID-only contact + conversation, the order moved onto that conversation, a shipment At destination and a ledger row ready to send
 CREATE FUNCTION pg_temp.mk_case(p_key text, p_bsuid text) RETURNS void LANGUAGE plpgsql AS $$
-DECLARE v_contact uuid; v_conv uuid := gen_random_uuid(); v_lm uuid := gen_random_uuid();
+DECLARE v_contact uuid; v_conv uuid := gen_random_uuid(); v_lm uuid := gen_random_uuid(); v_order uuid := gen_random_uuid(); v_msg uuid := gen_random_uuid();
 BEGIN
-  PERFORM pg_temp.mk_order(p_key);
   SELECT contact_id INTO v_contact FROM public.resolve_bsuid_contact(pg_temp.uid('acc'), pg_temp.uid('sup'), p_bsuid, NULL, 'u_' || p_key, 'BS ' || p_key);
   INSERT INTO conversations (id, user_id, account_id, contact_id) VALUES (v_conv, pg_temp.uid('sup'), pg_temp.uid('acc'), v_contact);
-  UPDATE order_confirmations SET conversation_id = v_conv WHERE id = pg_temp.uid(p_key);
+  -- the order is born ON the BSUID conversation (a confirmed order is immutable)
+  INSERT INTO order_confirmations (id, account_id, conversation_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
+    VALUES (v_order, pg_temp.uid('acc'), v_conv, 'BS ' || p_key, '900000000', 'Prod', 1, 10, 'Lima', 'Seller', 'Seller', 'BS-' || p_key, 'held');
+  INSERT INTO messages (id, conversation_id, sender_type, content_type, content_text) VALUES (v_msg, v_conv, 'customer', 'text', 'synthetic');
+  INSERT INTO ids VALUES (p_key, v_order);
   PERFORM pg_temp.mk_shipment(p_key, 'at_destination');
   INSERT INTO order_shipment_messages (id, account_id, order_id, destination_episode, kind, status, conversation_id, template_name, template_language, attempt, next_attempt_at)
-    VALUES (v_lm, pg_temp.uid('acc'), pg_temp.uid(p_key), 1, 'destination_arrival_customer', 'sending', v_conv, 'pedido_llegada_destino', 'es', 1, NULL);
+    VALUES (v_lm, pg_temp.uid('acc'), v_order, 1, 'destination_arrival_customer', 'sending', v_conv, 'pedido_llegada_destino', 'es', 1, NULL);
   INSERT INTO ids VALUES ('bc_' || p_key, v_contact), ('bconv_' || p_key, v_conv), ('lm_' || p_key, v_lm);
 END $$;
 
