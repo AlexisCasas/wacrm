@@ -12,7 +12,8 @@ export interface PaymentView {
   kind: PaymentKind
   method: string | null
   operation_number: string | null
-  paid_at: string
+  paid_at: string | null
+  paid_at_precision?: 'exact' | 'unknown'
   status: PaymentStatus
   evidence_document_id: string | null
   notes: string | null

@@ -191,6 +191,18 @@ jobs:
           psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270126000000_bsuid_logistics_notice.sql
           psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/bsuid-logistics-notice-test.sql
 
+      - name: Verify the historical paid_at reconciliation - unknown date stored as NULL only for the historical source, one transaction per order, holds, idempotency, void, append-only audit (FIN-08)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # re-applying is a no-op
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270127000000_fin08_historical_paid_at.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/fin08-historical-paid-at-test.sql
+          # the read-only dry-run V2 runs against the migrated schema and sees the new column (empty account, nothing is written)
+          psql "$db_url" -X -qAt -v ON_ERROR_STOP=1 -v account_id=00000000-0000-4000-8000-000000000008 -v closed_before=2030-01-01T00:00:00Z -v pen_verified=false \
+            -f scripts/qa/fin07/dry-run-v2.sql | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['schema']=='FIN07_DRY_RUN_V2' and d['apply_allowed'] is False and d['summary']['unknown_date_support'] is True, d"
+
       - name: Race late-cancellation requests against each other, cancellation and delivery (F3-03A)
         run: bash supabase/ci/late-cancellation-concurrency.sh
 

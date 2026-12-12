@@ -3583,6 +3583,7 @@
       "voided": "Voided"
     },
     "paidOn": "Paid on {at}",
+    "paidOnUnknown": "Settled by formal historical close · collection date not recorded",
     "by": "recorded by {name}",
     "operation": "Operation",
     "reasonLine": "Reason: {reason}",
