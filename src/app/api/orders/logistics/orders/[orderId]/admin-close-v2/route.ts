@@ -55,8 +55,11 @@ export async function POST(request: Request, { params }: Params) {
     const { orderId } = await params
     const auth = await preflight(orderId)
     if (auth.response) return auth.response
-    // Candidate is same-origin only. No cross-site cookie-authenticated writes.
-    if (request.headers.get('origin') !== new URL(request.url).origin ||
+    // The isolated browser always runs at this exact origin. Next can normalize
+    // request.url to localhost even when the browser addressed 127.0.0.1.
+    // Never derive a trusted origin from the incoming Host/forwarded headers.
+    // FIN-08 must use the configured canonical public origin for production.
+    if (request.headers.get('origin') !== 'http://127.0.0.1:3100' ||
         request.headers.get('sec-fetch-site') === 'cross-site') return reply({ error: 'invalid_origin' }, 403)
     if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return reply({ error: 'invalid_request' }, 415)
     const rate = checkRateLimit(`order-admin-close-v2:${auth.ctx.accountId}:${auth.ctx.userId}`, { limit: 10, windowMs: 60_000 })

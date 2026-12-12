@@ -51,7 +51,11 @@ test('partial balance: cancellation no writes, explicit confirmation and date, o
  await d.getByRole('button',{name:'Cancelar'}).click()
  expect(await closure(o.id)).toHaveLength(0)
  d=await modal(o);await fill(d)
+ const reply = logi.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith(endpoint(o.id)))
  await d.getByRole('button',{name:'Confirmar finalización'}).click()
+ const res=await reply
+ expect(res.status(),await res.text()).toBe(200)
+ expect(await res.json()).toMatchObject({closed:true,balance:'0.00',amount_registered:'120.00'})
  await expect(d).not.toBeVisible({timeout:30000})
  expect(await payments(o.id)).toEqual(expect.arrayContaining([expect.objectContaining({amount:120,status:'confirmed',source:'formal_close'})]))
  expect(await payments(o.id)).toHaveLength(2)
@@ -81,7 +85,12 @@ test('stale balance: require fresh confirmation, permissions and cross-origin re
  expect((await anon.get(endpoint(o.id))).status()).toBe(401);await anon.dispose()
  expect([403,404]).toContain((await comm.request.get(endpoint(o.id))).status())
  expect([403,404]).toContain((await out.request.get(endpoint(o.id))).status())
- expect((await logi.request.post(endpoint(o.id),{headers:{origin:'https://foreign.invalid'},data:{}})).status()).toBe(403)
+ for(const headers of [{origin:'https://foreign.invalid'},{origin:'http://localhost:3100'},{origin:BASE,'sec-fetch-site':'cross-site'},{}]){
+  const refused=await logi.request.post(endpoint(o.id),{headers,data:{}})
+  expect(refused.status(),await refused.text()).toBe(403)
+  expect(await refused.json()).toMatchObject({error:'invalid_origin'})
+ }
+ expect(await closure(o.id)).toHaveLength(0)
  await d.getByRole('button',{name:'Cancelar'}).click()
 })
 test('voucher not validated is disabled; no external transport',async()=>{
