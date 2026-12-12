@@ -71,7 +71,7 @@ REVOKE ALL ON FUNCTION public.fin02_close_snapshot(uuid,uuid,uuid) FROM PUBLIC, 
 GRANT EXECUTE ON FUNCTION public.fin02_close_snapshot(uuid,uuid,uuid) TO service_role;
 
 -- FIN-02 atomic financial/administrative closure candidate. Not enabled in runtime.
--- Payment lock first (existing correction/cancellation use it); then logistics and shipment.
+-- Match H1: logistics -> payments -> shipment (full graph review remains a release gate).
 -- Full cross-worker lock/fencing inventory is a release gate for FIN-03/06/08.
 CREATE OR REPLACE FUNCTION public.fin02_close_with_payment(
   p_account uuid,p_actor uuid,p_order uuid,p_request uuid,
@@ -98,8 +98,8 @@ BEGIN
   END IF;
   v_fingerprint := jsonb_build_object('actor',p_actor,'order',p_order,'total',p_expected_total,'paid',p_expected_paid,
     'version',p_expected_version,'confirmed',p_confirm_collected,'declared_paid_at',p_declared_paid_at);
-  PERFORM public.order_payments_lock(p_order);
   PERFORM public.order_logistics_lock(p_order);
+  PERFORM public.order_payments_lock(p_order);
   PERFORM public.order_shipments_lock(p_order);
   SELECT * INTO v_receipt FROM public.fin02_close_receipts r WHERE r.account_id=p_account AND r.request_key=p_request;
   IF FOUND THEN
