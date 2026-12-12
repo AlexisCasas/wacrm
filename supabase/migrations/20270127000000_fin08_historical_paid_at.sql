@@ -305,32 +305,32 @@ begin
     execute 'select exists (select 1 from public.fin06_order_events e where e.account_id = $1 and e.order_id = $2)' into v_life using p_account, p_order;
   end if;
 
-  if v_life then v_b := v_b || 'v2_lifecycle_excluded'; end if;
-  if exists (select 1 from public.order_cancellations x where x.account_id = p_account and x.order_id = p_order) then v_b := v_b || 'cancelled'; end if;
-  if exists (select 1 from public.confirmed_order_list_exclusions x where x.account_id = p_account and x.order_id = p_order) then v_b := v_b || 'list_excluded'; end if;
-  if not v_enabled then v_b := v_b || 'feature_disabled'; end if;
-  if not v_voucher then v_b := v_b || 'voucher_not_validated_now'; end if;
-  if fin.order_id is null then v_b := v_b || 'not_tracked'; end if;
-  if v_price is null or v_price <= 0 or v_price > 9999999.99 then v_b := v_b || 'invalid_total'; end if;
+  if v_life then v_b := array_append(v_b, 'v2_lifecycle_excluded'::text); end if;
+  if exists (select 1 from public.order_cancellations x where x.account_id = p_account and x.order_id = p_order) then v_b := array_append(v_b, 'cancelled'::text); end if;
+  if exists (select 1 from public.confirmed_order_list_exclusions x where x.account_id = p_account and x.order_id = p_order) then v_b := array_append(v_b, 'list_excluded'::text); end if;
+  if not v_enabled then v_b := array_append(v_b, 'feature_disabled'::text); end if;
+  if not v_voucher then v_b := array_append(v_b, 'voucher_not_validated_now'::text); end if;
+  if fin.order_id is null then v_b := array_append(v_b, 'not_tracked'::text); end if;
+  if v_price is null or v_price <= 0 or v_price > 9999999.99 then v_b := array_append(v_b, 'invalid_total'::text); end if;
   if fin.order_id is not null and v_price > 0 and (fin.paid_confirmed is distinct from v_confirmed
-     or fin.financial_status is distinct from case when v_confirmed = 0 then 'unpaid' when v_confirmed >= v_price then 'paid' else 'partially_paid' end) then v_b := v_b || 'financial_inconsistent'; end if;
-  if v_confirmed > v_price then v_b := v_b || 'overpayment_review'; end if;
-  if v_recorded > 0 then v_b := v_b || 'payment_under_review'; end if;
+     or fin.financial_status is distinct from case when v_confirmed = 0 then 'unpaid' when v_confirmed >= v_price then 'paid' else 'partially_paid' end) then v_b := array_append(v_b, 'financial_inconsistent'::text); end if;
+  if v_confirmed > v_price then v_b := array_append(v_b, 'overpayment_review'::text); end if;
+  if v_recorded > 0 then v_b := array_append(v_b, 'payment_under_review'::text); end if;
   if exists (select 1 from public.order_total_corrections x where x.account_id = p_account and x.order_id = p_order and x.created_at >= c.closed_at) or v_contra
      or exists (select 1 from public.order_payment_events x where x.account_id = p_account and x.order_id = p_order and x.created_at >= c.closed_at
-                and x.event_type in ('payment_voided', 'payment_corrected', 'payment_rejected', 'finalization_revoked_after_return')) then v_b := v_b || 'post_close_financial_change'; end if;
-  if v_cur_mismatch or (v_currency is not null and v_currency <> 'PEN') then v_b := v_b || 'currency_conflict'; end if;
+                and x.event_type in ('payment_voided', 'payment_corrected', 'payment_rejected', 'finalization_revoked_after_return')) then v_b := array_append(v_b, 'post_close_financial_change'::text); end if;
+  if v_cur_mismatch or (v_currency is not null and v_currency <> 'PEN') then v_b := array_append(v_b, 'currency_conflict'::text); end if;
   if exists (select 1 from public.order_cancellation_refunds x where x.account_id = p_account and x.order_id = p_order)
-     or exists (select 1 from public.order_advance_decisions x where x.account_id = p_account and x.order_id = p_order) then v_b := v_b || 'refund_or_advance_history'; end if;
+     or exists (select 1 from public.order_advance_decisions x where x.account_id = p_account and x.order_id = p_order) then v_b := array_append(v_b, 'refund_or_advance_history'::text); end if;
   if exists (select 1 from public.late_cancellation_requests x where x.account_id = p_account and x.order_id = p_order)
      or exists (select 1 from public.non_pickup_cases x where x.account_id = p_account and x.order_id = p_order)
-     or exists (select 1 from public.non_pickup_recovered_units x where x.account_id = p_account and x.order_id = p_order) or v_independent > 0 then v_b := v_b || 'independent_workflow_review'; end if;
-  if v_ambiguous > 0 then v_b := v_b || 'inflight_or_uncertain_message'; end if;
-  if v_has_ship and (sh.claim_token is not null or sh.lease_until is not null) then v_b := v_b || 'shipment_claim_present'; end if;
+     or exists (select 1 from public.non_pickup_recovered_units x where x.account_id = p_account and x.order_id = p_order) or v_independent > 0 then v_b := array_append(v_b, 'independent_workflow_review'::text); end if;
+  if v_ambiguous > 0 then v_b := array_append(v_b, 'inflight_or_uncertain_message'::text); end if;
+  if v_has_ship and (sh.claim_token is not null or sh.lease_until is not null) then v_b := array_append(v_b, 'shipment_claim_present'::text); end if;
   -- owner decision (2026-12-12): an order without physical delivery is held for a separate review, never reconciled here
-  if not v_delivered then v_b := v_b || 'no_physical_delivery_review'; end if;
-  if v_delivered and v_has_ship and (sh.next_poll_at is not null or sh.tracking_state in ('active', 'requires_attention')) then v_b := v_b || 'delivery_tracking_inconsistent'; end if;
-  if fin.financial_origin = 'historical_formal_close' then v_b := v_b || 'already_historical'; end if;
+  if not v_delivered then v_b := array_append(v_b, 'no_physical_delivery_review'::text); end if;
+  if v_delivered and v_has_ship and (sh.next_poll_at is not null or sh.tracking_state in ('active', 'requires_attention')) then v_b := array_append(v_b, 'delivery_tracking_inconsistent'::text); end if;
+  if fin.financial_origin = 'historical_formal_close' then v_b := array_append(v_b, 'already_historical'::text); end if;
 
   return jsonb_build_object('closed', true, 'closed_at', c.closed_at, 'total', v_price::text, 'ledger_paid', v_confirmed::text, 'balance', v_balance::text,
     'ledger_hash', v_hash, 'financial_status', fin.financial_status, 'financial_version', fin.version, 'delivered', v_delivered,

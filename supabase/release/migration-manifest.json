@@ -975,7 +975,7 @@
     {
       "new_version": "20270127000000",
       "new_file": "20270127000000_fin08_historical_paid_at.sql",
-      "sha256": "9444b2140a463a2f56db2beb6fca0963803b81091067db78c30f48f60e828e19",
+      "sha256": "1ba888c3b75e51a4178b644be286c4fbbc84c76a4b7ad58d63a89943d4ce94c4",
       "depends_on": [
         "20270126000000"
       ],
