@@ -4,10 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { api, postJson, notifyLogisticsChanged } from "@/components/orders/logistics/api";
-import { declaredTime, isSnapshot, type CloseIntent, type CloseSnapshot } from "@/lib/orders/fin05/contract";
+import { ReopenOrderButton } from "./reopen-order-button";
+import { declaredTime, isSnapshot, isGeneration, type CloseIntent, type CloseSnapshot } from "@/lib/orders/fin05/contract";
 import { Loader2 } from "lucide-react";
 
-type Status = { closed: boolean; can_close: boolean; snapshot?: CloseSnapshot; reason?: string };
+type Status = { closed: boolean; can_close: boolean; snapshot?: CloseSnapshot; reason?: string; can_reopen?: boolean; generation?: number };
 const MESSAGES: Record<string,string> = {
   voucher_not_validated:"Disponible cuando el voucher esté validado.",
   order_cancelled:"El pedido está cancelado.",
@@ -72,7 +73,7 @@ function FinalizeOrderV2({orderId,onClosed}:{orderId:string;onClosed?:()=>void})
     if(!retry && needs && (!confirmed||!declared))return;
     if(!retry && typeof crypto.randomUUID!=="function"){setMessage("No se pudo generar una solicitud segura.");return;}
     const intent=retry??{request_key:crypto.randomUUID(),total:snap.total,paid:snap.paid,version:snap.version,
-      confirm_collected:needs?confirmed:false,declared_paid_at:declared};
+      confirm_collected:needs?confirmed:false,declared_paid_at:declared,...(isGeneration(snap.generation)?{generation:snap.generation}:{})};
     inFlight.current=true;setBusy(true);setMessage("");
     const r=await postJson<{closed?:boolean;balance?:string}>(path,intent);
     if(!active.current)return;
@@ -103,6 +104,7 @@ function FinalizeOrderV2({orderId,onClosed}:{orderId:string;onClosed?:()=>void})
       {busy&&!open?<Loader2 className="mr-1 size-4 animate-spin" aria-hidden/>:null}
       {state.closed?"Pedido finalizado":"Finalizar pedido"}
     </Button>
+    {state.closed&&state.can_reopen&&isGeneration(state.generation)?<ReopenOrderButton path={path} generation={state.generation} onReopened={()=>{submitted.current=false;notifyLogisticsChanged(orderId);void refresh(false);}}/>:null}
     {!state.closed&&!state.can_close?<p className="text-xs text-muted-foreground">{MESSAGES[state.reason??""]??"El pedido no está disponible para finalizar."}</p>:null}
     {!open&&message?<p role="alert" className="text-xs text-destructive">{message}</p>:null}
     <Dialog open={open} onOpenChange={v=>{if(!v&&!inFlight.current&&!retry){setOpen(false);clear();setMessage("");}}}>
