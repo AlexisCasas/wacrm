@@ -81,7 +81,7 @@ BEGIN
 END $$;
 
 -- a BSUID-only contact + conversation, the order moved onto that conversation, a shipment At destination and a ledger row ready to send
-CREATE FUNCTION pg_temp.mk_case(p_key text, p_bsuid text) RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION pg_temp.mk_case(p_key text, p_bsuid text, p_status text DEFAULT 'sending', p_wamid text DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE v_contact uuid; v_conv uuid := gen_random_uuid(); v_lm uuid := gen_random_uuid(); v_order uuid := gen_random_uuid(); v_msg uuid := gen_random_uuid();
 BEGIN
   SELECT contact_id INTO v_contact FROM public.resolve_bsuid_contact(pg_temp.uid('acc'), pg_temp.uid('sup'), p_bsuid, NULL, 'u_' || p_key, 'BS ' || p_key);
@@ -92,8 +92,9 @@ BEGIN
   INSERT INTO messages (id, conversation_id, sender_type, content_type, content_text) VALUES (v_msg, v_conv, 'customer', 'text', 'synthetic');
   INSERT INTO ids VALUES (p_key, v_order);
   PERFORM pg_temp.mk_shipment(p_key, 'at_destination');
-  INSERT INTO order_shipment_messages (id, account_id, order_id, destination_episode, kind, status, conversation_id, template_name, template_language, attempt, next_attempt_at)
-    VALUES (v_lm, pg_temp.uid('acc'), v_order, 1, 'destination_arrival_customer', 'sending', v_conv, 'pedido_llegada_destino', 'es', 1, NULL);
+  INSERT INTO order_shipment_messages (id, account_id, order_id, destination_episode, kind, status, conversation_id, template_name, template_language, attempt, next_attempt_at, claim_token, lease_until, wamid)
+    VALUES (v_lm, pg_temp.uid('acc'), v_order, 1, 'destination_arrival_customer', p_status, v_conv, 'pedido_llegada_destino', 'es', 1, NULL,
+            CASE WHEN p_status IN ('claimed', 'sending') THEN gen_random_uuid() END, CASE WHEN p_status IN ('claimed', 'sending') THEN now() + interval '10 minutes' END, p_wamid);
   INSERT INTO ids VALUES ('bc_' || p_key, v_contact), ('bconv_' || p_key, v_conv), ('lm_' || p_key, v_lm);
 END $$;
 
@@ -104,6 +105,8 @@ $$;
 SELECT pg_temp.mk_case('a', 'PE.QALOG0000000001');
 SELECT pg_temp.mk_case('b', 'PE.QALOG0000000002');
 SELECT pg_temp.mk_case('c', 'PE.QALOG0000000003');
+SELECT pg_temp.mk_case('e', 'PE.QALOG0000000005', 'pending');
+SELECT pg_temp.mk_case('f', 'PE.QALOG0000000006', 'sending', 'wamid.X');
 
 -- privileges: service role only
 SELECT pg_temp.expect('anon cannot execute', has_function_privilege('anon', 'public.bsuid_logistics_send_check(uuid,uuid,uuid,uuid,text)', 'EXECUTE')::text, 'false');
@@ -122,11 +125,8 @@ UPDATE bsuid_logistics_settings SET enabled = TRUE WHERE account_id = pg_temp.ui
 SELECT pg_temp.expect('template not in the allow list', pg_temp.chk('a', NULL, 'resumen_pedido_confirmado'), 'template_not_allowed');
 SELECT pg_temp.expect('template differs from the ledger row', pg_temp.chk('a', NULL, 'pedido_llegada_destino_saldo'), 'template_mismatch');
 SELECT pg_temp.expect('conversation of another order', pg_temp.chk('a', NULL, 'pedido_llegada_destino', 'bconv_b'), 'conversation_mismatch');
-UPDATE order_shipment_messages SET status = 'pending' WHERE id = pg_temp.uid('lm_a');
-SELECT pg_temp.expect('ledger row not sending', pg_temp.chk('a'), 'message_not_sending');
-UPDATE order_shipment_messages SET status = 'sending', wamid = 'wamid.X' WHERE id = pg_temp.uid('lm_a');
-SELECT pg_temp.expect('previous send evidence (wamid)', pg_temp.chk('a'), 'previous_send_evidence');
-UPDATE order_shipment_messages SET wamid = NULL WHERE id = pg_temp.uid('lm_a');
+SELECT pg_temp.expect('ledger row not sending', pg_temp.chk('e'), 'message_not_sending');
+SELECT pg_temp.expect('previous send evidence (wamid)', pg_temp.chk('f'), 'previous_send_evidence');
 UPDATE contacts SET blocked = TRUE WHERE id = pg_temp.uid('bc_a');
 SELECT pg_temp.expect('blocked contact', pg_temp.chk('a'), 'contact_blocked');
 UPDATE contacts SET blocked = FALSE WHERE id = pg_temp.uid('bc_a');
