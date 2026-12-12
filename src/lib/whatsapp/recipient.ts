@@ -45,7 +45,7 @@ export type RecipientPreflightOrigin = 'flow_preflight'
  * (`bsuid_logistics_send_check`) is evaluated against exactly this row on every send: it is not a person, not a Flow run and not a generic
  * automation, and it cannot be reused for anything else.
  */
-export interface LogisticsNoticeContext { messageId: string; templateName: string; conversationId: string }
+export interface LogisticsNoticeContext { messageId: string; templateName: string; templateLanguage: string; conversationId: string; claimToken: string; now: string }
 
 /**
  * The signed-in person behind a `manual_reply`. ONLY the dashboard send route creates one, from the `requireRole('agent')` context
@@ -145,11 +145,13 @@ export async function resolveContactTarget(
   if (opts.origin === 'logistics_notice') {
     // A logistics notice (customer arrival notice from the order sender): its own authorization, independent of agents and Flows. It needs the
     // account switch AND an unconsumed, unexpired authorization for THIS ledger row, and every order/recipient/idempotency rule is checked in
-    // the database in the same call (bsuid_logistics_send_check, service_role only). Any error or doubt fails closed.
+    // the database in the same call (bsuid_logistics_send_check, service_role only), including the live claim of the notice and the very BSUID this
+    // function returns to the transport. Any error or doubt fails closed.
     const ctx = opts.logisticsNotice
-    if (!ctx?.messageId || !ctx.templateName || !ctx.conversationId) return block('bsuid_automated_blocked')
+    if (!ctx?.messageId || !ctx.templateName || !ctx.templateLanguage || !ctx.conversationId || !ctx.claimToken) return block('bsuid_automated_blocked')
     const { data: verdict, error: verdictError } = await supabaseAdmin().rpc('bsuid_logistics_send_check', {
       p_account_id: accountId, p_contact_id: contact.id, p_message_id: ctx.messageId, p_conversation_id: ctx.conversationId, p_template_name: ctx.templateName,
+      p_template_language: ctx.templateLanguage, p_claim_token: ctx.claimToken, p_bsuid: bsuid, p_now: ctx.now,
     })
     if (verdictError) return block('bsuid_check_failed')
     if (verdict !== 'ok') return block('bsuid_logistics_not_authorized', typeof verdict === 'string' ? verdict.slice(0, 60) : 'unknown')

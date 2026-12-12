@@ -150,7 +150,7 @@ export async function sendClaimedMessage(admin: SupabaseClient, m: ClaimedMessag
       templateParams: built.params,
       templateMessageParams: { body: built.params },
       origin: 'logistics_notice',
-      logisticsNotice: { messageId: m.id, templateName: tName, conversationId: m.conversation_id },
+      logisticsNotice: { messageId: m.id, templateName: tName, templateLanguage: resolved.language, conversationId: m.conversation_id, claimToken: m.claim_token, now: clock(deps).toISOString() },
     })
   } catch (error) {
     const verdict = classifySendError(error)

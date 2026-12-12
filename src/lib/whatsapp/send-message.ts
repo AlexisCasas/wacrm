@@ -386,6 +386,14 @@ export async function sendMessageToConversation(
     );
   }
 
+  // A logistics notice is ONLY a template send bound to the ledger row it carries (same template, same language, same conversation). Anything else
+  // is refused before a recipient is even resolved: the origin cannot be used to send a different message.
+  if (origin === 'logistics_notice') {
+    const ctx = logisticsNotice;
+    if (messageType !== 'template' || !ctx || ctx.templateName !== templateName || ctx.templateLanguage !== templateLanguage || ctx.conversationId !== conversationId) {
+      throw new SendMessageError('bsuid_send_blocked', 'A logistics notice must be the template of its own ledger row (bsuid_logistics_not_authorized).', 403);
+    }
+  }
   // A valid phone as before; otherwise the contact's BSUID (WhatsApp users who hide their number).
   let target: ResolvedTarget;
   try {

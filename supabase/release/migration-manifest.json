@@ -965,7 +965,7 @@
     {
       "new_version": "20270122000000",
       "new_file": "20270122000000_bsuid_logistics_notice.sql",
-      "sha256": "ebf255d2b2be97318d9f42bfe2aa930de0d8f1c04474a7a14a7b8ec2a75d6d9b",
+      "sha256": "b0354ff096a7739354fd3fb85f7f5139fe0e40566432572ad82e5b3721e3e77b",
       "depends_on": [
         "20270121000000"
       ],
