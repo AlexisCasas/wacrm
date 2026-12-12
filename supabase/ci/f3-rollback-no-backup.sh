@@ -27,8 +27,9 @@ CREATE TABLE f3_before.objects AS
   UNION ALL
   SELECT 'function', p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.prokind IN ('f', 'p');
 SQL
+# FIN-08 adds four defaulted columns (order_payments x3, order_financials x1): the existing VALUES are compared, not the new columns.
 rows() { psql_ -At <<'SQL'
-SELECT format('%s %s', name, (xpath('/row/h/text()', query_to_xml(format('SELECT md5(coalesce(string_agg(t::text, %L ORDER BY t::text), %L)) AS h FROM %s t', '|', '', name), FALSE, TRUE, '')))[1]::text)
+SELECT format('%s %s', name, (xpath('/row/h/text()', query_to_xml(format('SELECT md5(coalesce(string_agg(x, %L ORDER BY x), %L)) AS h FROM (SELECT (to_jsonb(t) - ARRAY[''paid_at_precision'', ''historical_closure_at'', ''reconciliation_run_id'', ''financial_origin''])::text AS x FROM %s t) s', '|', '', name), FALSE, TRUE, '')))[1]::text)
   FROM f3_before.objects WHERE kind = 'table' ORDER BY 1;
 SQL
 }

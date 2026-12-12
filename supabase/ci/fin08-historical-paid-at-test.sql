@@ -65,10 +65,10 @@ BEGIN
   INSERT INTO messages (id, conversation_id, sender_type, content_type, content_text) VALUES (v_msg, v_conv, 'customer', 'text', 'synthetic');
   INSERT INTO ids VALUES (p_key, v_order);
   INSERT INTO order_documents (id, account_id, order_id, kind, status, association, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source, uploaded_by,
-                               validated_by, validated_at, reviewed_data)
+                               validated_by, validated_at, reviewed_data, version)
     VALUES (v_doc, pg_temp.uid('acc'), v_order, 'voucher', 'validated', 'direct', 'F8V-' || p_key,
             'account-' || pg_temp.uid('acc') || '/orders/x/vouchers/' || v_doc || '/v.pdf', 'v.pdf', 'application/pdf', 10, encode(sha256(convert_to(p_key, 'UTF8')), 'hex'),
-            'upload', pg_temp.uid('sup'), pg_temp.uid('sup'), now(), '{}'::jsonb);
+            'upload', pg_temp.uid('sup'), pg_temp.uid('sup'), now(), '{}'::jsonb, 1);
   ALTER TABLE order_logistics DISABLE TRIGGER order_logistics_guard;
   INSERT INTO order_logistics (order_id, account_id, status, voucher_document_id, validated_at) VALUES (v_order, pg_temp.uid('acc'), 'voucher_validated', v_doc, now());
   ALTER TABLE order_logistics ENABLE TRIGGER order_logistics_guard;
