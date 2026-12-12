@@ -21,7 +21,7 @@ No existe una vía segura que conserve trazabilidad e idempotencia sin código n
 | Revalidación de los 8 | Los 8: En destino, seguimiento activo, sin cierre, BSUID activo, contacto no bloqueado, sin aviso equivalente ni mensaje de agente posterior, sin `wamid`. |
 
 ## Correctivo (este PR; no aplicado ni desplegado)
-- Migración `20270122000000_bsuid_logistics_notice.sql` (aditiva): `bsuid_logistics_settings` (interruptor por cuenta, apagado por defecto, lista de plantillas, tope por hora), `bsuid_logistics_authorizations` (una autorización de un solo uso por fila del ledger, con caducidad) y `bsuid_logistics_send_check` (solo `service_role`).
+- Migración `20270126000000_bsuid_logistics_notice.sql` (aditiva): `bsuid_logistics_settings` (interruptor por cuenta, apagado por defecto, lista de plantillas, tope por hora), `bsuid_logistics_authorizations` (una autorización de un solo uso por fila del ledger, con caducidad) y `bsuid_logistics_send_check` (solo `service_role`).
 - Origen nuevo `logistics_notice` en `recipient.ts`/`send-message.ts`; `customer-message.ts` lo usa con su fila del ledger. El resto de orígenes (`automated`, `flow`, `manual_reply`, IA, API pública) sigue bloqueado.
 - La función revalida en cada envío: interruptor, plantilla permitida y coincidente con el ledger, fila en `sending`, conversación y contacto coherentes, contacto no bloqueado, BSUID activo, pedido En destino del mismo episodio con seguimiento activo, sin cierre administrativo, sin duplicado (ledger único por pedido/episodio/tipo), sin aviso equivalente en la conversación, sin `wamid`, tope por hora y autorización vigente. Consume la autorización de forma atómica y audita.
 - `bsuid_send_blocked` pasa a `NO_AUTO_RETRY`: ya no gasta los 3 intentos.

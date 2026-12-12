@@ -188,7 +188,7 @@ jobs:
           db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
           [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
           # re-applying is a no-op
-          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270122000000_bsuid_logistics_notice.sql
+          psql "$db_url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270126000000_bsuid_logistics_notice.sql
           psql "$db_url" -X -q -v ON_ERROR_STOP=1 -f supabase/ci/bsuid-logistics-notice-test.sql
 
       - name: Race late-cancellation requests against each other, cancellation and delivery (F3-03A)

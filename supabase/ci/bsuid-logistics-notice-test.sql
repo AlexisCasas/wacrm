@@ -1,4 +1,4 @@
--- Behaviour test for 20270122000000_bsuid_logistics_notice (SHALOM-P05 specific corrective). Run against a database with ALL migrations applied:
+-- Behaviour test for 20270126000000_bsuid_logistics_notice (SHALOM-P05 specific corrective). Run against a database with ALL migrations applied:
 --   psql -X -v ON_ERROR_STOP=1 -f supabase/ci/bsuid-logistics-notice-test.sql
 -- One transaction that ends in ROLLBACK, synthetic data only.
 \set ON_ERROR_STOP on

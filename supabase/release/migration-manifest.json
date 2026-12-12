@@ -963,8 +963,8 @@
       "note": "Exclude AUD-14 from logistics audit and disable live AUD-14 for Keyler only; no payment changes or incident deletions."
     },
     {
-      "new_version": "20270122000000",
-      "new_file": "20270122000000_bsuid_logistics_notice.sql",
+      "new_version": "20270126000000",
+      "new_file": "20270126000000_bsuid_logistics_notice.sql",
       "sha256": "b0354ff096a7739354fd3fb85f7f5139fe0e40566432572ad82e5b3721e3e77b",
       "depends_on": [
         "20270121000000"
