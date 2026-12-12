@@ -1,0 +1,209 @@
+{
+  "schema_version": 1,
+  "source": "docs/operations/F3-QA-ACCEPTANCE-CONTRACT-NO-BIZ-20261205.md",
+  "policy": "paths are evidence entrypoints, NOT proof of assertion coverage, runtime execution, QA VPS, or production readiness",
+  "cases": [
+    {
+      "id": "SAFE-01",
+      "evidence_paths": [
+        "supabase/ci/logistics-incidents-test.sql",
+        "supabase/ci/recovery-candidates-ui-test.sql",
+        "src/app/api/orders/incidents/routes.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-02",
+      "evidence_paths": [
+        "supabase/ci/logistics-incidents-test.sql",
+        "src/app/api/orders/incidents/routes.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-03",
+      "evidence_paths": [
+        "supabase/ci/logistics-detection-base-concurrency.sh",
+        "supabase/ci/logistics-detection-hardening-concurrency.sh"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-04",
+      "evidence_paths": [
+        "supabase/ci/logistics-incidents-test.sql",
+        "src/lib/orders/incidents/inbox.qa.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-05",
+      "evidence_paths": [
+        "supabase/ci/logistics-detection-hardening-test.sql",
+        "supabase/ci/logistics-detection-hardening-concurrency.sh"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-06",
+      "evidence_paths": [
+        "src/lib/orders/incidents/detection-dark-contract.test.ts",
+        "src/lib/orders/shalom/no-pickup-contract.test.ts",
+        "src/lib/orders/incidents/recovery-candidates-contract.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-07",
+      "evidence_paths": [
+        "supabase/ci/shalom-no-pickup-test.sql"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-08",
+      "evidence_paths": [
+        "supabase/ci/shalom-no-pickup-test.sql",
+        "supabase/ci/shalom-arrival-capture-isolation-test.sql"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-09",
+      "evidence_paths": [
+        "supabase/ci/shalom-no-pickup-test.sql"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-10",
+      "evidence_paths": [
+        "supabase/ci/shalom-pickup-advisor-test.sql",
+        "src/lib/orders/shalom/pickup-advisor-contract.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-11",
+      "evidence_paths": [
+        "supabase/ci/late-cancellation-test.sql",
+        "src/lib/orders/incidents/late-cancellation-contract.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-12",
+      "evidence_paths": [
+        "supabase/ci/late-cancellation-test.sql",
+        "supabase/ci/late-cancellation-concurrency.sh"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-13",
+      "evidence_paths": [
+        "supabase/ci/recovery-candidates-test.sql",
+        "src/lib/orders/incidents/recovery-candidates-contract.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-14",
+      "evidence_paths": [
+        "supabase/ci/recovery-candidates-test.sql"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-15",
+      "evidence_paths": [
+        "supabase/ci/recovery-candidates-concurrency.sh",
+        "supabase/ci/recovery-candidates-test.sql"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-16",
+      "evidence_paths": [
+        "supabase/ci/other-carriers-manual-flow-test.sql",
+        "src/components/orders/logistics/manual-operational-qa.test.tsx",
+        "src/app/api/orders/shalom/shalom.routes.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-17",
+      "evidence_paths": [
+        "supabase/ci/cancelled-dispatch-voucher-test.sql",
+        "supabase/ci/manual-delivery-cancelled-concurrency.sh",
+        "src/lib/orders/logistics/cancelled-guards-contract.test.ts"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-18",
+      "evidence_paths": [
+        "supabase/ci/f3-migration-order-probe.sh",
+        "supabase/ci/logistics-detection-indexes-check.sql"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-19",
+      "evidence_paths": [
+        "scripts/qa/test-f3-verify-candidate-artifact.sh",
+        ".github/workflows/f3-candidate-artifact.yml"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    },
+    {
+      "id": "SAFE-20",
+      "evidence_paths": [
+        "scripts/qa/test-f3-vps-preflight.sh",
+        "scripts/qa/test-f3-qa-isolation-compare-readonly.sh",
+        "scripts/qa/test-f3-qa-endpoints-compare-readonly.sh"
+      ],
+      "coverage_review": "not_verified",
+      "ci_execution": "not_verified_for_this_head",
+      "vps_qa": "not_certified"
+    }
+  ]
+}

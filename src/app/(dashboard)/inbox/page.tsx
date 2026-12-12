@@ -4,6 +4,9 @@ import { Suspense, useState, useCallback, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { createClient } from "@/lib/supabase/client";
+import { useHandoffConversationGuard } from "@/hooks/use-handoff-conversation-guard";
+import { useAuth } from "@/hooks/use-auth";
+import { useRoutingStageEvents } from "@/hooks/use-conversation-routing";
 import {
   INBOX_CONVERSATION_SELECT,
   normalizeConversation,
@@ -22,7 +25,8 @@ import type { Conversation, Message, Contact, ConversationStatus, Tag } from "@/
 import { useRealtime } from "@/hooks/use-realtime";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { MessageThread } from "@/components/inbox/message-thread";
-import { ContactSidebar } from "@/components/inbox/contact-sidebar";
+import { GlobalIncomingCallAlert } from "@/components/inbox/global-incoming-call-alert";
+import { OperationalSidebar } from "@/components/inbox/operational-sidebar";
 import { toast } from "sonner";
 import { WifiOff } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -44,8 +48,10 @@ export default function InboxPage() {
 
 function InboxPageInner() {
   const t = useTranslations("Inbox.page");
+  const tCalling = useTranslations("Inbox.calling");
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { accountId, profileLoading, profile } = useAuth();
   /**
    * `?c=<id>` deep-link support. Used when landing here from the
    * dashboard's recent-conversations list so the right thread opens
@@ -67,6 +73,30 @@ function InboxPageInner() {
   const optimisticActivitySnapshotsRef = useRef<
     Map<string, ConversationActivitySnapshot | undefined>
   >(new Map());
+
+  const markConversationRead = useCallback((conversationId: string) => {
+    setConversations((prev) =>
+      prev.map((conversation) =>
+        conversation.id === conversationId && conversation.unread_count > 0
+          ? { ...conversation, unread_count: 0 }
+          : conversation,
+      ),
+    );
+    setActiveConversation((prev) =>
+      prev && prev.id === conversationId && prev.unread_count > 0
+        ? { ...prev, unread_count: 0 }
+        : prev,
+    );
+
+    const supabase = createClient();
+    void supabase
+      .from("conversations")
+      .update({ unread_count: 0 })
+      .eq("id", conversationId)
+      .then(({ error }) => {
+        if (error) console.error("Failed to mark conversation as read:", error);
+      });
+  }, []);
   const rememberConversationActivity = useCallback((conversation: Conversation) => {
     const current = latestActivityByConversationRef.current.get(conversation.id);
     latestActivityByConversationRef.current.set(
@@ -230,34 +260,17 @@ function InboxPageInner() {
     }
   }, [rememberConversationActivity]);
 
-  // Check WhatsApp connection status on mount
+  // Check WhatsApp connection status once account tenancy is resolved.
+  // Reuse AuthProvider's accountId instead of issuing a second profile lookup.
   useEffect(() => {
+    if (profileLoading) return;
+    if (!accountId) {
+      setWhatsappConnected(false);
+      return;
+    }
+
     const checkConnection = async () => {
       const supabase = createClient();
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const user = session?.user;
-
-      if (!user) return;
-
-      // whatsapp_config is one-row-per-account post-multi-user, so
-      // the previous `.eq('user_id', user.id)` would miss the row
-      // for any teammate who didn't personally save the config —
-      // the "WhatsApp not connected" banner would show in the
-      // shared inbox even though the admin had it configured.
-      // Resolve account_id via the profile and query by that.
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("account_id")
-        .eq("user_id", user.id)
-        .maybeSingle();
-      const accountId = profile?.account_id as string | undefined;
-      if (!accountId) {
-        setWhatsappConnected(false);
-        return;
-      }
-
       const { data } = await supabase
         .from("whatsapp_config")
         .select("status")
@@ -267,8 +280,8 @@ function InboxPageInner() {
       setWhatsappConnected(data?.status === "connected");
     };
 
-    checkConnection();
-  }, []);
+    void checkConnection();
+  }, [accountId, profileLoading]);
 
   // Handle realtime message events
   const handleMessageEvent = useCallback(
@@ -361,21 +374,13 @@ function InboxPageInner() {
         // the row patch, closing the snapshot race with an immediate send.
         rememberConversationActivity(conv);
         if (knownConvIdsRef.current.has(conv.id)) {
-          // If this UPDATE is for the conv the user is currently viewing,
-          // suppress the incoming unread_count — the user is reading it
-          // RIGHT NOW, so any positive value would just flicker the badge
-          // back on for the ~100ms it takes for the reset effect's server
-          // UPDATE to round-trip. Non-active convs take the value as-is.
-          const isActive = activeConversation?.id === conv.id;
+          // Keep unread_count exactly as the server reports it, even for the
+          // currently open thread. Viewing a conversation is not the same as
+          // a human advisor replying to it.
           setConversations((prev) =>
             sortConversationsByActivity(
               prev.map((c) =>
-                c.id === conv.id
-                  ? {
-                      ...mergeConversationUpdate(c, conv),
-                      unread_count: isActive ? 0 : conv.unread_count,
-                    }
-                  : c,
+                c.id === conv.id ? mergeConversationUpdate(c, conv) : c,
               ),
             ),
           );
@@ -387,15 +392,24 @@ function InboxPageInner() {
           hydrateConversation(conv.id);
         }
 
-        // Update active conversation if it changed
+        // Update the open conversation. A new unread message counts as
+        // read only while a person is actually looking at this browser tab;
+        // background/inactive tabs must never clear unread on their own.
         if (activeConversation && conv.id === activeConversation.id) {
           setActiveConversation((prev) =>
             prev ? mergeConversationUpdate(prev, conv) : prev
           );
+          if (
+            conv.unread_count > 0 &&
+            document.visibilityState === "visible" &&
+            document.hasFocus()
+          ) {
+            markConversationRead(conv.id);
+          }
         }
       }
     },
-    [activeConversation, hydrateConversation, rememberConversationActivity]
+    [activeConversation, hydrateConversation, markConversationRead, rememberConversationActivity]
   );
 
   // Subscribe to realtime. The `isConnected` flag below feeds the
@@ -440,16 +454,30 @@ function InboxPageInner() {
    * missed events. Cheap to fire; the children dedupe on their own.
    */
   useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
+    const onReturnToInbox = () => {
+      if (
+        document.visibilityState === "visible" &&
+        document.hasFocus()
+      ) {
         setResyncToken((n) => n + 1);
+        if (
+          activeConversation?.unread_count &&
+          activeConversation.unread_count > 0
+        ) {
+          markConversationRead(activeConversation.id);
+        }
       }
     };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onReturnToInbox();
+    };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onReturnToInbox);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onReturnToInbox);
     };
-  }, []);
+  }, [activeConversation, markConversationRead]);
 
   /**
    * Manual refresh trigger for the thread-header refresh button.
@@ -472,6 +500,22 @@ function InboxPageInner() {
         );
       }
       setConversations(ordered);
+      // A reconnect/visibility/focus resync may be the first place we learn
+      // that the already-open conversation became unread while the app was
+      // backgrounded. If the user is now truly looking at WACRM, treat that
+      // refreshed unread state as read.
+      if (
+        activeConversation &&
+        document.visibilityState === "visible" &&
+        document.hasFocus()
+      ) {
+        const refreshedActive = ordered.find(
+          (conversation) => conversation.id === activeConversation.id,
+        );
+        if (refreshedActive && refreshedActive.unread_count > 0) {
+          markConversationRead(refreshedActive.id);
+        }
+      }
       // Resolve a pending deep-link here rather than in an effect — this
       // is an event handler, so the setState calls below are allowed by
       // react-hooks/set-state-in-effect. Runs once per ?c=<id> URL value
@@ -498,49 +542,35 @@ function InboxPageInner() {
           setActiveConversation(match);
           setActiveContact(match.contact ?? null);
           setMessages([]);
-          // Mirror the optimistic unread reset that handleSelectConversation
-          // does — the user just deep-linked into this conv, treat that the
-          // same as a click. Leaves activeConversation.unread_count alone so
-          // the MessageThread reset effect still fires the server UPDATE.
-          if (match.unread_count > 0) {
-            setConversations((prev) =>
-              prev.map((c) =>
-                c.id === match.id ? { ...c, unread_count: 0 } : c,
-              ),
-            );
+          // Landing on a deep-linked conversation is a human view when the
+          // page is visible, so mark it read. Background hydration must not.
+          if (
+            match.unread_count > 0 &&
+            document.visibilityState === "visible"
+          ) {
+            markConversationRead(match.id);
           }
         }
       }
     },
-    [deepLinkConvId, activeConversation?.id]
+    [deepLinkConvId, activeConversation?.id, markConversationRead]
   );
 
   const handleSelectConversation = useCallback(
     (conv: Conversation) => {
-      // Re-clicking the already-active conversation would clear the
-      // messages array, but the fetch effect in MessageThread only re-runs
-      // when conversationId changes — so messages would stay empty until
-      // the user navigated away and back. Bail out early instead.
-      if (activeConversation?.id === conv.id) return;
+      // Re-clicking the already-active conversation is still a human
+      // view. Mark it read before returning, but do not clear/reload its
+      // messages.
+      if (activeConversation?.id === conv.id) {
+        if (conv.unread_count > 0) markConversationRead(conv.id);
+        return;
+      }
       setActiveConversation(conv);
       setActiveContact(conv.contact ?? null);
       setMessages([]);
-      // Optimistically clear the unread badge for this conv. The
-      // server-side reset is fired by the unread-reset effect inside
-      // MessageThread (which reads activeConversation.unread_count, not
-      // the list copy — so we deliberately leave that intact below to
-      // keep the effect firing), and the realtime UPDATE that comes
-      // back will sync to 0 again as a no-op. Zeroing the list copy
-      // here means the user sees the badge disappear the instant they
-      // click instead of waiting for the round-trip — and it persists
-      // even if the realtime UPDATE is dropped.
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === conv.id && c.unread_count > 0
-            ? { ...c, unread_count: 0 }
-            : c,
-        ),
-      );
+      // An explicit user click is a real human view, so this conversation
+      // becomes read immediately. Automated activity never calls this handler.
+      if (conv.unread_count > 0) markConversationRead(conv.id);
       // Record the selection on the deep-link ref BEFORE we change the
       // URL. The router.replace below flips `deepLinkConvId`, which can
       // in turn cause ConversationList to refetch and eventually call
@@ -554,8 +584,44 @@ function InboxPageInner() {
       // replace() to avoid polluting browser history with every click.
       router.replace(`/inbox?c=${conv.id}`, { scroll: false });
     },
-    [activeConversation?.id, router]
+    [activeConversation?.id, markConversationRead, router]
   );
+
+  // The global ring banner stays mounted regardless of the selected thread.
+  // Reuse normal selection, including its URL/unread handling; never call
+  // Meta or claim the offer until the agent presses Accept in that thread.
+  const handleOpenIncomingConversation = useCallback(async (conversationId: string) => {
+    const loaded = conversations.find((candidate) => candidate.id === conversationId);
+    if (loaded) {
+      handleSelectConversation(loaded);
+      return;
+    }
+    // A call can arrive from a conversation outside the list's current
+    // search/page. Resolve through normal RLS and blocked-contact filtering.
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("conversations")
+      .select(INBOX_CONVERSATION_SELECT)
+      .eq("id", conversationId)
+      .eq("contact.blocked", false)
+      .maybeSingle();
+    if (error || !data) {
+      toast.error(tCalling("callNoLongerAvailable"));
+      return;
+    }
+    const fetched = normalizeConversation(data);
+    if (!fetched.contact) {
+      toast.error(tCalling("callNoLongerAvailable"));
+      return;
+    }
+    rememberConversationActivity(fetched);
+    setConversations((prev) =>
+      prev.some((candidate) => candidate.id === fetched.id)
+        ? prev
+        : sortConversationsByActivity([...prev, fetched])
+    );
+    handleSelectConversation(fetched);
+  }, [conversations, handleSelectConversation, rememberConversationActivity, tCalling]);
 
   // Mobile "back" — deselect the conversation so the list pane comes
   // back. Also clears the ?c= param so a refresh lands on the list
@@ -750,6 +816,11 @@ function InboxPageInner() {
     [activeConversation, handleCloseConversation]
   );
 
+  // Comercial -> Logistica handoff: once the order is persisted, the conversation leaves the commercial Inbox immediately (see the hook).
+  useHandoffConversationGuard(activeConversation?.id, handleContactBlocked);
+  // Logistics -> shared: the routing row announces the chat to Comercial, so it appears in its list without F5 (hydrate is a no-op for chats it cannot see).
+  useRoutingStageEvents(hydrateConversation);
+
   // On mobile (<lg) we show a SINGLE pane — either the list or the
   // thread — rather than cramming both side-by-side. Selecting a
   // conversation slides the thread in; the thread's back button pops
@@ -758,7 +829,7 @@ function InboxPageInner() {
   const hasActiveConv = !!activeConversation;
 
   return (
-    <div className="-m-4 flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden sm:-m-6">
+    <div className="-m-4 flex h-[calc(100%+2rem)] min-h-0 flex-col overflow-hidden sm:-m-6 sm:h-[calc(100%+3rem)]">
       {/* WhatsApp connection banner — in the flex column, not absolute,
           so it pushes the panels down instead of overlapping them. */}
       {whatsappConnected === false && (
@@ -769,6 +840,11 @@ function InboxPageInner() {
           </p>
         </div>
       )}
+
+      <GlobalIncomingCallAlert
+        activeConversationId={activeConversation?.id ?? null}
+        onOpenConversation={handleOpenIncomingConversation}
+      />
 
       <div className="flex flex-1 overflow-hidden">
         {/* Left panel: Conversation list.
@@ -781,12 +857,15 @@ function InboxPageInner() {
           )}
         >
           <ConversationList
+            accountId={accountId}
             activeConversationId={activeConversation?.id ?? null}
             onSelect={handleSelectConversation}
             conversations={conversations}
             onConversationsLoaded={handleConversationsLoaded}
             resyncToken={resyncToken}
             tagCatalogVersion={tagCatalogVersion}
+            operationalRole={profile?.operational_role ?? null}
+            accountRole={profile?.account_role ?? null}
           />
         </div>
 
@@ -832,7 +911,7 @@ function InboxPageInner() {
             toggle — which is itself desktop-only — never affects it. */}
         {contactPanelOpen && (
           <div className="hidden lg:block">
-            <ContactSidebar
+            <OperationalSidebar
               contact={activeContact}
               conversationId={activeConversation?.id ?? null}
               onTagsChanged={handleContactTagsChange}

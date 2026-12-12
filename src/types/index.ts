@@ -205,7 +205,7 @@ export interface Conversation {
 // Notifications (migration 027)
 // ============================================================
 
-export type NotificationType = 'conversation_assigned';
+export type NotificationType = 'conversation_assigned' | 'shipment_destination_alert';
 
 export interface Notification {
   id: string;
@@ -215,6 +215,8 @@ export interface Notification {
   type: NotificationType;
   conversation_id?: string;
   contact_id?: string;
+  /** PR-05: the order a shipment alert is about (opens Pedidos Confirmados on it). */
+  order_id?: string;
   /** Who triggered it. Null when an automation/system assigned it. */
   actor_user_id?: string;
   title: string;
@@ -740,6 +742,8 @@ export interface QuickReply {
   content_text?: string | null;
   /** Set when `kind === 'interactive'`. */
   interactive_payload?: InteractiveMessagePayload | null;
+  /** When true, sending this text reply unedited writes the 24 h "Pago pendiente" marker. Server-written only. */
+  mark_payment_pending?: boolean;
   created_at: string;
   updated_at: string;
 }

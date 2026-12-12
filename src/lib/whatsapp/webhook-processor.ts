@@ -28,6 +28,8 @@ import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
+import { processCallingWebhookChange, processCallPermissionReply } from '@/lib/whatsapp/calling-webhook-processor'
+import { isWhatsAppCallingPhoneEnabled } from '@/lib/whatsapp/calling-pilot'
 
 export interface MetaWebhookPayload { entry?: WhatsAppWebhookEntry[] }
 
@@ -135,6 +137,19 @@ export async function processWebhook(body: MetaWebhookPayload) {
 
   for (const entry of body.entry) {
     for (const change of entry.changes) {
+      // Calling events are a separate payload family. They must never fall through
+      // to message-status handling (call IDs are not message IDs).
+      if (change.field === 'calls') {
+        // Dark release must fail closed even if a Meta subscription is
+        // mistakenly enabled. The messages webhook remains unaffected.
+        // On pilot activation, accept events only from the allowlisted
+        // business number; never trust a client-provided phone number.
+        if (isWhatsAppCallingPhoneEnabled(change.value?.metadata?.phone_number_id)) {
+          await processCallingWebhookChange(supabaseAdmin(), { field: change.field, value: change.value })
+        }
+        continue
+      }
+
       // Template-lifecycle events (status / quality / components
       // updates from Meta) come in on a different change.field and
       // have a different value shape — route them through the
@@ -208,6 +223,12 @@ export async function processWebhook(body: MetaWebhookPayload) {
       for (let i = 0; i < value.messages.length; i++) {
         const message = value.messages[i]
         const contact = pairContact(message, contacts, i)
+
+        // Permission replies arrive on the existing messages webhook. Persist them
+        // independently of ordinary message dispatch, using the tenant config resolved above.
+        if (isWhatsAppCallingPhoneEnabled(phoneNumberId)) {
+          await processCallPermissionReply(supabaseAdmin(), config, message)
+        }
 
         await processMessage(
           message,
@@ -720,6 +741,9 @@ async function processMessage(
     // message or an old redelivery): it was handled by the code of its time, so it is recorded as handled and never dispatched now.
     if (ledgerState !== 'existed') {
       if (ledgerState === 'created') await ledgerSkipLegacy(supabaseAdmin(), accountId, message.id)
+      // 'unconfirmed' on a stored message: the row may have been written by this very call, so resuming it could dispatch an old message.
+      // Same outcome as an unavailable ledger; the row stays 'pending' and visible to the ledger monitor.
+      else if (ledgerState === 'unconfirmed') console.warn('[dispatch-ledger] replay not resumed: begin unconfirmed')
       return
     }
   }
@@ -736,10 +760,11 @@ async function processMessage(
       if (isReplay) { isFirstEffective = claim.isFirstInbound; contactCreatedEffective = claim.contactCreated }
     } else if (claim?.outcome === 'busy') {
       throw new Error('dispatch_in_progress') // another worker owns it; the durable inbox retries later
-    } else if (!claim && !isReplay) {
+    } else if (!claim) {
       // The intent exists but we cannot take ownership of it (transient ledger failure). Dispatching now WITHOUT the ledger would leave
-      // every step 'pending' and a later replay would dispatch the whole fan-out a second time. Fail instead: the message is already
-      // stored, and the retry resumes through the ledger exactly once.
+      // every step 'pending' and a later replay would dispatch the whole fan-out a second time. Returning on a resume would mark the
+      // event processed and drop what the crashed attempt left undone. Fail instead: the message is already stored, and the retry
+      // resumes through the ledger exactly once.
       throw new Error('dispatch_ledger_claim_unavailable')
     }
   }
@@ -818,6 +843,7 @@ async function processMessage(
           reply_id: interactiveReplyId,
           reply_title: contentText ?? '',
           meta_message_id: message.id,
+          ...(message.context?.id ? { context_message_id: message.context.id } : {}),
         }
       : {
           kind: 'text' as const,

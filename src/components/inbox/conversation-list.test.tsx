@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+import { useState } from "react";
 
 import { ConversationList } from "./conversation-list";
 import type { Conversation } from "@/types";
@@ -9,7 +10,7 @@ import type { Conversation } from "@/types";
 // Component-level coverage for the Inbox "Needs human attention" indicator
 // and filter (this round's item C): the indicator must show only for a real
 // handoff (disabled + a non-empty summary), never for a bare manual pause,
-// and must not crowd out the existing unread badge / status dot. See
+// and must not crowd out the existing unread badge. See
 // needsHumanAttention() in src/lib/inbox/conversations.ts for the shared
 // predicate this all builds on.
 // ---------------------------------------------------------------------------
@@ -33,6 +34,14 @@ vi.mock("next-intl", () => ({
 const h = vi.hoisted(() => ({
   tagsCatalog: [] as { id: string; name: string; color: string }[],
   tagsFetchCount: 0,
+  paymentRows: [] as { conversation_id: string; expires_at: string }[],
+  paymentReads: 0,
+  paymentError: false,
+  // Rows served by id (`.in("id", ...)`), as the payment-pending filter asks for them.
+  byIdRows: [] as Conversation[],
+  normalRows: [] as Conversation[],
+  idRequests: [] as string[][],
+  eqCalls: [] as [string, string, unknown][],
   contactSearchRows: [] as Conversation[],
   messageSearchRows: [] as Conversation[],
   searchedRanges: [] as { source: "contact" | "message"; from: number; to: number }[],
@@ -43,13 +52,30 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
+    rpc: () => ({
+      abortSignal: () => Promise.resolve({
+        data: null,
+        error: { code: "PGRST202", message: "function does not exist" },
+      }),
+    }),
     from: (table: string) => {
       let source: "normal" | "contact" | "message" = "normal";
+      let requestedIds: string[] | null = null;
       const builder = {
         select: () => builder,
-        in: () => builder,
+        in: (column: string, values: string[]) => {
+          if (table === "conversations" && column === "id") {
+            requestedIds = values;
+            h.idRequests.push(values);
+          }
+          return builder;
+        },
         not: () => builder,
-        eq: () => builder,
+        gt: () => builder,
+        eq: (column: string, value: unknown) => {
+          h.eqCalls.push([table, column, value]);
+          return builder;
+        },
         order: (column: string) => {
           if (table === "conversations") h.conversationOrderColumns.push(column);
           return builder;
@@ -68,6 +94,15 @@ vi.mock("@/lib/supabase/client", () => ({
           return builder;
         },
         range: (from: number, to: number) => {
+          if (table === "commercial_payment_pending") {
+            h.paymentReads++;
+            if (h.paymentError) return Promise.resolve({ data: null, error: { message: "boom" } });
+            return Promise.resolve({ data: h.paymentRows.slice(from, to + 1), error: null });
+          }
+          if (requestedIds) {
+            const wanted = new Set(requestedIds);
+            return Promise.resolve({ data: h.byIdRows.filter((row) => wanted.has(row.id)).slice(from, to + 1), error: null });
+          }
           // FIX 02: order-phone lookups (table order_confirmations) find nothing here.
           if (table === "order_confirmations") return Promise.resolve({ data: [], error: null });
           const rows = source === "contact" ? h.contactSearchRows : h.messageSearchRows;
@@ -79,7 +114,7 @@ vi.mock("@/lib/supabase/client", () => ({
             h.tagsFetchCount++;
             return Promise.resolve({ data: h.tagsCatalog, error: null }).then(resolve);
           }
-          return Promise.resolve({ data: [], error: null }).then(resolve);
+          return Promise.resolve({ data: table === "conversations" ? h.normalRows : [], error: null }).then(resolve);
         },
       };
       return builder;
@@ -90,6 +125,13 @@ vi.mock("@/lib/supabase/client", () => ({
 beforeEach(() => {
   h.tagsCatalog = [];
   h.tagsFetchCount = 0;
+  h.paymentRows = [];
+  h.paymentReads = 0;
+  h.paymentError = false;
+  h.byIdRows = [];
+  h.normalRows = [];
+  h.idRequests = [];
+  h.eqCalls = [];
   h.contactSearchRows = [];
   h.messageSearchRows = [];
   h.searchedRanges = [];
@@ -164,9 +206,12 @@ const NORMAL_CONV = conv({
   status: "closed",
 });
 
-function renderList(conversations: Conversation[]) {
+function renderList(conversations: Conversation[], operationalRole: "commercial" | "supervisor" | "logistics" | null = null, accountRole: "owner" | "admin" | "agent" | "viewer" | null = null) {
   return render(
     <ConversationList
+      accountId="acct-1"
+      operationalRole={operationalRole}
+      accountRole={accountRole}
       activeConversationId={null}
       onSelect={() => {}}
       conversations={conversations}
@@ -179,6 +224,15 @@ afterEach(() => {
   // vitest.config.ts doesn't set `test.globals: true`, so RTL's
   // automatic per-test cleanup never registers — do it explicitly.
   cleanup();
+});
+
+describe("ConversationList — account scoping", () => {
+  it("scopes tag catalog reads to the current account", async () => {
+    renderList([NORMAL_CONV]);
+    await waitFor(() => expect(h.tagsFetchCount).toBe(1));
+    expect(h.eqCalls).toContainEqual(["tags", "account_id", "acct-1"]);
+    expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-1"]);
+  });
 });
 
 describe('ConversationList — "Needs human" indicator (test #17, #18)', () => {
@@ -226,6 +280,7 @@ describe("ConversationList — database-backed search", () => {
 
     render(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[]}
@@ -257,6 +312,7 @@ describe("ConversationList — database-backed search", () => {
     const onConversationsLoaded = vi.fn();
     render(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[]}
@@ -282,6 +338,7 @@ describe("ConversationList — database-backed search", () => {
     const onConversationsLoaded = vi.fn();
     render(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[]}
@@ -303,6 +360,7 @@ describe("ConversationList — database-backed search", () => {
     const onConversationsLoaded = vi.fn();
     const { unmount } = render(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[]}
@@ -318,25 +376,56 @@ describe("ConversationList — database-backed search", () => {
   });
 });
 
-describe('ConversationList — badges alongside the indicator (test #20, #21)', () => {
-  it("the unread badge still appears next to the Needs-human indicator", async () => {
+describe('ConversationList — unread / Needs-human without status dot', () => {
+  it("A: read/open renders no unread badge and no status dot", async () => {
+    renderList([
+      conv({
+        ...NORMAL_CONV,
+        id: "conv-read-open",
+        contact: contact("Read Open"),
+        unread_count: 0,
+        status: "open",
+      }),
+    ]);
+    expect(await screen.findByText("Read Open")).toBeInTheDocument();
+    expect(screen.queryByTitle("open")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("needsHumanAttention")).not.toBeInTheDocument();
+  });
+
+  it("B: read/pending renders no status dot", async () => {
+    renderList([
+      conv({
+        ...NORMAL_CONV,
+        id: "conv-read-pending",
+        contact: contact("Read Pending"),
+        unread_count: 0,
+        status: "pending",
+      }),
+    ]);
+    expect(await screen.findByText("Read Pending")).toBeInTheDocument();
+    expect(screen.queryByTitle("pending")).not.toBeInTheDocument();
+  });
+
+  it("C: unread badge renders without a status dot", async () => {
+    renderList([
+      conv({
+        ...NORMAL_CONV,
+        id: "conv-unread",
+        contact: contact("Unread Person"),
+        unread_count: 5,
+        status: "pending",
+      }),
+    ]);
+    expect(await screen.findByText("5")).toBeInTheDocument();
+    expect(screen.queryByTitle("pending")).not.toBeInTheDocument();
+    expect(screen.queryByTitle("needsHumanAttention")).not.toBeInTheDocument();
+  });
+
+  it("D: Needs-human and unread remain visible without a status dot", async () => {
     renderList([HANDOFF_CONV]);
     expect(await screen.findByTitle("needsHumanAttention")).toBeInTheDocument();
-    expect(screen.getByText("3")).toBeInTheDocument(); // unread_count
-  });
-
-  it("the status dot still appears next to the Needs-human indicator", async () => {
-    renderList([HANDOFF_CONV]);
-    await screen.findByTitle("needsHumanAttention");
-    // STATUS_COLORS keys the dot's title to the raw status value.
-    expect(screen.getByTitle("open")).toBeInTheDocument();
-  });
-
-  it("the unread badge and status dot still render normally with no handoff present", async () => {
-    renderList([conv({ ...NORMAL_CONV, unread_count: 5, status: "pending" })]);
-    expect(await screen.findByText("5")).toBeInTheDocument();
-    expect(screen.getByTitle("pending")).toBeInTheDocument();
-    expect(screen.queryByTitle("needsHumanAttention")).not.toBeInTheDocument();
+    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(screen.queryByTitle("open")).not.toBeInTheDocument();
   });
 });
 
@@ -383,7 +472,7 @@ describe("ConversationList — compact tag badges (P3, no extra query)", () => {
     expect(screen.getByText("+2")).toBeInTheDocument();
   });
 
-  it("badges never block the existing unread badge / status dot from rendering", async () => {
+  it("badges never block the existing unread badge from rendering", async () => {
     const conversation = conv({
       ...HANDOFF_CONV,
       contact: taggedContact("Tagged Handoff", [tag("t1", "Favoritos")]),
@@ -434,6 +523,7 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
   function renderWithVersion(version: number) {
     return render(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[]}
@@ -460,6 +550,7 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
     ];
     rerender(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[]}
@@ -476,6 +567,7 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
     h.tagsCatalog = [{ id: "t1", name: "Favoritos", color: "#f59e0b" }];
     const { rerender } = render(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[]}
@@ -488,6 +580,7 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
 
     rerender(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[]}
@@ -514,6 +607,7 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
 
     const { rerender } = render(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[conversation]}
@@ -526,15 +620,21 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
     // The seeded conversation's contact also carries a "Favoritos" badge
     // chip, so the plain text is ambiguous — the dropdown option is the
     // only one with the menuitemcheckbox role.
+    await waitFor(() => expect(h.tagsFetchCount).toBe(1));
     fireEvent.click(screen.getByText("tags"));
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Favoritos" }));
-    // Selecting the tag filters the list down to the matching conversation
-    // (still visible — it has "Favoritos").
-    expect(await screen.findByText("Has Favoritos")).toBeInTheDocument();
+    const favoritosOption = await screen.findByRole("menuitemcheckbox", { name: "Favoritos" });
+    fireEvent.click(favoritosOption);
+    // Wait for React to commit selectedTagIds before refreshing the catalog.
+    // An un-awaited click can race with the rerender in the mandatory
+    // full-suite runner even though the filter itself is correct.
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "Favoritos" }))
+      .toHaveAttribute("aria-checked", "true"));
+    expect(screen.getByText("Has Favoritos")).toBeInTheDocument();
 
     h.tagsCatalog = [...h.tagsCatalog, { id: "t3", name: "Reclamo", color: "#ec4899" }];
     rerender(
       <ConversationList
+        accountId="acct-1"
         activeConversationId={null}
         onSelect={() => {}}
         conversations={[conversation]}
@@ -543,8 +643,218 @@ describe("ConversationList — tagCatalogVersion invalidation (P3 adversarial re
       />,
     );
 
-    // The selection (and therefore the filtered result) survives the
-    // catalog refresh triggered by the version bump.
-    expect(await screen.findByText("Has Favoritos")).toBeInTheDocument();
+    // Wait for the refreshed catalog to finish and confirm the selected tag
+    // remains checked, not just that the pre-refresh conversation still exists.
+    await waitFor(() => expect(h.tagsFetchCount).toBe(2));
+    // Radix may keep the checkbox menu open after selection. Do not click the
+    // trigger unconditionally: that would close an already-open menu.
+    if (!screen.queryByRole("menuitemcheckbox", { name: "Favoritos" })) {
+      fireEvent.click(screen.getByText("tags"));
+    }
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "Favoritos" }))
+      .toHaveAttribute("aria-checked", "true"));
+    await waitFor(() => expect(screen.getByRole("menuitemcheckbox", { name: "Reclamo" }))
+      .toHaveAttribute("aria-checked", "false"));
+    expect(screen.getByText("Has Favoritos")).toBeInTheDocument();
+  });
+});
+
+
+describe("ConversationList — commercial payment pending", () => {
+  const eligible = conv({
+    id: "payment-chat",
+    contact_id: "ct-payment-chat",
+    contact: contact("Pago Cliente"),
+    last_message_text: "Yape enviado",
+  });
+  const ordinary = conv({
+    id: "ordinary-chat",
+    contact_id: "ct-ordinary-chat",
+    contact: contact("Otro Cliente"),
+    last_message_text: "Consulta",
+  });
+
+  it.each(["commercial", "supervisor"] as const)(
+    "%s sees the row badge (no top filter) only for active payment markers",
+    async (role) => {
+      h.paymentRows = [
+        { conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() },
+        { conversation_id: "ordinary-chat", expires_at: new Date(Date.now() - 60_000).toISOString() },
+      ];
+      renderList([eligible, ordinary], role);
+      expect(await screen.findByText("Pago Cliente")).toBeTruthy();
+      await waitFor(() => expect(screen.getByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeTruthy());
+      expect(h.paymentReads).toBe(1);
+      expect(h.eqCalls).toContainEqual(["commercial_payment_pending", "account_id", "acct-1"]);
+      // the top yellow filter is gone; only the per-row badge remains, and only for the active marker
+      expect(screen.queryByRole("button", { name: "Pago pendiente" })).toBeNull();
+      expect(screen.getAllByTitle("Caduca 24 horas después de enviar los métodos de pago")).toHaveLength(1);
+      expect(screen.getByText("Otro Cliente")).toBeTruthy();
+    },
+  );
+
+  it.each([
+    ["owner", null], ["admin", null], ["owner", "logistics"], ["admin", "logistics"],
+  ] as const)("account %s (operational role %s) sees the row badge through the union of roles", async (accountRole, operationalRole) => {
+    h.paymentRows = [{ conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() }];
+    renderList([eligible], operationalRole, accountRole);
+    expect(await screen.findByText("Pago Cliente")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeTruthy());
+    expect(h.paymentReads).toBe(1);
+  });
+
+  it.each([["agent", "logistics"], ["agent", null], ["viewer", null]] as const)(
+    "account %s with operational role %s never queries or shows the marker",
+    async (accountRole, operationalRole) => {
+      h.paymentRows = [{ conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() }];
+      renderList([eligible], operationalRole, accountRole);
+      expect(await screen.findByText("Pago Cliente")).toBeTruthy();
+      expect(screen.queryByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeNull();
+      expect(h.paymentReads).toBe(0);
+    },
+  );
+
+  it("logistics and users without a role never query or show commercial markers", async () => {
+    h.paymentRows = [{ conversation_id: "payment-chat", expires_at: new Date(Date.now() + 60_000).toISOString() }];
+    renderList([eligible], "logistics");
+    expect(await screen.findByText("Pago Cliente")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Pago pendiente" })).toBeNull();
+    expect(screen.queryByTitle("Caduca 24 horas después de enviar los métodos de pago")).toBeNull();
+    expect(h.paymentReads).toBe(0);
+  });
+});
+
+describe("ConversationList — \"Pago pendiente\" filter", () => {
+  const chat = (id: string, name: string, extra: Partial<Conversation> = {}) =>
+    conv({ id, contact_id: `ct-${id}`, contact: contact(name), last_message_text: "hola", ...extra });
+  const pending = chat("p1", "Pendiente Uno");
+  const older = chat("p2", "Pendiente Antiguo"); // beyond the first page: only reachable by id
+  const other = chat("o1", "Otro Cliente");
+  const marker = (id: string, ms = 3_600_000) => ({ conversation_id: id, expires_at: new Date(Date.now() + ms).toISOString() });
+
+  // Same contract as the Inbox page: whatever the list loads replaces the conversations it renders.
+  function Harness({ role = "commercial" as const }: { role?: "commercial" | "supervisor" | "logistics" }) {
+    const [rows, setRows] = useState<Conversation[]>([]);
+    return (
+      <ConversationList accountId="acct-1" operationalRole={role} activeConversationId={null}
+        onSelect={() => {}} conversations={rows} onConversationsLoaded={setRows} />
+    );
+  }
+  const choose = async (from: string, to: string) => {
+    fireEvent.click(screen.getByRole("button", { name: from }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: to }));
+  };
+  const start = async () => {
+    render(<Harness />);
+    await screen.findByText("Otro Cliente");
+    await waitFor(() => expect(h.paymentReads).toBeGreaterThan(0));
+  };
+
+  beforeEach(() => {
+    h.normalRows = [pending, other];
+    h.byIdRows = [pending, older, other];
+    h.paymentRows = [marker("p1"), marker("p2")];
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("is the last status option, below Closed", async () => {
+    await start();
+    fireEvent.click(screen.getByRole("button", { name: "filterAll" }));
+    const labels = (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    expect(labels).toEqual(["filterAll", "filterUnread", "filterNeedsHuman", "filterOpen", "filterPending", "filterClosed", "filterPaymentPending"]);
+  });
+
+  it("is not offered to a logistics-only user", async () => {
+    render(<Harness role="logistics" />);
+    await screen.findByText("Otro Cliente");
+    fireEvent.click(screen.getByRole("button", { name: "filterAll" }));
+    await screen.findByRole("menuitem", { name: "filterClosed" });
+    expect(screen.queryByRole("menuitem", { name: "filterPaymentPending" })).toBeNull();
+  });
+
+  it("shows only marked chats, loading them by id within the account, then restores the full list", async () => {
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("Pendiente Antiguo")).toBeTruthy();
+    expect(screen.getByText("Pendiente Uno")).toBeTruthy();
+    expect(screen.queryByText("Otro Cliente")).toBeNull();
+    expect(h.idRequests).toEqual([["p1", "p2"]]);
+    expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-1"]);
+    expect(h.eqCalls).toContainEqual(["conversations", "contact.blocked", false]);
+
+    await choose("filterPaymentPending", "filterAll");
+    expect(await screen.findByText("Otro Cliente")).toBeTruthy();
+    expect(screen.queryByText("Pendiente Antiguo")).toBeNull();
+  });
+
+  it("drops an expired marker on its own, without reloading the list", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    h.paymentRows = [marker("p1", 12_000), marker("p2")];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("Pendiente Uno")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(screen.queryByText("Pendiente Uno")).toBeNull();
+    expect(screen.getByText("Pendiente Antiguo")).toBeTruthy();
+    expect(h.idRequests).toHaveLength(1);
+  });
+
+  it("follows the marker poll: a removed marker leaves, a new one is loaded", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    h.paymentRows = [marker("p1")];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("Pendiente Uno")).toBeTruthy();
+
+    h.paymentRows = [marker("p2")];
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(await screen.findByText("Pendiente Antiguo")).toBeTruthy();
+    expect(screen.queryByText("Pendiente Uno")).toBeNull();
+    expect(h.idRequests).toEqual([["p1"], ["p2"]]);
+
+    // An unchanged poll costs no further conversation reads.
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(h.idRequests).toHaveLength(2);
+  });
+
+  it("combines with the search and asks nothing by id while searching", async () => {
+    h.contactSearchRows = [older, other];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    await screen.findByText("Pendiente Antiguo");
+    h.idRequests.length = 0;
+    fireEvent.change(screen.getByRole("textbox", { name: "Buscar conversaciones" }), { target: { value: "cliente antiguo" } });
+    h.contactSearchRows = [chat("p2", "Cliente Antiguo"), chat("o2", "Cliente Antiguo Sin Pago")];
+    expect(await screen.findByText("Cliente Antiguo")).toBeTruthy();
+    expect(screen.queryByText("Cliente Antiguo Sin Pago")).toBeNull();
+    expect(h.idRequests).toEqual([]);
+  });
+
+  it("splits a large set into requests of at most 100 ids", async () => {
+    h.paymentRows = Array.from({ length: 250 }, (_, i) => marker(`m${i}`));
+    h.byIdRows = [chat("m249", "Marcado Final")];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("Marcado Final")).toBeTruthy();
+    expect(h.idRequests.map((ids) => ids.length)).toEqual([100, 100, 50]);
+  });
+
+  it("shows an empty list, not every chat, when nothing is pending", async () => {
+    h.paymentRows = [];
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByText("noConversations")).toBeTruthy();
+    expect(h.idRequests).toEqual([]);
+  });
+
+  it("reports unreadable markers with a retry instead of an empty result", async () => {
+    h.paymentError = true;
+    await start();
+    await choose("filterAll", "filterPaymentPending");
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    h.paymentError = false;
+    fireEvent.click(screen.getByRole("button", { name: "retry" }));
+    expect(await screen.findByText("Pendiente Antiguo")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

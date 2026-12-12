@@ -12,6 +12,7 @@ import {
   LayoutTemplate,
   Paperclip,
   Image as ImageIcon,
+  Camera,
   Video,
   FileText,
   Mic,
@@ -52,6 +53,7 @@ import {
   looksLikeOpusOgg,
   normalizeOggFile,
 } from "@/lib/media/ogg-opus";
+import { prepareCameraPhoto } from "@/lib/media/camera-photo";
 import { ReplyQuote, type ReplyQuoteData } from "./reply-quote";
 import { useTranslations } from "next-intl";
 import {
@@ -139,7 +141,7 @@ interface MessageComposerProps {
    *  send-message.ts, which every send path (including this composer)
    *  already goes through. */
   contactBlocked?: boolean;
-  onSend: (text: string, replyToId?: string) => void;
+  onSend: (text: string, replyToId?: string, quickReplyId?: string) => void;
   onSendMedia: (payload: SendMediaPayload) => void;
   onSendInteractive: (payload: InteractiveMessagePayload, replyToId?: string) => void;
   onOpenTemplates: () => void;
@@ -185,12 +187,16 @@ export function MessageComposer({
     useState<InteractiveMessagePayload>(blankButtonsPayload);
   const [savingQuickReply, setSavingQuickReply] = useState(false);
   const [quickReplyOpen, setQuickReplyOpen] = useState(false);
+  // The flagged quick reply last inserted, with the exact text it inserted. Its id travels with the send only if the
+  // text is still identical (trim) when sent, so an edited or combined message never counts as the payment-methods one.
+  const pickedQuickReplyRef = useRef<{ id: string; text: string } | null>(null);
 
   // Media attachment state. `draft` holds an uploaded-but-not-yet-sent
   // attachment; `busy` covers the upload/transcode window.
   const [draft, setDraft] = useState<MediaDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
   const voiceNoteInputRef = useRef<HTMLInputElement>(null);
@@ -259,7 +265,9 @@ export function MessageComposer({
 
     setSending(true);
     try {
-      onSend(trimmed, replyTo?.id);
+      const picked = pickedQuickReplyRef.current;
+      onSend(trimmed, replyTo?.id, picked && picked.text.trim() === trimmed ? picked.id : undefined);
+      pickedQuickReplyRef.current = null;
       setText("");
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
@@ -397,6 +405,7 @@ export function MessageComposer({
         return;
       }
       const body = qr.content_text ?? "";
+      pickedQuickReplyRef.current = qr.mark_payment_pending === true ? { id: qr.id, text: body } : null;
       // Separate the snippet from any existing draft with a newline so the
       // words don't run together ("Thanks" + "we'll…" → "Thankswe'll…").
       setText((prev) =>
@@ -500,6 +509,34 @@ export function MessageComposer({
       if (file) void stageUpload(kind, file);
     },
     [stageUpload],
+  );
+
+  // Camera only: make the photo a JPEG/PNG under WhatsApp's 5 MB cap (re-encoding only
+  // when needed), then hand it to the SAME staging flow. It is never sent from here:
+  // the user still sees the preview and presses send.
+  const handleCameraPicked = useCallback(
+    async (file: File | undefined) => {
+      if (!file) return;
+      setBusy(true);
+      let prepared;
+      try {
+        prepared = await prepareCameraPhoto(file);
+      } finally {
+        setBusy(false);
+      }
+      if (!prepared.ok) {
+        toast.error(
+          prepared.reason === "unsupported_type"
+            ? t("cameraUnsupportedType")
+            : prepared.reason === "too_large"
+              ? t("cameraPhotoTooLarge")
+              : t("cameraPhotoFailed"),
+        );
+        return;
+      }
+      void stageUpload("image", prepared.file);
+    },
+    [stageUpload, t],
   );
 
   // The Document picker doubles as an escape hatch for a client who
@@ -695,6 +732,21 @@ export function MessageComposer({
         )
       )}
 
+      {/* Camera capture is requested only on a user click. On mobile,
+          capture launches the rear camera; on desktop, the browser can
+          fall back to the file picker. Sending stays in the existing flow. */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        aria-label={t("takePhoto")}
+        onChange={(e) => {
+          void handleCameraPicked(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
       {/* Hidden file inputs driven by the attach menu. */}
       <input
         ref={imageInputRef}
@@ -811,6 +863,18 @@ export function MessageComposer({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {/* Camera shortcut, for every Inbox conversation and role with send permission. */}
+          <button
+            type="button"
+            onClick={() => cameraInputRef.current?.click()}
+            disabled={inputsDisabled || busy}
+            title={t("takePhoto")}
+            aria-label={t("takePhoto")}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Camera className="h-4 w-4" />
+          </button>
 
           {/* + menu — interactive messages + quick replies. Gated on the
               24h window like free-form text (interactive requires it). */}

@@ -63,6 +63,7 @@ import { formatRemaining } from "@/lib/whatsapp/fep-window";
 import { toast } from "sonner";
 import { useCan } from "@/hooks/use-can";
 import { FlowStartPicker } from "./flow-start-picker";
+import { CallingPanel } from "./calling-panel";
 import {
   Dialog,
   DialogContent,
@@ -342,9 +343,8 @@ export function MessageThread({
   }, [messages, tTimer]);
 
   // Store latest callback in a ref so fetchMessages doesn't need to
-  // depend on `onMessagesLoaded` — otherwise parent re-renders cause
-  // fetchMessages to change → useEffect re-fires → refetch → realtime
-  // UPDATE on conversations.unread_count → parent re-renders → LOOP.
+  // depend on `onMessagesLoaded` — otherwise parent re-renders can
+  // cause unnecessary refetches.
   // The ref is written inside an effect so the mutation doesn't happen
   // during render (React 19 refs rule); consumers only read `.current`
   // inside the async fetch completion, which runs after the render.
@@ -354,7 +354,6 @@ export function MessageThread({
   });
 
   const conversationId = conversation?.id;
-  const hasUnread = (conversation?.unread_count ?? 0) > 0;
   // Written in an effect (React 19 refs rule); read only inside async completions and callbacks.
   useEffect(() => {
     messagesRef.current = messages;
@@ -374,10 +373,9 @@ export function MessageThread({
     [conversationId],
   );
 
-  // Fetch messages whenever the selected conversation changes. Kept
-  // separate from the unread-reset effect so that incoming messages
-  // arriving while the thread is open don't trigger a full refetch —
-  // they only flip hasUnread, which only the reset effect listens to.
+  // Fetch messages whenever the selected conversation changes. Incoming
+  // messages arriving while the thread is open are handled by realtime and
+  // must remain unread until a human advisor actually replies.
   useEffect(() => {
     if (!conversationId) return;
 
@@ -540,27 +538,6 @@ export function MessageThread({
     setReplyTo(null);
   }, [conversationId]);
 
-  // Reset the server-side unread_count to 0 whenever an unread count
-  // surfaces on the active conversation — covers both (a) opening a
-  // conversation that had unread messages and (b) new messages arriving
-  // while the user is already viewing the thread (webhook server-bumps
-  // unread_count to N+1; the realtime UPDATE propagates it into the
-  // client, which re-runs this effect and flips it back to 0).
-  //
-  // Guarding on hasUnread prevents the eq-update loop: once unread_count
-  // is 0 the condition is false, so no further UPDATE is issued.
-  useEffect(() => {
-    if (!conversationId || !hasUnread) return;
-    const supabase = createClient();
-    supabase
-      .from("conversations")
-      .update({ unread_count: 0 })
-      .eq("id", conversationId)
-      .then(({ error }) => {
-        if (error) console.error("Failed to reset unread_count:", error);
-      });
-  }, [conversationId, hasUnread]);
-
   const scrollToBottom = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -687,7 +664,7 @@ export function MessageThread({
   }, [conversationId, scrollToBottom]);
 
   const handleSend = useCallback(
-    async (text: string, replyToId?: string) => {
+    async (text: string, replyToId?: string, quickReplyId?: string) => {
       if (!conversation) return;
 
       const tempId = `temp-${Date.now()}`;
@@ -715,6 +692,7 @@ export function MessageThread({
             message_type: "text",
             content_text: text,
             reply_to_message_id: replyToId,
+            ...(quickReplyId ? { quick_reply_id: quickReplyId } : {}),
           }),
         });
 
@@ -916,6 +894,8 @@ export function MessageThread({
     }
   }, [conversation, contact, blocking, onContactBlocked, t]);
 
+  const templateSendsInFlight = useRef<Set<string>>(new Set());
+
   const handleOpenTemplates = useCallback(() => {
     setTemplateModalOpen(true);
   }, []);
@@ -927,9 +907,17 @@ export function MessageThread({
         body: string[];
         headerText?: string;
         buttonParams?: Record<number, string>;
+        headerMediaUrl?: string;
+        headerMediaPath?: string;
       },
     ) => {
       if (!conversation) return;
+
+      // Single-flight per conversation+template: a double click or a quick
+      // re-open of the popup can never emit the same send twice.
+      const flightKey = `${conversation.id}:${template.name}:${template.language}`;
+      if (templateSendsInFlight.current.has(flightKey)) return;
+      templateSendsInFlight.current.add(flightKey);
 
       const renderedBody = renderTemplateBody(template.body_text, values.body);
       const tempId = `temp-${Date.now()}`;
@@ -963,6 +951,7 @@ export function MessageThread({
               body: values.body,
               headerText: values.headerText,
               buttonParams: values.buttonParams,
+              headerMediaUrl: values.headerMediaUrl,
             },
             template_params: values.body,
             content_text: renderedBody,
@@ -977,17 +966,26 @@ export function MessageThread({
           toast.error(t("sendTemplateFailed", { reason }));
           onUpdateMessage(tempId, { status: "failed" });
           onMessageActivityFailed(optimisticMsg);
+          // A 4xx was refused before Meta: the staged photo was never used.
+          // A 5xx may have reached Meta (uncertain) — keep the object, never retry.
+          if (values.headerMediaPath && res.status >= 400 && res.status < 500) {
+            void deleteAccountMedia(CHAT_MEDIA_BUCKET, values.headerMediaPath).catch(() => {});
+          }
           return;
         }
 
         onMessageActivityConfirmed(tempId);
         onUpdateMessage(tempId, { status: "sent" });
       } catch (err) {
+        // Network-level failure: the request may or may not have reached
+        // Meta. No automatic retry; the agent must check the thread first.
         console.error("Failed to send template:", err);
         const reason = err instanceof Error ? err.message : "network error";
         toast.error(t("sendTemplateFailed", { reason }));
         onUpdateMessage(tempId, { status: "failed" });
         onMessageActivityFailed(optimisticMsg);
+      } finally {
+        templateSendsInFlight.current.delete(flightKey);
       }
     },
     [conversation, addOwnOptimisticMessage, onMessageActivityConfirmed, onMessageActivityFailed, onUpdateMessage],
@@ -1211,7 +1209,8 @@ export function MessageThread({
           </Badge>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <CallingPanel conversation={conversation} contact={contact} />
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
               smaller laptops; this lets agents reclaim it when they just

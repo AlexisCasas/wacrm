@@ -1,0 +1,997 @@
+{
+  "schema": 1,
+  "release": {
+    "branch": "release/pr01-pr06-prod-integration",
+    "production_source_commit": "fa9066ecb0f9a7e3b851ba48d231eadad69673e5",
+    "production_source_tree": "cdb0380dba0ac647363c30309281151184978dda",
+    "production_image": "wacrm-app:clear-fields-manual-flow-fa9066ec (sha256:e866ae8126b78f62b6250c85eeffdeed06453bc62ea08daa0e18583d173ac23e)",
+    "pr06_tag": "pr06-complete-local",
+    "pr06_sha": "9664306c967d9df49e7950a57bd002a748a7105e",
+    "checksum": "sha256 of the migration file with LF line endings (the content of `git show` / `git archive`; the same convention as production .applied records)",
+    "ledger": "production has no supabase_migrations.schema_migrations; the record is one .applied file per migration in /opt/backups/wacrm/migrations-applied"
+  },
+  "historical_main_max": "20261125000000",
+  "historical_main_note": "every version <= historical_main_max is origin/main history (in the production source tree); production applied them without a ledger",
+  "production_baseline": [
+    {
+      "version": "20261121000000",
+      "name": "order_logistics_foundation",
+      "file": "20261121000000_order_logistics_foundation.sql",
+      "sha256": "c4371fbd96a9012d872a0ba87c290c216edf3de80bd6c2821743984d8cc4371b",
+      "recorded_in_applied": false,
+      "applied_at_utc": null,
+      "evidence": "ledger-less: objects present in the production schema (order_integration_settings.logistics_mvp_enabled)",
+      "source": "origin/main"
+    },
+    {
+      "version": "20261125000000",
+      "name": "whatsapp_inbound_dispatch_ledger",
+      "file": "20261125000000_whatsapp_inbound_dispatch_ledger.sql",
+      "sha256": "96f5b8d1252ffebfe05f36cca071a3fbcbaf4e17fe500711482ec36ec15b1b8b",
+      "recorded_in_applied": false,
+      "applied_at_utc": null,
+      "evidence": "ledger-less: public.inbound_dispatch_ledger present (verified read-only 2026-11-19)",
+      "source": "origin/main"
+    },
+    {
+      "version": "20261126000000",
+      "name": "contacts_name_locked",
+      "file": "20261126000000_contacts_name_locked.sql",
+      "sha256": "fa2ed3a147ddbd47ebe1c7b51723c028f0e651f9d119100f6990b75635aac8ae",
+      "recorded_in_applied": true,
+      "applied_at_utc": "2026-11-18T22:23:18Z",
+      "applied_record": "/opt/backups/wacrm/migrations-applied/20261126000000_contacts_name_locked.applied",
+      "source": "fix/contact-name-lock-03-20261118 (main d31bf1e)"
+    },
+    {
+      "version": "20261127000000",
+      "name": "contact_deletion_controls",
+      "file": "20261127000000_contact_deletion_controls.sql",
+      "sha256": "c90573bcb86fa9091a1d612ed339b23a1e3891fac4abf7436103168a131d6cdd",
+      "recorded_in_applied": true,
+      "applied_at_utc": "2026-11-19T00:06:17Z",
+      "applied_record": "/opt/backups/wacrm/migrations-applied/20261127000000_contact_deletion_controls.applied",
+      "source": "fix/contact-deletion-controls-04-20261119 (main 758413f, PR #133)"
+    }
+  ],
+  "reserved_external": [
+    {
+      "version": "20261127000001",
+      "name": "whatsapp_calling_backend",
+      "branch": "feat/whatsapp-calling-call02-shadow (not deployed, not in the production image)"
+    },
+    {
+      "version": "20261128000000",
+      "name": "whatsapp_calls_shadow",
+      "branch": "feat/whatsapp-calling-call02-shadow (not deployed)"
+    },
+    {
+      "version": "20261129000000",
+      "name": "whatsapp_calling_sessions_permissions",
+      "branch": "origin branch (not deployed)"
+    }
+  ],
+  "integrated_external": [
+    {
+      "version": "20261129000000",
+      "file": "20261129000000_whatsapp_calling_sessions_permissions.sql",
+      "sha256": "0cb6d2a88ccd58233a3887f7f10a7a4c9145e5f98e15172e0e6ba3308032dd77",
+      "source": "WhatsApp Calling RC2 / PR #151",
+      "execution_policy": "separate verified migration gate; not part of PR-02..PR-06 ledger plan"
+    },
+    {
+      "version": "20261130000000",
+      "file": "20261130000000_whatsapp_calling_agent_attribution.sql",
+      "sha256": "2cd502451d7a20eb4535625b9afc73d117161041324f9a3a9040f0bd0d10c3b6",
+      "source": "WhatsApp Calling RC2 / PR #151",
+      "execution_policy": "separate verified migration gate; not part of PR-02..PR-06 ledger plan"
+    },
+    {
+      "version": "20261130000001",
+      "file": "20261130000001_whatsapp_calling_signaling.sql",
+      "sha256": "43c02ec1e8f4af36130ea7d148055d3c7750fbecc9b3eacc6c6bda97982b2556",
+      "source": "WhatsApp Calling RC2 / PR #151",
+      "execution_policy": "separate verified migration gate; not part of PR-02..PR-06 ledger plan"
+    },
+    {
+      "version": "20261130000002",
+      "file": "20261130000002_whatsapp_call_claim_no_reclaim_after_accept.sql",
+      "sha256": "2ea69cb856baddb6579443b6121af81e550a4cab7018f5e240c72a1b1f4d4373",
+      "source": "WhatsApp Calling RC2 / PR #151",
+      "execution_policy": "separate verified migration gate; not part of PR-02..PR-06 ledger plan"
+    },
+    {
+      "version": "20261130000003",
+      "file": "20261130000003_whatsapp_calling_inbound_association_lifecycle.sql",
+      "sha256": "7b2d467ea75213587c94b0a9ce848d81c2a034f14ff3420188a19ccac2627dff",
+      "source": "WhatsApp Calling RC2 / PR #151",
+      "execution_policy": "separate verified migration gate; not part of PR-02..PR-06 ledger plan"
+    },
+    {
+      "version": "20261130000004",
+      "file": "20261130000004_whatsapp_calling_authoritative_timing.sql",
+      "sha256": "81ac02d808d132cb8835db71812031e66ccd090360258d1ea69fdcbdcd16de32",
+      "source": "WhatsApp Calling RC2 / PR #151",
+      "execution_policy": "separate verified migration gate; not part of PR-02..PR-06 ledger plan"
+    },
+    {
+      "version": "20261201000000",
+      "file": "20261201000000_whatsapp_call_terminal_reservation.sql",
+      "sha256": "770c9c65027073d1186b4518683eda484934e523b7a99c14f28b0290f23f9753",
+      "source": "WhatsApp Calling RC2 / PR #151",
+      "execution_policy": "separate verified migration gate; not part of PR-02..PR-06 ledger plan"
+    },
+    {
+      "version": "20261201000001",
+      "file": "20261201000001_whatsapp_call_signal_fencing.sql",
+      "sha256": "c26639b310af7384d61ae50194306240ad1e7a9a70fb0eb586067ee514fef861",
+      "source": "WhatsApp Calling RC2 / PR #151",
+      "execution_policy": "separate verified migration gate; not part of PR-02..PR-06 ledger plan"
+    }
+  ],
+  "release_migrations": [
+    {
+      "order": 1,
+      "old_version": "20261126000000",
+      "old_file": "20261126000000_operational_role_supervisor_delegation.sql",
+      "new_version": "20261204000000",
+      "new_file": "20261204000000_operational_role_supervisor_delegation.sql",
+      "sha256": "5d267dfeca4cc478a56f4fdc75396c8930b5be55631af752f845652db150648e",
+      "depends_on": [
+        "20261121000000_order_logistics_foundation"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 2,
+      "old_version": "20261127000000",
+      "old_file": "20261127000000_conversation_handoff_rls.sql",
+      "new_version": "20261204000001",
+      "new_file": "20261204000001_conversation_handoff_rls.sql",
+      "sha256": "25e8ac97842982b7c9aac123c85a1a0f3b01b7415eee752feafcf9429333d36a",
+      "depends_on": [
+        "order 1"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 3,
+      "old_version": "20261128000000",
+      "old_file": "20261128000000_conversation_routing.sql",
+      "new_version": "20261204000002",
+      "new_file": "20261204000002_conversation_routing.sql",
+      "sha256": "931ad2b6597b8995c89c2d435fc7b35f12bbdccb6d4643571dad58fe43ffa298",
+      "depends_on": [
+        "order 2"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 4,
+      "old_version": "20261129000000",
+      "old_file": "20261129000000_order_logistics_model.sql",
+      "new_version": "20261204000003",
+      "new_file": "20261204000003_order_logistics_model.sql",
+      "sha256": "5cbfd5fb05edac564833dc806e74c76f204d1ff93b735b0541e9dd77849e9a43",
+      "depends_on": [
+        "order 3 (conversation_routing)",
+        "order_confirmations"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 5,
+      "old_version": "20261129000001",
+      "old_file": "20261129000001_order_logistics_security_rpcs.sql",
+      "new_version": "20261204000004",
+      "new_file": "20261204000004_order_logistics_security_rpcs.sql",
+      "sha256": "63ed2f600a3800e3eff3d6aa35e42a365bc2cff0b5c0b3886fa92fcd8fd82198",
+      "depends_on": [
+        "order 4"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 6,
+      "old_version": "20261129000002",
+      "old_file": "20261129000002_order_docs_storage.sql",
+      "new_version": "20261204000005",
+      "new_file": "20261204000005_order_docs_storage.sql",
+      "sha256": "abd289778649cd174cb6d1ea2505dc5764566f0bd2128cf7eb613cbef31216ac",
+      "depends_on": [
+        "order 4"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 7,
+      "old_version": "20261129000003",
+      "old_file": "20261129000003_order_evidence_rpc.sql",
+      "new_version": "20261204000006",
+      "new_file": "20261204000006_order_evidence_rpc.sql",
+      "sha256": "be0d778c20f77bc522ff3c5ddb906229a4273d7f777c3e854379a0d4fbb9c1dc",
+      "depends_on": [
+        "order 4",
+        "order 5"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 8,
+      "old_version": "20261129000004",
+      "old_file": "20261129000004_order_template_dispatch_rpcs.sql",
+      "new_version": "20261204000007",
+      "new_file": "20261204000007_order_template_dispatch_rpcs.sql",
+      "sha256": "3c579e84ae7ef4f7f3caf533ad0d9693e0333143f48428bfdf2811bae665f32a",
+      "depends_on": [
+        "order 4"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 9,
+      "old_version": "20261129000005",
+      "old_file": "20261129000005_order_evidence_upload.sql",
+      "new_version": "20261204000008",
+      "new_file": "20261204000008_order_evidence_upload.sql",
+      "sha256": "871fdcbc67e174abe9e6a23a375c5319351a1cb92bd85662be46e36fad007591",
+      "depends_on": [
+        "order 4",
+        "order 5"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 10,
+      "old_version": "20261130000000",
+      "old_file": "20261130000000_order_shipment_settings.sql",
+      "new_version": "20261204000009",
+      "new_file": "20261204000009_order_shipment_settings.sql",
+      "sha256": "cbf573a33790397262ecd1dd2852b1cc055a2df101189f0399f71ac82361d7e7",
+      "depends_on": [
+        "order_confirmations",
+        "order_logistics (order 4)"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 11,
+      "old_version": "20261130000001",
+      "old_file": "20261130000001_order_shipments_model.sql",
+      "new_version": "20261204000010",
+      "new_file": "20261204000010_order_shipments_model.sql",
+      "sha256": "82441398281ec91c0c61750d4abad317c6f4b0c718a55d24e4daf483cb0bb728",
+      "depends_on": [
+        "order 10"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 12,
+      "old_version": "20261130000002",
+      "old_file": "20261130000002_order_shipments_rpcs.sql",
+      "new_version": "20261204000011",
+      "new_file": "20261204000011_order_shipments_rpcs.sql",
+      "sha256": "723f3e5d8e407b89bc72901d8f4878aef7f969c0ddb921654c5ca74119b55452",
+      "depends_on": [
+        "order 11",
+        "notifications (027)"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 13,
+      "old_version": "20261130000003",
+      "old_file": "20261130000003_notifications_shipment_alert.sql",
+      "new_version": "20261204000012",
+      "new_file": "20261204000012_notifications_shipment_alert.sql",
+      "sha256": "e1d6f0e2958b194215b04b2f0b5a3e657b110c70fe5b072737ed732fde921a58",
+      "depends_on": [
+        "order 11"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 14,
+      "old_version": "20261130000004",
+      "old_file": "20261130000004_order_shipment_alert_rpcs.sql",
+      "new_version": "20261204000013",
+      "new_file": "20261204000013_order_shipment_alert_rpcs.sql",
+      "sha256": "82755a4c2c7a88df60cfeb29eab85c993d6581be83d871d1990b7a3517f7a638",
+      "depends_on": [
+        "order 11"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 15,
+      "old_version": "20261201000000",
+      "old_file": "20261201000000_shipment_pickup_state.sql",
+      "new_version": "20261204000014",
+      "new_file": "20261204000014_shipment_pickup_state.sql",
+      "sha256": "14ee056691c7d5b6b5995a8d98e0b1d0c1486bca7c58caf67a32f8fa4af76635",
+      "depends_on": [
+        "order 15 (shipment_pickup_state)",
+        "order 12"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 16,
+      "old_version": "20261201000001",
+      "old_file": "20261201000001_shipment_customer_message.sql",
+      "new_version": "20261204000015",
+      "new_file": "20261204000015_shipment_customer_message.sql",
+      "sha256": "b0490dea744f8563e8d8887021d8ea2fd9b2ac51905cfbaeea69e428d187b931",
+      "depends_on": [
+        "order 15",
+        "order 14 (settings columns)"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 17,
+      "old_version": "20261201000002",
+      "old_file": "20261201000002_shipment_abandonment.sql",
+      "new_version": "20261204000016",
+      "new_file": "20261204000016_shipment_abandonment.sql",
+      "sha256": "72926f399b7cb5608172d49d602eac21bf302b2b5bf1cc086be8b299cd89ef7b",
+      "depends_on": [
+        "order 14",
+        "order 3 (conversation_routing)"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 18,
+      "old_version": "20261202000000",
+      "old_file": "20261202000000_order_finalization_routing_return.sql",
+      "new_version": "20261204000017",
+      "new_file": "20261204000017_order_finalization_routing_return.sql",
+      "sha256": "254ab0e76bda0fb699581cc33897bf45ed6741e4d0be2004d6e4707bbd105d8d",
+      "depends_on": [
+        "order 3",
+        "order 11",
+        "order 17"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 19,
+      "old_version": "20261203000000",
+      "old_file": "20261203000000_order_payments_model.sql",
+      "new_version": "20261204000018",
+      "new_file": "20261204000018_order_payments_model.sql",
+      "sha256": "35c5bb637db39a01d3c3742fdb9390593fe20de562fa51213f53b13e8374f0f4",
+      "depends_on": [
+        "order 4",
+        "order 3"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 20,
+      "old_version": "20261203000001",
+      "old_file": "20261203000001_order_payment_rpcs.sql",
+      "new_version": "20261204000019",
+      "new_file": "20261204000019_order_payment_rpcs.sql",
+      "sha256": "e24cc2a467f26c186e7fd628222df7474c1fe999f21ac65539b9fa1df556f76f",
+      "depends_on": [
+        "order 19"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 21,
+      "old_version": "20261203000002",
+      "old_file": "20261203000002_order_payment_proof.sql",
+      "new_version": "20261204000020",
+      "new_file": "20261204000020_order_payment_proof.sql",
+      "sha256": "7143f8c5332d3411229e0a4da02fd6e9292639916d58efdb1130e215b224522d",
+      "depends_on": [
+        "order 19",
+        "order 5"
+      ],
+      "status": "pending (not applied in production)"
+    },
+    {
+      "order": 22,
+      "old_version": "20261203000003",
+      "old_file": "20261203000003_order_finalization_pr06.sql",
+      "new_version": "20261204000021",
+      "new_file": "20261204000021_order_finalization_pr06.sql",
+      "sha256": "f12163db383eafe800341080508123159259adbd41278ff02118fa62b9dfbe42",
+      "depends_on": [
+        "order 18",
+        "order 21",
+        "order 11"
+      ],
+      "status": "pending (not applied in production)"
+    }
+  ],
+  "patch_migrations": [
+    {
+      "new_version": "20261205000000",
+      "new_file": "20261205000000_operational_role_assign_without_flag.sql",
+      "sha256": "39701160a569934a1a7e90da95b51b8546813098d12b9150e83b7f6a49c86a5e",
+      "depends_on": [
+        "20261204000000"
+      ],
+      "status": "pending",
+      "note": "post-release patch (fix/team-operational-role-ui): removes the logistics_mvp_enabled gate from set_member_operational_role so areas can be assigned before activation. Not part of the frozen 22-migration release."
+    },
+    {
+      "new_version": "20261205000001",
+      "new_file": "20261205000001_shipment_arrival_message.sql",
+      "sha256": "e2410eda011f40f3afb8b1e126d007255427d0f83c637f36b2016ceaa31b5d24",
+      "depends_on": [
+        "20261204000014",
+        "20261204000015"
+      ],
+      "status": "pending",
+      "note": "post-release patch (feat/meta-destination-arrival-message): immediate customer notice when a shipment first reaches En destino (new ledger kind destination_arrival_customer + trigger + arrival template settings). Inert unless destination_customer_message_enabled and an arrival template are configured."
+    },
+    {
+      "new_version": "20261205000002",
+      "new_file": "20261205000002_balance_templates_and_payment_instructions.sql",
+      "sha256": "7a707da4bfb2ea6501333e3bfa5d4ed687f08148b7df484200dca40088de8e07",
+      "depends_on": [
+        "20261204000003",
+        "20261204000009",
+        "20261204000018",
+        "20261205000001"
+      ],
+      "status": "pending",
+      "note": "P0 parity patch (feat/p0-parity-balance-voucher) unit 1: opt-in balance variants of the packaging / arrival templates (packaging_balance_template_*, arrival_balance_template_*) and the per-account customer_payment_instructions. Additive, nullable columns only; nothing loaded, nothing activated."
+    },
+    {
+      "new_version": "20261205000003",
+      "new_file": "20261205000003_shipment_voucher_message.sql",
+      "sha256": "83e18dad6baf232acf30ecd277ad07abdf7fe329f15a441810d5d5384276d2fb",
+      "depends_on": [
+        "20261204000003",
+        "20261204000009",
+        "20261204000010",
+        "20261205000001"
+      ],
+      "status": "pending",
+      "note": "P0 parity patch (feat/p0-parity-balance-voucher) unit 2: manual voucher notice (voucher_envio_shalom, UTILITY, header DOCUMENT) with its own ledger order_shipment_voucher_messages (one per guide), settings voucher_message_template_*, human-only retry/resolve RPCs. Additive; inert until destination_customer_message_enabled and a voucher template are configured."
+    },
+    {
+      "new_version": "20261205000004",
+      "new_file": "20261205000004_balance_trusted_since.sql",
+      "sha256": "f9bc8fb59e71e0b7ed17812a81d7c66e5f4fadf0a2519f3774a9b1f62527fde0",
+      "depends_on": [
+        "20261204000018"
+      ],
+      "status": "pending",
+      "note": "payment parity protection (feat/p0-parity-balance-voucher) unit 1: order_payment_settings.balance_trusted_since (NULL = OFF, fail-closed). Additive, one nullable column; no backfill."
+    },
+    {
+      "new_version": "20261205000005",
+      "new_file": "20261205000005_supervised_order_total_correction.sql",
+      "sha256": "c79fa7cfa01d4d5f8a9e07300466455fc49612381b6399d101b397ef1f0daefa",
+      "depends_on": [
+        "20261204000018",
+        "20261204000019",
+        "20261204000021"
+      ],
+      "status": "pending",
+      "note": "payment parity protection unit 2: supervisor-only, audited correction of a tracked order total. No backfill and no payment row is changed, created or deleted."
+    },
+    {
+      "new_version": "20261205000007",
+      "new_file": "20261205000007_inbox_phone_progressive_search.sql",
+      "sha256": "dd5dc9dd8a9957572705e92f5c6812ec2afdad2fc823cb947bbc5afce47167e7",
+      "depends_on": [
+        "001",
+        "20261101000000"
+      ],
+      "status": "pending",
+      "note": "Inbox phone search patch: exact indexed contact lookup plus progressive confirmed-order phone lookup; account-scoped SECURITY INVOKER RPCs, with broad search only as fallback."
+    },
+    {
+      "new_version": "20261205000008",
+      "new_file": "20261205000008_order_customer_templates.sql",
+      "sha256": "858cdb4221433b355d3e63a68a07bcc44e3cd06bbe4626a9e6b46facbad007d5",
+      "depends_on": [
+        "20261101000000",
+        "20261204000003"
+      ],
+      "status": "pending",
+      "note": "Manual customer communications from a validated voucher: order summary + voucher image, with a dedicated dispatch ledger. Additive and inert until per-account Meta template names/languages are configured."
+    },
+    {
+      "new_version": "20261206000000",
+      "new_file": "20261206000000_order_edit_and_cancellation.sql",
+      "sha256": "77d561e04cc492f4f0da59bfa96cf879b5d9fa9bcadca391f059ed4b33135a07",
+      "depends_on": [
+        "20261204000018",
+        "20261204000019",
+        "20261205000005"
+      ],
+      "status": "pending",
+      "note": "autonomous operation: edit_order_confirmation + cancel_order_confirmation (supervised, audited), order_edits/order_cancellations append-only audits, cancellation guards on child tables. Additive; validated on an isolated restore of the 2026-11-24T15:24Z production dump."
+    },
+    {
+      "new_version": "20261206000001",
+      "new_file": "20261206000001_order_item_type.sql",
+      "sha256": "8574f7f8c6d28b97f916cda116da237bac7f7b99170e2c364b41f652055a05d3",
+      "depends_on": [
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Logistics Inbox: adds item_type to confirmed order lines (product/accessory), preserves existing rows as products and extends edit_order_confirmation; both types contribute to the order total. Manifest registration only; runtime application must be verified separately."
+    },
+    {
+      "new_version": "20261206000002",
+      "new_file": "20261206000002_order_state_filters.sql",
+      "sha256": "038de7e8e83c108eda3277e008113f77119118868d16de2866311d666dba8a5f",
+      "depends_on": [
+        "20261204000004",
+        "20261204000003",
+        "20261204000010",
+        "20261204000018",
+        "20261206000001"
+      ],
+      "status": "pending",
+      "note": "States and collections read models for Confirmed Orders and authorized Logistics/Supervisor Inbox. Additive SECURITY INVOKER functions; no table or data changes, no historical backfill; requires separate QA and production deployment approval."
+    },
+    {
+      "new_version": "20261207000000",
+      "new_file": "20261207000000_confirmed_orders_visibility_cutoff.sql",
+      "sha256": "13875f963d40e741ba7dbb2816700f414672e2befe735ad6432482fcf8336f44",
+      "depends_on": [
+        "20261101000000"
+      ],
+      "status": "pending",
+      "note": "Confirmed-orders list only: nullable account-scoped historical visible-from cutoff, NULL by default. No order deletion or data changes; activation only after verifying Inkaclick account and date."
+    },
+    {
+      "new_version": "20261207000001",
+      "new_file": "20261207000001_confirmed_order_list_exclusions.sql",
+      "sha256": "952ac8c43ad6415c67a6db982fc81c34d2d737768a4764007aa0c21c063bfd76",
+      "depends_on": [
+        "20261101000000",
+        "20261206000000",
+        "20261206000002"
+      ],
+      "status": "pending",
+      "note": "ORD-CANCEL-UI-01: new table of orders hidden from the Confirmed Orders list only, plus the same exclusion inside confirmed_orders_by_ui_status. No data change. Apply BEFORE the app that reads it; requires separate production approval."
+    },
+    {
+      "new_version": "20261207000002",
+      "new_file": "20261207000002_processed_requires_voucher_notice.sql",
+      "sha256": "5015ee8be8b30a2032acbe85216037e00cb3e9b2273fa7caaf4cb36db09e5359",
+      "depends_on": [
+        "20261205000008",
+        "20261206000002",
+        "20261207000001"
+      ],
+      "status": "pending",
+      "note": "Processed requires a validated voucher AND the customer voucher template sent for it; the carrier's at-origin alone no longer counts. Mapping and read-model functions only: no table, data or trigger change. Apply BEFORE the app; separate production approval."
+    },
+    {
+      "new_version": "20261208000000",
+      "new_file": "20261208000000_logistics_incidents.sql",
+      "sha256": "72e070d8bd615b5a5339b4fd84bfc82557256d1772efd27fd4ea10d730e90688",
+      "depends_on": [
+        "20261101000000",
+        "20261105000000",
+        "20261121000000",
+        "20261204000003",
+        "20261204000004",
+        "20261204000010",
+        "20261204000018"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01A: logistics incidents (catalogue AUD-01..14, per-account switch OFF by default, incidents, append-only history and evidence, management RPCs). Additive only; no existing object or row changes. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261209000000",
+      "new_file": "20261209000000_logistics_incident_detection.sql",
+      "sha256": "77b8ee7f90d060ef1d67ddda5bf88732cea5d90a5a3f456de23cc80619997148",
+      "depends_on": [
+        "20261208000000"
+      ],
+      "status": "pending (NOT applied in production)",
+      "note": "Fase 3 F3-01B: additive OFF-by-default incident detection, five explicitly controlled rules, no cron, triggers or activation. Requires isolated QA and explicit separate production approval. This is an inventory record only; never deploy or apply automatically."
+    },
+    {
+      "new_version": "20261210000000",
+      "new_file": "20261210000000_logistics_detection_hardening.sql",
+      "sha256": "5c33f965fb373e3dcaff639a1ec89b3663b11833eb7db27b188fa9ae069c084c",
+      "depends_on": [
+        "20261209000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-01B.1: detection hardening (one evaluation per run, in-progress is not solved, history on new instances). The partial indexes moved to 20261210000001. No rule switch changes. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261210000001",
+      "new_file": "20261210000001_logistics_detection_indexes.sql",
+      "sha256": "5a2bb566df68e4d5a9fbd9472cf42eadc0e5362afab5fc03c682c3193e6c99ad",
+      "depends_on": [
+        "20261204000007",
+        "20261204000004",
+        "20261210000000"
+      ],
+      "status": "pending",
+      "execution_policy": "NO transaction: apply with autocommit (not psql -1); then run supabase/ci/logistics-detection-indexes-check.sql",
+      "note": "Fase 3 F3-01B.1: five partial indexes built CONCURRENTLY (no write lock). Table sizes in production are NOT measured. Requires separate production approval and an apply procedure that does not wrap the file in a transaction."
+    },
+    {
+      "new_version": "20261211000000",
+      "new_file": "20261211000000_shalom_no_pickup_detection.sql",
+      "sha256": "6095f19f028808f19a3b01d9ad5636c1f124b4205ee0b1f7a95dc910257c6dc5",
+      "depends_on": [
+        "20261204000011",
+        "20261204000013",
+        "20261204000015",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02A: first Shalom arrival history (captured by a new AFTER trigger on order_shipments as soon as it is applied, with backfill; ONLY class 22/23 errors of the arrival insert are isolated and recorded in order_shipment_arrival_capture_failures, everything else aborts as before; repair_arrival_captures retries) and AUD-10 no-pickup detection (off by default, day criterion unset, explicit service-role call only; no notification, message, cron or route). Requires green disposable-PostgreSQL CI, verification of the real Shalom date format and separate production approval."
+    },
+    {
+      "new_version": "20261212000000",
+      "new_file": "20261212000000_shalom_pickup_advisor_notice.sql",
+      "sha256": "c43898daa9c71a744805e9f6d77cc1369bad6b1565466544e4d665f80bcb8e10",
+      "depends_on": [
+        "20261204000009",
+        "20261204000012",
+        "20261211000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-02B: internal no-pickup notice to the commercial advisor (own switch off, explicit service-role call only; no WhatsApp, cron, route or new access). Widens notifications_type_check (brief ACCESS EXCLUSIVE lock on notifications). Requires green disposable-PostgreSQL CI and separate production approval. Constraints added NOT VALID; validated by 20261212000001."
+    },
+    {
+      "new_version": "20261212000001",
+      "new_file": "20261212000001_shalom_pickup_advisor_validate.sql",
+      "sha256": "1a45a22178e50e3950508bd2c575c0de85fe3b9962e308c661f183e9bafa7af0",
+      "depends_on": [
+        "20261212000000"
+      ],
+      "status": "pending",
+      "execution_policy": "own transaction, separate from 20261212000000",
+      "note": "Fase 3 F3-02B: VALIDATE CONSTRAINT of the two notifications constraints (does not block writes). Production row counts of notifications NOT measured."
+    },
+    {
+      "new_version": "20261213000000",
+      "new_file": "20261213000000_late_cancellation_requests.sql",
+      "sha256": "f3029596e388469a9fe962d4fe9843d93e9060ec2a4e4d59786a7c2a053f8c98",
+      "depends_on": [
+        "20261204000009",
+        "20261204000021",
+        "20261206000000",
+        "20261208000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-03A: register a late-cancellation request and open its AUD-12 incident (off by default, service-role only; no route, cron, cancellation, money or message). Resolution is F3-03B (D03, D05). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261214000000",
+      "new_file": "20261214000000_recovery_candidates.sql",
+      "sha256": "0c9ebe0bda3fdb15295bac565758740a9514f6ed4f66a2336655183d1f9f4922",
+      "depends_on": [
+        "20261204000009",
+        "20261204000010",
+        "20261204000018",
+        "20261206000000",
+        "20261208000000",
+        "20261211000000",
+        "20261213000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-04A: identify orders for internal REVIEW as potential recovery/resale candidates (off by default, service-role only; no route, cron, reservation, resale, refund or message; a candidate is NOT a resellable product, there is no inventory). Needs D03, D04, D05 and D13 before anything further. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261215000000",
+      "new_file": "20261215000000_manual_delivery_cancelled_guard.sql",
+      "sha256": "0e9529fe71a305036d0c0ae26b07f33c52957ef0a16bc349fed155fd1c264f31",
+      "depends_on": [
+        "20261204000021",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.1 (R3): mark_order_delivered_manual refuses a cancelled order with order_cancelled, under the lock the cancellation takes; the function is otherwise byte for byte the one of 20261204000021 (no payment, cancellation or approval rule changes). Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261216000000",
+      "new_file": "20261216000000_cancelled_order_dispatch_voucher_guards.sql",
+      "sha256": "a35a50a9428367c912a96b010fa362bcbbb5d82ebd477ddfb8d29507334dbb7f",
+      "depends_on": [
+        "20261204000004",
+        "20261204000007",
+        "20261204000019",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.3 (R6a-R6d): begin_template_dispatch, mark_template_dispatch_sending and review_order_document refuse a cancelled order with order_cancelled, under the lock the cancellation takes; each function is otherwise byte for byte its original. R6e (a send already in flight when the cancellation arrives) is NOT in this file. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261217000000",
+      "new_file": "20261217000000_record_sent_after_cancellation.sql",
+      "sha256": "783bae408fc46ff549b60b1654609c0a324092dff6de4a0999ac3a8fc371e686",
+      "depends_on": [
+        "20261204000007",
+        "20261204000019",
+        "20261206000000",
+        "20261216000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.4 (R6e): finish_template_dispatch and resolve_template_dispatch record a send that already left (sent, wamid, message id, history) when the order was cancelled meanwhile, WITHOUT completing the packaging or touching the order; each function is otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261218000000",
+      "new_file": "20261218000000_associate_voucher_cancelled_guard.sql",
+      "sha256": "659368a55d824e45b63a595f9e7a2b9a6ddfa6fe518093ce8dca824a8ffe360d",
+      "depends_on": [
+        "20261204000004",
+        "20261204000019",
+        "20261206000000",
+        "20261216000000"
+      ],
+      "status": "pending",
+      "note": "Fase 3 F3-05B.6: associate_order_document refuses (order_cancelled) a cancelled target OR source order, takes both per-order payments locks in ascending uuid order before the logistics lock and re-reads the document under the locks (stale); otherwise byte for byte its original. Requires green disposable-PostgreSQL CI and separate production approval."
+    },
+    {
+      "new_version": "20261219000000",
+      "new_file": "20261219000000_order_voucher_drafts.sql",
+      "sha256": "5be68f954748f0bc2f3c6e6222801ec4195beef7c28cecab30b3130da2493bf8",
+      "depends_on": [
+        "20261204000003",
+        "20261204000004",
+        "20261204000008",
+        "20261206000000"
+      ],
+      "status": "pending",
+      "note": "VOUCHER-DRAFTS-01: draft/discarded voucher states, 3 service_role RPCs, guard rules, audit event types (rebuilt from the current vocabulary). Additive; no row is rewritten; existing voucher RPCs untouched. Apply BEFORE the app that reads it; requires separate production approval. NOT applied anywhere."
+    },
+    {
+      "new_version": "20261220000000",
+      "new_file": "20261220000000_shalom_auto_register_validated_voucher.sql",
+      "sha256": "32d4e95f42009f421b24cb1deb9d54827a365652916e18d55e20de17d7dd7855",
+      "depends_on": [
+        "20261204000004",
+        "20261204000009",
+        "20261204000010",
+        "20261204000011",
+        "20261204000013",
+        "20261204000015",
+        "20261204000016",
+        "20261204000021",
+        "20261205000001",
+        "20261205000003",
+        "20261206000000",
+        "20261207000001",
+        "20261219000000"
+      ],
+      "status": "pending",
+      "note": "WACRM-SHALOM-H1: a validated Shalom voucher registers its tracking guide automatically, reversible suspension of questioned guides, shared duplicate-guide rule. Switch OFF by default. Redefines the 4 set-based message/alert jobs with one suspended_at condition. Not authorized for deployment before H2."
+    },
+    {
+      "new_version": "20261220000001",
+      "new_file": "20261220000001_shalom_provider_circuit.sql",
+      "sha256": "972a677fd1b65f7f0ecc91519fded697e0ce6d3f6f946f5fa69d14033ee903c9",
+      "depends_on": [
+        "20261220000000"
+      ],
+      "status": "pending",
+      "note": "H2 provider-wide persistent circuit and fenced lease. Requires separate production approval."
+    },
+    {
+      "new_version": "20261223000000",
+      "new_file": "20261223000000_shalom_prioritize_due_tracking.sql",
+      "sha256": "79dc281fc0969cfa7020e531e186813db20cda058f3d45ac6b084244d4b26cdc",
+      "depends_on": [
+        "20261204000011",
+        "20261222000017"
+      ],
+      "status": "pending",
+      "note": "SHALOM-FIX-C: prioritize due transit and destination polls with a bounded age bonus. Production approval required."
+    },
+    {
+      "new_version": "20261223000001",
+      "new_file": "20261223000001_commercial_payment_pending.sql",
+      "sha256": "f83072c8fc76877b199a175b63fb5209b5f8a9cfd452705af8922f0b77d77f56",
+      "depends_on": [
+        "001",
+        "20261121000000"
+      ],
+      "status": "pending",
+      "note": "Commercial/Supervisor-only opt-in 24-hour badge after a successful Flow payment-method text send; additive read-only RLS, no existing data or order state changes. QA isolation and production approval required. Renumbered to 20261223000001 in combined Olva and Pago pendiente candidate to avoid collision with OLVA-FIX-01 evidence."
+    },
+    {
+      "new_version": "20261223000002",
+      "new_file": "20261223000002_inbox_confirmed_dni_exact_index.sql",
+      "sha256": "def664c33941293a5ff22bad0a876a22cbab79788c7e74973805eb5d47f00515",
+      "depends_on": [
+        "20261101000000"
+      ],
+      "status": "pending",
+      "note": "DNI lookup in Inbox: additive tenant+exact-DNI index for confirmed orders. No customer data exposure, schema rewrites or changes to existing queries. Deploy only after isolated regression and separate GO."
+    },
+    {
+      "new_version": "20270115000000",
+      "new_file": "20270115000000_shalom_voucher_replacement_staging.sql",
+      "sha256": "6a7b47fb5ac1a135ba7eb3266d3675fb4d21c9131af05c9c9956faea19e57f39",
+      "depends_on": [
+        "20261204000003",
+        "20261204000004",
+        "20261220000000",
+        "20261231000002"
+      ],
+      "status": "pending; QA only; not applied in production",
+      "note": "SHALOM-VR-02: independent table for replacement candidates and a service-role-only staging RPC, per-account flag OFF by default; no active voucher, logistics state, tracking, payments or messages altered. Requires new explicit production GO."
+    },
+    {
+      "new_version": "20270115000001",
+      "new_file": "20270115000001_shalom_voucher_replacement_review.sql",
+      "sha256": "1bf5d297b203f30c197af878d478d4fd47a533360cfdd06bb0bad255b62caf38",
+      "depends_on": [
+        "20270115000000"
+      ],
+      "status": "QA only, pending",
+      "note": "SHALOM-VR-03: manual guide/destination review and logical candidate withdrawal with append-only events. Does not activate replacement, alter the original validated voucher, order status, tracking, payments or Meta messages. Per-account flag OFF by default; needs explicit GO."
+    },
+    {
+      "new_version": "20270115000002",
+      "new_file": "20270115000002_shalom_voucher_replacement_activation.sql",
+      "sha256": "57d9baee2b61370134b676a1f161ffa46be886e1969c605c68dca3345ed799ca",
+      "depends_on": [
+        "20270115000001",
+        "20261220000000",
+        "20261227000000",
+        "20261207000002"
+      ],
+      "status": "QA only; activation server OFF; not applied in production",
+      "note": "SHALOM-VR-04: transactional promoted voucher and versioned guide with strict eligibility and same-destination precondition. Maintains Processado via ORIGINAL sent notice without fabricating V2 send, and narrowly exempts guarded voucher switch for packing/ready. Requires disposable DB regression and a separate production GO."
+    },
+    {
+      "new_version": "20270115000003",
+      "new_file": "20270115000003_shalom_voucher_destination_approval.sql",
+      "sha256": "9b3871c10ca88f3ac6685bf2ba4c62b7efcee2f79ab6cf9d4417abb2238bd1bb",
+      "depends_on": [
+        "20270115000002",
+        "20261206000000",
+        "20261204000019"
+      ],
+      "status": "QA only; disabled and not applied in production",
+      "note": "VR-05: supervisor-only, attested destination-change authorization; activation reuses existing edit_order_confirmation within voucher promotion transaction. Strict candidate/guide/version gates; order_edits audit and historic voucher preserved; per-account flag OFF by default. Separate GO required."
+    },
+    {
+      "new_version": "20270115000004",
+      "new_file": "20270115000004_shalom_voucher_send_race_guard.sql",
+      "sha256": "d28e05ac77e34913eb1d6468a9afc79f0649ccb243acd950aece377405918c8f",
+      "depends_on": [
+        "20261205000008",
+        "20261230000000",
+        "20270115000003"
+      ],
+      "status": "QA only; not applied to production; account flag OFF by default",
+      "note": "SHALOM-VR-06: additive BEFORE INSERT/UPDATE OF status guard for customer-template voucher/summary claim. Only opted-in replacement accounts: shares logistics advisory lock with V2 activation and rechecks current validated voucher. Rejects stale claims; preserves historical sent rows, current RPC bodies, dedicated owner and ACL."
+    },
+    {
+      "new_version": "20270115000005",
+      "new_file": "20270115000005_shalom_voucher_vr_audit_cascade_destination_length.sql",
+      "sha256": "28072ba3fd75b0c47878b755faa8c08d732454f7066c273549b8d61d80b58f0d",
+      "depends_on": [
+        "20261204000003",
+        "20270115000001",
+        "20270115000003"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-07 (QA-01): destination-authorization audit allows the cascade of its removed account/order only; reviewed destination limited to 150 like the order editor and the authorization."
+    },
+    {
+      "new_version": "20270115000006",
+      "new_file": "20270115000006_shalom_voucher_vr_keep_reviewed_dni.sql",
+      "sha256": "200abfcc4940acabba39a518f4cd07c67a448ffe7c4e93e6b55bdd724cd35768",
+      "depends_on": [
+        "20270115000003",
+        "20270115000005"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-08 (QA-01): activation keeps the DNI reviewed on the replaced voucher, so V2/V3 can be sent. Otherwise identical to the VR-05 function."
+    },
+    {
+      "new_version": "20270115000007",
+      "new_file": "20270115000007_shalom_voucher_vr_recipient_dni.sql",
+      "sha256": "0a8a1a6ee495f4373aa29134e784b079ca4ffa371dfaa553dbb2ded8167c6dd7",
+      "depends_on": [
+        "20261206000001",
+        "20270115000005",
+        "20270115000006"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-10 (QA-02): reviewed recipient DNI, Supervisor authorization when it changes, audited order edit."
+    },
+    {
+      "new_version": "20270115000008",
+      "new_file": "20270115000008_shalom_voucher_vr_payment_evidence_history.sql",
+      "sha256": "68e23eb999efa2702325aa43f03589a8edb3ca8fefd5b87ed2b94651afe69f1f",
+      "depends_on": [
+        "20261204000019",
+        "20270115000001"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-VR-11 (QA-02): a voucher superseded by a replacement stays usable as the evidence of the payment that already cites it."
+    },
+    {
+      "new_version": "20270115000009",
+      "new_file": "20270115000009_shalom_voucher_vr_financial_evidence_scope.sql",
+      "sha256": "e0d301a88e3b3a2e1f4ff5bf4104807434a7201d2639023b247e86ac038f9518",
+      "depends_on": [
+        "20261204000019",
+        "20270115000008"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "VR-12 QA-03: only existing historical payment may retain its superseded voucher evidence; reject new payment with superseded or VR-replacement vouchers."
+    },
+    {
+      "new_version": "20270115000010",
+      "new_file": "20270115000010_shalom_voucher_vr_correct_payment_alias.sql",
+      "sha256": "9cebf2058340969dc7f7093b979fd233e5da9b2fb6d003862121cd4e6bd93b43",
+      "depends_on": [
+        "20270115000009"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "VR-13 QA-03: fixes the alias collision of 000009 that broke every payment correction and the NULL-evidence bypass of its exception; apply both in one transaction."
+    },
+    {
+      "new_version": "20270120000000",
+      "new_file": "20270120000000_logistics_history_audit.sql",
+      "sha256": "da523a65ed5875b3e7f8a3fe129a85b85ead9f1fb7cc957b36ecf7a38d166353",
+      "depends_on": [
+        "20270107000000",
+        "20270115000010"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "F3 historical audit: additive; read-only classification, supervisor-authorised incorporation and follow-up that is OFF by default. Needs its own production approval; apply before the image that reads the board view."
+    },
+    {
+      "new_version": "20270121000000",
+      "new_file": "20270121000000_logistics_audit_exclude_balance.sql",
+      "sha256": "683cc035fe6b496a375eef9d48941f516597c70e9e9ba2d60b591fe76d36c857",
+      "depends_on": [
+        "20270120000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "Exclude AUD-14 from logistics audit and disable live AUD-14 for Keyler only; no payment changes or incident deletions."
+    },
+    {
+      "new_version": "20270126000000",
+      "new_file": "20270126000000_bsuid_logistics_notice.sql",
+      "sha256": "b0354ff096a7739354fd3fb85f7f5139fe0e40566432572ad82e5b3721e3e77b",
+      "depends_on": [
+        "20270121000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-P05: additive switch, per-message single-use authorization and check for BSUID logistics notices; inert until a row exists."
+    },
+    {
+      "new_version": "20270128000000",
+      "new_file": "20270128000000_fin08_historical_paid_at.sql",
+      "sha256": "20ca8560e031f05079ba795eb7cab6e2c37ea5024c90c7b8480e1e5aca10cbdd",
+      "depends_on": [
+        "20270126000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "FIN-08: nullable paid_at ONLY for source historical_formal_close (precision unknown), financial_origin, append-only audit, supervised per-order reconciliation (money only). Inert until a run is opened."
+    },
+    {
+      "new_version": "20270129000000",
+      "new_file": "20270129000000_closed_order_stops_tracking.sql",
+      "sha256": "b714dda94ffaf1691f758297b782395d8431f4bf1b2a4ca522dbd1a58062bfe1",
+      "depends_on": [
+        "20261229000000",
+        "20261223000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-LOAD-01: closing an order stops its Shalom tracking (trigger, reason admin_closed) and claim_shipment_polls skips closed orders. Closed orders leave the day-20/30 no-pickup detection by owner decision. No backfill."
+    }
+  ]
+}

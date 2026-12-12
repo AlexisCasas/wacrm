@@ -1,11 +1,14 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
+import { assertConversationOperationalAccess } from '@/lib/conversations/operational-access'
 import {
   checkRateLimit,
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
+import { markPaymentPendingForQuickReply } from '@/lib/inbox/quick-reply-payment-marker'
 import {
   sendMessageToConversation,
   validateSendMessageParams,
@@ -59,6 +62,7 @@ export async function POST(request: Request) {
       interactive_payload,
       reply_to_message_id,
       voice_note,
+      quick_reply_id,
     } = body
 
     if ((!conversationIdInput && !contact_id) || !message_type) {
@@ -97,6 +101,8 @@ export async function POST(request: Request) {
     let conversationId: string | null = null
 
     if (conversationIdInput) {
+      // Handoff gate (403 before anything else; RLS enforces the same rule on the read below).
+      await assertConversationOperationalAccess(supabase, accountId, String(conversationIdInput))
       const { data, error: convError } = await supabase
         .from('conversations')
         .select('id')
@@ -141,6 +147,7 @@ export async function POST(request: Request) {
         )
       }
       conversationId = resolved
+      await assertConversationOperationalAccess(supabase, accountId, resolved)
     }
 
     if (!conversationId) {
@@ -165,6 +172,7 @@ export async function POST(request: Request) {
         templateLanguage: template_language,
         templateParams: template_params,
         templateMessageParams: template_message_params,
+        requireTemplateImageHeader: true,
         interactivePayload: interactive_payload,
         replyToMessageId: reply_to_message_id,
         voiceNote: voice_note === true,
@@ -173,6 +181,13 @@ export async function POST(request: Request) {
         actor: { userId },
         senderId: userId,
       })
+
+      // POST-FIX-02: only after the send was CONFIRMED. Never throws and never changes the response.
+      if (quick_reply_id !== undefined) {
+        await markPaymentPendingForQuickReply(supabaseAdmin(), {
+          accountId, conversationId, quickReplyId: quick_reply_id, messageType: message_type, sentText: content_text,
+        })
+      }
 
       return NextResponse.json({
         success: true,

@@ -36,9 +36,10 @@ import {
 } from '@/lib/whatsapp/interactive';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
-import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';
+import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type LogisticsNoticeContext, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';
 import { isRecipientNotAllowedError } from '@/lib/whatsapp/phone-utils';
 import type { MessageTemplate } from '@/types';
+import { checkTemplateImageHeader } from '@/lib/whatsapp/template-image-header';
 import {
   resolveTemplateRow,
   templateBodyParams,
@@ -88,6 +89,13 @@ export interface SendMessageParams {
   templateParams?: string[];
   /** Structured template params (header/body/buttons). */
   templateMessageParams?: unknown;
+  /**
+   * Dashboard-only opt-in: when the template has an IMAGE header, the sender must
+   * supply a fresh account-owned photo (headerMediaUrl / headerMediaId). Refused
+   * BEFORE Meta is called. Flows, the public API and order automations leave this
+   * unset and keep their own media handling.
+   */
+  requireTemplateImageHeader?: boolean;
   /** Structured payload for `messageType === 'interactive'`. */
   interactivePayload?: InteractiveMessagePayload | null;
   replyToMessageId?: string | null;
@@ -106,6 +114,8 @@ export interface SendMessageParams {
    * public API, is `automated` (the default) and cannot reach a contact known only by a WhatsApp user id during the pilot.
    */
   origin?: SendOrigin;
+  /** Only for `origin: 'logistics_notice'`: the ledger row being sent. Set by the order sender, never from a request body. */
+  logisticsNotice?: LogisticsNoticeContext;
   /**
    * The signed-in person behind a `manual_reply`, set ONLY by the dashboard route from its `requireRole('agent')` context. Required for
    * a BSUID-only contact; ignored otherwise. Never read from a request body.
@@ -113,6 +123,12 @@ export interface SendMessageParams {
   actor?: ManualSendActor;
   /** Authenticated dashboard user who authored this manual send. */
   senderId?: string | null;
+  /**
+   * Whether this successful human-triggered send counts as "advisor replied"
+   * for unread purposes. Defaults to true only for manual_reply. Operational
+   * sends can keep manual_reply permissions while preserving unread state.
+   */
+  markConversationRead?: boolean;
 }
 
 export interface SendMessageResult {
@@ -285,12 +301,15 @@ export async function sendMessageToConversation(
     templateLanguage,
     templateParams,
     templateMessageParams,
+    requireTemplateImageHeader,
     interactivePayload,
     replyToMessageId,
     voiceNote,
     origin = 'automated',
     actor,
+    logisticsNotice,
     senderId,
+    markConversationRead = origin === 'manual_reply',
   } = params;
 
   if (!conversationId) {
@@ -353,6 +372,8 @@ export async function sendMessageToConversation(
       contentText,
       replyToMessageId,
       senderId,
+      origin,
+      markConversationRead,
     });
   }
 
@@ -365,10 +386,18 @@ export async function sendMessageToConversation(
     );
   }
 
+  // A logistics notice is ONLY a template send bound to the ledger row it carries (same template, same language, same conversation). Anything else
+  // is refused before a recipient is even resolved: the origin cannot be used to send a different message.
+  if (origin === 'logistics_notice') {
+    const ctx = logisticsNotice;
+    if (messageType !== 'template' || !ctx || ctx.templateName !== templateName || ctx.templateLanguage !== templateLanguage || ctx.conversationId !== conversationId) {
+      throw new SendMessageError('bsuid_send_blocked', 'A logistics notice must be the template of its own ledger row (bsuid_logistics_not_authorized).', 403);
+    }
+  }
   // A valid phone as before; otherwise the contact's BSUID (WhatsApp users who hide their number).
   let target: ResolvedTarget;
   try {
-    target = await resolveContactTarget(db, accountId, contact, { origin, actor });
+    target = await resolveContactTarget(db, accountId, contact, { origin, actor, logisticsNotice });
   } catch (err) {
     if (err instanceof BsuidSendBlockedError) {
       throw new SendMessageError('bsuid_send_blocked', `This contact can only be reached by a WhatsApp user id and sending to it is restricted (${err.code}).`, 403);
@@ -465,6 +494,16 @@ export async function sendMessageToConversation(
     }
     templateRow = resolved.row;
     sendLanguage = resolved.language;
+    if (requireTemplateImageHeader && templateRow) {
+      const check = checkTemplateImageHeader({
+        headerType: templateRow.header_type,
+        messageParams: templateMessageParams,
+        accountId,
+      });
+      if (!check.ok) {
+        throw new SendMessageError(check.code, check.message, 400);
+      }
+    }
   }
 
   const attempt = async (phone: WaTarget): Promise<string> => {
@@ -654,6 +693,7 @@ export async function sendMessageToConversation(
       // until they explicitly hit "Resume AI" — this send alone must not
       // hand it back to the bot.
       ai_handoff_summary: null,
+      ...(origin === 'manual_reply' && markConversationRead ? { unread_count: 0 } : {}),
     })
     .eq('id', conversationId);
 
@@ -704,6 +744,8 @@ interface ManyChatSendArgs {
   contentText?: string | null;
   replyToMessageId?: string | null;
   senderId?: string | null;
+  origin: SendOrigin;
+  markConversationRead: boolean;
 }
 
 async function sendViaManyChat(
@@ -711,7 +753,7 @@ async function sendViaManyChat(
   accountId: string,
   args: ManyChatSendArgs,
 ): Promise<SendMessageResult> {
-  const { conversationId, contactId, messageType, contentText, replyToMessageId } = args;
+  const { conversationId, contactId, messageType, contentText, replyToMessageId, origin, markConversationRead } = args;
 
   // No silent fallback to Meta for anything ManyChat can't carry yet —
   // a clear, typed rejection instead.
@@ -785,6 +827,7 @@ async function sendViaManyChat(
       // See the matching comment on the Meta path above: clear the
       // "needs human attention" marker only, never re-enable the bot.
       ai_handoff_summary: null,
+      ...(origin === 'manual_reply' && markConversationRead ? { unread_count: 0 } : {}),
     })
     .eq('id', conversationId);
 

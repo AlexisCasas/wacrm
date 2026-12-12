@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import type { MessageTemplate } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -19,15 +20,35 @@ import {
   ArrowLeft,
   ChevronRight,
   LayoutTemplate,
+  ImagePlus,
   Loader2,
+  X,
 } from "lucide-react";
 import { extractVariableIndices } from "@/lib/whatsapp/template-validators";
+import {
+  MEDIA_MAX_BYTES_BY_KIND,
+  deleteAccountMedia,
+  uploadAccountMedia,
+} from "@/lib/storage/upload-media";
+import { TEMPLATE_IMAGE_BUCKET as CHAT_MEDIA_BUCKET } from "@/lib/whatsapp/template-image-header";
+import { prepareCameraPhoto } from "@/lib/media/camera-photo";
 import { useTranslations } from "next-intl";
 
 export interface TemplateSendValues {
   body: string[];
   headerText?: string;
   buttonParams?: Record<number, string>;
+  /** IMAGE-header templates: public URL of the photo chosen for THIS send. */
+  headerMediaUrl?: string;
+  /** Storage path of that photo so the caller can discard it if the send fails. */
+  headerMediaPath?: string;
+}
+
+interface StagedPhoto {
+  url: string;
+  path: string;
+  name: string;
+  previewUrl: string;
 }
 
 interface TemplatePickerProps {
@@ -59,6 +80,7 @@ function collectVariableSlots(template: MessageTemplate): {
   bodyVars: number[];
   headerVarCount: number;
   urlButtonSlots: UrlButtonSlot[];
+  needsImage: boolean;
 } {
   const bodyVars = extractVariableIndices(template.body_text);
   const headerVarCount =
@@ -71,7 +93,12 @@ function collectVariableSlots(template: MessageTemplate): {
       urlButtonSlots.push({ index: i, text: b.text, url: b.url });
     }
   });
-  return { bodyVars, headerVarCount, urlButtonSlots };
+  return {
+    bodyVars,
+    headerVarCount,
+    urlButtonSlots,
+    needsImage: template.header_type === "image",
+  };
 }
 
 export function TemplatePicker({
@@ -87,6 +114,13 @@ export function TemplatePicker({
   const [params, setParams] = useState<string[]>([]);
   const [headerText, setHeaderText] = useState<string>("");
   const [buttonParams, setButtonParams] = useState<Record<number, string>>({});
+  const [photo, setPhoto] = useState<StagedPhoto | null>(null);
+  const [uploading, setUploading] = useState(false);
+  // Staged object that has not been handed to the sender yet; discarded on
+  // replace / back / close. Once confirmed, the send handler owns it.
+  const stagedPathRef = useRef<string | null>(null);
+  const confirmedRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -132,7 +166,65 @@ export function TemplatePicker({
     };
   }, [open]);
 
+  function discardStaged() {
+    const path = stagedPathRef.current;
+    stagedPathRef.current = null;
+    if (path) void deleteAccountMedia(CHAT_MEDIA_BUCKET, path).catch(() => {});
+    setPhoto((prev) => {
+      if (prev) URL.revokeObjectURL(prev.previewUrl);
+      return null;
+    });
+  }
+
+  async function handlePhotoPicked(file: File | undefined) {
+    if (!file || uploading) return;
+    if (file.size > 25 * 1024 * 1024) {
+      toast.error(t("photoTooLarge"));
+      return;
+    }
+    setUploading(true);
+    try {
+      const prepared = await prepareCameraPhoto(file);
+      if (!prepared.ok) {
+        toast.error(
+          prepared.reason === "unsupported_type"
+            ? t("photoUnsupported")
+            : prepared.reason === "too_large"
+              ? t("photoTooLarge")
+              : t("photoUnreadable"),
+        );
+        return;
+      }
+      if (prepared.file.size > MEDIA_MAX_BYTES_BY_KIND.image) {
+        toast.error(t("photoTooLarge"));
+        return;
+      }
+      const { publicUrl, path } = await uploadAccountMedia(
+        CHAT_MEDIA_BUCKET,
+        prepared.file,
+      );
+      discardStaged();
+      stagedPathRef.current = path;
+      setPhoto({
+        url: publicUrl,
+        path,
+        name: prepared.file.name,
+        previewUrl: URL.createObjectURL(prepared.file),
+      });
+    } catch (err) {
+      toast.error(
+        t("photoUploadFailed", {
+          reason: err instanceof Error ? err.message : "upload",
+        }),
+      );
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
   function resetSelection() {
+    if (!confirmedRef.current) discardStaged();
     setSelected(null);
     setParams([]);
     setHeaderText("");
@@ -141,6 +233,7 @@ export function TemplatePicker({
 
   function handleOpenChange(next: boolean) {
     if (!next) resetSelection();
+    if (next) confirmedRef.current = false;
     onOpenChange(next);
   }
 
@@ -149,12 +242,14 @@ export function TemplatePicker({
     const noInputsNeeded =
       slots.bodyVars.length === 0 &&
       slots.headerVarCount === 0 &&
-      slots.urlButtonSlots.length === 0;
+      slots.urlButtonSlots.length === 0 &&
+      !slots.needsImage;
     if (noInputsNeeded) {
       onSelect(template, { body: [] });
       handleOpenChange(false);
       return;
     }
+    confirmedRef.current = false;
     setSelected(template);
     setParams(new Array(slots.bodyVars.length).fill(""));
     setHeaderText("");
@@ -162,8 +257,17 @@ export function TemplatePicker({
   }
 
   function confirm() {
-    if (!selected) return;
+    // Single-flight: a double click must never produce two sends.
+    if (!selected || confirmedRef.current || uploading) return;
+    if (slots?.needsImage && !photo) return;
+    confirmedRef.current = true;
     const values: TemplateSendValues = { body: params };
+    if (slots?.needsImage && photo) {
+      values.headerMediaUrl = photo.url;
+      values.headerMediaPath = photo.path;
+      // Ownership of the staged object moves to the send handler.
+      stagedPathRef.current = null;
+    }
     if (headerText.trim()) values.headerText = headerText.trim();
     if (Object.keys(buttonParams).length > 0) {
       values.buttonParams = Object.fromEntries(
@@ -174,6 +278,14 @@ export function TemplatePicker({
     handleOpenChange(false);
   }
 
+  useEffect(
+    () => () => {
+      const path = stagedPathRef.current;
+      if (path) void deleteAccountMedia(CHAT_MEDIA_BUCKET, path).catch(() => {});
+    },
+    [],
+  );
+
   const slots = useMemo(
     () => (selected ? collectVariableSlots(selected) : null),
     [selected],
@@ -181,6 +293,8 @@ export function TemplatePicker({
   const canConfirm =
     !!selected &&
     !!slots &&
+    !uploading &&
+    (!slots.needsImage || !!photo) &&
     slots.bodyVars.every((_, i) => (params[i] ?? "").trim().length > 0) &&
     (slots.headerVarCount === 0 || headerText.trim().length > 0) &&
     slots.urlButtonSlots.every(
@@ -261,6 +375,58 @@ export function TemplatePicker({
                 </p>
               )}
             </div>
+            {slots?.needsImage && (
+              <div className="space-y-2">
+                <Label className="text-xs text-popover-foreground">
+                  {t("photoLabel")}
+                </Label>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                  className="hidden"
+                  data-testid="template-photo-input"
+                  onChange={(e) => void handlePhotoPicked(e.target.files?.[0])}
+                />
+                {photo ? (
+                  <div className="relative overflow-hidden rounded-md border border-border bg-background/50">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={photo.previewUrl}
+                      alt={t("photoPreviewAlt")}
+                      className="mx-auto max-h-56 object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={discardStaged}
+                      aria-label={t("photoRemove")}
+                      className="absolute right-1 top-1 rounded-full bg-background/80 p-1 hover:bg-background"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="border-border text-popover-foreground hover:bg-muted"
+                >
+                  {uploading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-4 w-4" />
+                  )}
+                  {photo ? t("photoChange") : t("photoChoose")}
+                </Button>
+                {!photo && !uploading && (
+                  <p className="text-[10px] text-muted-foreground">
+                    {t("photoRequiredHint")}
+                  </p>
+                )}
+              </div>
+            )}
             {slots && slots.headerVarCount > 0 && (
               <div className="space-y-1">
                 <Label className="text-xs text-popover-foreground">

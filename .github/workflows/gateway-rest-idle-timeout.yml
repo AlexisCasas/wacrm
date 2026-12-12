@@ -1,0 +1,58 @@
+name: Gateway rest idle timeout
+
+# Verifies the premise of ops/gateway/rest-503 off the production host: throwaway containers, one request per path, no secrets.
+on:
+  pull_request:
+    paths:
+      - 'ops/gateway/rest-503/**'
+      - '.github/workflows/gateway-rest-idle-timeout.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Who closes the idle upstream connection
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Same versions as production.
+      ENVOY_IMAGE: envoyproxy/envoy:v1.39.0
+      POSTGREST_IMAGE: postgrest/postgrest:v14.12
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Validate both probe configurations
+        run: |
+          for variant in baseline proposed; do
+            docker run --rm -v "$PWD/ops/gateway/rest-503/probe:/probe:ro" "$ENVOY_IMAGE" \
+              --mode validate -c "/probe/envoy-$variant.yaml"
+          done
+
+      - name: Start PostgreSQL, PostgREST and both gateways
+        run: |
+          docker network create probe
+          docker run -d --name db --network probe -e POSTGRES_PASSWORD=ci-only postgres:15-alpine
+          timeout 60 bash -c 'until docker exec db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+          docker run -d --name rest --network probe -p 3000:3000 \
+            -e PGRST_DB_URI=postgres://postgres:ci-only@db:5432/postgres \
+            -e PGRST_DB_ANON_ROLE=postgres -e PGRST_DB_SCHEMAS=public "$POSTGREST_IMAGE"
+          docker run -d --name baseline --network probe -p 8001:8000 -p 9001:9901 \
+            -v "$PWD/ops/gateway/rest-503/probe:/probe:ro" "$ENVOY_IMAGE" -c /probe/envoy-baseline.yaml
+          docker run -d --name proposed --network probe -p 8002:8000 -p 9002:9901 \
+            -v "$PWD/ops/gateway/rest-503/probe:/probe:ro" "$ENVOY_IMAGE" -c /probe/envoy-proposed.yaml
+          for port in 3000 8001 8002; do
+            curl --silent --fail --output /dev/null --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/"
+          done
+          # The readiness requests above opened upstream connections; restart the gateways so the probe counts only its own.
+          docker restart baseline proposed
+          for port in 9001 9002; do
+            curl --silent --fail --output /dev/null --retry 30 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$port/ready"
+          done
+
+      - name: Probe idle connections
+        run: python3 ops/gateway/rest-503/probe/idle_probe.py
+
+      - name: Container logs
+        if: failure()
+        run: for c in db rest baseline proposed; do echo "== $c"; docker logs --tail 40 "$c" || true; done

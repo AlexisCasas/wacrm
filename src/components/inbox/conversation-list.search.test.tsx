@@ -18,17 +18,46 @@ const h = vi.hoisted(() => ({
   orderPhones: [] as string[][],
   orderContactIds: [] as string[][],
   orderQueries: 0,
+  rpcWindows: [] as Array<{ p_account: string; p_phones: string[]; p_after: string | null; p_before: string | null; p_limit: number }>,
+  rpcRows: [] as Array<Array<{ contact_id: string | null }>>,
+  contactRpcRows: [] as Array<{ contact_id: string | null }>,
+  contactRpcCalls: [] as Array<{ p_account: string; p_phones: string[]; p_limit: number }>,
   fail: false,
+  failBroad: false,
+  deferRanges: false,
+  pending: [] as Array<{ source: string; from: number; signal: AbortSignal | undefined; resolve: (r: { data: unknown[] | null; error: { message: string } | null }) => void }>,
   orFilters: [] as string[],
   ilikePatterns: [] as string[],
   ranges: [] as { source: string; from: number; to: number }[],
-  eqCalls: [] as [string, unknown][],
+  eqCalls: [] as [string, string, unknown][],
 }));
 
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
+    rpc: (name: string, args: { p_account: string; p_phones: string[]; p_after?: string | null; p_before?: string | null; p_limit: number }) => {
+      // Logistics access probe of the Estado / Cobranza filters: this user does not work the logistics stage, so no filters and no chips.
+      if (name === "order_logistics_access") return { abortSignal: () => Promise.resolve({ data: false, error: null }) };
+      if (name === "search_contact_ids_by_phone") {
+        h.contactRpcCalls.push({ p_account: args.p_account, p_phones: args.p_phones, p_limit: args.p_limit });
+        return { abortSignal: () => Promise.resolve({ data: h.contactRpcRows, error: null }) };
+      }
+      h.orderQueries++;
+      h.orderPhones.push(args.p_phones);
+      const window = {
+        p_account: args.p_account,
+        p_phones: args.p_phones,
+        p_after: args.p_after ?? null,
+        p_before: args.p_before ?? null,
+        p_limit: args.p_limit,
+      };
+      h.rpcWindows.push(window);
+      const index = h.rpcWindows.length - 1;
+      const result = { data: h.rpcRows[index] ?? [], error: h.failOrders ? { message: "orders boom" } : null };
+      return { abortSignal: () => Promise.resolve(result) };
+    },
     from: (table: string) => {
       let source: "normal" | "contact" | "message" | "order" = "normal";
+      let signal: AbortSignal | undefined;
       const b: Record<string, unknown> = {
         select: () => b,
         in: (col: string, vals: string[]) => {
@@ -37,9 +66,9 @@ vi.mock("@/lib/supabase/client", () => ({
           return b;
         },
         not: () => b,
-        eq: (c: string, v: unknown) => (table === "conversations" && h.eqCalls.push([c, v]), b),
+        eq: (c: string, v: unknown) => (h.eqCalls.push([table, c, v]), b),
         order: () => b,
-        abortSignal: () => b,
+        abortSignal: (value: AbortSignal) => { signal = value; return b; },
         or: (f: string) => ((source = "contact"), h.orFilters.push(f), b),
         ilike: (_c: string, p: string) => ((source = "message"), h.ilikePatterns.push(p), b),
         range: (from: number, to: number) => {
@@ -48,7 +77,8 @@ vi.mock("@/lib/supabase/client", () => ({
             return Promise.resolve({ data: h.orders.slice(from, to + 1), error: null });
           }
           h.ranges.push({ source, from, to });
-          if (h.fail) return Promise.resolve({ data: null, error: { message: "boom" } });
+          if (h.deferRanges) return new Promise<{ data: unknown[] | null; error: { message: string } | null }>((resolve) => h.pending.push({ source, from, signal, resolve }));
+          if (h.fail || (h.failBroad && source !== "order")) return Promise.resolve({ data: null, error: { message: "boom" } });
           return Promise.resolve({ data: h.rows[source].slice(from, to + 1), error: null });
         },
         then: (resolve: (r: unknown) => unknown) =>
@@ -71,6 +101,7 @@ function Harness({ initial }: { initial?: Conversation[] }) {
   const [list, setList] = useState<Conversation[]>(initial ?? []);
   return (
     <ConversationList
+      accountId="acct-1"
       activeConversationId={null}
       onSelect={() => {}}
       conversations={list}
@@ -86,8 +117,9 @@ async function type(value: string) {
 
 beforeEach(() => {
   h.rows = { contact: [], message: [], normal: [], order: [] };
-  h.orders = []; h.failOrders = false; h.orderPhones = []; h.orderContactIds = []; h.orderQueries = 0;
-  h.fail = false; h.orFilters = []; h.ilikePatterns = []; h.ranges = []; h.eqCalls = [];
+  h.orders = []; h.failOrders = false; h.orderPhones = []; h.orderContactIds = []; h.orderQueries = 0; h.rpcWindows = []; h.rpcRows = []; h.contactRpcRows = []; h.contactRpcCalls = [];
+  h.fail = false; h.failBroad = false; h.orFilters = []; h.ilikePatterns = []; h.ranges = []; h.eqCalls = [];
+  h.deferRanges = false; h.pending = [];
 });
 afterEach(cleanup);
 
@@ -95,13 +127,14 @@ describe("Inbox search (FIX-01)", () => {
   it.each(["987654321", "+51 987 654 321", "987-654-321", "(51) 987-654-321"])(
     "phone typed as %s finds the contact (exact normalized filter)",
     async (typed) => {
-      h.rows.contact = [mk("1", "Ana", "51987654321")];
+      h.contactRpcRows = [{ contact_id: "ct-1" }];
+      h.rows.order = [mk("1", "Ana", "51987654321")];
       render(<Harness />);
       await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
       await type(typed);
       await waitFor(() => expect(screen.getByText("Ana")).toBeTruthy());
-      expect(h.orFilters.at(-1)).toContain("phone_normalized.in.(51987654321,987654321)");
-      expect(h.orFilters.at(-1)).not.toContain("phone.ilike");
+      expect(h.contactRpcCalls.at(-1)?.p_phones).toEqual(["51987654321", "987654321"]);
+      expect(h.orderQueries).toBe(0);
     },
   );
 
@@ -144,11 +177,57 @@ describe("Inbox search (FIX-01)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("blocked contacts stay excluded and no account override is added (RLS isolation untouched)", async () => {
+  it("scopes Inbox conversation queries to the authenticated account while preserving blocked filtering", async () => {
     render(<Harness />);
     await type("ana");
     await waitFor(() => expect(h.ranges.length).toBeGreaterThan(0));
-    expect(h.eqCalls.every(([c, v]) => c === "contact.blocked" && v === false)).toBe(true);
+    expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-1"]);
+    expect(h.eqCalls).toContainEqual(["conversations", "contact.blocked", false]);
+  });
+
+  it("uses the account supplied to the component for a second tenant", async () => {
+    function AccountBHarness() {
+      const [list, setList] = useState<Conversation[]>([]);
+      return (
+        <ConversationList
+          accountId="acct-b"
+          activeConversationId={null}
+          onSelect={() => {}}
+          conversations={list}
+          onConversationsLoaded={setList}
+        />
+      );
+    }
+    render(<AccountBHarness />);
+    await type("ana");
+    await waitFor(() =>
+      expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-b"]),
+    );
+  });
+
+  it("does not query conversations or tags before accountId is resolved", async () => {
+    const [list] = [([] as Conversation[])];
+    render(
+      <ConversationList
+        accountId={null}
+        activeConversationId={null}
+        onSelect={() => {}}
+        conversations={list}
+        onConversationsLoaded={() => {}}
+      />,
+    );
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(h.eqCalls).toEqual([]);
+    expect(h.orderQueries).toBe(0);
+  });
+
+  it("scopes the order lookup to the current account", async () => {
+    h.rpcRows = [[{ contact_id: "ct-b1" }]];
+    h.rows.order = [mk("b1", "Order Match", "")];
+    render(<Harness />);
+    await type("987654321");
+    await waitFor(() => expect(h.orderQueries).toBe(1));
+    expect(h.rpcWindows[0]?.p_account).toBe("acct-1");
   });
 
   it("pages each branch past 1000 rows", async () => {
@@ -175,7 +254,7 @@ describe("Inbox search (FIX-01)", () => {
     const bsuidOnly = (id: string, name: string) => ({ ...mk(id, name, ""), contact: { ...mk(id, name, "").contact, phone: "" } }) as Conversation;
 
     it("a complete phone also consults orders and shows the BSUID-only conversation with the badge", async () => {
-      h.orders = [{ contact_id: "ct-b1" }, { contact_id: "ct-b1" }]; // two orders, one contact
+      h.rpcRows = [[{ contact_id: "ct-b1" }, { contact_id: "ct-b1" }]]; // two orders, one contact
       h.rows.order = [bsuidOnly("b1", "Solo Bsuid")];
       render(<Harness />);
       await type("+51 954 953 878");
@@ -186,7 +265,8 @@ describe("Inbox search (FIX-01)", () => {
     });
 
     it("a conversation already found through the contact is not duplicated nor badged", async () => {
-      h.rows.contact = [mk("1", "Ana", "51987654321")];
+      h.contactRpcRows = [{ contact_id: "ct-1" }];
+      h.rows.order = [mk("1", "Ana", "51987654321")];
       h.orders = [{ contact_id: "ct-1" }];
       h.rows.order = [mk("1", "Ana", "51987654321")];
       render(<Harness />);
@@ -207,11 +287,11 @@ describe("Inbox search (FIX-01)", () => {
 
     it("one phone on orders of several contacts shows every match and selects none", async () => {
       const onSelect = vi.fn();
-      h.orders = [{ contact_id: "ct-b1" }, { contact_id: "ct-b2" }, { contact_id: "ct-b3" }];
+      h.rpcRows = [[{ contact_id: "ct-b1" }, { contact_id: "ct-b2" }, { contact_id: "ct-b3" }]];
       h.rows.order = [bsuidOnly("b1", "Uno"), bsuidOnly("b2", "Dos"), bsuidOnly("b3", "Tres")];
       function Wrap() {
         const [list, setList] = useState<Conversation[]>([]);
-        return <ConversationList activeConversationId={null} onSelect={onSelect} conversations={list} onConversationsLoaded={setList} />;
+        return <ConversationList accountId="acct-1" activeConversationId={null} onSelect={onSelect} conversations={list} onConversationsLoaded={setList} />;
       }
       render(<Wrap />);
       await type("987654321");
@@ -220,16 +300,16 @@ describe("Inbox search (FIX-01)", () => {
     });
 
     it("orders with a deleted contact (null) are ignored", async () => {
-      h.orders = [{ contact_id: null }];
+      h.rpcRows = [[{ contact_id: null }]];
       render(<Harness />);
       await type("987654321");
-      await waitFor(() => expect(h.orderQueries).toBe(1));
+      await waitFor(() => expect(h.orderQueries).toBe(6));
       expect(h.orderContactIds).toEqual([]);
       await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
     });
 
     it("more than 100 matching contacts: expands 100 and says there are more", async () => {
-      h.orders = Array.from({ length: 130 }, (_, i) => ({ contact_id: `ct-x${i}` }));
+      h.rpcRows = [Array.from({ length: 101 }, (_, i) => ({ contact_id: `ct-x${i}` }))];
       h.rows.order = Array.from({ length: 100 }, (_, i) => bsuidOnly(`x${i}`, `Cliente ${i}`));
       render(<Harness />);
       await type("987654321");
@@ -238,21 +318,72 @@ describe("Inbox search (FIX-01)", () => {
       expect(h.orderContactIds.at(-1)).toHaveLength(100);
     });
 
+    it("finds a contact through the indexed normalized phone RPC", async () => {
+      h.contactRpcRows = [{ contact_id: "ct-b1" }];
+      h.rows.order = [mk("b1", "Formato Histórico", "51942309277")];
+      render(<Harness />);
+      await type("+51 942-309-277");
+      await waitFor(() => expect(screen.getByText("Formato Histórico")).toBeTruthy());
+      expect(h.contactRpcCalls).toHaveLength(1);
+      expect(h.contactRpcCalls[0]).toEqual({
+        p_account: "acct-1",
+        p_phones: ["51942309277", "942309277"],
+        p_limit: 101,
+      });
+      expect(h.orderQueries).toBe(0);
+    });
+
+    it("expands 15d -> 30d -> 90d and stops on the first historical match", async () => {
+      h.rpcRows = [[], [], [{ contact_id: "ct-b1" }]];
+      h.rows.order = [bsuidOnly("b1", "Historico")];
+      render(<Harness />);
+      await type("51942309277");
+      await waitFor(() => expect(screen.getByText("Historico")).toBeTruthy());
+      expect(h.rpcWindows).toHaveLength(3);
+      expect(h.rpcWindows[0].p_after).toBeTruthy();
+      expect(h.rpcWindows[0].p_before).toBeNull();
+      expect(h.rpcWindows[1].p_before).toBe(h.rpcWindows[0].p_after);
+      expect(h.rpcWindows[2].p_before).toBe(h.rpcWindows[1].p_after);
+      expect(h.rpcWindows.every((w) => w.p_account === "acct-1")).toBe(true);
+      expect(h.orderPhones[0]).toEqual(["51942309277", "942309277"]);
+    });
+
+    it("skips historical order fallback when the contact phone already matches directly", async () => {
+      h.contactRpcRows = [{ contact_id: "ct-1" }];
+      h.rows.order = [mk("1", "Directo", "51942309277")];
+      render(<Harness />);
+      await type("51942309277");
+      await waitFor(() => expect(screen.getByText("Directo")).toBeTruthy());
+      expect(h.orderQueries).toBe(0);
+    });
+
+    it("returns an exact order-phone match without running the broad timeout-prone branches", async () => {
+      h.rpcRows = [[{ contact_id: "ct-b1" }]];
+      h.rows.order = [bsuidOnly("b1", "Caso real")];
+      h.failBroad = true;
+      render(<Harness />);
+      await type("51942309277");
+      await waitFor(() => expect(screen.getByText("Caso real")).toBeTruthy());
+      expect(h.orFilters).toHaveLength(0);
+      expect(h.ilikePatterns).toHaveLength(0);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
     it("an order lookup failure is shown as an error, never as partial results", async () => {
-      h.rows.contact = [mk("1", "Ana", "51987654321")];
+      h.contactRpcRows = [];
       h.failOrders = true;
       render(<Harness />);
       await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
       await type("987654321");
       await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
       expect(screen.queryByText("Ana")).toBeNull();
-      h.failOrders = false; h.orders = [{ contact_id: "ct-b1" }]; h.rows.order = [bsuidOnly("b1", "Solo Bsuid")];
+      h.failOrders = false; h.rpcWindows = []; h.rpcRows = [[{ contact_id: "ct-b1" }]]; h.rows.order = [bsuidOnly("b1", "Solo Bsuid")];
       fireEvent.click(screen.getByText("retry"));
       await waitFor(() => expect(screen.getByText("Solo Bsuid")).toBeTruthy());
     });
 
     it("the order matches respect the status filter", async () => {
-      h.orders = [{ contact_id: "ct-b1" }];
+      h.rpcRows = [[{ contact_id: "ct-b1" }]];
       h.rows.order = [{ ...bsuidOnly("b1", "Solo Bsuid"), status: "closed" } as Conversation];
       render(<Harness />);
       await type("987654321");
@@ -262,4 +393,102 @@ describe("Inbox search (FIX-01)", () => {
       await waitFor(() => expect(screen.queryByText("Solo Bsuid")).toBeNull());
     });
   });
+});
+
+
+// PERF-02 regression: verify no new requests are started after cancellation.
+// Deferred requests intentionally ignore abort, simulating a backend which has already
+// begun processing. This does not measure server-side cancellation or SQL performance.
+describe("PERF-02 search load regression", () => {
+  const resolve = async (p: typeof h.pending[number], rows: unknown[] = []) => {
+    await act(async () => { p.resolve({ data: rows, error: null }); });
+  };
+
+  it("characterizes short free-text input: one character starts two parallel paged requests", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("a");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    expect(h.pending.map(p => p.source).sort()).toEqual(["contact", "message"]);
+    expect(h.pending.every(p => p.from === 0 && p.signal && !p.signal.aborted)).toBe(true);
+    console.info("PERF01_SHORT_TERM=2_BRANCHES");
+    for (const p of h.pending) await resolve(p);
+  });
+
+  it("characterizes fast input: three keystrokes in one debounce window start only two requests", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    for (const value of ["a", "an", "ana"]) fireEvent.change(screen.getByPlaceholderText("searchPlaceholder"), { target: { value } });
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    expect(h.orFilters).toHaveLength(1);
+    expect(h.ilikePatterns).toEqual(["%ana%"]);
+    console.info("PERF01_DEBOUNCE=2_BRANCHES_FINAL_TERM_ONLY");
+    for (const p of h.pending) await resolve(p);
+  });
+
+  it("characterizes overlapping slow searches: old requests receive abort and stale results never replace newer results", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("ana");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    const old = h.pending.slice();
+    await type("maria");
+    await waitFor(() => expect(h.pending).toHaveLength(4));
+    expect(old.every(p => p.signal?.aborted)).toBe(true);
+    const current = h.pending.slice(2);
+    expect(current.every(p => p.signal && !p.signal.aborted)).toBe(true);
+    for (const p of current) await resolve(p, p.source === "contact" ? [mk("new", "Maria", "51900000001")] : []);
+    await waitFor(() => expect(screen.getByText("Maria")).toBeTruthy());
+    for (const p of old) await resolve(p, p.source === "contact" ? [mk("old", "Ana", "51900000002")] : []);
+    expect(screen.getByText("Maria")).toBeTruthy();
+    expect(screen.queryByText("Ana")).toBeNull();
+    console.info("PERF01_OVERLAP=ABORT_SIGNAL_AND_STALE_RESULT_GUARD");
+  });
+
+  it("never starts another page after cancellation even if the in-flight page returns a full result", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("ana");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    const old = h.pending.slice();
+    await type("maria");
+    await waitFor(() => expect(h.pending).toHaveLength(4));
+    const current = h.pending.slice(2);
+    for (const p of current) await resolve(p, p.source === "contact" ? [mk("new", "Maria", "51900000001")] : []);
+    await waitFor(() => expect(screen.getByText("Maria")).toBeTruthy());
+    const page = old.find(p => p.source === "contact")!;
+    expect(page.signal?.aborted).toBe(true);
+    await resolve(page, Array.from({ length: 1000 }, (_, i) => mk("old" + i, "Ana", "51900000002")));
+    // The old request completed despite abort; no additional page is created.
+    expect(h.pending).toHaveLength(4);
+    await resolve(old.find(p => p.source === "message")!);
+    expect(screen.getByText("Maria")).toBeTruthy();
+    console.info("PERF02_CANCELLED_PAGE=NO_NEXT_PAGE");
+  });
+  it("aborts a pending sibling after a branch fails and keeps the error visible for retry", async () => {
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("noConversations")).toBeTruthy());
+    h.deferRanges = true;
+    await type("ana");
+    await waitFor(() => expect(h.pending).toHaveLength(2));
+    const contact = h.pending.find(p => p.source === "contact")!;
+    const message = h.pending.find(p => p.source === "message")!;
+    await act(async () => { contact.resolve({ data: null, error: { message: "statement timeout" } }); });
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(message.signal?.aborted).toBe(true);
+    await resolve(message, Array.from({ length: 1000 }, (_, i) => mk("old" + i, "Ana", "51900000002")));
+    expect(h.pending).toHaveLength(2);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    h.deferRanges = false;
+    h.rows.contact = [mk("retry", "Ana Recuperada", "51900000003")];
+    fireEvent.click(screen.getByText("retry"));
+    await waitFor(() => expect(screen.getByText("Ana Recuperada")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+    console.info("PERF02_FAILED_BRANCH=ABORT_SIBLING_AND_RETRY");
+  });
+
 });

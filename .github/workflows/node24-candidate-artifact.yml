@@ -1,0 +1,177 @@
+name: PR323 Node 24 candidate artifact (build only)
+
+# Builds and packages the image for the Node 24 runtime change (PR #323) on a GitHub runner. No registry push, no VPS, no runtime secrets,
+# no migrations, no messages, no deploy. Same public build configuration as production is required or the build fails.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/node24-candidate-artifact.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node24-candidate-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build-candidate:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'chore/node-24-lts-20261211'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SUPABASE_URL }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.WACRM_NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+      NEXT_PUBLIC_SITE_URL: ${{ vars.WACRM_NEXT_PUBLIC_SITE_URL }}
+      NEXT_PUBLIC_APP_LOCALE: ${{ vars.WACRM_NEXT_PUBLIC_APP_LOCALE || 'en' }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED }}
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED: ${{ vars.WACRM_NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Gate exact integration SHA and public build configuration
+        id: gate
+        shell: bash
+        env:
+          RELEASE_SHA_INPUT: ${{ github.event.pull_request.head.sha }}
+          RUN_REF: refs/heads/chore/node-24-lts-20261211
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA_INPUT" =~ ^[a-f0-9]{40}$ ]] || { echo "Invalid release SHA"; exit 1; }
+          [ "$RUN_REF" = "refs/heads/chore/node-24-lts-20261211" ] || { echo "Wrong dispatch branch"; exit 1; }
+          git cat-file -e "$RELEASE_SHA_INPUT^{commit}" || { echo "SHA missing"; exit 1; }
+          # The image must contain the production revision it would replace, or it would roll production back.
+          git merge-base --is-ancestor "$(cat supabase/release/f3-production-line.txt)" "$RELEASE_SHA_INPUT" || { echo "Candidate does not contain the production line"; exit 1; }
+          git merge-base --is-ancestor 50b7bbdd2318567f802752ae8d80f20bdeb83837 "$RELEASE_SHA_INPUT" || { echo "Candidate does not contain the running production image 50b7bbdd"; exit 1; }
+          grep -q '^FROM node:24-alpine AS runner' Dockerfile || { echo "Dockerfile runner stage is not node:24-alpine"; exit 1; }
+          [ -n "$NEXT_PUBLIC_SUPABASE_URL" ] && [ -n "$NEXT_PUBLIC_SUPABASE_ANON_KEY" ] || { echo "Missing public build configuration"; exit 1; }
+          case "$NEXT_PUBLIC_SUPABASE_URL" in https://*) ;; *) echo "Public Supabase URL must use HTTPS"; exit 1 ;; esac
+          # All existing manual-carrier build-time flags must be explicit: Dockerfile defaults are NOT production evidence.
+          for name in "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED" "NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED"; do
+            value="${!name:-}"
+            case "$value" in true|false) ;; *) echo "Missing or invalid required build flag: $name"; exit 1 ;; esac
+          done
+          echo "F3_MANUAL_CARRIER_BUILD_FLAGS=PASS"
+          echo "sha=$RELEASE_SHA_INPUT" >> "$GITHUB_OUTPUT"
+          echo "F3_CANDIDATE_SHA_GATE=PASS"
+      - name: Checkout exact candidate SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.sha }}
+          persist-credentials: false
+      - name: Verify source and derive build identity
+        id: identity
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ steps.gate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$EXPECTED_SHA" ] || exit 1
+          echo "tree=$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+          echo "tag=wacrm-app:node24-${EXPECTED_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          { printf '%s\\0' "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY" "$NEXT_PUBLIC_SITE_URL" "$NEXT_PUBLIC_APP_LOCALE" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED" "$NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED"; } | sha256sum | cut -d ' ' -f1 > /tmp/f3-public-config.sha256
+          # Same public configuration as the production image, or no build.
+          [ "$(cat /tmp/f3-public-config.sha256)" = "$(cat supabase/release/f3-public-config.sha256)" ] || { echo "Public build configuration differs from production"; exit 1; }
+          echo "F3_PUBLIC_CONFIG_PARITY=PASS"
+      - name: Build image on GitHub runner
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.gate.outputs.sha }}
+          SOURCE_TREE: ${{ steps.identity.outputs.tree }}
+          TAG: ${{ steps.identity.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --pull \
+            --build-arg NEXT_PUBLIC_SUPABASE_URL \
+            --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SITE_URL \
+            --build-arg NEXT_PUBLIC_APP_LOCALE \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SEND_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_UPLOAD_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_SEND_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_RECEIPT_WITHDRAW_ENABLED \
+            --build-arg NEXT_PUBLIC_WACRM_MANUAL_CARRIER_PACKAGING_RESTART_ENABLED \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --label "io.wacrm.source-tree=$SOURCE_TREE" \
+            -t "$TAG" .
+          echo "F3_CANDIDATE_BUILD=PASS"
+      - name: Verify container image metadata and secret-variable names
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.gate.outputs.sha }}
+          SOURCE_TREE: ${{ steps.identity.outputs.tree }}
+          TAG: ${{ steps.identity.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [ "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$TAG")" = "$SOURCE_SHA" ]
+          [ "$(docker image inspect -f '{{index .Config.Labels "io.wacrm.source-tree"}}' "$TAG")" = "$SOURCE_TREE" ]
+          [ "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$TAG")" = "linux/amd64" ]
+          names="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TAG" | cut -d= -f1)"
+          if printf '%s\n' "$names" | grep -Eiq 'SERVICE_ROLE|ENCRYPTION|PRIVATE|PASSWORD|META_APP_SECRET|DATABASE_URL'; then
+            echo "Sensitive environment variable name in image"; exit 1
+          fi
+          if docker history --no-trunc --format '{{.CreatedBy}}' "$TAG" | grep -Eiq 'SERVICE_ROLE|META_APP_SECRET|ENCRYPTION_KEY|DATABASE_URL'; then
+            echo "Sensitive variable name found in image history"; exit 1
+          fi
+          echo "F3_CANDIDATE_METADATA=PASS"
+      - name: Smoke-test the image offline (no external network, no credentials)
+        shell: bash
+        env:
+          TAG: ${{ steps.identity.outputs.tag }}
+        run: |
+          set -euo pipefail
+          name=node24-smoke
+          trap 'docker logs "$name" > candidate-smoke.log 2>&1 || true; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          v="$(docker run --rm --network none --entrypoint node "$TAG" -v)"; echo "runtime: $v"; case "$v" in v24.*) ;; *) echo "Not Node 24"; exit 1;; esac
+          docker run --rm --network none --entrypoint node "$TAG" -e "const s=require('sharp');s({create:{width:8,height:8,channels:3,background:'#fff'}}).png().toBuffer().then(b=>{if(!b.length)process.exit(1);console.log('sharp ok, libvips',s.versions.vips)}).catch(e=>{console.error(e.message);process.exit(1)})"
+          docker run -d --name "$name" --network none -e PORT=3000 -e HOSTNAME=127.0.0.1 "$TAG" >/dev/null
+          passed=false
+          for i in $(seq 1 35); do
+            if docker exec "$name" node -e 'fetch("http://127.0.0.1:3000/login",{redirect:"manual",signal:AbortSignal.timeout(2500)}).then(r=>process.exit(r.status>=200&&r.status<400?0:1)).catch(()=>process.exit(1))'; then passed=true; break; fi
+            sleep 2
+          done
+          [ "$passed" = true ] || { docker logs "$name" | tail -n 40; echo "Container did not serve /login on loopback"; exit 1; }
+          echo "F3_CANDIDATE_OFFLINE_SMOKE=PASS"
+      - name: Export and checksum artifact
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ steps.gate.outputs.sha }}
+          SOURCE_TREE: ${{ steps.identity.outputs.tree }}
+          TAG: ${{ steps.identity.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          docker save "$TAG" | gzip -1 > release/image.tar.gz
+          image_id="$(docker image inspect -f '{{.Id}}' "$TAG")"
+          {
+            echo "SOURCE_SHA=$SOURCE_SHA"
+            echo "SOURCE_TREE=$SOURCE_TREE"
+            echo "IMAGE_ID=$image_id"
+            echo "IMAGE_TAG=$TAG"
+            echo "PLATFORM=linux/amd64"
+            echo "PUBLIC_BUILD_CONFIG_SHA256=$(cat /tmp/f3-public-config.sha256)"
+            echo "REGISTRY_PUSH=false"
+            echo "DEPLOYED=false"
+          } > release/manifest.txt
+          (cd release && sha256sum image.tar.gz manifest.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+          echo "F3_CANDIDATE_ARTIFACT=PASS"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node24-candidate-${{ steps.gate.outputs.sha }}
+          path: release/
+          retention-days: 7

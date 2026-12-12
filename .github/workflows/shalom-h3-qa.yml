@@ -1,0 +1,31 @@
+name: WACRM-SHALOM-H3 readiness QA
+on:
+  pull_request:
+    paths:
+      - 'scripts/ops/shalom-h3/**'
+      - 'scripts/qa/shalom-h3/**'
+      - 'supabase/**'
+      - '.github/workflows/shalom-h3-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Start disposable PostgreSQL
+        run: supabase db start
+      - name: Replay all committed migrations
+        run: supabase db reset --local --no-seed
+      - name: Verify preliminary inventory and exact dry-run on synthetic vouchers
+        run: |
+          if ! command -v psql >/dev/null || ! command -v jq >/dev/null || ! command -v uuidgen >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client jq uuid-runtime
+          fi
+          bash scripts/qa/shalom-h3/verify-inventory.sh

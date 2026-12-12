@@ -35,6 +35,7 @@
 import { LEGACY_IMPORT_TOKEN, renderTemplate } from "@/lib/variables";
 import { supabaseAdmin } from "./admin-client";
 import { describeSendError } from "@/lib/whatsapp/send-error-diagnostics";
+import { retryOn503 } from "@/lib/supabase/transient-retry";
 import {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
@@ -42,6 +43,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
@@ -53,6 +55,7 @@ import { isDurableWaitExecutionEnabledForAccount } from "@/lib/flows/durable-wai
 import { computeResumeAt, durableWaitSeconds, isDurableWaitConfig } from "@/lib/flows/durable-wait";
 import { NATIVE_CONTACT_CONDITION_FIELDS } from "@/lib/flows/condition-references";
 import { randomUUID } from "node:crypto";
+import { paymentPendingExpiry } from "@/lib/inbox/payment-pending";
 import {
   CUSTOMER_ACTIVITY_SUBJECT,
   INHERITED_REFERENCE_KEY,
@@ -480,6 +483,7 @@ async function sendButtonsAndSuspend(
   await logEvent(db, run.id, "message_sent", node.node_key, {
     node_type: "send_buttons",
     whatsapp_message_id,
+    ...(await promptVersionEvidence(db, run.account_id, currentFlowIdOf(run))),
     ...(recipient_kind ? { recipient_kind } : {}),
   });
   // Look up our internal message id so we can stash it on the run.
@@ -526,6 +530,7 @@ async function sendListAndSuspend(
   await logEvent(db, run.id, "message_sent", node.node_key, {
     node_type: "send_list",
     whatsapp_message_id,
+    ...(await promptVersionEvidence(db, run.account_id, currentFlowIdOf(run))),
     ...(recipient_kind ? { recipient_kind } : {}),
   });
   const { data: msg } = await db
@@ -542,6 +547,12 @@ async function sendListAndSuspend(
   return { outcome: "advanced", node_key: node.node_key };
 }
 
+/** Hand the conversation to a person. A lost write leaves a customer waiting with nobody told, so a gateway 503 is retried and a failure logged. */
+async function updateHandoffConversation(db: AdminClient, conversationId: string, update: Record<string, unknown>): Promise<void> {
+  const { result } = await retryOn503("flows.handoff_conversation", () => db.from("conversations").update(update).eq("id", conversationId));
+  if (result?.error) console.error("[flows] handoff conversation update failed:", result.error.message);
+}
+
 async function executeHandoff(
   db: AdminClient,
   run: FlowRunRow,
@@ -554,10 +565,7 @@ async function executeHandoff(
   };
   if (cfg.assign_to) convUpdate.assigned_agent_id = cfg.assign_to;
   if (run.conversation_id) {
-    await db
-      .from("conversations")
-      .update(convUpdate)
-      .eq("id", run.conversation_id);
+    await updateHandoffConversation(db, run.conversation_id, convUpdate);
   }
   await logEvent(db, run.id, "handoff", node.node_key, {
     note: cfg.note ?? null,
@@ -978,14 +986,10 @@ async function endRun(
   status: "completed" | "handed_off" | "timed_out" | "failed" | "paused_by_agent",
   reason: string,
 ): Promise<void> {
-  await db
-    .from("flow_runs")
-    .update({
-      status,
-      ended_at: new Date().toISOString(),
-      end_reason: reason,
-    })
-    .eq("id", runId);
+  const ended = { status, ended_at: new Date().toISOString(), end_reason: reason };
+  // A lost write leaves the run `active`, which blocks every new flow for the contact.
+  const { result } = await retryOn503("flows.end_run", () => db.from("flow_runs").update(ended).eq("id", runId));
+  if (result?.error) console.error("[flows] endRun failed:", result.error.message);
 }
 
 /**
@@ -1023,10 +1027,17 @@ async function refreshRunAfterStackChange(db: AdminClient, run: FlowRunRow): Pro
   return true;
 }
 
+/** Read-only (STABLE) check whose failure ends the customer's run, so a gateway 503 is retried first. */
+async function verifyRunStack(db: AdminClient, run: FlowRunRow) {
+  const { result } = await retryOn503("verify_flow_run_stack", () =>
+    db.rpc("verify_flow_run_stack", { p_account_id: run.account_id, p_run_id: run.id }));
+  return result;
+}
+
 /** The graph of the flow the run is now inside, checked against the pins the frames hold. A mismatch ends the run. */
 async function loadStackGraph(db: AdminClient, run: FlowRunRow, nodeKey: string): Promise<Map<string, FlowNodeRow> | null> {
   const graph = await loadAllNodes(db, currentFlowIdOf(run));
-  const { data, error } = await db.rpc("verify_flow_run_stack", { p_account_id: run.account_id, p_run_id: run.id });
+  const { data, error } = await verifyRunStack(db, run);
   const verdict = data as { ok?: boolean; reason?: string } | null;
   if (error || !verdict?.ok || !graph.has(nodeKey)) {
     await logEvent(db, run.id, "error", nodeKey, { reason: "subflow_stack_invalid", code: error ? "rpc_failed" : (verdict?.reason ?? (graph.has(nodeKey) ? "unknown" : "node_missing")) });
@@ -1174,6 +1185,21 @@ async function advanceFromNodeKey(
           ...(recipient_kind ? { recipient_kind } : {}),
         });
         if (referenceKeys.has(node.node_key)) await recordSendReference(db, run, node.node_key, whatsapp_message_id);
+        if (cfg.mark_payment_pending_24h === true) {
+          // A failed badge write cannot turn a successful WhatsApp send into a retry.
+          const sentAt = new Date();
+          try {
+            const { error: badgeError } = await db.from("commercial_payment_pending").upsert({
+              account_id: run.account_id,
+              conversation_id: run.conversation_id!,
+              sent_at: sentAt.toISOString(),
+              expires_at: paymentPendingExpiry(sentAt).toISOString(),
+            }, { onConflict: "account_id,conversation_id" });
+            if (badgeError) console.error("[flows] commercial payment badge write failed:", badgeError.message);
+          } catch (badgeError) {
+            console.error("[flows] commercial payment badge write failed:", badgeError);
+          }
+        }
       } catch (err) {
         if (err instanceof ContactBlockedError) {
           await endRunForContactBlocked(db, run.id, node.node_key, sendGuardReason(err));
@@ -1792,7 +1818,7 @@ export async function dispatchInboundToFlows(
       const nodes = await loadAllNodes(db, currentFlowIdOf(activeRun));
       if (activeRun.current_flow_id) {
         // The run sits inside a called flow: answer it only if every flow of the stack is still the one the call pinned.
-        const { data: verdictData, error: verdictError } = await db.rpc("verify_flow_run_stack", { p_account_id: activeRun.account_id, p_run_id: activeRun.id });
+        const { data: verdictData, error: verdictError } = await verifyRunStack(db, activeRun);
         const verdict = verdictData as { ok?: boolean; reason?: string } | null;
         if (verdictError || !verdict?.ok) {
           await logEvent(db, activeRun.id, "error", activeRun.current_node_key, { reason: "subflow_stack_invalid", code: verdictError ? "rpc_failed" : (verdict?.reason ?? "unknown") });
@@ -1813,7 +1839,8 @@ export async function dispatchInboundToFlows(
       await keywordAutomationsPaused(db, input),
     );
     if (!flow || !flow.entry_node_id) {
-      return { consumed: false, outcome: "no_match" };
+      // Nothing is waiting and nothing starts: a tap may still answer a question whose run the 24 h sweep closed.
+      return (await tryRecoverLateReply(db, input)) ?? { consumed: false, outcome: "no_match" };
     }
     const nodes = await loadAllNodes(db, flow.id);
     return startNewRun(db, flow, input, nodes);
@@ -2015,10 +2042,7 @@ async function handleReplyForActiveRun(
   }
   if (action.type === "handoff") {
     if (run.conversation_id) {
-      await db
-        .from("conversations")
-        .update({ status: "pending", updated_at: new Date().toISOString() })
-        .eq("id", run.conversation_id);
+      await updateHandoffConversation(db, run.conversation_id, { status: "pending", updated_at: new Date().toISOString() });
     }
     await logEvent(db, run.id, "handoff", run.current_node_key, {
       reason: "fallback_exhausted",
@@ -2052,6 +2076,8 @@ async function createAndStartFlowRun(
   conversationId: string | null,
   nodes: Map<string, FlowNodeRow>,
   startedEventPayloadExtra: Record<string, unknown>,
+  // Late-reply recovery only: start at the node the tapped option leads to, keeping the values the expired run had collected.
+  resume?: { nodeKey: string; vars: Record<string, unknown> },
 ): Promise<
   | { kind: "started"; run: FlowRunRow; advanceOutcome: string }
   | { kind: "duplicate_active_run" }
@@ -2093,11 +2119,11 @@ async function createAndStartFlowRun(
       contact_id: contactId,
       conversation_id: conversationId,
       status: "active",
-      current_node_key: flow.entry_node_id,
+      current_node_key: resume?.nodeKey ?? flow.entry_node_id,
       // Only this one predefined var — collect_input's capture merges
       // (`{ ...run.vars, [var_key]: captured }`), so this survives
       // every later variable a flow captures.
-      vars: { contact_name: contactName },
+      vars: { contact_name: contactName, ...resume?.vars },
     })
     .select("*")
     .maybeSingle();
@@ -2112,7 +2138,7 @@ async function createAndStartFlowRun(
     return { kind: "insert_error", message: insErr.message };
   }
   const run = inserted as FlowRunRow;
-  await logEvent(db, run.id, "started", flow.entry_node_id, {
+  await logEvent(db, run.id, "started", resume?.nodeKey ?? flow.entry_node_id, {
     flow_id: flow.id,
     trigger_type: flow.trigger_type,
     ...startedEventPayloadExtra,
@@ -2134,8 +2160,69 @@ async function createAndStartFlowRun(
   }
 
   // Run the advance loop starting from the entry node.
-  const outcome = await advanceFromNodeKey(db, run, flow.entry_node_id!, nodes);
+  const outcome = await advanceFromNodeKey(db, run, resume?.nodeKey ?? flow.entry_node_id!, nodes);
   return { kind: "started", run, advanceOutcome: outcome.outcome };
+}
+
+/**
+ * FLOW-01 (see late-reply.ts). Returns null whenever the message must be treated exactly as before: feature off, not a tap, a
+ * restricted (BSUID) contact, a tap on something no run of this contact sent, or any reason not to recover. Once the expired run is
+ * claimed the message is consumed, whatever happens next, so nothing else answers it too and nothing is sent twice.
+ */
+async function tryRecoverLateReply(db: AdminClient, input: DispatchInboundInput): Promise<DispatchInboundResult | null> {
+  const { message, accountId, contactId, conversationId } = input;
+  if (message.kind !== "interactive_reply" || !message.context_message_id || input.restrictToFlowIds) return null;
+  if (!isLateReplyRecoveryEnabled(accountId)) return null;
+  const trace = { meta_message_id: message.meta_message_id, prompt_whatsapp_message_id: message.context_message_id, reply_id: message.reply_id };
+  const rejected = async (runId: string, nodeKey: string, code: string) => {
+    await logEvent(db, runId, "node_entered", nodeKey, { reason: "late_reply_rejected", code, ...trace });
+    console.warn("[flows] late reply not recovered:", JSON.stringify({ code, flow_run_id: runId }));
+    return null;
+  };
+
+  let claimed: { runId: string } | null = null;
+  try {
+    const decision = await assessLateReply(db, {
+      accountId, contactId, conversationId,
+      replyId: message.reply_id, metaMessageId: message.meta_message_id, contextMessageId: message.context_message_id,
+    });
+    if (decision.kind === "not_applicable") return null;
+    if (decision.kind === "duplicate") return { consumed: true, outcome: "duplicate_inbound_ignored" };
+    if (decision.kind === "rejected") return rejected(decision.runId, decision.nodeKey, decision.code);
+
+    const { expired, flow, nodes, promptNodeKey, nextNodeKey, vars } = decision.plan;
+    if (!(await claimExpiredRun(db, accountId, expired.id))) return rejected(expired.id, promptNodeKey, "claim_lost");
+    claimed = { runId: expired.id };
+    await logEvent(db, expired.id, "reply_received", promptNodeKey, { ...trace, reply_kind: message.kind, late: true });
+
+    const result = await createAndStartFlowRun(
+      db, flow, contactId, conversationId, nodes,
+      {
+        meta_message_id: message.meta_message_id,
+        trigger_source: "late_reply",
+        recovered_from_run_id: expired.id,
+        // A called flow is continued on its own; the caller is not resumed.
+        ...(expired.current_flow_id ? { caller_not_resumed: expired.flow_id } : {}),
+      },
+      { nodeKey: nextNodeKey, vars },
+    );
+    if (result.kind !== "started") {
+      await releaseExpiredRun(db, accountId, expired.id);
+      return rejected(expired.id, promptNodeKey, result.kind);
+    }
+    await logEvent(db, expired.id, "node_entered", promptNodeKey, { reason: "late_reply_recovered", new_flow_run_id: result.run.id, next_node_key: nextNodeKey, outcome: result.advanceOutcome, ...trace });
+    console.log("[flows] late reply recovered:", JSON.stringify({ flow_run_id: expired.id, new_flow_run_id: result.run.id, outcome: result.advanceOutcome }));
+    return {
+      consumed: true,
+      flow_run_id: result.run.id,
+      outcome: result.advanceOutcome === "advanced" ? "started" : (result.advanceOutcome as DispatchInboundResult["outcome"]),
+    };
+  } catch (err) {
+    console.error("[flows] late reply recovery failed:", err instanceof Error ? err.message : err);
+    if (!claimed) return null;
+    await logEvent(db, claimed.runId, "error", null, { reason: "late_reply_failed", detail: err instanceof Error ? err.message : String(err), ...trace });
+    return { consumed: true, flow_run_id: claimed.runId, outcome: "no_match" };
+  }
 }
 
 async function startNewRun(
@@ -2492,7 +2579,7 @@ async function resumeOneWait(
   }
   if (run.current_flow_id) {
     // Parked inside a called flow: every flow of the stack must still be the one the call pinned, or nothing continues.
-    const { data: verdictData, error: verdictError } = await db.rpc("verify_flow_run_stack", { p_account_id: run.account_id, p_run_id: run.id });
+    const { data: verdictData, error: verdictError } = await verifyRunStack(db, run);
     const verdict = verdictData as { ok?: boolean; reason?: string } | null;
     if (verdictError || !verdict?.ok) {
       await logEvent(db, run.id, "error", claim.node_key, { reason: "subflow_stack_invalid", code: verdictError ? "rpc_failed" : (verdict?.reason ?? "unknown") });
@@ -2763,7 +2850,7 @@ async function recoverOneStrandedRun(db: AdminClient, run: FlowRunRow): Promise<
     return "failed";
   }
   if (run.current_flow_id) {
-    const { data: verdictData, error: verdictError } = await db.rpc("verify_flow_run_stack", { p_account_id: run.account_id, p_run_id: run.id });
+    const { data: verdictData, error: verdictError } = await verifyRunStack(db, run);
     const stack = verdictData as { ok?: boolean; reason?: string } | null;
     if (verdictError || !stack?.ok) {
       await logEvent(db, run.id, "error", run.current_node_key, { reason: "subflow_stack_invalid", code: verdictError ? "rpc_failed" : (stack?.reason ?? "unknown") });

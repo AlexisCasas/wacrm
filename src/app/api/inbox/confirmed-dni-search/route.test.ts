@@ -1,0 +1,78 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({
+  access: { kind: "ok", visibleFrom: null } as { kind: string; visibleFrom: string | null },
+  rows: [] as Array<{ contact_id: string | null; conversation_id: string | null }>,
+  error: null as { code: string } | null,
+  calls: [] as Array<[string, unknown]>,
+  authCalls: 0,
+}));
+vi.mock("@/lib/auth/account", () => ({
+  getCurrentAccount: async () => {
+    h.authCalls++;
+    return { accountId: "tenant-1", userId: "user-1", supabase: {
+      from: () => {
+        const query: Record<string, unknown> = {};
+        const chain = () => query;
+        query.select = chain;
+        query.eq = (name: string, value: unknown) => { h.calls.push([name, value]); return query; };
+        query.gte = (name: string, value: unknown) => { h.calls.push([name, value]); return query; };
+        query.order = chain;
+        query.limit = () => Promise.resolve({ data: h.rows, error: h.error });
+        return query;
+      },
+    } };
+  },
+  toErrorResponse: () => new Response(null, { status: 500 }),
+}));
+vi.mock("@/lib/orders/confirmed-orders", () => ({
+  resolveConfirmedOrdersAccess: async () => h.access,
+}));
+import { POST } from "./route";
+
+const req = (dni: unknown, headers: Record<string, string> = {}) =>
+  new Request("https://crm.example.test/api/inbox/confirmed-dni-search", {
+    method: "POST", headers: { "content-type": "application/json", origin: "https://crm.example.test", ...headers },
+    body: JSON.stringify({ dni }),
+  });
+
+describe("confirmed DNI Inbox lookup", () => {
+  beforeEach(() => {
+    h.access = { kind: "ok", visibleFrom: null };
+    h.rows = []; h.error = null; h.calls = []; h.authCalls = 0;
+  });
+  it("rejects incomplete or malformed identifiers without a database query", async () => {
+    for (const dni of ["123", "123456789", "1234567x", "%1234567"]) {
+      expect((await POST(req(dni))).status).toBe(400);
+    }
+    expect(h.authCalls).toBe(0);
+  });
+  it("blocks requests from other origins", async () => {
+    expect((await POST(req("12345678", { origin: "https://attacker.invalid" }))).status).toBe(403);
+    expect(h.authCalls).toBe(0);
+  });
+  it("enforces confirmed-orders access before looking up a DNI", async () => {
+    h.access = { kind: "forbidden", visibleFrom: null };
+    expect((await POST(req("12345678"))).status).toBe(403);
+    expect(h.calls).toHaveLength(0);
+  });
+  it("queries exact DNI and tenant, returning only opaque conversation/contact identifiers", async () => {
+    h.rows = [{contact_id:"contact-a",conversation_id:"conv-a"},{contact_id:"contact-a",conversation_id:"conv-a"}];
+    h.access = { kind: "ok", visibleFrom: "2026-12-01T00:00:00Z" };
+    const response = await POST(req("01234567"));
+    expect(response.status).toBe(200);
+    expect(h.calls).toContainEqual(["account_id","tenant-1"]);
+    expect(h.calls).toContainEqual(["dni","01234567"]);
+    expect(h.calls).toContainEqual(["confirmed_at","2026-12-01T00:00:00Z"]);
+    expect(await response.json()).toEqual({contact_ids:["contact-a"],conversation_ids:["conv-a"],orders_found:2,truncated:false});
+    expect(response.headers.get("cache-control")).toBe("no-store, private");
+  });
+  it("caps results and announces truncation", async () => {
+    h.rows = Array.from({length:51},(_,i)=>({contact_id:`contact-${i}`,conversation_id:null}));
+    const response = await POST(req("12345678"));
+    const data = await response.json();
+    expect(data.orders_found).toBe(50);
+    expect(data.truncated).toBe(true);
+    expect(data.contact_ids).toHaveLength(50);
+  });
+});

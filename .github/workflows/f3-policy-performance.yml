@@ -1,0 +1,42 @@
+name: F3 audit rules - cost on synthetic volume
+
+# Its own clean disposable database: the measurement commits tens of thousands of synthetic rows. No secrets, nothing outside the runner.
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/**'
+      - 'supabase/ci/logistics-policy-performance.sql'
+      - '.github/workflows/f3-policy-performance.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Cost and plans of the policy rules
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - run: supabase db start
+      - name: Measure, with the plans inside the functions
+        shell: bash
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]]
+          # local disposable stack: supabase_admin shares the password and may load auto_explain
+          psql "${db_url/postgresql:\/\/postgres:/postgresql:\/\/supabase_admin:}" -X -f supabase/ci/logistics-policy-performance.sql 2>&1 | tee performance.log
+          grep -q 'LOGISTICS_POLICY_PERFORMANCE=PASS' performance.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: f3-policy-performance
+          path: performance.log
+          if-no-files-found: warn

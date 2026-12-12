@@ -1,0 +1,161 @@
+name: F3-NR-02 staged management schema QA (disposable, rollback)
+on:
+  pull_request:
+    paths:
+      - 'supabase/staged/**'
+      - 'supabase/ci/non-pickup-*'
+      - 'supabase/ci/order-cancellation-refunds-test.sql'
+      - 'supabase/ci/advance-decisions-*'
+      - 'supabase/ci/logistics-incidents-test.sql'
+      - 'supabase/ci/non-pickup-day-boundaries-test.sql'
+      - 'supabase/ci/late-cancellation-review-*'
+      - 'supabase/ci/late-cancellation-decisions-*'
+      - 'supabase/ci/recovered-physical-reservations-*'
+      - 'supabase/ci/recovery-resale-link-staged-test.sql'
+      - '.github/workflows/f3-non-pickup-schema-qa.yml'
+      - 'supabase/migrations/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: f3-nr02-schema-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  staged-schema:
+    name: F3 NR02 staged schema parse, RLS and rollback
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Verify no draft migration was promoted accidentally
+        run: |
+          set -euo pipefail
+          # Pending business decisions must never be bypassed by merging
+          # staged DDL as an active migration. These checks do not approve it.
+          for candidate in \
+            supabase/staged/recovered_physical_reservations_DRAFT.sql \
+            supabase/staged/recovery_resale_link_DRAFT.sql; do
+            test -f "$candidate" || { echo "MISSING_STAGED_REVIEW: $candidate"; exit 1; }
+          done
+          test -f supabase/ci/recovered-physical-reservations-staged-test.sql
+          test -f supabase/ci/recovery-resale-link-staged-test.sql
+          if find supabase/migrations -maxdepth 1 -type f \
+              \( -iname '*recovered_physical_reservations*' \
+              -o -iname '*recovery_resale_link*' \) | grep -q .; then
+            echo "UNAPPROVED_F3_DRAFT_PROMOTED_AS_MIGRATION"; exit 1
+          fi
+      - name: Boot disposable local database
+        run: supabase db start
+      - name: Replay baseline migrations against synthetic database
+        run: supabase db reset --local --no-seed
+      - name: Non-pickup tracking on the real migration - D+19/20/29/30, roles, accounts, evidence, no side effects (ROLLBACK)
+        id: nr_tracking
+        run: |
+          set -euo pipefail
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client
+          fi
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || { echo "non-loopback database prohibited"; exit 1; }
+          log="$RUNNER_TEMP/f3-nr-tracking.log"
+          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-tracking-test.sql >"$log" 2>&1; then
+            hint="$(grep -m1 -E 'ERROR:|psql:.*error:' "$log" | sed -E 's/[^a-zA-Z0-9 _:.()=,+-]/ /g' | cut -c1-160 || true)"
+            echo "failure_hint=${hint:-SQL_ERROR_UNAVAILABLE}" >> "$GITHUB_OUTPUT"
+            grep -E 'ERROR:|CONTEXT:|psql:|FATAL:' "$log" | tail -n 20
+            exit 1
+          fi
+          echo "F3_NR_TRACKING=PASS"
+      - name: Non-pickup SQL error · ${{ steps.nr_tracking.outputs.failure_hint }}
+        if: ${{ failure() && steps.nr_tracking.outcome == 'failure' }}
+        run: echo "NR_TRACKING_DIAGNOSTIC_CAPTURED"
+      - name: F3-02 tray next to the Shalom day-20 state and the administrative closure (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-prod-line-coexistence-test.sql
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-day-boundaries-test.sql
+      - name: F3-01A incidents and AUD-02 - roles, history, evidence, no side effects (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/logistics-incidents-test.sql
+      - name: F3-03 recorded refunds - roles, accounts, cap, duplicates, immutability, no side effects (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/order-cancellation-refunds-test.sql
+      - name: D03/D05 advance decisions - three areas, limits, history, closure guard, RLS (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/advance-decisions-test.sql
+      - name: D04 recovered units - verification, exclusive hold, proposal, blockers, no sale (ROLLBACK)
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/non-pickup-units-test.sql
+      - name: F3-03B observations and approve/reject records - switches, approver, D03, closure guard, RLS (ROLLBACK)
+        id: f303b_notes
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          log="$RUNNER_TEMP/f3-03b-notes.log"
+          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/late-cancellation-decisions-test.sql >"$log" 2>&1; then
+            hint="$(grep -m1 -E 'ERROR:|psql:.*error:' "$log" | sed -E 's/[^a-zA-Z0-9 _:.()=-]/ /g' | cut -c1-130 || true)"
+            echo "failure_hint=${hint:-SQL_ERROR_UNAVAILABLE}" >> "$GITHUB_OUTPUT"
+            grep -E 'ERROR:|CONTEXT:|psql:|FATAL:' "$log" | tail -n 16 | sed -E 's@(postgres(ql)?://[^[:space:]]+|eyJ[A-Za-z0-9_.-]+|sb_secret_[A-Za-z0-9_-]+)@[REDACTED]@g' || true
+            exit 1
+          fi
+          echo "F3_03B_NOTES=PASS"
+      - name: F3-03B SQL error · ${{ steps.f303b_notes.outputs.failure_hint }}
+        if: ${{ failure() && steps.f303b_notes.outcome == 'failure' }}
+        run: echo "F3_03B_NOTES_DIAGNOSTIC_CAPTURED"
+      - name: F3-04B staged exclusive-reservation schema, account isolation and rollback
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          psql "$db_url" -X -v ON_ERROR_STOP=1 -f supabase/ci/recovered-physical-reservations-staged-test.sql
+      - name: F3-04C staged original-to-new-order linkage and rollback
+        id: f304c_link
+        run: |
+          set -euo pipefail
+          db_url="$(supabase status -o env | awk -F= '$1 == "DB_URL" { gsub(/"/, "", $2); print $2 }')"
+          [[ "$db_url" == postgresql://postgres:*@127.0.0.1:*/* ]] || exit 1
+          log="$RUNNER_TEMP/f3-04c-link.log"
+          if ! psql "$db_url" -X -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -f supabase/ci/recovery-resale-link-staged-test.sql >"$log" 2>&1; then
+            hint="$(grep -m1 -E 'ERROR:|psql:.*error:' "$log" | sed -E 's/[^a-zA-Z0-9 _:.()=-]/ /g' | cut -c1-140 || true)"
+            echo "failure_hint=${hint:-SQL_ERROR_UNAVAILABLE}" >> "$GITHUB_OUTPUT"
+            grep -E 'ERROR:|CONTEXT:|psql:|FATAL:' "$log" | tail -n 16 | sed -E 's@(postgres(ql)?://[^[:space:]]+|eyJ[A-Za-z0-9_.-]+|sb_secret_[A-Za-z0-9_-]+)@[REDACTED]@g' || true
+            exit 1
+          fi
+          echo "F3_04C_LINK=PASS"
+      - name: F3-04C SQL error · ${{ steps.f304c_link.outputs.failure_hint }}
+        if: ${{ failure() && steps.f304c_link.outcome == 'failure' }}
+        run: echo "F3_04C_LINK_DIAGNOSTIC_CAPTURED"
+      # Concurrency uses independent sessions, so it must run last.
+      - name: Race simultaneous NR02 case updates (disposable PostgreSQL)
+        run: bash supabase/ci/non-pickup-actions-concurrency.sh
+      - name: D03 two-session decision and refund races (disposable PostgreSQL)
+        run: bash supabase/ci/advance-decisions-concurrency.sh
+      - name: D04 two-session exclusive hold race (disposable PostgreSQL)
+        run: bash supabase/ci/non-pickup-units-concurrency.sh
+      - name: F3-04B two-session exclusive reservation race (disposable PostgreSQL)
+        run: bash supabase/ci/recovered-physical-reservations-concurrency.sh
+      - name: F3-03B races - identical review notes and two decisions at once (disposable)
+        run: bash supabase/ci/late-cancellation-review-concurrency.sh
+      - name: Stop disposable database without backup
+        if: always()
+        run: supabase stop --no-backup >/dev/null 2>&1 || true

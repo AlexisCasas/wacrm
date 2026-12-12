@@ -1,0 +1,77 @@
+name: F3 production-line regression
+
+# The regression half of shalom-fix01-qa.yml, run over Phase 3 + production with EVERY migration applied. That workflow belongs to the repair
+# of the release branch (it rebuilds the database without the repair and forbids application code) and stays as it is, bound to that branch.
+# Disposable loopback Supabase + synthetic data; WhatsApp / Meta is simulated; no production secret, no deploy.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f3-prod-line-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Shalom, logistics, payments and manual carriers with Phase 3 applied
+    if: github.repository == 'AlexisCasas/wacrm' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+      FIX01_STATE: /tmp/shalom-fix01-state.json
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Pinned SHALOM-FIX-01 migrations and release manifest
+        run: |
+          set -euo pipefail
+          sha256sum -c - <<'SUMS'
+          763b5edf06761b0b24db50f0c3ae7369770cdaba100d6bbab1dfe167b5a12b6f  supabase/migrations/20261229000001_customer_template_isolation.sql
+          91d4676b0d02f8524ddec9a127713e470d4d9cb360bf2cada436093c3db6dd7a  supabase/migrations/20261230000000_customer_template_voucher_direct_grants.sql
+          b58ae5644548f9a83ff494e580037ee5efa097ef8e798e5b90fdb55786308ae8  supabase/migrations/20261230000001_customer_template_reconcile.sql
+          SUMS
+          node scripts/release/migration-ledger.cjs verify
+          npx vitest run src/lib/orders/release-manifest.test.ts
+      - run: npx tsc --noEmit
+      - name: Disposable Supabase with every migration
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          echo "DB=$(bash scripts/qa/voucher-drafts/db-url.sh)" >> "$GITHUB_ENV"
+      - name: SQL guarantees (Shalom grants and isolation, manual carriers, payment marker, corrections)
+        run: |
+          set -euo pipefail
+          for script in shalom-fix01-grants customer-template-isolation verify-other-carriers-schema verify-manual-shalom-trigger verify-manual-mode-lock verify-manual-privileges other-carriers-manual-flow-test verify-manual-packaging-evidence commercial-payment-pending-test verify-manual-corrections manual-corrections-test quick-reply-payment-marker-test payment-pending-visibility-test; do
+            psql "$DB" -X -v ON_ERROR_STOP=1 -f "supabase/ci/$script.sql"
+          done
+      - name: Regression (Shalom, logistics incl. packaging-skip, payments, Olva, UI)
+        run: |
+          set -euo pipefail
+          npx vitest run src/lib/orders/shalom --no-file-parallelism
+          npx vitest run src/lib/orders/logistics --no-file-parallelism
+          npx vitest run src/lib/orders/payments --no-file-parallelism
+          npx vitest run src/lib/orders/manual-packaging-send.mock-qa.test.ts src/lib/orders/manual-packaging-evidence.test.ts src/lib/orders/manual-carrier-template-safety.test.ts src/lib/orders/manual-carrier-route-gates.test.ts src/lib/orders/manual-carrier-corrections.test.ts src/lib/orders/manual-carrier-error-messages.test.ts
+          npx vitest run -c vitest.manual-carrier-qa.config.ts src/components/orders/logistics src/components/inbox/inbox-carrier-shipping.test.tsx

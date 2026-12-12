@@ -37,8 +37,15 @@ export function describeTarget(target: ResolvedTarget): 'phone' | 'bsuid' {
  * ACTIVE run, and only while the DB authorization of migration 078 allows that flow, contact and modality), or anything else automatic
  * (automation, AI, public API: `automated`, always refused for a BSUID during the pilot).
  */
-export type SendOrigin = 'manual_reply' | 'automated' | 'flow'
+export type SendOrigin = 'manual_reply' | 'automated' | 'flow' | 'logistics_notice'
 export type RecipientPreflightOrigin = 'flow_preflight'
+
+/**
+ * The ledger row of ONE logistics notice (today: the Shalom arrival notice) being sent by the order sender. The DB authorization
+ * (`bsuid_logistics_send_check`) is evaluated against exactly this row on every send: it is not a person, not a Flow run and not a generic
+ * automation, and it cannot be reused for anything else.
+ */
+export interface LogisticsNoticeContext { messageId: string; templateName: string; templateLanguage: string; conversationId: string; claimToken: string; now: string }
 
 /**
  * The signed-in person behind a `manual_reply`. ONLY the dashboard send route creates one, from the `requireRole('agent')` context
@@ -47,7 +54,7 @@ export type RecipientPreflightOrigin = 'flow_preflight'
  */
 export interface ManualSendActor { userId: string }
 
-export type BsuidSendBlockCode = 'bsuid_disabled' | 'bsuid_automated_blocked' | 'bsuid_not_authorized' | 'bsuid_check_failed' | 'bsuid_flow_not_authorized'
+export type BsuidSendBlockCode = 'bsuid_disabled' | 'bsuid_automated_blocked' | 'bsuid_not_authorized' | 'bsuid_check_failed' | 'bsuid_flow_not_authorized' | 'bsuid_logistics_not_authorized'
 
 /** Raised instead of sending when the BSUID pilot rules do not allow this message. Nothing was sent and nothing was stored. */
 export class BsuidSendBlockedError extends Error {
@@ -80,7 +87,7 @@ export async function resolveContactTarget(
   db: SupabaseClient,
   accountId: string,
   contact: { id: string; phone?: string | null },
-  opts: { origin: SendOrigin; actor?: ManualSendActor; flowRun?: { id: string; modality: FlowSendModality } } | { origin: RecipientPreflightOrigin; flowId: string },
+  opts: { origin: SendOrigin; actor?: ManualSendActor; flowRun?: { id: string; modality: FlowSendModality }; logisticsNotice?: LogisticsNoticeContext } | { origin: RecipientPreflightOrigin; flowId: string },
 ): Promise<ResolvedTarget> {
   const sanitized = sanitizePhoneForMeta(contact.phone ?? '')
   if (sanitized && isValidE164(sanitized)) return { kind: 'phone', phone: sanitized }
@@ -133,6 +140,21 @@ export async function resolveContactTarget(
     const verdict = await checkBsuidFlowEligibility({ accountId, flowRunId: opts.flowRun.id, contactId: contact.id, modality: opts.flowRun.modality })
     if (verdict === 'check_failed') return block('bsuid_check_failed')
     if (verdict !== 'ok') return block('bsuid_flow_not_authorized', verdict)
+    return { kind: 'bsuid', bsuid }
+  }
+  if (opts.origin === 'logistics_notice') {
+    // A logistics notice (customer arrival notice from the order sender): its own authorization, independent of agents and Flows. It needs the
+    // account switch AND an unconsumed, unexpired authorization for THIS ledger row, and every order/recipient/idempotency rule is checked in
+    // the database in the same call (bsuid_logistics_send_check, service_role only), including the live claim of the notice and the very BSUID this
+    // function returns to the transport. Any error or doubt fails closed.
+    const ctx = opts.logisticsNotice
+    if (!ctx?.messageId || !ctx.templateName || !ctx.templateLanguage || !ctx.conversationId || !ctx.claimToken) return block('bsuid_automated_blocked')
+    const { data: verdict, error: verdictError } = await supabaseAdmin().rpc('bsuid_logistics_send_check', {
+      p_account_id: accountId, p_contact_id: contact.id, p_message_id: ctx.messageId, p_conversation_id: ctx.conversationId, p_template_name: ctx.templateName,
+      p_template_language: ctx.templateLanguage, p_claim_token: ctx.claimToken, p_bsuid: bsuid, p_now: ctx.now,
+    })
+    if (verdictError) return block('bsuid_check_failed')
+    if (verdict !== 'ok') return block('bsuid_logistics_not_authorized', typeof verdict === 'string' ? verdict.slice(0, 60) : 'unknown')
     return { kind: 'bsuid', bsuid }
   }
   if (opts.origin !== 'manual_reply') return block('bsuid_automated_blocked')

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "purpose": "F3 full-scope closure readiness. Local checklist only; no deployment authority.",
+  "rule": "NO-GO unless all required gates have an approved evidence record reviewed outside CI.",
+  "gates": [
+    {
+      "id": "scope_acceptance",
+      "component": "F3-00/05",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Business sign-off for full planning, decisions D03-D17 or documented approved exclusions."
+    },
+    {
+      "id": "audit_catalog",
+      "component": "F3-01B",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "AUD-02/04/05/06/09/11/13 and conditional AUD-15 accepted or explicitly excluded; other rules traced."
+    },
+    {
+      "id": "notifications",
+      "component": "F3-02B",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Meta templates, actual delivery, recipients and optional D+12 policy evidenced."
+    },
+    {
+      "id": "late_cancel",
+      "component": "F3-03B",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Authorized/rejected cancellation workflow and financial/physical outcomes; D03/D05 approved."
+    },
+    {
+      "id": "physical_stock",
+      "component": "F3-04B",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Operational stock custody, reservation and original pickup conflict validated; D04/D05/D13-D15."
+    },
+    {
+      "id": "linked_resale",
+      "component": "F3-04C",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Price, payment, cost, authorization, exclusive resale and reconciliation with approved D03-D15."
+    },
+    {
+      "id": "isolated_vps_qa",
+      "component": "F3-00/05",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "VPS QA isolation, synthetic data, resources and functional/role E2E certified."
+    },
+    {
+      "id": "regressions",
+      "component": "F3-05",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Current exact HEAD CI, full regression Shalom/Olva/Inbox/pagos/embalaje, RLS and concurrency."
+    },
+    {
+      "id": "backup_restore",
+      "component": "F3-05",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Recent full backup, restore rehearsal, schema/image rollback compatibility."
+    },
+    {
+      "id": "release_artifact",
+      "component": "F3-05",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Same-SHA image hash, configuration parity, migration ordering, capacity preflight."
+    },
+    {
+      "id": "explicit_go",
+      "component": "F3-05",
+      "required": true,
+      "approved": false,
+      "evidence": null,
+      "reason": "Specific owner approval of SHA, production actions and maintenance window."
+    }
+  ]
+}

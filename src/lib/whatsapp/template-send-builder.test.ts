@@ -275,3 +275,19 @@ describe('buildSendComponents — end-to-end mix', () => {
     expect((components[2] as { index: string }).index).toBe('1');
   });
 });
+
+describe('IMAGE header — sample handle is never reused at send time', () => {
+  const tpl = {
+    id: 't', name: 'foto_derivacion_pedido', language: 'es', status: 'APPROVED',
+    header_type: 'image', header_media_url: null, header_handle: '4::sample',
+    body_text: 'Adjuntamos la fotografía de tu pedido.', buttons: [],
+  } as unknown as Parameters<typeof buildSendComponents>[0];
+
+  it('refuses to build without a send-time photo', () => {
+    expect(() => buildSendComponents(tpl, { body: [] })).toThrow(/image header requires a media link or id/);
+  });
+  it('builds the IMAGE header from the per-send link', () => {
+    const out = buildSendComponents(tpl, { body: [], headerMediaUrl: 'https://h/x.jpg' });
+    expect(out[0]).toEqual({ type: 'header', parameters: [{ type: 'image', image: { link: 'https://h/x.jpg' } }] });
+  });
+});

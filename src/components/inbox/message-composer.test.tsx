@@ -53,6 +53,21 @@ vi.mock("@/lib/storage/upload-media", () => ({
   },
 }));
 
+// Camera photo preparation: real by default (a small JPEG passes through untouched);
+// tests override it to simulate a re-encoded / refused photo (jsdom has no canvas).
+let prepareOverride: ((f: File) => Promise<unknown>) | null = null;
+const prepareCalls: File[] = [];
+vi.mock("@/lib/media/camera-photo", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/media/camera-photo")>();
+  return {
+    ...actual,
+    prepareCameraPhoto: (f: File, ...rest: unknown[]) => {
+      prepareCalls.push(f);
+      return prepareOverride ? prepareOverride(f) : (actual.prepareCameraPhoto as (...a: unknown[]) => Promise<unknown>)(f, ...rest);
+    },
+  };
+});
+
 // Controllable per test — see the file-level comment above for why this is
 // mocked rather than left real under jsdom.
 let mockIsOpus = true;
@@ -141,6 +156,8 @@ function findSendButton(): HTMLElement {
 }
 
 beforeEach(() => {
+  prepareOverride = null;
+  prepareCalls.length = 0;
   uploadCalls = [];
   lastRecorder = null;
   mockIsOpus = true;
@@ -156,6 +173,84 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+});
+
+describe("MessageComposer — direct camera capture", () => {
+  function cameraInput(): HTMLInputElement {
+    return document.querySelector('input[type="file"][capture="environment"]') as HTMLInputElement;
+  }
+
+  it("requests rear-camera capture without changing the gallery picker", () => {
+    renderComposer();
+    expect(cameraInput()).toHaveAttribute("accept", "image/*");
+    const clickSpy = vi.spyOn(cameraInput(), "click").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "takePhoto" }));
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('input[type="file"][accept="image/png,image/jpeg,image/webp"]')).toBeInTheDocument();
+  });
+
+  it("stages a captured JPEG through the existing draft; never auto-sends", async () => {
+    const onSendMedia = renderComposer();
+    fireEvent.change(cameraInput(), {
+      target: { files: [new File(["jpeg-bytes"], "camera.jpg", { type: "image/jpeg" })] },
+    });
+    await waitFor(() => expect(uploadCalls).toHaveLength(1));
+    expect(uploadCalls[0].bucket).toBe("chat-media");
+    expect(uploadCalls[0].file.name).toBe("camera.jpg");
+    expect(onSendMedia).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.querySelector("img")).toBeInTheDocument());
+    fireEvent.click(findSendButton());
+    expect(onSendMedia).toHaveBeenCalledWith(expect.objectContaining({
+      kind: "image",
+      voiceNote: false,
+      mediaUrl: "https://cdn.test/camera.jpg",
+    }));
+  });
+
+  it("uploads the re-encoded JPEG when the camera photo had to be prepared, and still never auto-sends", async () => {
+    const small = new File(["small"], "photo.jpg", { type: "image/jpeg" });
+    prepareOverride = async () => ({ ok: true, file: small, changed: true });
+    const onSendMedia = renderComposer();
+    fireEvent.change(cameraInput(), { target: { files: [new File(["huge"], "IMG_1.HEIC", { type: "image/heic" })] } });
+    await waitFor(() => expect(uploadCalls).toHaveLength(1));
+    expect(uploadCalls[0].file).toBe(small);
+    expect(onSendMedia).not.toHaveBeenCalled();
+  });
+
+  it("refuses a photo that cannot be prepared: message shown, nothing uploaded or sent", async () => {
+    for (const [reason, key] of [["too_large", "cameraPhotoTooLarge"], ["unsupported_type", "cameraUnsupportedType"], ["decode_failed", "cameraPhotoFailed"]] as const) {
+      toastError.mockClear();
+      prepareOverride = async () => ({ ok: false, reason });
+      const onSendMedia = renderComposer();
+      fireEvent.change(cameraInput(), { target: { files: [new File(["x"], "x.jpg", { type: "image/jpeg" })] } });
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith(key));
+      expect(uploadCalls).toHaveLength(0);
+      expect(onSendMedia).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it("does not touch the normal image picker: the gallery file is staged as-is, without camera preparation", async () => {
+    renderComposer();
+    const gallery = document.querySelector('input[type="file"][accept="image/png,image/jpeg,image/webp"]') as HTMLInputElement;
+    const f = new File(["webp"], "pic.webp", { type: "image/webp" });
+    fireEvent.change(gallery, { target: { files: [f] } });
+    await waitFor(() => expect(uploadCalls).toHaveLength(1));
+    expect(uploadCalls[0].file).toBe(f);
+    expect(prepareCalls).toHaveLength(0);
+  });
+
+  it("disables camera capture when the 24-hour session expires", () => {
+    render(<MessageComposer
+      conversationId="conv-1"
+      sessionExpired
+      onSend={vi.fn()}
+      onSendMedia={vi.fn()}
+      onSendInteractive={vi.fn()}
+      onOpenTemplates={vi.fn()}
+    />);
+    expect(screen.getByRole("button", { name: "takePhoto" })).toBeDisabled();
+  });
 });
 
 describe("MessageComposer — direct composer shortcuts", () => {

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/automations/admin-client'
 import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
+import { canConfigurePaymentMarker } from '@/lib/inbox/quick-reply-payment-marker'
 
 // Update / delete a single quick reply. Quick replies are account-
 // shared, so every mutation is scoped by `account_id` (the service-role
@@ -66,6 +67,32 @@ export async function PATCH(
       }
       update.interactive_payload = body.interactive_payload ?? null
     }
+  }
+
+  // POST-FIX-02: the "marks Pago pendiente" flag. Only owner/admin/supervisor of the account may change it,
+  // only text quick replies may carry it, and an edit of a flagged reply by anyone else clears it (the text it
+  // vouched for is no longer the same).
+  const privileged = await canConfigurePaymentMarker(supabaseAdmin(), ctx)
+  const { data: current } = await supabaseAdmin().from('quick_replies')
+    .select('kind, mark_payment_pending').eq('id', id).eq('account_id', ctx.accountId).maybeSingle()
+  if (!current) return NextResponse.json({ error: 'not_found' }, { status: 404 })
+  const resultingKind = (update.kind as string | undefined) ?? current.kind
+  if ('mark_payment_pending' in body) {
+    if (typeof body.mark_payment_pending !== 'boolean') {
+      return NextResponse.json({ error: 'mark_payment_pending must be a boolean' }, { status: 400 })
+    }
+    if (body.mark_payment_pending !== current.mark_payment_pending) {
+      if (!privileged) return NextResponse.json({ error: 'payment_marker_not_authorized' }, { status: 403 })
+      if (body.mark_payment_pending && resultingKind !== 'text') {
+        return NextResponse.json({ error: 'payment_marker_text_only' }, { status: 400 })
+      }
+      update.mark_payment_pending = body.mark_payment_pending
+    }
+  } else if (current.mark_payment_pending && !privileged &&
+    ('content_text' in body || 'interactive_payload' in body || 'kind' in body)) {
+    update.mark_payment_pending = false
+  } else if (current.mark_payment_pending && update.kind === 'interactive') {
+    update.mark_payment_pending = false
   }
 
   if (Object.keys(update).length === 0) {
