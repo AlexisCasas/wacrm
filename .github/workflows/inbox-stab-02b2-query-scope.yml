@@ -1,0 +1,36 @@
+name: INBOX-STAB-02B2 query scope (disposable)
+on:
+  pull_request:
+    paths:
+      - 'supabase/ci/inbox-stab-02b2-query-scope.sql'
+      - '.github/workflows/inbox-stab-02b2-query-scope.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - name: Start disposable stack
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+      - name: Compare query plans under authenticated RLS
+        run: |
+          set -euo pipefail
+          if ! command -v psql >/dev/null; then sudo apt-get update -qq; sudo apt-get install -y -qq postgresql-client; fi
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          mkdir -p evidence
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/inbox-stab-02b2-query-scope.sql 2>&1 | tee evidence/inbox-query-scope.log
+          grep -q 'INBOX_STAB_02B2_SCOPE_BENCHMARK=PASS' evidence/inbox-query-scope.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: inbox-query-scope
+          path: evidence/
+          retention-days: 14

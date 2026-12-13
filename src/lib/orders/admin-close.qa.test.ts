@@ -44,6 +44,7 @@ async function order(label: string, conv: string, validate = true): Promise<stri
 }
 
 const close = (o: string, actor: QaActor = w.logi, acc = w.acc) => w.admin.rpc('close_order_administratively', { p_account: acc, p_actor: actor.id, p_order: o })
+const eligibility = (o: string, actor: QaActor = w.logi, acc = w.acc) => w.admin.rpc('order_admin_close_eligibility', { p_account: acc, p_actor: actor.id, p_order: o })
 const stage = async (conv: string) => ((await w.admin.from('conversation_routing').select('stage').eq('conversation_id', conv).single()).data as { stage: string }).stage
 const uiStates = async (o: string) => ((await w.logi.client.rpc('order_ui_states', { p_account_id: w.acc, p_order_ids: [o] })).data as Array<{ ui_status: string }>)?.[0]?.ui_status
 const inFilter = async (state: string, o: string) => {
@@ -155,16 +156,52 @@ describe.skipIf(!QA_ENABLED)('Administrative closure of an order from the Inbox 
     expect(await stage(conv)).toBe('commercial')
   })
 
-  it('refuses cancelled, excluded and physically delivered orders; none of them is altered', async () => {
+  it('closes a list-excluded order with a non-found Shalom guide; retains exclusion, finances and evidence', async () => {
+    await enablePayments(w, w.acc)
+    const conv = await conversation('excluded')
+    const o = await order('excluded', conv)
+    const exclusion = await w.admin.from('confirmed_order_list_exclusions').insert({ account_id: w.acc, order_id: o, excluded_by: w.logi.id })
+    expect(exclusion.error).toBeNull()
+    const shipment = await w.admin.from('order_shipments').insert({ account_id: w.acc, order_id: o, tracking_number: '12345678', tracking_code: 'AB12',
+      logistic_status: 'at_origin', tracking_state: 'requires_attention', last_error_kind: 'order', last_error_code: 'not_found', created_by: w.logi.id })
+    expect(shipment.error).toBeNull()
+    const financialBefore = await w.admin.from('order_financials').select('*').eq('order_id', o).single()
+    expect(financialBefore.error).toBeNull()
+    const docs = await count('order_documents', 'order_id', o)
+    const messages = await count('messages', 'conversation_id', conv)
+    const canClose = await eligibility(o)
+    expect(canClose.error, JSON.stringify(canClose.error)).toBeNull()
+    expect(canClose.data).toMatchObject({ can_close: true, reason: null })
+    expect((await close(o)).data).toMatchObject({ ok: true, changed: true })
+    expect((await eligibility(o)).data).toMatchObject({ closed: true, can_close: false, reason: 'already_closed' })
+    expect((await close(o)).data).toMatchObject({ ok: true, changed: false })
+    expect(await count('confirmed_order_list_exclusions', 'order_id', o)).toBe(1)
+    expect(await uiStates(o)).toBe('finalized')
+    expect(await inFilter('finalized', o)).toBe(false)
+    expect((await w.admin.from('order_shipments').select('tracking_state,stop_reason,next_poll_at,claim_token,lease_until,logistic_status').eq('order_id', o).single()).data)
+      .toEqual({ tracking_state: 'stopped', stop_reason: 'admin_closed', next_poll_at: null, claim_token: null, lease_until: null, logistic_status: 'at_origin' })
+    expect((await w.admin.from('order_financials').select('*').eq('order_id', o).single()).data).toEqual(financialBefore.data)
+    expect(await count('order_documents', 'order_id', o)).toBe(docs)
+    expect(await count('messages', 'conversation_id', conv)).toBe(messages)
+    expect(await count('order_manual_deliveries', 'order_id', o)).toBe(0)
+    expect(await stage(conv)).toBe('commercial')
+    expect((await w.logi.client.rpc('order_admin_close_eligibility', { p_account: w.acc, p_actor: w.logi.id, p_order: o })).error).not.toBeNull()
+    expect((await eligibility(o, w.comm)).error?.code).toBe('42501')
+    expect((await eligibility(o, w.foreign, w.accForeign)).error?.code).toBe('42501')
+  })
+
+  it('refuses cancelled and physically delivered orders; none of them is altered', async () => {
     const conv = await conversation('inc')
     await enablePayments(w, w.acc)
     const cancelled = await order('cancel', conv)
     const c = await w.admin.rpc('cancel_order_confirmation', { p_account: w.acc, p_actor: w.logi.id, p_order: cancelled, p_reason: 'cliente desistió', p_ack_paid: false, p_now: new Date().toISOString() })
     expect(c.error, JSON.stringify(c.error)).toBeNull()
+    expect((await eligibility(cancelled)).data).toMatchObject({ can_close: false, reason: 'order_cancelled' })
     expect((await close(cancelled)).data).toMatchObject({ ok: false, reason: 'order_cancelled' })
     const delivered = await order('delivered', conv)
     const md = await w.admin.from('order_manual_deliveries').insert({ order_id: delivered, account_id: w.acc, delivered_at: new Date().toISOString(), delivered_by: w.logi.id, delivered_by_name: 'QA' })
     expect(md.error).toBeNull()
+    expect((await eligibility(delivered)).data).toMatchObject({ can_close: false, reason: 'already_delivered' })
     expect((await close(delivered)).data).toMatchObject({ ok: false, reason: 'already_delivered' })
     expect(await count('order_admin_closures', 'order_id', cancelled)).toBe(0)
     expect(await count('order_admin_closures', 'order_id', delivered)).toBe(0)

@@ -87,10 +87,10 @@ const mk = (id: string, name: string, extra: Partial<Conversation> = {}): Conver
     ...extra,
   }) as unknown as Conversation;
 
-function Harness() {
+function Harness({ resyncToken = 0 }: { resyncToken?: number }) {
   const [list, setList] = useState<Conversation[]>([]);
   return (
-    <ConversationList accountId="acct-1" activeConversationId={null} onSelect={() => {}} conversations={list} onConversationsLoaded={setList} />
+    <ConversationList accountId="acct-1" resyncToken={resyncToken} activeConversationId={null} onSelect={() => {}} conversations={list} onConversationsLoaded={setList} />
   );
 }
 
@@ -155,6 +155,20 @@ describe("Inbox chips", () => {
     render(<Harness />);
     await waitFor(() => expect(screen.getByText("orderStates.processed")).toBeTruthy());
     expect(screen.queryByText(/^orderFinancials\./)).toBeNull();
+  });
+
+  it("retains chips on same-account resync and on chip lookup failure, then replaces them on success", async () => {
+    const { rerender } = render(<Harness />);
+    await screen.findByText("orderStates.at_destination");
+    h.chipError = true;
+    rerender(<Harness resyncToken={1} />);
+    await settle();
+    expect(screen.getByText("orderStates.at_destination")).toBeTruthy();
+    h.chipError = false;
+    h.chipRows = [{ conversation_id: "1", ui_status: "processed", financial_status: null }];
+    rerender(<Harness resyncToken={2} />);
+    await screen.findByText("orderStates.processed");
+    expect(screen.queryByText("orderStates.at_destination")).toBeNull();
   });
 
   it("a failing chip lookup never breaks the list", async () => {

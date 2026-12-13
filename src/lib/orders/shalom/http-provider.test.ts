@@ -175,6 +175,18 @@ describe('invalid answers (HTTP 2xx but unusable)', () => {
   })
 })
 
+describe('SHALOM-LOAD-03B2 minimized machine diagnostics', () => {
+  it('retains explicit not_found even in a 200 response without leaking free text', async () => {
+    const out = await run(fetchReturning(() => json(200, { error: { code: 'not_found', message: CUSTOMER[0] } })))
+    expect(out).toMatchObject({ outcome: 'not_found', providerCode: 'not_found', errorCode: 'not_found' })
+    expect(JSON.stringify(out)).not.toContain(CUSTOMER[0])
+  })
+  it('uses known degraded reasons and drops unknown diagnostic codes', async () => {
+    expect(await run(fetchReturning(() => json(200, { degraded_reason: 'orden_no_disponible' })))).toMatchObject({ outcome: 'degraded_order', providerCode: 'orden_no_disponible' })
+    expect(await run(fetchReturning(() => json(200, { degraded_reason: CUSTOMER[0] })))).toMatchObject({ outcome: 'degraded_integration', providerCode: null })
+  })
+})
+
 describe('degraded answers (HTTP 200 with degraded_reason)', () => {
   const degraded = (reason: string) => ({ ...answer({}), degraded_reason: reason })
 

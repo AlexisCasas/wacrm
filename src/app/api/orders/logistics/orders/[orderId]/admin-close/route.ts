@@ -7,10 +7,7 @@ import { denyUnlessLogisticsInDatabase } from '@/lib/orders/logistics/access'
 import { isUuid } from '@/lib/orders/logistics/files'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
-// "Finalizar pedido" (Inbox, Logistica tab): ADMINISTRATIVE closure of the logistics attention. It is NOT a physical delivery, sends no message and
-// never touches Shalom/Olva tracking. The database function close_order_administratively is the authority (role logistics|supervisor of the account,
-// validated voucher, not cancelled, one transaction with the return of the conversation to Comercial, idempotent). The browser sends no body.
-const CLOSABLE = ['voucher_validated', 'packing', 'ready_for_dispatch']
+// Administrative closure, not physical delivery or payment. GET and POST share the SQL eligibility contract.
 
 export async function GET(_request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
@@ -21,32 +18,17 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     const denied = await denyUnlessLogisticsInDatabase(auth.ctx)
     if (denied) return NextResponse.json({ error: denied.error }, { status: denied.status })
     const { supabase, accountId, userId } = auth.ctx
-    const [actor, order, closure, logistics, cancelled] = await Promise.all([
-      supabase.from('profiles').select('operational_role').eq('account_id', accountId).eq('user_id', userId).maybeSingle(),
-      supabase.from('order_confirmations').select('id').eq('account_id', accountId).eq('id', orderId).maybeSingle(),
-      supabase.from('order_admin_closures').select('closed_at').eq('account_id', accountId).eq('order_id', orderId).maybeSingle(),
-      supabase.from('order_logistics').select('status, voucher_document_id').eq('account_id', accountId).eq('order_id', orderId).maybeSingle(),
-      supabase.from('order_cancellations').select('order_id').eq('account_id', accountId).eq('order_id', orderId).maybeSingle(),
-    ])
-    if (actor.error || order.error || closure.error || logistics.error || cancelled.error) {
+    const order = await supabase.from('order_confirmations').select('id').eq('account_id', accountId).eq('id', orderId).maybeSingle()
+    if (order.error) return NextResponse.json({ error: 'admin_close_unavailable' }, { status: 503 })
+    if (!order.data) return NextResponse.json({ error: 'not_found' }, { status: 404 })
+    const { data, error } = await supabaseAdmin().rpc('order_admin_close_eligibility', {
+      p_account: accountId, p_actor: userId, p_order: orderId,
+    })
+    if (error?.code === '42501') return NextResponse.json({ error: 'not_authorized' }, { status: 403 })
+    if (error || !data || typeof data.can_close !== 'boolean') {
       return NextResponse.json({ error: 'admin_close_unavailable' }, { status: 503 })
     }
-    if (!order.data) return NextResponse.json({ error: 'not_found' }, { status: 404 })
-    const role = actor.data?.operational_role
-    if (role !== 'logistics' && role !== 'supervisor') return NextResponse.json({ error: 'not_authorized' }, { status: 403 })
-    let voucherValidated = false
-    if (logistics.data?.voucher_document_id && CLOSABLE.includes(logistics.data.status)) {
-      const doc = await supabase.from('order_documents').select('status').eq('account_id', accountId).eq('order_id', orderId)
-        .eq('id', logistics.data.voucher_document_id).eq('kind', 'voucher').maybeSingle()
-      if (doc.error) return NextResponse.json({ error: 'admin_close_unavailable' }, { status: 503 })
-      voucherValidated = doc.data?.status === 'validated'
-    }
-    return NextResponse.json({
-      closed: Boolean(closure.data),
-      voucher_validated: voucherValidated,
-      cancelled: Boolean(cancelled.data),
-      can_close: voucherValidated && !closure.data && !cancelled.data,
-    }, { headers: { 'Cache-Control': 'no-store' } })
+    return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     return toErrorResponse(error)
   }

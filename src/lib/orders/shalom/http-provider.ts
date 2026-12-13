@@ -107,6 +107,9 @@ export function minimizeSuccessBody(raw: unknown): Obj | null {
   }
   const reason = shortText(raw.degraded_reason, 60)
   if (reason) out.degraded_reason = reason
+  // Some 2xx envelopes carry an explicit machine error. Preserve only the allowlisted shape.
+  const diagnostics = minimizeErrorBody(raw) ?? minimizeErrorBody(data)
+  if (diagnostics?.error) out.error = diagnostics.error
   return out
 }
 

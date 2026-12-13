@@ -1,0 +1,39 @@
+name: INBOX-STAB-02B3 real PostgREST QA
+on:
+  pull_request:
+    paths:
+      - 'src/components/inbox/conversation-list*.tsx'
+      - 'src/lib/inbox/scoped-contact-search.qa.test.ts'
+      - '.github/workflows/inbox-stab-02b3-scoped-search.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qa:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Start disposable stack
+        run: |
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:55321) ;; *) exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"
+            echo "LOCAL_ANON=$ANON_KEY"
+            echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: Actual API and functional regression
+        run: npx vitest run src/lib/inbox/scoped-contact-search.qa.test.ts src/components/inbox/conversation-list.search.test.tsx src/components/inbox/conversation-list.order-state.test.tsx src/lib/inbox/search-query.test.ts --no-file-parallelism

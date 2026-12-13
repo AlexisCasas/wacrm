@@ -992,6 +992,40 @@
       ],
       "status": "QA only; not applied to production",
       "note": "SHALOM-LOAD-01: closing an order stops its Shalom tracking (trigger, reason admin_closed) and claim_shipment_polls skips closed orders. Closed orders leave the day-20/30 no-pickup detection by owner decision. No backfill."
+    },
+    {
+      "new_version": "20270130000000",
+      "new_file": "20270130000000_admin_close_eligibility.sql",
+      "sha256": "76ad3449735e8eafdacf9deb810c5cd9b705e60a0622522023386bb0a83ad7e1",
+      "depends_on": [
+        "20261229000000",
+        "20270129000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "FIN-FIX-02: shared read-only closure eligibility; allow list-excluded orders; preserve payment, routing and SHALOM-LOAD-01."
+    },
+    {
+      "new_version": "20270131000000",
+      "new_file": "20270131000000_shalom_closed_order_entry_guards.sql",
+      "sha256": "0017ec6beb7a05a2f078f0c356924527406eb28bbf1c9f3b4c1aae0add133c75",
+      "depends_on": [
+        "20261222000017",
+        "20270129000000",
+        "20270130000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-LOAD-03B1: fence manual register, refresh, correction, voucher classifier and direct insert for administratively closed orders."
+    },
+    {
+      "new_version": "20270201000000",
+      "new_file": "20270201000000_shalom_poll_diagnostics.sql",
+      "sha256": "3029e3d9ce10b3b79b9e380c2a8257fac2a194c318a32ca700dc497506c9a7cf",
+      "depends_on": [
+        "20270129000000",
+        "20270131000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-LOAD-03B2: append-only allowlisted provider code and queue delay; legacy RPC compatible; in-flight closure fence."
     }
   ]
 }

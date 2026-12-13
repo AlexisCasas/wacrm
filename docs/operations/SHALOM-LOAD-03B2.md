@@ -1,0 +1,9 @@
+# SHALOM-LOAD-03B2 — diagnóstico y atraso de cola
+
+Base: PR #348 (18/18 workflows PASS), sin fusionar ni desplegar. Migración aditiva y reversible a nivel funcional. Dos campos nullable en order_shipment_polls, sin backfill: provider_code (lista cerrada de códigos seguros) y queue_delay_ms (inicio de consulta menos next_poll_at real en claim, no prioridad). El valor NULL significa desconocido, no cero. Mide espera de consultas realizadas, incluidas las ignoradas; el reporte SQL mide además pendientes actuales (incluye espera por circuito/lease), no representa duración de HTTP ni CPU.
+
+El RPC original sigue disponible y delega a la misma implementación con diagnósticos nulos. Los nuevos argumentos obligatorios distinguen la sobrecarga. Los campos se escriben en el INSERT original del log, no se modifica el historial. El filtro de pedidos cerrados se mantiene y se refuerza al aplicar respuestas; una respuesta en vuelo posterior al cierre queda registrada como ignorada. No se modifica el circuito, intervalos, mensajes, pagos o la política 03A. La minimización HTTP conserva error.code seguro en 2xx y el diagnóstico reconoce razones degradadas conocidas; texto arbitrario no se persiste como código.
+
+QA: migraciones desde cero, ACL, rollback/reapply, cierre con una respuesta en vuelo, historial y atraso, regresión con proveedor sintético, sin llamadas reales. Reporte read-only: supabase/ops/shalom-load-03b2-readonly.sql. No se prueba ni se presupone la semántica de baja/anulación del proveedor; consultar al proveedor qué significan 404 y orden_no_disponible. No enviar credenciales ni guías de clientes. 
+
+Rollback operativo: volver primero a imagen anterior, ejecutar rollback SQL independiente (conservar columnas y evidencia, restaurar funciones). No aplicar en producción hasta autorización y CI. 

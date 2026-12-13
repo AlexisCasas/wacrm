@@ -97,11 +97,12 @@ const mk = (id: string, name: string, phone: string | null): Conversation =>
     contact: { id: `ct-${id}`, account_id: "acct-1", name, phone, tags: [], created_at: "", updated_at: "" },
   }) as unknown as Conversation;
 
-function Harness({ initial }: { initial?: Conversation[] }) {
+function Harness({ initial, resyncToken = 0 }: { initial?: Conversation[]; resyncToken?: number }) {
   const [list, setList] = useState<Conversation[]>(initial ?? []);
   return (
     <ConversationList
       accountId="acct-1"
+      resyncToken={resyncToken}
       activeConversationId={null}
       onSelect={() => {}}
       conversations={list}
@@ -177,12 +178,41 @@ describe("Inbox search (FIX-01)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the last same-query rows visible with a retry after a timeout, never a different query", async () => {
+    h.rows.normal = [mk("1", "Ana", "51911111111")];
+    const { rerender } = render(<Harness />);
+    await screen.findByText("Ana");
+    h.fail = true;
+    rerender(<Harness resyncToken={1} />);
+    await screen.findByText("staleResults");
+    expect(screen.getByText("Ana")).toBeTruthy();
+    h.fail = false;
+    fireEvent.click(screen.getByText("retry"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByText("Ana")).toBeTruthy();
+    h.fail = true;
+    await type("Ana");
+    await screen.findByText("loadError");
+    expect(screen.queryByText("staleResults")).toBeNull();
+    expect(screen.queryByText("Ana")).toBeNull();
+  });
+
   it("scopes Inbox conversation queries to the authenticated account while preserving blocked filtering", async () => {
     render(<Harness />);
     await type("ana");
     await waitFor(() => expect(h.ranges.length).toBeGreaterThan(0));
     expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-1"]);
     expect(h.eqCalls).toContainEqual(["conversations", "contact.blocked", false]);
+    expect(h.eqCalls.filter(([, col]) => col === "contact.account_id")).toEqual([["conversations", "contact.account_id", "acct-1"]]);
+  });
+
+  it("keeps one- and two-character search semantics without the new predicate", async () => {
+    render(<Harness />);
+    await type("a");
+    await waitFor(() => expect(h.ranges.some(r => r.source === "contact")).toBe(true));
+    await type("an");
+    await waitFor(() => expect(h.orFilters.length).toBeGreaterThan(1));
+    expect(h.eqCalls.some(([, col]) => col === "contact.account_id")).toBe(false);
   });
 
   it("uses the account supplied to the component for a second tenant", async () => {
@@ -203,6 +233,7 @@ describe("Inbox search (FIX-01)", () => {
     await waitFor(() =>
       expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-b"]),
     );
+    expect(h.eqCalls.filter(([, col]) => col === "contact.account_id")).toEqual([["conversations", "contact.account_id", "acct-b"]]);
   });
 
   it("does not query conversations or tags before accountId is resolved", async () => {

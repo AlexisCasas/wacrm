@@ -522,15 +522,31 @@
     "    if (typeof dni !== \"string\" || !/^\\d{8}$/.test(dni)) {"
   ],
   "src/components/inbox/conversation-list.tsx": [
+    "  const [chips, setChips] = useState<ReadonlyMap<string, OrderChip>>(new Map());",
     "        // Never scan all messages for an 8-digit identifier, or query on every keystroke.",
     "        if (!canSearchConfirmedDni || !/^\\d{8}$/.test(submittedDni)) {",
+    "                baseQuery().or(plan.contactOrFilter, {",
+    "      // Clear old chips and re-read the loaded IDs in one batch (without polling).",
+    "      setChips((prev) => (prev.size === 0 ? prev : new Map()));",
+    "  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion]);",
+    "  const chipsRequestedRef = useRef<{ version: number; ids: Set<string> }>({ version: -1, ids: new Set() });",
+    "      setChips((prev) => (prev.size === 0 ? prev : new Map()));",
+    "      chipsRequestedRef.current = { version: -1, ids: new Set() };",
+    "    const requested = chipsRequestedRef.current.version === orderStateVersion ? chipsRequestedRef.current.ids : new Set<string>();",
+    "    if (missing.length === 0 && chipsRequestedRef.current.version === orderStateVersion) return;",
+    "      const fullRefresh = chipsRequestedRef.current.version !== orderStateVersion;",
+    "        chipsRequestedRef.current = { version: orderStateVersion, ids: done };",
+    "        setChips((prev) => {",
+    "          const next = fullRefresh ? new Map<string, OrderChip>() : new Map(prev);",
+    "          return next;",
     "                  DNI de pedido",
     "          <form className=\"flex gap-2\" onSubmit={(event) => { event.preventDefault(); setSubmittedDni(dniInput); }}>",
     "              maxLength={8}",
     "              onChange={(event) => { setDniInput(event.target.value.replace(/\\D/g, \"\").slice(0, 8)); setSubmittedDni(\"\"); }}",
     "              placeholder=\"DNI de pedido (8 dígitos)\"",
     "              aria-label=\"DNI de pedido\"",
-    "            <Button type=\"submit\" aria-label=\"Buscar DNI\" disabled={!/^\\d{8}$/.test(dniInput)} size=\"sm\">"
+    "            <Button type=\"submit\" aria-label=\"Buscar DNI\" disabled={!/^\\d{8}$/.test(dniInput)} size=\"sm\">",
+    "        ) : loadError || paymentListError ? ("
   ],
   "src/components/inbox/logistics-order-editor.test.tsx": [
     "    fireEvent.change(screen.getByText('DNI').parentElement!.querySelector('input')!, { target: { value: '00000000' } })",
@@ -567,5 +583,70 @@
   "src/lib/media/gallery.ts": [],
   "src/lib/media/gallery.test.ts": [
     "import { describe, it, expect } from \"vitest\";"
+  ],
+  "scripts/qa/admin-close/admin-close.spec.mjs": [],
+  "src/app/api/orders/logistics/orders/[orderId]/admin-close/route.ts": [
+    "// \"Finalizar pedido\" (Inbox, Logistica tab): ADMINISTRATIVE closure of the logistics attention. It is NOT a physical delivery, sends no message and",
+    "// never touches Shalom/Olva tracking. The database function close_order_administratively is the authority (role logistics|supervisor of the account,",
+    "// validated voucher, not cancelled, one transaction with the return of the conversation to Comercial, idempotent). The browser sends no body.",
+    "const CLOSABLE = ['voucher_validated', 'packing', 'ready_for_dispatch']",
+    "    const [actor, order, closure, logistics, cancelled] = await Promise.all([",
+    "      supabase.from('profiles').select('operational_role').eq('account_id', accountId).eq('user_id', userId).maybeSingle(),",
+    "      supabase.from('order_confirmations').select('id').eq('account_id', accountId).eq('id', orderId).maybeSingle(),",
+    "      supabase.from('order_admin_closures').select('closed_at').eq('account_id', accountId).eq('order_id', orderId).maybeSingle(),",
+    "      supabase.from('order_logistics').select('status, voucher_document_id').eq('account_id', accountId).eq('order_id', orderId).maybeSingle(),",
+    "      supabase.from('order_cancellations').select('order_id').eq('account_id', accountId).eq('order_id', orderId).maybeSingle(),",
+    "    ])",
+    "    if (actor.error || order.error || closure.error || logistics.error || cancelled.error) {",
+    "      return NextResponse.json({ error: 'admin_close_unavailable' }, { status: 503 })",
+    "    }",
+    "    const role = actor.data?.operational_role",
+    "    if (role !== 'logistics' && role !== 'supervisor') return NextResponse.json({ error: 'not_authorized' }, { status: 403 })",
+    "    let voucherValidated = false",
+    "    if (logistics.data?.voucher_document_id && CLOSABLE.includes(logistics.data.status)) {",
+    "      const doc = await supabase.from('order_documents').select('status').eq('account_id', accountId).eq('order_id', orderId)",
+    "        .eq('id', logistics.data.voucher_document_id).eq('kind', 'voucher').maybeSingle()",
+    "      if (doc.error) return NextResponse.json({ error: 'admin_close_unavailable' }, { status: 503 })",
+    "      voucherValidated = doc.data?.status === 'validated'",
+    "    return NextResponse.json({",
+    "      closed: Boolean(closure.data),",
+    "      voucher_validated: voucherValidated,",
+    "      cancelled: Boolean(cancelled.data),",
+    "      can_close: voucherValidated && !closure.data && !cancelled.data,",
+    "    }, { headers: { 'Cache-Control': 'no-store' } })"
+  ],
+  "src/components/inbox/finalize-order-button.test.tsx": [],
+  "src/components/inbox/finalize-order-button.tsx": [
+    "type State = { closed: boolean; can_close: boolean; voucher_validated: boolean; cancelled: boolean };",
+    "    if (!window.confirm(\"¿Finalizar este pedido? La conversación volverá a Comercial y el pedido aparecerá como Finalizado. No se enviará ningún mensaje al cliente.\")) return;",
+    "      setMessage(MESSAGES[res.body.error ?? \"\"] ?? \"No se pudo finalizar el pedido. Actualiza la pantalla antes de reintentar.\");",
+    "      {!state.closed && !state.voucher_validated ? (",
+    "        <p className=\"text-[11px] text-muted-foreground\">Disponible cuando el voucher esté validado.</p>"
+  ],
+  "src/lib/orders/admin-close.qa.test.ts": [
+    "  it('refuses cancelled, excluded and physically delivered orders; none of them is altered', async () => {"
+  ],
+  "src/lib/orders/shalom/poller.ts": [],
+  "src/lib/orders/shalom/tracking.qa.test.ts": [],
+  "src/lib/orders/shalom/http-provider.ts": [],
+  "src/lib/orders/shalom/http-provider.test.ts": [],
+  "src/lib/orders/shalom/provider-diagnostics.ts": [
+    "  if (typeof error !== 'object' || error === null) return { providerCode: null, requestId: null }",
+    "  return { providerCode: safeProviderCode(e.code), requestId: safeRequestId(e.request_id) }"
+  ],
+  "src/app/(dashboard)/inbox/page.tsx": [
+    "        setResyncToken((n) => n + 1);",
+    "  }, [isConnected]);",
+    "        setResyncToken((n) => n + 1);",
+    "  }, [activeConversation, markConversationRead]);",
+    "    setResyncToken((n) => n + 1);",
+    "  }, []);"
+  ],
+  "src/components/inbox/conversation-list.search.test.tsx": [
+    "function Harness({ initial }: { initial?: Conversation[] }) {"
+  ],
+  "src/components/inbox/conversation-list.order-state.test.tsx": [
+    "function Harness() {",
+    "    <ConversationList accountId=\"acct-1\" activeConversationId={null} onSelect={() => {}} conversations={list} onConversationsLoaded={setList} />"
   ]
 }

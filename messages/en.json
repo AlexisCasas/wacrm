@@ -296,6 +296,7 @@
       "clearAll": "Clear all",
       "noConversations": "No conversations found",
       "loadError": "Couldn't load conversations",
+      "staleResults": "Couldn't refresh. Showing the last available results.",
       "retry": "Retry",
       "matchedByOrder": "Matches an order",
       "matchedByOrderHint": "The number matches an order of this customer, not the contact's own phone",

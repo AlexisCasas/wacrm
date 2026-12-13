@@ -7,8 +7,9 @@ export function safeRequestId(value: unknown): string | null {
   return typeof value === 'string' && /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(value) ? value : null
 }
 export function providerDiagnostics(body: unknown): { providerCode: string | null; requestId: string | null } {
+  const reason = typeof body === 'object' && body !== null ? safeProviderCode((body as { degraded_reason?: unknown }).degraded_reason) : null
   const error = typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : null
-  if (typeof error !== 'object' || error === null) return { providerCode: null, requestId: null }
+  if (typeof error !== 'object' || error === null) return { providerCode: reason, requestId: null }
   const e = error as { code?: unknown; request_id?: unknown }
-  return { providerCode: safeProviderCode(e.code), requestId: safeRequestId(e.request_id) }
+  return { providerCode: safeProviderCode(e.code) ?? reason, requestId: safeRequestId(e.request_id) }
 }

@@ -210,6 +210,20 @@ describe.skipIf(!QA_ENABLED)('PR-05 tracking service + poller (fake provider, in
     expect((await pollRows(order)).at(-1)).toMatchObject({ trigger: 'manual', outcome: 'ok' })
   })
 
+  it('SHALOM-LOAD-03A suspends on the eighth consecutive 404 spanning at least 12h, before 24h', async () => {
+    const { order } = await shipment('404-early', 'not_found')
+    await tick()
+    for (let i = 1; i <= 6; i++) {
+      advance(120)
+      await tick()
+      expect(await row(order)).toMatchObject({ tracking_state: 'active', consecutive_failures: i + 1 })
+    }
+    advance(120)
+    await tick()
+    expect(await row(order)).toMatchObject({ tracking_state: 'requires_attention', next_poll_at: null, consecutive_failures: 8 })
+    expect((await pollRows(order)).filter(r => r.applied)).toHaveLength(8)
+  })
+
   it('not_configured never calls anything and never breaks the tick', async () => {
     const { order } = await shipment('nc')
     const s = await tick({ provider: notConfiguredProvider })

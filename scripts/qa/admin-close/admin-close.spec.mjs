@@ -108,6 +108,25 @@ test('real HTTP route: authentication, permissions, other account, errors, idemp
   await anon.dispose()
 })
 
+test('FIN-FIX-02 real GET/POST: list exclusion permits closure; delivery blocks before click', async () => {
+  const cv = await conversation('AC Excluded')
+  const o = await order(cv, 'excluded', true)
+  const x = await admin.from('confirmed_order_list_exclusions').insert({ account_id: seed.account, order_id: o, excluded_by: seed.sup })
+  expect(x.error).toBeNull()
+  expect(await (await U.logi.request.get(api(o))).json()).toMatchObject({ can_close: true, reason: null })
+  expect((await U.logi.request.post(api(o))).status()).toBe(200)
+  expect(await closure(o)).toHaveLength(1)
+  expect((await admin.from('confirmed_order_list_exclusions').select('id').eq('order_id', o)).data).toHaveLength(1)
+  const cv2 = await conversation('AC Delivered')
+  const delivered = await order(cv2, 'delivered', true)
+  const md = await admin.from('order_manual_deliveries').insert({ order_id: delivered, account_id: seed.account, delivered_at: new Date().toISOString(), delivered_by: seed.sup, delivered_by_name: 'QA' })
+  expect(md.error).toBeNull()
+  expect(await (await U.logi.request.get(api(delivered))).json()).toMatchObject({ can_close: false, reason: 'already_delivered' })
+  const rejected = await U.logi.request.post(api(delivered))
+  expect(rejected.status()).toBe(409)
+  expect(await rejected.json()).toMatchObject({ error: 'already_delivered' })
+})
+
 test('desktop: the button is the LAST element of the Logistica panel; disabled until the voucher is validated; confirmation; closure; return to Comercial; later message', async ({ browser }) => {
   // (a) not validated -> visible but disabled, with the hint
   const waiting = await conversation('AC Espera')
