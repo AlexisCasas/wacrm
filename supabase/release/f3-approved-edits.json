@@ -563,5 +563,9 @@
     "  TemplatePicker: ({ open, onSelect }: { open: boolean; onSelect: (template: { name: string; language: string; body_text: string }, values: { body: string[] }) => void }) =>",
     "    open ? <button onClick={() => onSelect({ name: \"welcome\", language: \"en\", body_text: \"hello\" }, { body: [] })}>send-template</button> : null,"
   ],
-  "src/components/inbox/message-bubble.tsx": []
+  "src/components/inbox/message-bubble.tsx": [],
+  "src/lib/media/gallery.ts": [],
+  "src/lib/media/gallery.test.ts": [
+    "import { describe, it, expect } from \"vitest\";"
+  ]
 }
