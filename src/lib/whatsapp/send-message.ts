@@ -39,7 +39,7 @@ import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type LogisticsNoticeContext, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';
 import { isRecipientNotAllowedError } from '@/lib/whatsapp/phone-utils';
 import type { MessageTemplate } from '@/types';
-import { checkTemplateImageHeader } from '@/lib/whatsapp/template-image-header';
+import { checkTemplateImageHeader, templateImageHistoryUrl } from '@/lib/whatsapp/template-image-header';
 import {
   resolveTemplateRow,
   templateBodyParams,
@@ -646,6 +646,16 @@ export async function sendMessageToConversation(
           )
         : (contentText ?? null);
 
+  // Dashboard IMAGE templates use the per-send header link, not the
+  // ordinary mediaUrl parameter. Persist only a verified same-account
+  // link that was actually selected by Meta's send builder.
+  const persistedMediaUrl =
+    messageType === 'template' &&
+    requireTemplateImageHeader &&
+    templateRow?.header_type === 'image'
+      ? templateImageHistoryUrl({ messageParams: templateMessageParams, accountId })
+      : mediaUrl || null;
+
   const { data: messageRecord, error: msgError } = await db
     .from('messages')
     .insert({
@@ -654,7 +664,7 @@ export async function sendMessageToConversation(
       sender_id: senderId ?? null,
       content_type: messageType,
       content_text: persistedText,
-      media_url: mediaUrl || null,
+      media_url: persistedMediaUrl,
       template_name: templateName || null,
       interactive_payload:
         messageType === 'interactive' ? interactivePayload : null,
