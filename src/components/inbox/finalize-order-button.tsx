@@ -7,7 +7,7 @@ import { api, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
 // "Finalizar pedido": administrative closure of the logistics attention (NOT a physical delivery). Rendered ONLY at the very end of the scrollable
 // content of the Inbox Logistica tab. The server decides who may (403 -> nothing is rendered, e.g. Comercial) and re-validates everything on click.
-type State = { closed: boolean; can_close: boolean; voucher_validated: boolean; cancelled: boolean };
+type State = { closed: boolean; can_close: boolean; voucher_validated: boolean; cancelled: boolean; reason?: string | null };
 const MESSAGES: Record<string, string> = {
   voucher_not_validated: "El voucher todavía no está validado.",
   order_cancelled: "El pedido está cancelado.",
@@ -38,7 +38,7 @@ export function FinalizeOrderButton({ orderId, onClosed }: { orderId: string; on
 
   const finalize = async () => {
     if (inFlight.current || !state.can_close) return;
-    if (!window.confirm("¿Finalizar este pedido? La conversación volverá a Comercial y el pedido aparecerá como Finalizado. No se enviará ningún mensaje al cliente.")) return;
+    if (!window.confirm("¿Finalizar este pedido? La conversación volverá a Comercial y el pedido aparecerá como Finalizado. El cierre no registra pagos ni entrega física; cualquier saldo pendiente se conserva. Se detendrá el seguimiento Shalom. No se enviará ningún mensaje al cliente.")) return;
     inFlight.current = true;
     setBusy(true);
     setMessage("");
@@ -46,7 +46,9 @@ export function FinalizeOrderButton({ orderId, onClosed }: { orderId: string; on
     inFlight.current = false;
     setBusy(false);
     if (!res.ok) {
-      setMessage(MESSAGES[res.body.error ?? ""] ?? "No se pudo finalizar el pedido. Actualiza la pantalla antes de reintentar.");
+      const reason = res.body.error ?? "";
+      if (res.status === 409 && MESSAGES[reason]) setState({ ...state, can_close: false, reason });
+      setMessage(MESSAGES[reason] ?? "No se pudo finalizar el pedido. Actualiza la pantalla antes de reintentar.");
       return;
     }
     setState({ ...state, closed: true, can_close: false });
@@ -60,8 +62,12 @@ export function FinalizeOrderButton({ orderId, onClosed }: { orderId: string; on
         {busy ? <Loader2 className="mr-1 size-4 animate-spin" aria-hidden /> : null}
         {state.closed ? "Pedido finalizado" : "Finalizar pedido"}
       </Button>
-      {!state.closed && !state.voucher_validated ? (
-        <p className="text-[11px] text-muted-foreground">Disponible cuando el voucher esté validado.</p>
+      {!state.closed && !state.can_close && !message ? (
+        <p className="text-[11px] text-muted-foreground">
+          {state.reason === "voucher_not_validated" || (!state.reason && !state.voucher_validated)
+            ? "Disponible cuando el voucher esté validado."
+            : MESSAGES[state.reason ?? ""] ?? "El pedido no está disponible para finalizar."}
+        </p>
       ) : null}
       {message ? <p role="alert" className="text-xs text-destructive">{message}</p> : null}
     </section>

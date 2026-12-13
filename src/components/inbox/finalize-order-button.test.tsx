@@ -24,6 +24,16 @@ describe('Finalizar pedido button', () => {
     expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
   })
 
+  it('disables already delivered and cancelled orders with the server reason', async () => {
+    for (const [reason, message] of [['already_delivered', 'El pedido ya figura como entregado.'], ['order_cancelled', 'El pedido está cancelado.']]) {
+      vi.mocked(api).mockResolvedValue(state({ can_close: false, reason }) as never)
+      const { unmount } = render(<FinalizeOrderButton orderId={ORDER} />)
+      expect(await screen.findByRole('button', { name: 'Finalizar pedido' })).toBeDisabled()
+      expect(screen.getByText(message)).toBeInTheDocument()
+      unmount()
+    }
+  })
+
   it('renders nothing for a role without permission (Comercial) or without access', async () => {
     for (const status of [403, 404]) {
       vi.mocked(api).mockResolvedValue({ ok: false, status, body: { error: 'not_authorized' } } as never)

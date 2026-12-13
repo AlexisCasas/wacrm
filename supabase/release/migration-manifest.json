@@ -992,6 +992,17 @@
       ],
       "status": "QA only; not applied to production",
       "note": "SHALOM-LOAD-01: closing an order stops its Shalom tracking (trigger, reason admin_closed) and claim_shipment_polls skips closed orders. Closed orders leave the day-20/30 no-pickup detection by owner decision. No backfill."
+    },
+    {
+      "new_version": "20270130000000",
+      "new_file": "20270130000000_admin_close_eligibility.sql",
+      "sha256": "0ba8c3101d215f491b7cdc96c65deae707d732a731246fba6a40b25fc16bd212",
+      "depends_on": [
+        "20261229000000",
+        "20270129000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "FIN-FIX-02: shared read-only closure eligibility; allow list-excluded orders; preserve payment, routing and SHALOM-LOAD-01."
     }
   ]
 }
