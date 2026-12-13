@@ -525,6 +525,7 @@
     "  const [chips, setChips] = useState<ReadonlyMap<string, OrderChip>>(new Map());",
     "        // Never scan all messages for an 8-digit identifier, or query on every keystroke.",
     "        if (!canSearchConfirmedDni || !/^\\d{8}$/.test(submittedDni)) {",
+    "                baseQuery().or(plan.contactOrFilter, {",
     "      // Clear old chips and re-read the loaded IDs in one batch (without polling).",
     "      setChips((prev) => (prev.size === 0 ? prev : new Map()));",
     "  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion]);",
