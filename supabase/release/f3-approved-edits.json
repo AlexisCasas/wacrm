@@ -611,5 +611,11 @@
     "  it('refuses cancelled, excluded and physically delivered orders; none of them is altered', async () => {"
   ],
   "src/lib/orders/shalom/poller.ts": [],
-  "src/lib/orders/shalom/tracking.qa.test.ts": []
+  "src/lib/orders/shalom/tracking.qa.test.ts": [],
+  "src/lib/orders/shalom/http-provider.ts": [],
+  "src/lib/orders/shalom/http-provider.test.ts": [],
+  "src/lib/orders/shalom/provider-diagnostics.ts": [
+    "  if (typeof error !== 'object' || error === null) return { providerCode: null, requestId: null }",
+    "  return { providerCode: safeProviderCode(e.code), requestId: safeRequestId(e.request_id) }"
+  ]
 }

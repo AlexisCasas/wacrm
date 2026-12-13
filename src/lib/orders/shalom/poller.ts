@@ -24,6 +24,7 @@ export interface ClaimedShipment {
   first_failure_at: string | null
   consecutive_failures: number
   logistic_status: ShipmentStatus | null
+  next_poll_at?: string | null
 }
 
 export interface PollDeps {
@@ -110,6 +111,8 @@ export async function pollClaimed(admin: SupabaseClient, row: ClaimedShipment, d
   if (circuit?.nextProbeAt != null && classified.outcome !== 'ok' && nextPoll) {
     nextPoll = new Date(Math.max(nextPoll.getTime(), circuit.nextProbeAt))
   }
+  const scheduledMs = row.next_poll_at ? Date.parse(row.next_poll_at) : NaN
+  const queueDelayMs = Number.isFinite(scheduledMs) ? Math.max(0, startedAt.getTime() - scheduledMs) : null
   const { data, error } = await admin.rpc('apply_shipment_poll', {
     p_account: row.account_id,
     p_order: row.order_id,
@@ -128,6 +131,8 @@ export async function pollClaimed(admin: SupabaseClient, row: ClaimedShipment, d
     p_next_poll_at: nextPoll ? nextPoll.toISOString() : null,
     p_attention: attention,
     p_error_code: classified.errorCode,
+    p_provider_code: classified.providerCode,
+    p_queue_delay_ms: queueDelayMs,
     p_now: finishedAt.toISOString(),
   })
   if (error) {

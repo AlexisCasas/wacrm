@@ -1015,6 +1015,17 @@
       ],
       "status": "QA only; not applied to production",
       "note": "SHALOM-LOAD-03B1: fence manual register, refresh, correction, voucher classifier and direct insert for administratively closed orders."
+    },
+    {
+      "new_version": "20270201000000",
+      "new_file": "20270201000000_shalom_poll_diagnostics.sql",
+      "sha256": "3029e3d9ce10b3b79b9e380c2a8257fac2a194c318a32ca700dc497506c9a7cf",
+      "depends_on": [
+        "20270129000000",
+        "20270131000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-LOAD-03B2: append-only allowlisted provider code and queue delay; legacy RPC compatible; in-flight closure fence."
     }
   ]
 }

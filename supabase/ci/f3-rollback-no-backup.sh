@@ -41,7 +41,7 @@ psql_ -At <supabase/release/f3-preflight.sql | grep -q 'F3_PREFLIGHT=PASS' || { 
 # SHALOM-LOAD-01 (20270129000000) is not Phase 3 either: one trigger and one claim function, tested in closed-order-stops-tracking-test.sql.
 # FIN-08 (20270128000000) is not Phase 3: it alters four existing payment functions and adds columns, has its own test (fin08-historical-paid-at-test.sql) and is rolled back by voiding its payments, not by f3-rollback.sql.
 # FIN-FIX-02 is a separate administrative-closure migration, tested in its dedicated local QA; F3 rollback does not own its functions.
-added="$(git diff --name-only --diff-filter=A "$prod" HEAD -- supabase/migrations | grep -v -e '20270128000000_fin08_historical_paid_at' -e '20270129000000_closed_order_stops_tracking' -e '20270130000000_admin_close_eligibility' -e '20270131000000_shalom_closed_order_entry_guards' | sort)"
+added="$(git diff --name-only --diff-filter=A "$prod" HEAD -- supabase/migrations | grep -v -e '20270128000000_fin08_historical_paid_at' -e '20270129000000_closed_order_stops_tracking' -e '20270130000000_admin_close_eligibility' -e '20270131000000_shalom_closed_order_entry_guards' -e '20270201000000_shalom_poll_diagnostics' | sort)"
 apply() { if grep -qE '^CREATE (UNIQUE )?INDEX CONCURRENTLY' "$1"; then psql_ <"$1"; else psql_ -1 <"$1"; fi; }
 last="$(tail -1 <<<"$added")"
 while read -r f; do
