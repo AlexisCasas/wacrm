@@ -140,7 +140,8 @@
   "src/lib/whatsapp/send-message.test.ts": [],
   "src/lib/whatsapp/send-message.ts": [
     "import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';",
-    "    target = await resolveContactTarget(db, accountId, contact, { origin, actor });"
+    "    target = await resolveContactTarget(db, accountId, contact, { origin, actor });",
+    "      media_url: mediaUrl || null,"
   ],
   "src/lib/whatsapp/template-send-builder.test.ts": [],
   "src/app/api/contacts/[id]/tags/route.ts": [],
