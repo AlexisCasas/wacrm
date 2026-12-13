@@ -97,11 +97,12 @@ const mk = (id: string, name: string, phone: string | null): Conversation =>
     contact: { id: `ct-${id}`, account_id: "acct-1", name, phone, tags: [], created_at: "", updated_at: "" },
   }) as unknown as Conversation;
 
-function Harness({ initial }: { initial?: Conversation[] }) {
+function Harness({ initial, resyncToken = 0 }: { initial?: Conversation[]; resyncToken?: number }) {
   const [list, setList] = useState<Conversation[]>(initial ?? []);
   return (
     <ConversationList
       accountId="acct-1"
+      resyncToken={resyncToken}
       activeConversationId={null}
       onSelect={() => {}}
       conversations={list}
@@ -175,6 +176,25 @@ describe("Inbox search (FIX-01)", () => {
     fireEvent.click(screen.getByText("retry"));
     await waitFor(() => expect(screen.getByText("Maria")).toBeTruthy());
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the last same-query rows visible with a retry after a timeout, never a different query", async () => {
+    h.rows.normal = [mk("1", "Ana", "51911111111")];
+    const { rerender } = render(<Harness />);
+    await screen.findByText("Ana");
+    h.fail = true;
+    rerender(<Harness resyncToken={1} />);
+    await screen.findByText("staleResults");
+    expect(screen.getByText("Ana")).toBeTruthy();
+    h.fail = false;
+    fireEvent.click(screen.getByText("retry"));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(screen.getByText("Ana")).toBeTruthy();
+    h.fail = true;
+    await type("Ana");
+    await screen.findByText("loadError");
+    expect(screen.queryByText("staleResults")).toBeNull();
+    expect(screen.queryByText("Ana")).toBeNull();
   });
 
   it("scopes Inbox conversation queries to the authenticated account while preserving blocked filtering", async () => {

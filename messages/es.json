@@ -296,6 +296,7 @@
       "clearAll": "Limpiar todo",
       "noConversations": "No se encontraron conversaciones",
       "loadError": "No se pudieron cargar las conversaciones",
+      "staleResults": "No se pudo actualizar. Se muestran los últimos resultados disponibles.",
       "retry": "Reintentar",
       "matchedByOrder": "Coincide por pedido",
       "matchedByOrderHint": "El teléfono coincide con el de un pedido de este cliente, no con el del contacto",

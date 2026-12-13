@@ -23,6 +23,7 @@ import {
 } from "@/lib/inbox/conversation-activity";
 import type { Conversation, Message, Contact, ConversationStatus, Tag } from "@/types";
 import { useRealtime } from "@/hooks/use-realtime";
+import { useInboxResync } from "@/hooks/use-inbox-resync";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { MessageThread } from "@/components/inbox/message-thread";
 import { GlobalIncomingCallAlert } from "@/components/inbox/global-incoming-call-alert";
@@ -127,6 +128,7 @@ function InboxPageInner() {
    * once on conversationId-change as usual.
    */
   const [resyncToken, setResyncToken] = useState(0);
+  const { schedule: scheduleResync, flush: flushResync } = useInboxResync(setResyncToken);
 
   /**
    * P3 — bumped ONLY when a brand-new tag DEFINITION is created
@@ -439,13 +441,13 @@ function InboxPageInner() {
     if (isConnected && !wasConnectedRef.current) {
       // false → true transition
       if (initialConnectDoneRef.current) {
-        setResyncToken((n) => n + 1);
+        scheduleResync();
       } else {
         initialConnectDoneRef.current = true;
       }
     }
     wasConnectedRef.current = isConnected;
-  }, [isConnected]);
+  }, [isConnected, scheduleResync]);
 
   /**
    * Refetch when the tab regains focus. Background tabs may have their
@@ -459,7 +461,7 @@ function InboxPageInner() {
         document.visibilityState === "visible" &&
         document.hasFocus()
       ) {
-        setResyncToken((n) => n + 1);
+        scheduleResync();
         if (
           activeConversation?.unread_count &&
           activeConversation.unread_count > 0
@@ -477,7 +479,7 @@ function InboxPageInner() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onReturnToInbox);
     };
-  }, [activeConversation, markConversationRead]);
+  }, [activeConversation, markConversationRead, scheduleResync]);
 
   /**
    * Manual refresh trigger for the thread-header refresh button.
@@ -486,8 +488,8 @@ function InboxPageInner() {
    * separate code path to keep in sync.
    */
   const handleManualRefresh = useCallback(() => {
-    setResyncToken((n) => n + 1);
-  }, []);
+    flushResync();
+  }, [flushResync]);
 
   const handleConversationsLoaded = useCallback(
     (loaded: Conversation[]) => {

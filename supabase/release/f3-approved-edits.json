@@ -522,15 +522,30 @@
     "    if (typeof dni !== \"string\" || !/^\\d{8}$/.test(dni)) {"
   ],
   "src/components/inbox/conversation-list.tsx": [
+    "  const [chips, setChips] = useState<ReadonlyMap<string, OrderChip>>(new Map());",
     "        // Never scan all messages for an 8-digit identifier, or query on every keystroke.",
     "        if (!canSearchConfirmedDni || !/^\\d{8}$/.test(submittedDni)) {",
+    "      // Clear old chips and re-read the loaded IDs in one batch (without polling).",
+    "      setChips((prev) => (prev.size === 0 ? prev : new Map()));",
+    "  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion]);",
+    "  const chipsRequestedRef = useRef<{ version: number; ids: Set<string> }>({ version: -1, ids: new Set() });",
+    "      setChips((prev) => (prev.size === 0 ? prev : new Map()));",
+    "      chipsRequestedRef.current = { version: -1, ids: new Set() };",
+    "    const requested = chipsRequestedRef.current.version === orderStateVersion ? chipsRequestedRef.current.ids : new Set<string>();",
+    "    if (missing.length === 0 && chipsRequestedRef.current.version === orderStateVersion) return;",
+    "      const fullRefresh = chipsRequestedRef.current.version !== orderStateVersion;",
+    "        chipsRequestedRef.current = { version: orderStateVersion, ids: done };",
+    "        setChips((prev) => {",
+    "          const next = fullRefresh ? new Map<string, OrderChip>() : new Map(prev);",
+    "          return next;",
     "                  DNI de pedido",
     "          <form className=\"flex gap-2\" onSubmit={(event) => { event.preventDefault(); setSubmittedDni(dniInput); }}>",
     "              maxLength={8}",
     "              onChange={(event) => { setDniInput(event.target.value.replace(/\\D/g, \"\").slice(0, 8)); setSubmittedDni(\"\"); }}",
     "              placeholder=\"DNI de pedido (8 dígitos)\"",
     "              aria-label=\"DNI de pedido\"",
-    "            <Button type=\"submit\" aria-label=\"Buscar DNI\" disabled={!/^\\d{8}$/.test(dniInput)} size=\"sm\">"
+    "            <Button type=\"submit\" aria-label=\"Buscar DNI\" disabled={!/^\\d{8}$/.test(dniInput)} size=\"sm\">",
+    "        ) : loadError || paymentListError ? ("
   ],
   "src/components/inbox/logistics-order-editor.test.tsx": [
     "    fireEvent.change(screen.getByText('DNI').parentElement!.querySelector('input')!, { target: { value: '00000000' } })",
@@ -617,5 +632,33 @@
   "src/lib/orders/shalom/provider-diagnostics.ts": [
     "  if (typeof error !== 'object' || error === null) return { providerCode: null, requestId: null }",
     "  return { providerCode: safeProviderCode(e.code), requestId: safeRequestId(e.request_id) }"
+  ],
+  "src/app/(dashboard)/inbox/page.tsx": [
+    "        setResyncToken((n) => n + 1);",
+    "  }, [isConnected]);",
+    "        setResyncToken((n) => n + 1);",
+    "  }, [activeConversation, markConversationRead]);",
+    "    setResyncToken((n) => n + 1);",
+    "  }, []);"
+  ],
+  "src/components/inbox/conversation-list.search.test.tsx": [
+    "function Harness({ initial }: { initial?: Conversation[] }) {"
+  ],
+  "src/components/inbox/conversation-list.order-state.test.tsx": [
+    "function Harness() {",
+    "    <ConversationList accountId=\"acct-1\" activeConversationId={null} onSelect={() => {}} conversations={list} onConversationsLoaded={setList} />"
+  ],
+  "messages/es.json": [
+    "    \"audioGuide\": \"Audios por producto\"",
+    "    \"menuSignOut\": \"Cerrar sesión\"",
+    "      \"send\": \"Enviar plantilla\""
+  ],
+  "messages/en.json": [
+    "    \"audioGuide\": \"Audios by product\"",
+    "    \"menuSignOut\": \"Sign out\"",
+    "      \"send\": \"Send template\""
+  ],
+  "messages/ko.json": [
+    "      \"send\": \"템플릿 보내기\""
   ]
 }

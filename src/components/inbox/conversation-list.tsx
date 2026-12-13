@@ -183,6 +183,7 @@ export function ConversationList({
   // A failed load/search is shown (with a retry) instead of silently keeping
   // the previous list. `retryToken` re-runs the fetch effect on demand.
   const [loadError, setLoadError] = useState(false);
+  const [lastSuccessfulQuery, setLastSuccessfulQuery] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
   // FIX 02: conversations found ONLY through the phone of an order (BSUID
   // contacts have no phone of their own), and whether more matches exist
@@ -200,7 +201,8 @@ export function ConversationList({
   const [orderFiltersEnabled, setOrderFiltersEnabled] = useState(false);
   const [stateFilter, setStateFilter] = useState<OrderStateFilter>("all");
   const [financialFilter, setFinancialFilter] = useState<OrderFinancialFilter>("all");
-  const [chips, setChips] = useState<ReadonlyMap<string, OrderChip>>(new Map());
+  const [chipSnapshot, setChipSnapshot] = useState<{ accountId: string | null; chips: ReadonlyMap<string, OrderChip> }>({ accountId: null, chips: new Map() });
+  const chips = useMemo(() => orderFiltersEnabled && chipSnapshot.accountId === accountId ? chipSnapshot.chips : new Map<string, OrderChip>(), [accountId, orderFiltersEnabled, chipSnapshot]);
   // Bumped by successful list reloads and logistics / Shalom / payment events: chips are re-read in one batch.
   const [orderStateVersion, setOrderStateVersion] = useState(0);
   // Conversations the server returned for the active filters (anything else in the list came from realtime and must prove its chip).
@@ -230,6 +232,8 @@ export function ConversationList({
   // Ids the last payment-pending load asked for; null while that load is not in use.
   const requestedPaymentIdsRef = useRef<ReadonlySet<string> | null>(null);
   const [paymentListVersion, setPaymentListVersion] = useState(0);
+  // A previous result is only safe to display on failure of the identical server query.
+  const queryKey = JSON.stringify([accountId, appliedSearch, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion]);
   // Only a marker for a chat we never asked for needs a new load; removed / expired ones are simply filtered out.
   useEffect(() => {
     const requested = requestedPaymentIdsRef.current;
@@ -546,12 +550,12 @@ export function ConversationList({
 
       finishTimer({ requests, rows: data?.length ?? 0 });
       setLoadError(false);
+      setLastSuccessfulQuery(queryKey);
       setOrderOnlyIds(orderOnly);
       setOrderTruncated(truncated);
       setServerMatchedIds(serverFilters ? new Set((data ?? []).map((row) => row.id)) : new Set());
       // A completed server reload creates a fresh chip snapshot, including remote cron changes.
-      // Clear old chips and re-read the loaded IDs in one batch (without polling).
-      setChips((prev) => (prev.size === 0 ? prev : new Map()));
+      // Keep the last same-account snapshot visible until the replacement succeeds.
       setOrderStateVersion((v) => v + 1);
       onConversationsLoadedRef.current(
         sortConversationsByActivity(normalizeConversations(data ?? [])),
@@ -566,7 +570,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion]);
+  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion, queryKey]);
 
   // Does this user work the logistics stage? Decided by the database (order_logistics_access); anyone else never sees the filters or the chips.
   useEffect(() => {
@@ -582,31 +586,32 @@ export function ConversationList({
 
   // Chips: ONE batched read for the loaded conversations (never one per row). New conversations (realtime / paging) are looked up
   // incrementally; successful list reloads and logistics / Shalom / payment events refresh the snapshot. No polling.
-  const chipsRequestedRef = useRef<{ version: number; ids: Set<string> }>({ version: -1, ids: new Set() });
+  const chipsRequestedRef = useRef<{ accountId: string | null; version: number; ids: Set<string> }>({ accountId: null, version: -1, ids: new Set() });
   useEffect(() => {
     if (!accountId || !orderFiltersEnabled) {
-      setChips((prev) => (prev.size === 0 ? prev : new Map()));
-      chipsRequestedRef.current = { version: -1, ids: new Set() };
+      setChipSnapshot((prev) => prev.accountId === null && prev.chips.size === 0 ? prev : { accountId: null, chips: new Map() });
+      chipsRequestedRef.current = { accountId: null, version: -1, ids: new Set() };
       return;
     }
-    const requested = chipsRequestedRef.current.version === orderStateVersion ? chipsRequestedRef.current.ids : new Set<string>();
+    const currentSnapshot = chipsRequestedRef.current.accountId === accountId && chipsRequestedRef.current.version === orderStateVersion;
+    const requested = currentSnapshot ? chipsRequestedRef.current.ids : new Set<string>();
     const missing = conversations.map((c) => c.id).filter((id) => !requested.has(id));
-    if (missing.length === 0 && chipsRequestedRef.current.version === orderStateVersion) return;
+    if (missing.length === 0 && currentSnapshot) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
-      const fullRefresh = chipsRequestedRef.current.version !== orderStateVersion;
+      const fullRefresh = !currentSnapshot;
       const ids = fullRefresh ? conversations.map((c) => c.id) : missing;
       try {
         const found = await fetchOrderChips(createClient(), accountId, ids, controller.signal);
         if (controller.signal.aborted) return;
         const done = fullRefresh ? new Set<string>() : chipsRequestedRef.current.ids;
         for (const id of ids) done.add(id);
-        chipsRequestedRef.current = { version: orderStateVersion, ids: done };
-        setChips((prev) => {
-          const next = fullRefresh ? new Map<string, OrderChip>() : new Map(prev);
+        chipsRequestedRef.current = { accountId, version: orderStateVersion, ids: done };
+        setChipSnapshot((prev) => {
+          const next = fullRefresh || prev.accountId !== accountId ? new Map<string, OrderChip>() : new Map(prev.chips);
           for (const id of ids) next.delete(id);
           for (const [id, chip] of found) next.set(id, chip);
-          return next;
+          return { accountId, chips: next };
         });
       } catch {
         // Keep the chips already shown; the next change retries. A failed chip lookup must never break the Inbox.
@@ -753,6 +758,7 @@ export function ConversationList({
 
   const paymentListLoading = paymentFilterActive && paymentMarkersStatus === "loading";
   const paymentListError = paymentFilterActive && paymentMarkersStatus === "error";
+  const showStaleResults = loadError && lastSuccessfulQuery === queryKey && filtered.length > 0 && !paymentListError && !paymentListLoading;
 
   return (
     // w-full on mobile so the list occupies the whole viewport when it's
@@ -1059,12 +1065,18 @@ export function ConversationList({
           every conversation instead of shrinking to the remaining
           space — the list then overflows and gets clipped by the
           parent's overflow-hidden with no scrollbar (issue #229). */}
+      {showStaleResults && (
+        <div role="alert" className="flex items-center gap-2 border-b border-border p-2 text-xs text-muted-foreground">
+          <span className="flex-1">{t("staleResults")}</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => setRetryToken(n => n + 1)}>{t("retry")}</Button>
+        </div>
+      )}
       <ScrollArea className="min-h-0 flex-1">
         {loading || paymentListLoading ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
-        ) : loadError || paymentListError ? (
+        ) : (loadError && !showStaleResults) || paymentListError ? (
           <div
             role="alert"
             className="flex flex-col items-center gap-3 px-4 py-12 text-center"
