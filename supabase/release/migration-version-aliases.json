@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "policy": "Evidence-only mapping. Never automatically reapply or edit a production ledger based solely on this file.",
+  "aliases": [
+    {
+      "canonical_version": "20261224000002",
+      "canonical_file": "20261224000002_shalom_historical_silent_initial.sql",
+      "sha256": "adffc0cc8b749b1c4560863899a539f953f7250c400f7f5e5cde6fd768c8a43f",
+      "reported_production_version": "20261224000000",
+      "reported_production_file": "20261224000000_shalom_historical_silent_initial.sql",
+      "scope": "Shalom historical reconciliation",
+      "verification": "reported by operations; confirm independent ledger, checksum and live objects before future deployment",
+      "automatic_apply": false
+    }
+  ]
+}
