@@ -609,5 +609,7 @@
   ],
   "src/lib/orders/admin-close.qa.test.ts": [
     "  it('refuses cancelled, excluded and physically delivered orders; none of them is altered', async () => {"
-  ]
+  ],
+  "src/lib/orders/shalom/poller.ts": [],
+  "src/lib/orders/shalom/tracking.qa.test.ts": []
 }

@@ -8,6 +8,7 @@ import {
 } from '@/lib/orders/shalom/config'
 import { emptyMessageTick, processCustomerMessages, type MessageTickResult, type SendFn } from '@/lib/orders/shalom/customer-message'
 import { ShalomProviderError, type PollOutcome, type ShalomTrackingProvider, type ShipmentStatus } from '@/lib/orders/shalom/types'
+import { earlyNotFoundAttention } from '@/lib/orders/shalom/not-found-attention'
 
 // PR-05 · the poller. It only ORCHESTRATES: the database owns the invariants (claim / lease / token, guide versions, late answers, never backwards, no
 // duplicate events). Scheduling policy comes from config.ts. A Shalom failure can never throw out of here: every error becomes a recorded outcome.
@@ -98,6 +99,10 @@ export async function pollClaimed(admin: SupabaseClient, row: ClaimedShipment, d
     // "Order not available" (degraded_order) is answered for guides that work again later, and the window starts at the first failure of ANY kind
     // (a rate limit included): it backs off but never stops the tracking by itself. Not found / invalid guide keep the window.
     attention = kind === 'order' && classified.outcome !== 'degraded_order' && attentionWindowElapsed(row.first_failure_at ? new Date(row.first_failure_at) : null, finishedAt, deps.cfg)
+    // SHALOM-LOAD-03A: only accelerate the existing window when persisted evidence proves a strict 404 streak.
+    if (!attention && classified.outcome === 'not_found') {
+      attention = await earlyNotFoundAttention(admin, row, startedAt, finishedAt)
+    }
   }
 
   // The global circuit has already persisted Retry-After without the legacy 900s cap.
