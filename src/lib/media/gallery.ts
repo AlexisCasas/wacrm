@@ -1,4 +1,5 @@
 import type { Message } from "@/types";
+import { hasTemplatePhoto } from "./template-photo";
 
 /**
  * The set of media in a thread that the lightbox can page through, built
@@ -29,6 +30,7 @@ export interface MediaGalleryItem {
 
 function galleryKind(message: Message): MediaGalleryKind | null {
   if (message.content_type === "image") return "image";
+  if (hasTemplatePhoto(message)) return "image";
   if (message.content_type === "video") return "video";
   return null;
 }
