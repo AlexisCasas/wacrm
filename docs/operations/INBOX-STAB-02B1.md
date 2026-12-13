@@ -9,3 +9,6 @@ Este PR añade un experimento **no una migración**: 20k conversaciones por cuen
 Revisar logs del job y elegir solo índices/estrategia con beneficio medido; no aplicar todos automáticamente. Antes de despliegue verificar índices reales y cardinalidades por cuenta (solo lectura), evaluar costo de escritura de last_message_text y tamaño, construir concurrentemente si se autoriza. No elevar timeout de 8s, ni acotar resultados silenciosamente. La prueba real PostgREST autenticada y filtros logísticos, DNI/CE y teléfono exacto deberán continuar en regresión; la prueba de navegador sigue pendiente.
 
 Todo ejecutado en stack desechable con guard de loopback y ROLLBACK. Sin cambios en schema de producción, ni datos, ni permisos, ni llamadas a Shalom/Meta. Referencia técnica: https://www.postgresql.org/docs/17/pgtrgm.html.
+
+## CI-01
+Primera ejecución: 6/7 workflows PASS; benchmark falló al crear el primer índice GIN por eventos de triggers diferidos pendientes tras la carga sintética. La fase baseline terminó. Se fuerza la validación de todas las restricciones diferibles antes de medir y crear índices, sin desactivar triggers, sin commit del seed y conservando ROLLBACK. Repetir benchmark completo antes de seleccionar estrategia; sin modificación productiva.

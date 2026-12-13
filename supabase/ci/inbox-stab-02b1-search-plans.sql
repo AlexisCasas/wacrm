@@ -39,6 +39,9 @@ INSERT INTO contact_tags(contact_id,tag_id)
 SELECT s.contact_id, t.id FROM bench_seed s
 JOIN LATERAL (SELECT id FROM tags WHERE account_id=s.account_id ORDER BY id LIMIT 1) t ON true
 WHERE s.i%10=0;
+-- Flush deferred FK/constraint trigger events from the synthetic seed before
+-- any DDL. All constraints remain enforced; the outer transaction still rolls back.
+SET CONSTRAINTS ALL IMMEDIATE;
 ANALYZE contacts, conversations, contact_tags, tags;
 SELECT user_id AS bench_user,account_id AS bench_account FROM bench_users WHERE label='a' \gset
 SELECT account_id AS foreign_account FROM bench_users WHERE label='b' \gset
