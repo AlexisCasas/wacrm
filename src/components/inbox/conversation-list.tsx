@@ -501,9 +501,14 @@ export function ConversationList({
           // retain the historical broad search as a final fallback.
           if (data === null) {
             ensureActive();
+            // 02B2: a tenant predicate on the embedded contact avoids evaluating
+            // membership for unrelated tenants. Leave short terms and the message
+            // branch unchanged: the benchmark did not demonstrate a benefit there.
+            const contactQuery = baseQuery();
+            if (Array.from(term).length >= 3) contactQuery.eq("contact.account_id", accountId);
             const [contactMatches, messageMatches] = await Promise.all([
               fetchAll(
-                baseQuery().or(plan.contactOrFilter, {
+                contactQuery.or(plan.contactOrFilter, {
                   referencedTable: "contact",
                 }),
               ),

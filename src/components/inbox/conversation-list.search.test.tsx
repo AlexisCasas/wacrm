@@ -203,6 +203,16 @@ describe("Inbox search (FIX-01)", () => {
     await waitFor(() => expect(h.ranges.length).toBeGreaterThan(0));
     expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-1"]);
     expect(h.eqCalls).toContainEqual(["conversations", "contact.blocked", false]);
+    expect(h.eqCalls.filter(([, col]) => col === "contact.account_id")).toEqual([["conversations", "contact.account_id", "acct-1"]]);
+  });
+
+  it("keeps one- and two-character search semantics without the new predicate", async () => {
+    render(<Harness />);
+    await type("a");
+    await waitFor(() => expect(h.ranges.some(r => r.source === "contact")).toBe(true));
+    await type("an");
+    await waitFor(() => expect(h.orFilters.length).toBeGreaterThan(1));
+    expect(h.eqCalls.some(([, col]) => col === "contact.account_id")).toBe(false);
   });
 
   it("uses the account supplied to the component for a second tenant", async () => {
@@ -223,6 +233,7 @@ describe("Inbox search (FIX-01)", () => {
     await waitFor(() =>
       expect(h.eqCalls).toContainEqual(["conversations", "account_id", "acct-b"]),
     );
+    expect(h.eqCalls.filter(([, col]) => col === "contact.account_id")).toEqual([["conversations", "contact.account_id", "acct-b"]]);
   });
 
   it("does not query conversations or tags before accountId is resolved", async () => {
