@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { hasTemplatePhoto } from "@/lib/media/template-photo";
 import type { Message, MessageReaction } from "@/types";
 import {
   Clock,
@@ -160,6 +161,9 @@ function MessageContent({
             <LayoutTemplate className="h-3 w-3" />
             {t("template")}
           </span>
+          {hasTemplatePhoto(message) && (
+            <MediaImageBubble key={message.media_url} message={message} onOpen={openMedia} t={t} />
+          )}
           {message.content_text ? (
             <p className="mt-1 whitespace-pre-wrap break-words text-sm">
               {message.content_text}

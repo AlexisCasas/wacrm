@@ -470,6 +470,71 @@ describe('sendMessageToConversation — IMAGE header template (dashboard guard)'
     expect(arg.messageParams.headerMediaUrl).toBe(OWN_PHOTO);
     expect(captured.message?.template_name).toBe('foto_derivacion_pedido');
     expect(captured.message?.status).toBe('sent');
+    expect(captured.message?.content_type).toBe('template');
+    expect(captured.message?.content_text).toBe(IMAGE_TEMPLATE_ROW.body_text);
+    expect(captured.message?.media_url).toBe(OWN_PHOTO);
+  });
+
+  it('persists the exact per-send photo instead of an unrelated ordinary media URL', async () => {
+    const captured: CapturedWrites = {};
+    await sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], captured), 'acct-1', {
+      ...base,
+      mediaUrl: 'https://other.test/unrelated.jpg',
+      templateMessageParams: { body: [], headerMediaUrl: OWN_PHOTO },
+    });
+    expect(captured.message?.media_url).toBe(OWN_PHOTO);
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not associate a URL when Meta sends the supplied media ID instead', async () => {
+    const captured: CapturedWrites = {};
+    await sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], captured), 'acct-1', {
+      ...base,
+      templateMessageParams: { body: [], headerMediaId: '1234567890', headerMediaUrl: OWN_PHOTO },
+    });
+    expect(captured.message?.media_url).toBeNull();
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves history empty for ID-only sends, without changing delivery', async () => {
+    const captured: CapturedWrites = {};
+    await sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], captured), 'acct-1', {
+      ...base,
+      templateMessageParams: { body: [], headerMediaId: '1234567890' },
+    });
+    expect(captured.message?.media_url).toBeNull();
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not persist an unverified host when storage configuration is absent', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', '');
+    const captured: CapturedWrites = {};
+    await sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], captured), 'acct-1', {
+      ...base,
+      templateMessageParams: { body: [], headerMediaUrl: OWN_PHOTO },
+    });
+    expect(captured.message?.media_url).toBeNull();
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not attach header URLs to text templates or callers without the dashboard flag', async () => {
+    const text: CapturedWrites = {};
+    const automation: CapturedWrites = {};
+    await sendMessageToConversation(sendPathDb([TEMPLATE_ROW], text), 'acct-1', {
+      conversationId: 'cv-1',
+      messageType: 'template',
+      templateName: 'order_update',
+      requireTemplateImageHeader: true,
+      templateMessageParams: { body: ['A', 'B'], headerMediaUrl: OWN_PHOTO },
+    });
+    await sendMessageToConversation(sendPathDb([IMAGE_TEMPLATE_ROW], automation), 'acct-1', {
+      ...base,
+      requireTemplateImageHeader: undefined,
+      templateMessageParams: { body: [], headerMediaUrl: OWN_PHOTO },
+    });
+    expect(text.message?.media_url).toBeNull();
+    expect(automation.message?.media_url).toBeNull();
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(2);
   });
 
   it('no photo: rejected with 400 BEFORE Meta, nothing persisted', async () => {

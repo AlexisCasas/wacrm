@@ -120,8 +120,13 @@ vi.mock("./message-composer", () => ({
   ),
 }));
 vi.mock("./template-picker", () => ({
-  TemplatePicker: ({ open, onSelect }: { open: boolean; onSelect: (template: { name: string; language: string; body_text: string }, values: { body: string[] }) => void }) =>
-    open ? <button onClick={() => onSelect({ name: "welcome", language: "en", body_text: "hello" }, { body: [] })}>send-template</button> : null,
+  TemplatePicker: ({ open, onSelect }: { open: boolean; onSelect: (template: { name: string; language: string; body_text: string; header_type?: "image" }, values: { body: string[]; headerMediaUrl?: string; headerMediaPath?: string }) => void }) =>
+    open ? (
+      <>
+        <button onClick={() => onSelect({ name: "welcome", language: "en", body_text: "hello" }, { body: [] })}>send-template</button>
+        <button onClick={() => onSelect({ name: "foto_derivacion_pedido", language: "es", body_text: "Evidencia", header_type: "image" }, { body: [], headerMediaUrl: "https://storage.test/storage/v1/object/public/chat-media/account-a/template-headers/evidence.jpg", headerMediaPath: "account-a/template-headers/evidence.jpg" })}>send-photo-template</button>
+      </>
+    ) : null,
 }));
 vi.mock("./ai-thread-banner", () => ({ AiThreadBanner: () => null }));
 vi.mock("./flow-start-picker", () => ({ FlowStartPicker: () => null }));
@@ -705,5 +710,41 @@ describe("windowed history (latest 100, page back, resync keeps loaded pages)", 
     expect(view.queryByText("h-0005")).not.toBeInTheDocument(); // old window dropped: no hole in the middle
     expect(view.getByText("h-0111")).toBeInTheDocument();
     expect(view.getByText("loadEarlierMessages")).toBeInTheDocument();
+  });
+});
+
+
+describe("MessageThread manual template photo", () => {
+  const photoUrl = "https://storage.test/storage/v1/object/public/chat-media/account-a/template-headers/evidence.jpg";
+
+  it("keeps the chosen photo in the optimistic template and sends it only once", async () => {
+    const props = threadProps([]);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ success: true }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const view = render(<MessageThread {...props} />);
+    attachScrollMetrics(view.container.querySelector<HTMLElement>(".overflow-y-auto")!);
+    await act(async () => h.resolveMessages([]));
+    await act(async () => fireEvent.click(view.getByText("open-template")));
+    await act(async () => fireEvent.click(view.getByText("send-photo-template")));
+    expect(props.onNewMessage).toHaveBeenCalledTimes(1);
+    expect(props.onNewMessage).toHaveBeenCalledWith(expect.objectContaining({
+      content_type: "template", status: "sending", media_url: photoUrl, template_name: "foto_derivacion_pedido",
+    }));
+    const sends = fetchMock.mock.calls.filter(([url]) => url === "/api/whatsapp/send");
+    expect(sends).toHaveLength(1);
+    expect(JSON.parse(sends[0][1].body)).toMatchObject({ template_message_params: { headerMediaUrl: photoUrl } });
+    expect(props.onUpdateMessage).toHaveBeenCalledWith(expect.any(String), { status: "sent" });
+  });
+
+  it("removes the preview of a staged photo discarded after a pre-send refusal", async () => {
+    const props = threadProps([]);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: "invalid image" }) }));
+    const view = render(<MessageThread {...props} />);
+    attachScrollMetrics(view.container.querySelector<HTMLElement>(".overflow-y-auto")!);
+    await act(async () => h.resolveMessages([]));
+    await act(async () => fireEvent.click(view.getByText("open-template")));
+    await act(async () => fireEvent.click(view.getByText("send-photo-template")));
+    expect(props.onUpdateMessage).toHaveBeenCalledWith(expect.any(String), { status: "failed" });
+    expect(props.onUpdateMessage).toHaveBeenCalledWith(expect.any(String), { media_url: undefined });
   });
 });

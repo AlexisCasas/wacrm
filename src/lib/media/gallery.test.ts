@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { ContentType, Message, SenderType } from "@/types";
 import { collectMediaGallery, galleryIndexOf } from "./gallery";
 
@@ -31,6 +31,36 @@ describe("collectMediaGallery", () => {
 
     expect(items.map((i) => i.messageId)).toEqual(["i1", "v1", "i2"]);
     expect(items.map((i) => i.kind)).toEqual(["image", "video", "image"]);
+  });
+
+  it("includes template photos in chronological order with their original message and caption", () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://storage.test");
+    try {
+      const root = "https://storage.test/storage/v1/object/public/chat-media/account-a/";
+      const photo = msg("tpl-photo", "template", {
+        sender_type: "agent",
+        template_name: "foto_derivacion_pedido",
+        media_url: root + "template-headers/evidence.jpg",
+        content_text: "Adjuntamos la fotografía de evidencia.",
+      });
+      const items = collectMediaGallery([
+        msg("i1", "image", { media_url: "/api/whatsapp/media/1" }),
+        photo,
+        msg("tpl-text", "template", { content_text: "Hola" }),
+        msg("tpl-doc", "template", { media_url: root + "receipt.pdf" }),
+        msg("tpl-video", "template", { media_url: root + "video.mp4" }),
+        msg("tpl-foreign", "template", { media_url: "https://foreign.test/storage/v1/object/public/chat-media/account-a/a.jpg" }),
+        msg("v1", "video", { media_url: "/api/whatsapp/media/3" }),
+      ]);
+      expect(items.map((item) => item.messageId)).toEqual(["i1", "tpl-photo", "v1"]);
+      expect(galleryIndexOf(items, photo.id)).toBe(1);
+      expect(items[1]).toMatchObject({
+        kind: "image", url: photo.media_url, caption: photo.content_text,
+        fromCustomer: false, message: photo,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("skips media whose bytes we have no URL for", () => {

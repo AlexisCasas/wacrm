@@ -88,3 +88,25 @@ export function checkTemplateImageHeader(args: {
   }
   return { ok: true };
 }
+
+/**
+ * The dashboard's per-send IMAGE link, suitable for the message history.
+ * The Meta builder prefers an ID over a link, so do not claim that a URL
+ * was sent when an ID was supplied. Never use the template's sample image.
+ * Require a configured storage host for persistence; if unavailable, leave
+ * history without a reference rather than trusting an arbitrary host.
+ */
+export function templateImageHistoryUrl(args: {
+  messageParams: unknown;
+  accountId: string;
+}): string | null {
+  if (!allowedHost() || !args.messageParams || typeof args.messageParams !== 'object') {
+    return null;
+  }
+  const params = args.messageParams as Record<string, unknown>;
+  if (params.headerMediaId) return null;
+  const url = params.headerMediaUrl;
+  return typeof url === 'string' && isAccountChatMediaUrl(url, args.accountId)
+    ? url
+    : null;
+}

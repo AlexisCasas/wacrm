@@ -928,6 +928,7 @@ export function MessageThread({
         sender_type: "agent",
         content_type: "template",
         content_text: renderedBody,
+        media_url: template.header_type === "image" ? values.headerMediaUrl : undefined,
         template_name: template.name,
         status: "sending",
         created_at: new Date().toISOString(),
@@ -969,6 +970,7 @@ export function MessageThread({
           // A 4xx was refused before Meta: the staged photo was never used.
           // A 5xx may have reached Meta (uncertain) — keep the object, never retry.
           if (values.headerMediaPath && res.status >= 400 && res.status < 500) {
+            onUpdateMessage(tempId, { media_url: undefined });
             void deleteAccountMedia(CHAT_MEDIA_BUCKET, values.headerMediaPath).catch(() => {});
           }
           return;

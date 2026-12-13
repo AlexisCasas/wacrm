@@ -140,7 +140,8 @@
   "src/lib/whatsapp/send-message.test.ts": [],
   "src/lib/whatsapp/send-message.ts": [
     "import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';",
-    "    target = await resolveContactTarget(db, accountId, contact, { origin, actor });"
+    "    target = await resolveContactTarget(db, accountId, contact, { origin, actor });",
+    "      media_url: mediaUrl || null,"
   ],
   "src/lib/whatsapp/template-send-builder.test.ts": [],
   "src/app/api/contacts/[id]/tags/route.ts": [],
@@ -557,5 +558,14 @@
     "  it('warns about a malformed DNI but still creates the order', async () => {",
     "    const res = await post({ ...valid, dni: '12' })",
     "    expect((await res.json()).warnings).toEqual({ dni: 'not_8_digits' })"
+  ],
+  "src/components/inbox/message-thread.test.tsx": [
+    "  TemplatePicker: ({ open, onSelect }: { open: boolean; onSelect: (template: { name: string; language: string; body_text: string }, values: { body: string[] }) => void }) =>",
+    "    open ? <button onClick={() => onSelect({ name: \"welcome\", language: \"en\", body_text: \"hello\" }, { body: [] })}>send-template</button> : null,"
+  ],
+  "src/components/inbox/message-bubble.tsx": [],
+  "src/lib/media/gallery.ts": [],
+  "src/lib/media/gallery.test.ts": [
+    "import { describe, it, expect } from \"vitest\";"
   ]
 }
