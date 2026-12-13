@@ -146,20 +146,25 @@ describe.skipIf(!QA_ENABLED)('Shalom historical recovery: batches of five, silen
     const a = await validated('dup-a', numero)
     const b = await validated('dup-b', numero)
     const cancelled = await validated('cancelled')
+    // Cancellation is guarded by order_payments_actor on the current production line.
+    const paymentSettings = await w.admin.from('order_payment_settings').upsert({ account_id: w.acc, order_payments_enabled: true })
+    expect(paymentSettings.error).toBeNull()
     const c = await w.admin.rpc('cancel_order_confirmation', { p_account: w.acc, p_actor: w.sup.id, p_order: cancelled.order, p_reason: 'cliente desistio', p_ack_paid: true, p_now: now().toISOString() })
     expect(c.error).toBeNull()
+    expect(c.data).toMatchObject({ ok: true, changed: true })
     await settings({ shalom_auto_register_from_voucher: true })
     expect(await outcomes([a.order, b.order, cancelled.order], true)).toEqual(['guide_in_use', 'guide_in_use', 'cancelled'])
     for (const x of [a, b, cancelled]) expect(await shipment(x.order)).toBeNull()
   })
 
-  it('KNOWN GAP: an administratively closed order is still reported as eligible, so the operator list must exclude it', async () => {
+  it('an administratively closed order is finalized in preview and apply, without registration', async () => {
     await settings({ shalom_auto_register_from_voucher: false })
     const closed = await validated('closed', mkNum(), await conversation('closed'))
     const r = await w.admin.rpc('close_order_administratively', { p_account: w.acc, p_actor: w.logi.id, p_order: closed.order })
     expect(r.data).toMatchObject({ ok: true })
     await settings({ shalom_auto_register_from_voucher: true })
-    expect(await outcomes([closed.order], false)).toEqual(['eligible_register'])
+    expect(await outcomes([closed.order], false)).toEqual(['finalized'])
+    expect(await outcomes([closed.order], true)).toEqual(['finalized'])
     expect(await shipment(closed.order)).toBeNull()
   })
 

@@ -45,15 +45,15 @@ EXCEPTION WHEN OTHERS THEN RETURN 'ERR:' || SQLSTATE;
 END $$;
 -- search as an authenticated member of the account
 CREATE FUNCTION pg_temp.search(p_caller text, p_account text, p_phones text[]) RETURNS uuid[] LANGUAGE plpgsql AS $$
-DECLARE c uuid := pg_temp.uid(p_caller); r uuid[];
+DECLARE c uuid := pg_temp.uid(p_caller); a uuid := pg_temp.uid(p_account); r uuid[];
 BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('sub', c, 'role', 'authenticated')::text, TRUE);
   PERFORM set_config('request.jwt.claim.sub', c::text, TRUE);
   SET LOCAL ROLE authenticated;
-  SELECT COALESCE(array_agg(contact_id ORDER BY contact_id), '{}') INTO r FROM public.search_order_contacts_by_phone_window(pg_temp.uid(p_account), p_phones);
+  SELECT COALESCE(array_agg(contact_id ORDER BY contact_id), '{}') INTO r FROM public.search_order_contacts_by_phone_window(a, p_phones);
   RESET ROLE;
   RETURN r;
-EXCEPTION WHEN OTHERS THEN RESET ROLE; RETURN NULL;
+EXCEPTION WHEN OTHERS THEN RESET ROLE; RAISE;
 END $$;
 
 -- 1. before: the recipient phone finds nothing, the WhatsApp phone of the order finds its contact
@@ -80,14 +80,16 @@ SELECT pg_temp.chk('other order untouched', (SELECT count(*) FROM order_recipien
 -- 4. idempotence, equal-to-order-phone, change, clear
 SELECT pg_temp.chk('same value again is a no-op', (pg_temp.setp('logi', 'order_a', '51900000003')::jsonb ->> 'changed') = 'false');
 SELECT pg_temp.chk('order own phone is not stored twice', (pg_temp.setp('logi', 'order_b', '900000002')::jsonb ->> 'reason') = 'same_as_order_phone');
-SELECT pg_temp.chk('change replaces the old value', (pg_temp.setp('logi', 'order_a', '900000004')::jsonb ->> 'changed') = 'true'
-  AND pg_temp.search('owner', 'acc', ARRAY['51900000003']) = '{}' AND pg_temp.search('owner', 'acc', ARRAY['900000004']) = ARRAY[pg_temp.uid('contact_a')]);
+SELECT pg_temp.chk('change replaces the old value', (pg_temp.setp('logi', 'order_a', '900000004')::jsonb ->> 'changed') = 'true');
+SELECT pg_temp.chk('old phone no longer matches and new phone finds contact', pg_temp.search('owner', 'acc', ARRAY['51900000003']) = '{}' AND pg_temp.search('owner', 'acc', ARRAY['900000004']) = ARRAY[pg_temp.uid('contact_a')]);
 SELECT pg_temp.chk('audit keeps old and new', (SELECT count(*) FROM order_edits WHERE order_id = pg_temp.uid('order_a') AND changes->'recipient_phone'->>'old' = '+51 900 000 003' AND changes->'recipient_phone'->>'new' = '900000004') = 1);
-SELECT pg_temp.chk('blank clears it', (pg_temp.setp('logi', 'order_a', '')::jsonb ->> 'changed') = 'true' AND (SELECT count(*) FROM order_recipient_phones) = 0);
+SELECT pg_temp.chk('blank clears it', (pg_temp.setp('logi', 'order_a', '')::jsonb ->> 'changed') = 'true');
+SELECT pg_temp.chk('clearing removes the stored row', (SELECT count(*) FROM order_recipient_phones) = 0);
 
 -- 5. isolation: a member of another account never sees the row nor finds the contact through it
 SELECT pg_temp.setp('logi', 'order_a', '900000003');
 SELECT pg_temp.chk('other account search finds nothing', pg_temp.search('foreign', 'acc_f', ARRAY['51900000003']) = '{}');
+SELECT pg_temp.chk('foreign member cannot search the target account directly', pg_temp.search('foreign', 'acc', ARRAY['51900000003']) = '{}');
 SELECT pg_temp.chk('authenticated cannot call the writer', (SELECT has_function_privilege('authenticated', 'public.set_order_recipient_phone(uuid,uuid,uuid,text,text,timestamptz)', 'EXECUTE')) = FALSE);
 SELECT pg_temp.chk('authenticated cannot write the table', (SELECT has_table_privilege('authenticated', 'public.order_recipient_phones', 'INSERT')) = FALSE);
 
@@ -100,8 +102,14 @@ DECLARE j json; BEGIN
 END $$;
 SELECT pg_temp.chk('recipient lookup uses its index', pg_temp.plan_uses('order_recipient_phones_account_digits_idx'));
 SELECT pg_temp.chk('recipient index exists', EXISTS (SELECT 1 FROM pg_indexes WHERE indexname = 'order_recipient_phones_account_digits_idx'));
-SELECT pg_temp.chk('FK cascade: deleting the order removes the row',
-  (WITH d AS (DELETE FROM order_recipient_phones WHERE order_id = pg_temp.uid('order_a') RETURNING 1) SELECT count(*) FROM d) = 1);
+-- Use the second order, which has no recipient audit history; test the parent FK,
+-- not a manual delete of the child. All rows are disposable and rolled back.
+INSERT INTO public.order_recipient_phones (order_id, account_id, phone, set_by, set_by_name)
+VALUES (pg_temp.uid('order_b'), pg_temp.uid('acc'), '900000005', pg_temp.uid('logi'), 'QA');
+SELECT pg_temp.chk('FK cascade fixture exists', EXISTS (SELECT 1 FROM public.order_recipient_phones WHERE order_id = pg_temp.uid('order_b')));
+WITH d AS (DELETE FROM public.order_confirmations WHERE id = pg_temp.uid('order_b') RETURNING 1)
+SELECT pg_temp.chk('FK cascade fixture parent deleted', count(*) = 1) FROM d;
+SELECT pg_temp.chk('FK cascade: deleting the order removes the row', NOT EXISTS (SELECT 1 FROM public.order_recipient_phones WHERE order_id = pg_temp.uid('order_b')));
 
 SELECT n, CASE WHEN ok THEN 'PASS' ELSE 'FAIL' END AS result, name, detail FROM res ORDER BY n;
 DO $$ BEGIN

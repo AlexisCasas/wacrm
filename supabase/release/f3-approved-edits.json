@@ -648,5 +648,6 @@
   "src/components/inbox/conversation-list.order-state.test.tsx": [
     "function Harness() {",
     "    <ConversationList accountId=\"acct-1\" activeConversationId={null} onSelect={() => {}} conversations={list} onConversationsLoaded={setList} />"
-  ]
+  ],
+  "src/lib/orders/shalom/voucher-auto-register.qa.test.ts": []
 }
