@@ -1026,6 +1026,65 @@
       ],
       "status": "QA only; not applied to production",
       "note": "SHALOM-LOAD-03B2: append-only allowlisted provider code and queue delay; legacy RPC compatible; in-flight closure fence."
+    },
+    {
+      "new_version": "20261224000002",
+      "new_file": "20261224000002_shalom_historical_silent_initial.sql",
+      "sha256": "adffc0cc8b749b1c4560863899a539f953f7250c400f7f5e5cde6fd768c8a43f",
+      "depends_on": [
+        "20261220000000",
+        "20261223000003"
+      ],
+      "status": "already installed in production; reconciliation only",
+      "note": "Historical voucher reconciliation: silence only the first-known destination episode (file of commit ebc86210)."
+    },
+    {
+      "new_version": "20270125000000",
+      "new_file": "20270125000000_order_recipient_phone.sql",
+      "sha256": "490917c9c05952a55c0c938b196acdf9cb0d349f0abcf25896c3f9169956d826",
+      "depends_on": [
+        "20261205000007"
+      ],
+      "status": "already installed in production; reconciliation only",
+      "note": "Order recipient phone stored apart from the WhatsApp phone (file of commit d3cebb0f)."
+    },
+    {
+      "new_version": "20270127000000",
+      "new_file": "20270127000000_bsuid_logistics_auto_authorize.sql",
+      "sha256": "ee5b987e5a8c824518fd82e995d213782baff5042838dde8f9fd7ce5395bbff6",
+      "depends_on": [
+        "20270126000000"
+      ],
+      "status": "already installed in production; reconciliation only",
+      "note": "Opt-in automatic authorization for BSUID logistics notices (file of commit 1253f686)."
+    },
+    {
+      "new_version": "20270202000000",
+      "new_file": "20270202000000_inbox_order_states_early_filter.sql",
+      "sha256": "08f0309431123cc207898da37bf7bd0769a6eca949eada36a07b0010dd59f959",
+      "depends_on": [
+        "20261229000000"
+      ],
+      "status": "already installed in production; reconciliation only",
+      "note": "CPU-01 early filter of inbox_conversation_order_states."
+    },
+    {
+      "new_version": "20270202000001",
+      "new_file": "20270202000001_logistics_history_owner_authorization.sql",
+      "sha256": "c594698ff164395b8bcc53c5ef2f04baefc2e423f8c8a4ad406ce8eeb8926d35",
+      "depends_on": [
+        "20270120000000"
+      ],
+      "status": "already installed in production; reconciliation only",
+      "note": "Owner may authorize a historical incorporation."
+    },
+    {
+      "new_version": "20270202000002",
+      "new_file": "20270202000002_inbox_conversations_order_index.sql",
+      "sha256": "511f3f22a55c3fec037f01ff305804021175b7a72ae90aa55383e859a4bfa4b3",
+      "depends_on": [],
+      "status": "already installed in production; reconciliation only",
+      "note": "INBOX-CPU-1B conversations ordering index."
     }
   ]
 }
