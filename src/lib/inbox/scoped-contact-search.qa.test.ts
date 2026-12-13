@@ -6,7 +6,7 @@ import { planInboxSearch } from "./search-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 let w: QaWorld;
-let ids: Record<string,string> = {};
+const ids: Record<string,string> = {};
 vi.setConfig({ testTimeout: 30000, hookTimeout: 120000 });
 describe.skipIf(!QA_ENABLED)("INBOX-STAB-02B3 authenticated PostgREST equivalence", () => {
   beforeAll(async () => {
