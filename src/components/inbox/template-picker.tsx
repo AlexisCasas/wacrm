@@ -32,6 +32,7 @@ import {
 } from "@/lib/storage/upload-media";
 import { TEMPLATE_IMAGE_BUCKET as CHAT_MEDIA_BUCKET } from "@/lib/whatsapp/template-image-header";
 import { prepareCameraPhoto } from "@/lib/media/camera-photo";
+import { TEMPLATE_PHOTO_SUBFOLDER } from "@/lib/media/template-photo";
 import { useTranslations } from "next-intl";
 
 export interface TemplateSendValues {
@@ -202,6 +203,7 @@ export function TemplatePicker({
       const { publicUrl, path } = await uploadAccountMedia(
         CHAT_MEDIA_BUCKET,
         prepared.file,
+        { subfolder: TEMPLATE_PHOTO_SUBFOLDER },
       );
       discardStaged();
       stagedPathRef.current = path;
