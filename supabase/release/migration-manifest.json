@@ -1003,6 +1003,18 @@
       ],
       "status": "QA only; not applied to production",
       "note": "FIN-FIX-02: shared read-only closure eligibility; allow list-excluded orders; preserve payment, routing and SHALOM-LOAD-01."
+    },
+    {
+      "new_version": "20270131000000",
+      "new_file": "20270131000000_shalom_closed_order_entry_guards.sql",
+      "sha256": "0017ec6beb7a05a2f078f0c356924527406eb28bbf1c9f3b4c1aae0add133c75",
+      "depends_on": [
+        "20261222000017",
+        "20270129000000",
+        "20270130000000"
+      ],
+      "status": "QA only; not applied to production",
+      "note": "SHALOM-LOAD-03B1: fence manual register, refresh, correction, voucher classifier and direct insert for administratively closed orders."
     }
   ]
 }
