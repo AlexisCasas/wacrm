@@ -5,7 +5,10 @@ begin;
 create or replace function public.order_admin_close_eligibility(p_account uuid, p_actor uuid, p_order uuid)
 returns jsonb
 language plpgsql
-security invoker
+-- The existing actor/order guards are intentionally executable only by their owner.
+-- Use the same narrowly granted server-only boundary as close_order_administratively;
+-- both guards still execute before any data is returned. No helper grants are widened.
+security definer
 set search_path = public
 as $$
 declare
@@ -39,7 +42,7 @@ begin
 end;
 $$;
 alter function public.order_admin_close_eligibility(uuid, uuid, uuid) owner to postgres;
-revoke all on function public.order_admin_close_eligibility(uuid, uuid, uuid) from public, anon, authenticated;
+revoke all on function public.order_admin_close_eligibility(uuid, uuid, uuid) from public, anon, authenticated, service_role;
 grant execute on function public.order_admin_close_eligibility(uuid, uuid, uuid) to service_role;
 
 create or replace function public.close_order_administratively(p_account uuid, p_actor uuid, p_order uuid)

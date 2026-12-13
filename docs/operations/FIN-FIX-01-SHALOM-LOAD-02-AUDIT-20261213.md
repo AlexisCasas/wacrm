@@ -20,3 +20,9 @@ Permitir cierre administrativo de pedidos excluidos sin quitar su exclusión. La
 Despliegue posterior: verificar base real, permisos, versión y checksum, aplicar exclusivamente la nueva migración antes de publicar imagen compatible; no backfill ni cierre masivo. Rollback de aplicación: imagen anterior compatible con RPC nueva; restaurar función previa si se requiere reversión funcional bajo autorización, sin eliminar cierres ya registrados. No ejecutar en producción en este PR.
 
 Gates: replay de migraciones, manifest, QA real local con datos sintéticos, navegador y regresión de permisos, cancelación, entrega, exclusión y tracking. No declarar PASS hasta CI. Pendientes independientes: SHALOM-LOAD-03, INBOX-STAB-01/02.
+
+## CI-01 — corrección de los tres fallos del primer candidato
+- Preservación F3: registro exacto de las cinco modificaciones autorizadas; el verificador sigue activo y se comprobó que los blobs de origen coinciden con la revisión de preservación.
+- Rollback F3: excluir únicamente la migración FIN-FIX-02, fuera del alcance de F3, igual que FIN-08 y SHALOM-LOAD-01. Prueba de rollback independiente en QA desechable.
+- Elegibilidad: las dos funciones internas de autorización revocan EXECUTE incluso a service_role. La función de lectura necesita el mismo límite de seguridad que el RPC de cierre: SECURITY DEFINER, propietario postgres, search_path fijado, solo EXECUTE a service_role y validación de actor/cuenta/pedido antes de devolver datos. No se concede acceso a las funciones internas ni al navegador.
+- Repetir CI antes de aceptar. Ninguna migración se ha aplicado en producción.

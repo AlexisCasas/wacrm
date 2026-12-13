@@ -996,7 +996,7 @@
     {
       "new_version": "20270130000000",
       "new_file": "20270130000000_admin_close_eligibility.sql",
-      "sha256": "0ba8c3101d215f491b7cdc96c65deae707d732a731246fba6a40b25fc16bd212",
+      "sha256": "76ad3449735e8eafdacf9deb810c5cd9b705e60a0622522023386bb0a83ad7e1",
       "depends_on": [
         "20261229000000",
         "20270129000000"

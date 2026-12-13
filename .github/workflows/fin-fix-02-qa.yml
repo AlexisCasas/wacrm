@@ -55,6 +55,16 @@ jobs:
             echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
             echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
           } >> "$GITHUB_ENV"
+      - name: Verify FIN-FIX-02 ACL and independent rollback/reapply (disposable)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/fin-fix-02-acl.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/release/fin-fix-02-rollback.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270130000000_admin_close_eligibility.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/fin-fix-02-acl.sql
+          echo FIN_FIX_02_ROLLBACK_REAPPLY=PASS
       - name: LOGISTICS-CLOSE-01 QA (real stack; no WhatsApp transport involved)
         run: npx vitest run src/lib/orders/admin-close.qa.test.ts --no-file-parallelism
       - name: Focused UI and manifest regression
