@@ -99,3 +99,49 @@ test('text template remains text-only', async ({ page }) => {
   await expect(page.getByText('QA mensaje sin foto', { exact: true }).first()).toBeVisible()
   await expect(page.getByRole('button', { name: 'Ver imagen', exact: true })).toHaveCount(1)
 })
+
+
+test('missing and foreign-account photos are rejected before Meta and no message is written', async ({ page }) => {
+  await login(page, 'logi', 'Cliente Logistica Uno')
+  const before = log().length
+  const conversation = seed.chats.logistics.conversation
+  const count = () => Number(sql(`select count(*) from public.messages where conversation_id = '${conversation}'`))
+  const original = count()
+  const results = await page.evaluate(async ({ conversation, foreign }) => {
+    const results = []
+    for (const params of [{ body: [] }, { body: [], headerMediaUrl: foreign }]) {
+      const res = await fetch('/api/whatsapp/send', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversation_id: conversation, message_type: 'template',
+          template_name: 'foto_derivacion_pedido', template_language: 'es',
+          template_message_params: params,
+        }),
+      })
+      results.push(res.status)
+    }
+    return results
+  }, { conversation, foreign: 'https://127.0.0.1:54329/storage/v1/object/public/chat-media/account-' + seed.accountB + '/template-headers/other.png' })
+  expect(results).toEqual([400, 400])
+  expect(log()).toHaveLength(before)
+  expect(count()).toBe(original)
+})
+
+test('gallery moves between a normal image and a persisted template photo', async ({ page }) => {
+  const conversation = seed.chats.logistics.conversation
+  const photo = JSON.parse(sql(`select row_to_json(m) from public.messages m where conversation_id = '${conversation}' and template_name = 'foto_derivacion_pedido' limit 1`))
+  // Synthetic ordinary attachment for navigation only, using existing local bytes.
+  sql(`insert into public.messages (conversation_id, sender_type, content_type, media_url, content_text, created_at)
+  values ('${conversation}', 'customer', 'image', '${photo.media_url}', 'QA imagen convencional', now() - interval '1 day')`)
+  await login(page, 'logi', 'Cliente Logistica Uno')
+  const images = page.getByRole('button', { name: 'Ver imagen', exact: true })
+  await expect(images).toHaveCount(2)
+  await images.last().click()
+  const viewer = page.getByRole('dialog')
+  await expect(viewer.getByText('QA evidencia de pedido', { exact: true })).toBeVisible()
+  await viewer.getByRole('button', { name: 'Anterior', exact: true }).click()
+  await expect(viewer.getByText('QA imagen convencional', { exact: true })).toBeVisible()
+  await viewer.getByRole('button', { name: 'Siguiente', exact: true }).click()
+  await expect(viewer.getByText('QA evidencia de pedido', { exact: true })).toBeVisible()
+  await page.screenshot({ path: SHOTS + '/mixed-gallery.png' })
+})
