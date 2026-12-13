@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@/types";
 import { MessageBubble } from "./message-bubble";
 
 vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 vi.mock("./message-media", () => ({
-  MediaImageBubble: ({ message }: { message: Message }) => <img alt="header photo" src={message.media_url} />,
+  MediaImageBubble: ({ message, onOpen }: { message: Message; onOpen?: () => void }) => (
+    onOpen
+      ? <button type="button" onClick={onOpen}><img alt="header photo" src={message.media_url} /></button>
+      : <img alt="header photo" src={message.media_url} />
+  ),
   MediaAudioBubble: () => null,
   MediaDocumentBubble: () => null,
   MediaUnavailable: () => null,
@@ -36,6 +40,13 @@ describe("MessageBubble template header photo", () => {
     expect(screen.getByAltText("header photo")).toHaveAttribute("src", photo);
     expect(screen.getByText(base.content_text!)).toBeTruthy();
     expect(screen.getByText("template")).toBeTruthy();
+  });
+
+  it("opens the existing viewer using the template message id", () => {
+    const onOpenMedia = vi.fn();
+    render(<MessageBubble message={{ ...base, media_url: photo }} onOpenMedia={onOpenMedia} />);
+    fireEvent.click(screen.getByAltText("header photo"));
+    expect(onOpenMedia).toHaveBeenCalledExactlyOnceWith(base.id);
   });
 
   it("renders an uploaded image without an ordinary filename extension", () => {
