@@ -558,5 +558,10 @@
     "  it('warns about a malformed DNI but still creates the order', async () => {",
     "    const res = await post({ ...valid, dni: '12' })",
     "    expect((await res.json()).warnings).toEqual({ dni: 'not_8_digits' })"
-  ]
+  ],
+  "src/components/inbox/message-thread.test.tsx": [
+    "  TemplatePicker: ({ open, onSelect }: { open: boolean; onSelect: (template: { name: string; language: string; body_text: string }, values: { body: string[] }) => void }) =>",
+    "    open ? <button onClick={() => onSelect({ name: \"welcome\", language: \"en\", body_text: \"hello\" }, { body: [] })}>send-template</button> : null,"
+  ],
+  "src/components/inbox/message-bubble.tsx": []
 }
