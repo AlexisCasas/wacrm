@@ -162,7 +162,7 @@ function MessageContent({
             {t("template")}
           </span>
           {hasTemplatePhoto(message) && (
-            <MediaImageBubble key={message.media_url} message={message} t={t} />
+            <MediaImageBubble key={message.media_url} message={message} onOpen={openMedia} t={t} />
           )}
           {message.content_text ? (
             <p className="mt-1 whitespace-pre-wrap break-words text-sm">
