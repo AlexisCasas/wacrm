@@ -647,18 +647,5 @@
   "src/components/inbox/conversation-list.order-state.test.tsx": [
     "function Harness() {",
     "    <ConversationList accountId=\"acct-1\" activeConversationId={null} onSelect={() => {}} conversations={list} onConversationsLoaded={setList} />"
-  ],
-  "messages/es.json": [
-    "    \"audioGuide\": \"Audios por producto\"",
-    "    \"menuSignOut\": \"Cerrar sesión\"",
-    "      \"send\": \"Enviar plantilla\""
-  ],
-  "messages/en.json": [
-    "    \"audioGuide\": \"Audios by product\"",
-    "    \"menuSignOut\": \"Sign out\"",
-    "      \"send\": \"Send template\""
-  ],
-  "messages/ko.json": [
-    "      \"send\": \"템플릿 보내기\""
   ]
 }
