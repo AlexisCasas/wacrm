@@ -137,7 +137,7 @@ function verify() {
   const bsuidManualVersions = new Set()
   for (const r of bsuidManual.migrations) {
     const p = path.join(MIG, r.file || '')
-    if (r.version !== versionOf(r.file || '') || !/^\\d{14}$/.test(r.version)) problems.push('invalid BSUID manual template version/name')
+    if (r.version !== versionOf(r.file || '') || !/^\d{14}$/.test(r.version)) problems.push('invalid BSUID manual template version/name')
     if (bsuidManualVersions.has(r.version)) problems.push('duplicate BSUID manual template version')
     bsuidManualVersions.add(r.version)
     if (!fs.existsSync(p)) problems.push('missing BSUID manual template migration ' + r.file)
