@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "bsuid-manual-template-only",
+  "migrations": [
+    {
+      "version": "20270203000000",
+      "file": "20270203000000_bsuid_manual_templates.sql",
+      "sha256": "801a8afb62adadbb0649766a5d2304419b13843433fbafa3c4352e4e1b35bd85"
+    }
+  ]
+}

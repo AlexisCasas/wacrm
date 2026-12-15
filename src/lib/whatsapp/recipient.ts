@@ -87,7 +87,7 @@ export async function resolveContactTarget(
   db: SupabaseClient,
   accountId: string,
   contact: { id: string; phone?: string | null },
-  opts: { origin: SendOrigin; actor?: ManualSendActor; flowRun?: { id: string; modality: FlowSendModality }; logisticsNotice?: LogisticsNoticeContext } | { origin: RecipientPreflightOrigin; flowId: string },
+  opts: { origin: SendOrigin; actor?: ManualSendActor; manualTemplate?: boolean; flowRun?: { id: string; modality: FlowSendModality }; logisticsNotice?: LogisticsNoticeContext } | { origin: RecipientPreflightOrigin; flowId: string },
 ): Promise<ResolvedTarget> {
   const sanitized = sanitizePhoneForMeta(contact.phone ?? '')
   if (sanitized && isValidE164(sanitized)) return { kind: 'phone', phone: sanitized }
@@ -172,6 +172,19 @@ export async function resolveContactTarget(
   const profile = profileRes.data as { account_id?: string; account_role?: string } | null
   if (!profile || profile.account_id !== accountId || !isAccountRole(profile.account_role) || !hasMinRole(profile.account_role, 'agent') || !ownedRes.data) {
     return block('bsuid_not_authorized')
+  }
+
+  // A manual template can reopen an expired 24h session for a BSUID-only contact.
+  // This is NOT a general-purpose bypass: the caller is a verified human agent,
+  // the send core sets manualTemplate only for messageType='template', and the
+  // DB function enforces an explicit per-number opt-in, active BSUID and rate cap.
+  if (opts.manualTemplate === true) {
+    const { data: templateAllowed, error: templateError } = await admin.rpc('bsuid_manual_template_send_check', {
+      p_account_id: accountId, p_contact_id: contact.id,
+    })
+    if (templateError) return block('bsuid_check_failed')
+    if (templateAllowed !== true) return block('bsuid_not_authorized')
+    return { kind: 'bsuid', bsuid }
   }
 
   const { data: allowed, error: consumeError } = await admin.rpc('consume_bsuid_send', { p_account_id: accountId, p_contact_id: contact.id, p_origin: opts.origin })

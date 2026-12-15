@@ -397,7 +397,7 @@ export async function sendMessageToConversation(
   // A valid phone as before; otherwise the contact's BSUID (WhatsApp users who hide their number).
   let target: ResolvedTarget;
   try {
-    target = await resolveContactTarget(db, accountId, contact, { origin, actor, logisticsNotice });
+    target = await resolveContactTarget(db, accountId, contact, { origin, actor, logisticsNotice, manualTemplate: origin === 'manual_reply' && messageType === 'template' });
   } catch (err) {
     if (err instanceof BsuidSendBlockedError) {
       throw new SendMessageError('bsuid_send_blocked', `This contact can only be reached by a WhatsApp user id and sending to it is restricted (${err.code}).`, 403);

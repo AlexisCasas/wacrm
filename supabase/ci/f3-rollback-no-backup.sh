@@ -42,9 +42,11 @@ psql_ -At <supabase/release/f3-preflight.sql | grep -q 'F3_PREFLIGHT=PASS' || { 
 # FIN-08 (20270128000000) is not Phase 3: it alters four existing payment functions and adds columns, has its own test (fin08-historical-paid-at-test.sql) and is rolled back by voiding its payments, not by f3-rollback.sql.
 # FIN-FIX-02 is a separate administrative-closure migration, tested in its dedicated local QA; F3 rollback does not own its functions.
 # RELEASE-06 reconciles six objects/migrations already installed outside the F3 rollout.
+# BSUID-SEND-01 (20270203000000) has a separate, opt-in per-number switch and is NOT a Phase 3 migration.
+# Its emergency rollback disables agents_manual_templates_enabled, not F3 rollback; verified by the BSUID-specific gate.
 # They are covered by live-sql-parity.yml (fresh rebuild, repeat parity, recipient rollback)
 # and historical/BSUID regression suites; F3 rollback must not revert them.
-added="$(git diff --name-only --diff-filter=A "$prod" HEAD -- supabase/migrations | grep -v -e '20270128000000_fin08_historical_paid_at' -e '20270129000000_closed_order_stops_tracking' -e '20270130000000_admin_close_eligibility' -e '20270131000000_shalom_closed_order_entry_guards' -e '20270201000000_shalom_poll_diagnostics' -e '20261224000002_shalom_historical_silent_initial.sql$' -e '20270125000000_order_recipient_phone.sql$' -e '20270127000000_bsuid_logistics_auto_authorize.sql$' -e '20270202000000_inbox_order_states_early_filter.sql$' -e '20270202000001_logistics_history_owner_authorization.sql$' -e '20270202000002_inbox_conversations_order_index.sql$' | sort)"
+added="$(git diff --name-only --diff-filter=A "$prod" HEAD -- supabase/migrations | grep -v -e '20270128000000_fin08_historical_paid_at' -e '20270129000000_closed_order_stops_tracking' -e '20270130000000_admin_close_eligibility' -e '20270131000000_shalom_closed_order_entry_guards' -e '20270201000000_shalom_poll_diagnostics' -e '20261224000002_shalom_historical_silent_initial.sql$' -e '20270125000000_order_recipient_phone.sql$' -e '20270127000000_bsuid_logistics_auto_authorize.sql$' -e '20270202000000_inbox_order_states_early_filter.sql$' -e '20270202000001_logistics_history_owner_authorization.sql$' -e '20270202000002_inbox_conversations_order_index.sql$' -e '20270203000000_bsuid_manual_templates.sql$' | sort)"
 apply() { if grep -qE '^CREATE (UNIQUE )?INDEX CONCURRENTLY' "$1"; then psql_ <"$1"; else psql_ -1 <"$1"; fi; }
 last="$(tail -1 <<<"$added")"
 while read -r f; do
