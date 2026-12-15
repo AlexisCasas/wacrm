@@ -130,7 +130,20 @@ function verify() {
     if (!fs.existsSync(p)) problems.push('missing post-release carrier migration ' + r.file)
     else if (!/^[a-f0-9]{64}$/.test(r.sha256 || '') || sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
   }
-  const known = new Set([...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
+  // BSUID-SEND-01 has its own opt-in deployment gate, not F3 nor the legacy release ledger.
+  const bsuidManual = JSON.parse(fs.readFileSync(path.join(repo, 'supabase', 'release', 'bsuid-manual-template-manifest.json'), 'utf8'))
+  if (bsuidManual.schema !== 1 || bsuidManual.scope !== 'bsuid-manual-template-only' ||
+      bsuidManual.migrations.length !== 1) problems.push('invalid BSUID manual template manifest')
+  const bsuidManualVersions = new Set()
+  for (const r of bsuidManual.migrations) {
+    const p = path.join(MIG, r.file || '')
+    if (r.version !== versionOf(r.file || '') || !/^\\d{14}$/.test(r.version)) problems.push('invalid BSUID manual template version/name')
+    if (bsuidManualVersions.has(r.version)) problems.push('duplicate BSUID manual template version')
+    bsuidManualVersions.add(r.version)
+    if (!fs.existsSync(p)) problems.push('missing BSUID manual template migration ' + r.file)
+    else if (sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
+  }
+  const known = new Set([...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
   const unknownAfterBaseline = files.filter((f) => versionOf(f) > m.historical_main_max && !known.has(versionOf(f)))
   if (unknownAfterBaseline.length) problems.push(`migrations not described by the manifest: ${unknownAfterBaseline.join(', ')}`)
   if (problems.length) fail(`VERIFY FAILED\n - ${problems.join('\n - ')}`, 2)
