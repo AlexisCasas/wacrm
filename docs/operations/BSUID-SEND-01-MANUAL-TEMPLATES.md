@@ -1,5 +1,21 @@
 # BSUID-SEND-01 — Plantillas manuales para usuarios que ocultan su número
 
+## Cierre de despliegue — 15 de diciembre de 2026
+
+**BSUID_SEND_01_DEPLOY=PASS**, según el informe de Claude Code compartido por el responsable. Este registro resume ese informe; no constituye una nueva comprobación independiente de la VPS.
+
+- PR [#356](https://github.com/AlexisCasas/wacrm/pull/356) fusionado; commit desplegado `7539196782deab2eed54c0e8e629a139b7a3a2ed`.
+- Imagen reportada: `wacrm-app:bsuid-send-01-7539196782de`; imagen anterior: `wacrm-app:fin-shalom-inbox-2fe175916a6d`.
+- Migración `20270203000000_bsuid_manual_templates.sql` aplicada y marcador `.applied` registrado. El informe compartido indica SHA-256 abreviado `801a8afb…5bd85`; consultar el informe original para la huella completa.
+- Activación reportada: una sola configuración, para Keyler; la otra cuenta BSUID permanece desactivada.
+- Prueba real reportada: plantilla `consulta_sobre_pedido`, 15-dic a las 23:48:08 UTC, con estado Meta `read`, un mensaje y un intento auditado. El contacto tenía BSUID activo y continuó sin teléfono.
+- Salud reportada: aplicación y base saludables, readiness 200 y cero reinicios al cierre.
+- La prueba SQL aislada cubrió permisos, límite, desactivación y concurrencia. Los controles contra envíos automáticos se probaron en código; no se observó un intento bloqueado en producción.
+- La comparación de datos antes/después de la migración falló por un error de consulta y no sirve como evidencia. La reversión de imagen se ensayó solo en simulación; no se realizó respaldo de base.
+- Informe de origen indicado por Claude: `BSUID-SEND-01-DEPLOY-20261215.md`, disponible en su entorno; no se ha incorporado ni verificado aquí.
+
+Para desactivar, usar el procedimiento de kill-switch de este documento, identificando la configuración exacta. No utilizar coincidencias parciales de identificadores.
+
 ## Alcance y problema
 Incidente observado en Inbox: un operador abre una conversación recibida desde anuncio Meta; WACRM muestra @username pero no teléfono; el envío de plantilla devuelve `bsuid_not_authorized`. Añadir el teléfono real manualmente permite el envío porque se utiliza el transporte normal por número.
 
