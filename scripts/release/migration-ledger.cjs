@@ -152,7 +152,16 @@ function verify() {
     if (!fs.existsSync(p)) problems.push('missing ROS-09A migration ' + r.file)
     else if (sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
   }
-  const known = new Set([...ros09a.migrations.map((r) => r.version), ...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
+  // ROS-02: additive chat document search, off without a settings row; its own checksum inventory.
+  const ros02 = JSON.parse(fs.readFileSync(path.join(repo, 'supabase', 'release', 'ros02-chat-document-search-manifest.json'), 'utf8'))
+  if (ros02.schema !== 1 || ros02.scope !== 'ros02-chat-document-search-only' || ros02.migrations.length !== 1) problems.push('invalid ROS-02 manifest')
+  for (const r of ros02.migrations) {
+    const p = path.join(MIG, r.file || '')
+    if (r.version !== versionOf(r.file || '') || !/^\d{14}$/.test(r.version)) problems.push('invalid ROS-02 migration version/name')
+    if (!fs.existsSync(p)) problems.push('missing ROS-02 migration ' + r.file)
+    else if (sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
+  }
+  const known = new Set([...ros02.migrations.map((r) => r.version), ...ros09a.migrations.map((r) => r.version), ...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
   const unknownAfterBaseline = files.filter((f) => versionOf(f) > m.historical_main_max && !known.has(versionOf(f)))
   if (unknownAfterBaseline.length) problems.push(`migrations not described by the manifest: ${unknownAfterBaseline.join(', ')}`)
   if (problems.length) fail(`VERIFY FAILED\n - ${problems.join('\n - ')}`, 2)

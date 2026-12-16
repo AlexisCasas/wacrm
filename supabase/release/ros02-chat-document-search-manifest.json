@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "scope": "ros02-chat-document-search-only",
+  "migrations": [
+    { "version": "20270205000000", "file": "20270205000000_chat_document_search.sql", "sha256": "e367fcbb0e1e9469a9a7824bfabf6f6ce6f2492053b2bf0932ce7201ccde892a" }
+  ]
+}
