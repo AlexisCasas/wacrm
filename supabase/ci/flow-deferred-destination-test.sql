@@ -90,24 +90,44 @@ BEGIN
     ASSERT (SELECT status = 'skipped' AND reason = rs FROM public.flow_deferred_destinations WHERE id = req), 'gate reason: ' || rs;
   END LOOP;
 
-  -- multiple / repeated destinations, and waiting while another run is active
+  -- several destinations: the LAST one sent wins (message time, not the order they were recorded), and waiting while a run is active
   DELETE FROM public.flow_deferred_destinations WHERE account_id = acct;
   DELETE FROM public.flow_runs WHERE account_id = acct;
+  DELETE FROM public.messages WHERE conversation_id = cv;
   UPDATE public.flow_deferred_destination_settings SET enabled = true WHERE account_id = acct;
   INSERT INTO public.flow_runs(flow_id, account_id, user_id, contact_id, conversation_id, status, end_reason)
     VALUES (ficha, acct, u, ct, cv, 'completed', 'end_node') RETURNING id INTO src;
-  INSERT INTO public.flow_deferred_destinations(account_id, contact_id, conversation_id, source_run_id, source_message_id, target_flow_id)
-    VALUES (acct, ct, cv, src, 'wamid.a', cusco), (acct, ct, cv, src, 'wamid.b', piura);
-  SELECT count(*) INTO n FROM public.flow_deferred_destination_claim(acct, ct);
-  ASSERT n = 0 AND (SELECT count(*) = 2 FROM public.flow_deferred_destinations WHERE account_id = acct AND status = 'held'), 'two destinations are held';
-
-  DELETE FROM public.flow_deferred_destinations WHERE account_id = acct;
+  INSERT INTO public.messages(conversation_id, sender_type, content_type, content_text, message_id, created_at)
+    VALUES (cv, 'customer', 'text', 'qa', 'wamid.a', now() - interval '2 seconds'), (cv, 'customer', 'text', 'qa', 'wamid.b', now() - interval '5 seconds');
   INSERT INTO public.flow_deferred_destinations(account_id, contact_id, conversation_id, source_run_id, source_message_id, target_flow_id, created_at)
-    VALUES (acct, ct, cv, src, 'wamid.c', cusco, now() - interval '2 seconds'), (acct, ct, cv, src, 'wamid.d', cusco, now());
+    VALUES (acct, ct, cv, src, 'wamid.a', piura, now() - interval '1 second'), (acct, ct, cv, src, 'wamid.b', cusco, now());
   INSERT INTO public.flow_runs(flow_id, account_id, user_id, contact_id, conversation_id, status) VALUES (ficha, acct, u, ct, cv, 'active');
   SELECT count(*) INTO n FROM public.flow_deferred_destination_claim(acct, ct);
   ASSERT n = 0, 'waits while a run is active';
   UPDATE public.flow_runs SET status = 'completed', end_reason = 'end_node' WHERE account_id = acct AND status = 'active';
+  SELECT c.target_flow_id INTO got FROM public.flow_deferred_destination_claim(acct, ct) c;
+  ASSERT got = piura, 'the last destination sent is served';
+  ASSERT (SELECT status = 'skipped' AND reason = 'superseded' FROM public.flow_deferred_destinations WHERE account_id = acct AND source_message_id = 'wamid.b'), 'earlier one superseded';
+
+  -- a request that turns up after one was already taken for that product flow is not served as a second one
+  INSERT INTO public.flow_deferred_destinations(account_id, contact_id, conversation_id, source_run_id, source_message_id, target_flow_id)
+    VALUES (acct, ct, cv, src, 'wamid.late', cusco);
+  SELECT count(*) INTO n FROM public.flow_deferred_destination_claim(acct, ct);
+  ASSERT n = 0 AND (SELECT reason = 'already_served' FROM public.flow_deferred_destinations WHERE account_id = acct AND source_message_id = 'wamid.late'), 'one destination per product flow';
+
+  -- if the last one is refused, an earlier one is not served in its place
+  DELETE FROM public.flow_deferred_destinations WHERE account_id = acct;
+  UPDATE public.flows SET status = 'draft' WHERE id = piura;
+  INSERT INTO public.flow_deferred_destinations(account_id, contact_id, conversation_id, source_run_id, source_message_id, target_flow_id, created_at)
+    VALUES (acct, ct, cv, src, 'wamid.c', cusco, now() - interval '2 seconds'), (acct, ct, cv, src, 'wamid.d', piura, now());
+  SELECT count(*) INTO n FROM public.flow_deferred_destination_claim(acct, ct);
+  ASSERT n = 0 AND (SELECT count(*) = 2 FROM public.flow_deferred_destinations WHERE account_id = acct AND status = 'skipped' AND reason IN ('superseded', 'target_inactive')), 'no fallback to an earlier destination';
+  UPDATE public.flows SET status = 'active' WHERE id = piura;
+
+  -- the same destination repeated: served once
+  DELETE FROM public.flow_deferred_destinations WHERE account_id = acct;
+  INSERT INTO public.flow_deferred_destinations(account_id, contact_id, conversation_id, source_run_id, source_message_id, target_flow_id, created_at)
+    VALUES (acct, ct, cv, src, 'wamid.e', cusco, now() - interval '2 seconds'), (acct, ct, cv, src, 'wamid.f', cusco, now());
   SELECT count(*) INTO n FROM public.flow_deferred_destination_claim(acct, ct);
   ASSERT n = 1 AND (SELECT count(*) = 1 FROM public.flow_deferred_destinations WHERE account_id = acct AND status = 'skipped' AND reason = 'duplicate'), 'same destination served once';
 

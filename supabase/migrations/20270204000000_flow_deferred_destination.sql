@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS public.flow_deferred_destinations (
   source_run_id       uuid NOT NULL REFERENCES public.flow_runs(id) ON DELETE CASCADE,
   source_message_id   text NOT NULL,
   target_flow_id      uuid NOT NULL REFERENCES public.flows(id) ON DELETE CASCADE,
-  status              text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'claimed', 'started', 'skipped', 'held')),
+  status              text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'claimed', 'started', 'skipped')),
   reason              text,
   destination_run_id  uuid REFERENCES public.flow_runs(id) ON DELETE SET NULL,
   created_at          timestamptz NOT NULL DEFAULT now(),
@@ -71,6 +71,23 @@ BEGIN
     RETURN;
   END IF;
 
+  -- One destination per product flow, and it is the LAST one the customer asked for (by the time the message was sent). Runs before
+  -- the gates below so that an earlier request is never served in place of a later one that is then refused.
+  WITH asked AS (
+    SELECT d.id, d.source_run_id, d.target_flow_id, d.status,
+           row_number() OVER (PARTITION BY d.source_run_id ORDER BY COALESCE(
+             (SELECT max(m.created_at) FROM public.messages m WHERE m.conversation_id = d.conversation_id AND m.message_id = d.source_message_id),
+             d.created_at) DESC, d.created_at DESC, d.id DESC) AS newest,
+           bool_or(d.status IN ('claimed', 'started')) OVER (PARTITION BY d.source_run_id) AS served
+      FROM public.flow_deferred_destinations d
+     WHERE d.account_id = p_account AND d.contact_id = p_contact)
+  UPDATE public.flow_deferred_destinations d SET status = 'skipped', updated_at = now(), reason = CASE
+      WHEN a.served THEN 'already_served'
+      WHEN a.target_flow_id = (SELECT n.target_flow_id FROM asked n WHERE n.source_run_id = a.source_run_id AND n.newest = 1) THEN 'duplicate'
+      ELSE 'superseded' END
+    FROM asked a
+   WHERE d.id = a.id AND d.status = 'pending' AND (a.served OR a.newest > 1);
+
   -- Reasons that close a request for good. Order matters only for which reason gets recorded.
   UPDATE public.flow_deferred_destinations d SET status = 'skipped', updated_at = now(), reason = CASE
       WHEN d.created_at < now() - make_interval(secs => v_cfg.max_age_seconds) THEN 'expired'
@@ -90,18 +107,6 @@ BEGIN
        -- the product flow failed, was taken over or timed out: its outcome is not a success, so nothing is sent automatically
        OR EXISTS (SELECT 1 FROM public.flow_runs r WHERE r.id = d.source_run_id AND r.status <> 'active'
                    AND NOT (r.status = 'completed' AND r.end_reason = 'end_node')));
-
-  -- Different destinations for the same product flow: no rule is agreed, so none is chosen and a person answers.
-  UPDATE public.flow_deferred_destinations d SET status = 'held', reason = 'multiple_destinations', updated_at = now()
-   WHERE d.account_id = p_account AND d.contact_id = p_contact AND d.status = 'pending'
-     AND EXISTS (SELECT 1 FROM public.flow_deferred_destinations o
-                  WHERE o.source_run_id = d.source_run_id AND o.target_flow_id <> d.target_flow_id AND o.status IN ('pending', 'claimed', 'started', 'held'));
-  -- The same destination asked again: served once.
-  UPDATE public.flow_deferred_destinations d SET status = 'skipped', reason = 'duplicate', updated_at = now()
-   WHERE d.account_id = p_account AND d.contact_id = p_contact AND d.status = 'pending'
-     AND EXISTS (SELECT 1 FROM public.flow_deferred_destinations o
-                  WHERE o.source_run_id = d.source_run_id AND o.target_flow_id = d.target_flow_id AND o.id <> d.id
-                    AND (o.status IN ('claimed', 'started') OR (o.status = 'pending' AND (o.created_at, o.id) < (d.created_at, d.id))));
 
   -- One run per contact: while anything is active the request waits.
   IF EXISTS (SELECT 1 FROM public.flow_runs r WHERE r.account_id = p_account AND r.contact_id = p_contact AND r.status = 'active')

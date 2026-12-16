@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ROS-09A: the REAL runner and senders over an in-memory database; Meta is stubbed at the send functions. The claim function is SQL
 // (migration 20270204000000) and its gates are exercised against PostgreSQL by supabase/ci/flow-deferred-destination-test.sql: the
-// stand-in below only reproduces what these engine tests need (wait for the source run, one claim at a time, one destination).
+// stand-in below only reproduces what these engine tests need (wait for the source run, one claim at a time, last destination).
 
 const h = vi.hoisted(() => ({ db: null as unknown, sendMediaMessage: vi.fn(), sendTextMessage: vi.fn() }));
 vi.mock("./admin-client", () => ({ supabaseAdmin: () => h.db }));
@@ -79,7 +79,8 @@ function setup(o: { enabled?: boolean; phone?: string; authorized?: string[]; pa
     },
     flow_deferred_destination_claim: () => {
       const open = t("flow_deferred_destinations").filter((r) => (r.status ?? "pending") === "pending");
-      if (new Set(open.map((r) => r.target_flow_id)).size > 1) { open.forEach((r) => Object.assign(r, { status: "held" })); return { data: [], error: null }; }
+      open.slice(0, -1).forEach((r) => Object.assign(r, { status: "skipped" })); // last one asked wins
+      open.splice(0, open.length - 1);
       if (t("flow_runs").some((r) => r.status === "active")) return { data: [], error: null };
       const next = open.find((r) => t("flow_runs").some((s) => s.id === r.source_run_id && s.status === "completed" && s.end_reason === "end_node"));
       if (!next) return { data: [], error: null };
@@ -142,11 +143,11 @@ describe("destination asked for while the product flow is sending", () => {
     expect(mem.table("flow_runs")[0].status).toBe("completed");
   });
 
-  it("two different destinations: none is chosen", async () => {
+  it("two different destinations: only the last one asked is served", async () => {
     setup();
     await duringFicha([["Cusco", "wamid.D1"], ["mejor Piura", "wamid.D2"]]);
-    expect(texts()).toEqual(["ficha 1", "ficha 2", "ficha 3"]);
-    expect(queue().map((r) => r.status)).toEqual(["held", "held"]);
+    expect(texts()).toEqual(["ficha 1", "ficha 2", "ficha 3", "Agencias de Piura"]);
+    expect(queue().map((r) => r.status)).toEqual(["skipped", "started"]);
   });
 
   it("unknown or ambiguous destination: nothing is recorded and the old behaviour applies", async () => {
