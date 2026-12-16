@@ -515,16 +515,34 @@
   ],
   "src/app/api/inbox/confirmed-dni-search/route.test.ts": [
     "  it(\"rejects incomplete or malformed identifiers without a database query\", async () => {",
-    "    for (const dni of [\"123\", \"123456789\", \"1234567x\", \"%1234567\"]) {"
+    "    for (const dni of [\"123\", \"123456789\", \"1234567x\", \"%1234567\"]) {",
+    "    expect(h.calls).toHaveLength(0);"
   ],
   "src/app/api/inbox/confirmed-dni-search/route.ts": [
+    "// Commercial cannot read confirmed orders under the existing access contract.",
     "    const dni = body && typeof body === \"object\" && !Array.isArray(body) && \"dni\" in body",
-    "    if (typeof dni !== \"string\" || !/^\\d{8}$/.test(dni)) {"
+    "    if (typeof dni !== \"string\" || !/^\\d{8}$/.test(dni)) {",
+    "    if (access.kind !== \"ok\") return NextResponse.json({ error: \"forbidden\" }, { status: 403 });",
+    "    let query = ctx.supabase.from(\"order_confirmations\")",
+    "      .select(\"contact_id, conversation_id\")",
+    "      .eq(\"account_id\", ctx.accountId)",
+    "      .eq(\"dni\", dni)",
+    "      .order(\"confirmed_at\", { ascending: false });",
+    "    if (access.visibleFrom) query = query.gte(\"confirmed_at\", access.visibleFrom);",
+    "    const { data, error } = await query.limit(51);",
+    "    if (error) {",
+    "      console.error(\"[inbox] confirmed DNI lookup failed\", { code: error.code });",
+    "    const rows = (data ?? []).slice(0, 50);",
+    "      conversation_ids: Array.from(new Set(rows.map((row) => row.conversation_id).filter((id): id is string => typeof id === \"string\"))),",
+    "      truncated: (data?.length ?? 0) > 50,"
   ],
   "src/components/inbox/conversation-list.tsx": [
+    "  // Confirmed-order DNI access currently belongs to logistics / supervisor only.",
+    "  const canSearchConfirmedDni = operationalRole === \"logistics\" || operationalRole === \"supervisor\";",
     "  const [chips, setChips] = useState<ReadonlyMap<string, OrderChip>>(new Map());",
     "        // Never scan all messages for an 8-digit identifier, or query on every keystroke.",
     "        if (!canSearchConfirmedDni || !/^\\d{8}$/.test(submittedDni)) {",
+    "              orders_found: number; truncated: boolean;",
     "                baseQuery().or(plan.contactOrFilter, {",
     "      // Clear old chips and re-read the loaded IDs in one batch (without polling).",
     "      setChips((prev) => (prev.size === 0 ? prev : new Map()));",
@@ -546,6 +564,9 @@
     "              placeholder=\"DNI de pedido (8 dígitos)\"",
     "              aria-label=\"DNI de pedido\"",
     "            <Button type=\"submit\" aria-label=\"Buscar DNI\" disabled={!/^\\d{8}$/.test(dniInput)} size=\"sm\">",
+    "            {dniOrdersFound === 0 ? \"No se encontraron pedidos confirmados.\" :",
+    "              filtered.length === 0 ? \"Pedido encontrado sin conversación accesible.\" :",
+    "              `${filtered.length} conversación(es) vinculada(s)${dniTruncated ? \" (más pedidos disponibles)\" : \"\"}.`}",
     "        ) : loadError || paymentListError ? ("
   ],
   "src/components/inbox/logistics-order-editor.test.tsx": [
