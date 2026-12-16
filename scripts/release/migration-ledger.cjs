@@ -143,7 +143,16 @@ function verify() {
     if (!fs.existsSync(p)) problems.push('missing BSUID manual template migration ' + r.file)
     else if (sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
   }
-  const known = new Set([...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
+  // ROS-09A: additive queue, off without a settings row; its own checksum inventory.
+  const ros09a = JSON.parse(fs.readFileSync(path.join(repo, 'supabase', 'release', 'ros09a-deferred-destination-manifest.json'), 'utf8'))
+  if (ros09a.schema !== 1 || ros09a.scope !== 'ros09a-deferred-destination-only' || ros09a.migrations.length !== 1) problems.push('invalid ROS-09A manifest')
+  for (const r of ros09a.migrations) {
+    const p = path.join(MIG, r.file || '')
+    if (r.version !== versionOf(r.file || '') || !/^\d{14}$/.test(r.version)) problems.push('invalid ROS-09A migration version/name')
+    if (!fs.existsSync(p)) problems.push('missing ROS-09A migration ' + r.file)
+    else if (sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
+  }
+  const known = new Set([...ros09a.migrations.map((r) => r.version), ...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
   const unknownAfterBaseline = files.filter((f) => versionOf(f) > m.historical_main_max && !known.has(versionOf(f)))
   if (unknownAfterBaseline.length) problems.push(`migrations not described by the manifest: ${unknownAfterBaseline.join(', ')}`)
   if (problems.length) fail(`VERIFY FAILED\n - ${problems.join('\n - ')}`, 2)
