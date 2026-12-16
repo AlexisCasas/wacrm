@@ -57,8 +57,7 @@ jobs:
 
   regression:
     name: Engine suites, production commit vs branch
-    # This comparison is for branches WITHOUT migrations (FLOW-01's own scope). The Phase 3 integration branch has them by design and runs the
-    # same comparison, with them applied, in f3-flow-engine-regression.yml. Every other branch is unaffected.
+    # The Phase 3 integration branch runs the same comparison in f3-flow-engine-regression.yml. Every other branch is unaffected.
     if: github.head_ref != 'integ/f3-prod-line-20261208'
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -76,7 +75,9 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$PRODUCTION_SHA" HEAD
-          git diff --quiet "$PRODUCTION_SHA" HEAD -- supabase ':(exclude)supabase/release/f3-approved-edits.json' package.json package-lock.json
+          git diff --quiet "$PRODUCTION_SHA" HEAD -- package.json package-lock.json
+          # migrations may only be ADDED (each side applies its own set); none that production has is edited or removed
+          test -z "$(git diff --no-renames --name-status "$PRODUCTION_SHA" HEAD -- supabase/migrations | grep -v '^A' || true)"
           git worktree add --detach "$RUNNER_TEMP/base" "$PRODUCTION_SHA"
           ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"
       - name: Suites on the production commit

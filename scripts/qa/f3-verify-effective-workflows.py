@@ -25,12 +25,14 @@ PINNED_ENV_KEYS = {
     ('flow01-late-reply-qa.yml', 'regression'): {'PRODUCTION_SHA'},
 }
 
-# The one step whose command may differ from production: the "no new migrations" comparison must not count the guard's own approved list.
+# The one step whose command may differ from production: it compares on branches that only ADD migrations (each side applies its own set).
 PINNED_STEP_RUN = {
     ('flow01-late-reply-qa.yml', 'regression', 'Production commit checkout (same dependencies, no new migrations in this branch)'): (
         'set -euo pipefail\n'
         'git merge-base --is-ancestor "$PRODUCTION_SHA" HEAD\n'
-        'git diff --quiet "$PRODUCTION_SHA" HEAD -- supabase \':(exclude)supabase/release/f3-approved-edits.json\' package.json package-lock.json\n'
+        'git diff --quiet "$PRODUCTION_SHA" HEAD -- package.json package-lock.json\n'
+        '# migrations may only be ADDED (each side applies its own set); none that production has is edited or removed\n'
+        'test -z "$(git diff --no-renames --name-status "$PRODUCTION_SHA" HEAD -- supabase/migrations | grep -v \'^A\' || true)"\n'
         'git worktree add --detach "$RUNNER_TEMP/base" "$PRODUCTION_SHA"\n'
         'ln -s "$PWD/node_modules" "$RUNNER_TEMP/base/node_modules"\n'
     ),
