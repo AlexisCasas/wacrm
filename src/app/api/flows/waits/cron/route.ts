@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { schedulerAccountIds } from '@/lib/flows/execution-gates'
-import { resumeDueFlowWaits } from '@/lib/flows/engine'
+import { resumeDueFlowWaits, serveDueDeferredDestinations } from '@/lib/flows/engine'
 
 /**
  * Resume durable waits whose time has come (flow_runs.wait_until, migration 069).
@@ -24,6 +24,13 @@ export async function GET(request: Request) {
   const expectedBuf = Buffer.from(expected)
   if (suppliedBuf.length !== expectedBuf.length || !timingSafeEqual(suppliedBuf, expectedBuf)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
+
+  // ROS-09A recovery, independent of durable waits. One indexed read when there is nothing to do.
+  try {
+    await serveDueDeferredDestinations()
+  } catch (err) {
+    console.error('[flows-waits-cron] deferred destinations failed:', err instanceof Error ? err.message : err)
   }
 
   let accountIds: string[]

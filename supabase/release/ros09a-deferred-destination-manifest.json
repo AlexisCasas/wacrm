@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "ros09a-deferred-destination-only",
+  "migrations": [
+    {
+      "version": "20270204000000",
+      "file": "20270204000000_flow_deferred_destination.sql",
+      "sha256": "80783e125f81d715509dce4022326656a1e7d3c890a3d08e4c351b779387d4b6"
+    }
+  ]
+}
