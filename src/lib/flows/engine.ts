@@ -46,6 +46,15 @@ import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
+import {
+  captureDestination,
+  claimDestination,
+  deferredDestinationSettings,
+  isDestinationFlow,
+  isProductFlow,
+  openDestinationContacts,
+  settleDestination,
+} from "./deferred-destination";
 import { addContactTagAndDispatch } from "@/lib/contacts/tag-events";
 import { removeContactTag } from "@/lib/contacts/tag-write";
 import { isCustomConditionEnabledForAccount } from "@/lib/flows/custom-condition-capability";
@@ -1772,6 +1781,113 @@ async function tryReplaceWaitingRunByKeyword(
 }
 
 // ============================================================
+// ROS-09A: a destination asked for while the product flow is still sending (see deferred-destination.ts).
+// ============================================================
+
+/**
+ * The contact's product flow is sending and this text selects a destination flow: keep a reference and serve it after the product
+ * flow completes. The message is consumed (as today) but does NOT count as an unknown reply, so it can no longer cut the product
+ * flow short. Returns null whenever the message must be treated exactly as before.
+ */
+async function tryDeferDestination(
+  db: AdminClient,
+  run: FlowRunRow,
+  input: DispatchInboundInput,
+  nodes: Map<string, FlowNodeRow>,
+): Promise<DispatchInboundResult | null> {
+  if (input.message.kind !== "text" || !input.conversationId || run.wait_until || run.current_flow_id) return null;
+  try {
+    const settings = await deferredDestinationSettings(db, input.accountId);
+    if (!settings || !isProductFlow(nodes.values(), settings)) return null;
+    if (await keywordAutomationsPaused(db, input)) return null;
+    const target = await findEntryFlow(db, input.accountId, input.message, false, input.restrictToFlowIds);
+    if (!target || target.trigger_type !== "keyword" || target.id === run.flow_id) return null;
+    if (!isDestinationFlow((await loadAllNodes(db, target.id)).values(), settings)) return null;
+    const recorded = await captureDestination(db, {
+      accountId: input.accountId,
+      contactId: input.contactId,
+      conversationId: input.conversationId,
+      sourceRunId: run.id,
+      messageId: input.message.meta_message_id,
+      targetFlowId: target.id,
+    });
+    if (!recorded) return null;
+    // Same event a reply always leaves (it is also what detects a redelivery of this message).
+    await logEvent(db, run.id, "reply_received", run.current_node_key, {
+      meta_message_id: input.message.meta_message_id,
+      reply_kind: "text",
+      reply_id: null,
+      text_length: input.message.text.length,
+      deferred_destination: true,
+    });
+    // The product flow may have finished while the message was being matched.
+    await serveDeferredDestination(db, input.accountId, input.contactId);
+    return { consumed: true, flow_run_id: run.id, outcome: "destination_deferred" };
+  } catch (err) {
+    console.error("[flows] deferred destination capture threw:", err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+/**
+ * Start the destination flow of ONE pending request, if the database says it may start now. Every exit that cannot prove that
+ * nothing was sent leaves the claim in place: the next claim reconciles it from the run row (never a blind resend).
+ */
+async function serveDeferredDestination(db: AdminClient, accountId: string, contactId: string): Promise<boolean> {
+  try {
+    const claim = await claimDestination(db, accountId, contactId);
+    if (!claim) return false;
+    const skip = async (reason: string) => {
+      await settleDestination(db, claim.id, { status: "skipped", reason });
+      return false;
+    };
+    const flow = await loadFlow(db, claim.target_flow_id);
+    if (!flow || flow.status !== "active" || flow.account_id !== accountId || !flow.entry_node_id) return skip("target_inactive");
+    const { data: contactData, error: contactError } = await db
+      .from("contacts")
+      .select("id, blocked, phone")
+      .eq("id", contactId)
+      .eq("account_id", accountId)
+      .maybeSingle();
+    const contact = contactData as { id: string; blocked: boolean; phone: string | null } | null;
+    if (contactError || !contact) return skip("contact_unavailable");
+    if (contact.blocked) return skip("contact_blocked");
+    try {
+      // Phone contacts pass as always; a hidden-number contact needs this flow authorized (and every send is checked again).
+      await resolveContactTarget(db, accountId, contact, { origin: "flow_preflight", flowId: flow.id });
+    } catch {
+      return skip("recipient_not_allowed");
+    }
+    const nodes = await loadAllNodes(db, flow.id);
+    if (!nodes.has(flow.entry_node_id)) return skip("target_invalid");
+    const result = await createAndStartFlowRun(
+      db, flow, contactId, claim.conversation_id, nodes,
+      { trigger_source: "deferred_destination", meta_message_id: claim.source_message_id, deferred_destination_id: claim.id, source_run_id: claim.source_run_id },
+      { nodeKey: flow.entry_node_id, vars: { deferred_destination_id: claim.id } },
+    );
+    if (result.kind !== "started") {
+      // No run row was created, so nothing was sent.
+      await settleDestination(db, claim.id, { status: "pending" });
+      return false;
+    }
+    await settleDestination(db, claim.id, { status: "started", runId: result.run.id });
+    return true;
+  } catch (err) {
+    console.error("[flows] deferred destination serve threw:", err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+/** Recovery pass (scheduler): requests left pending by a restart or by a message that arrived as the product flow was ending. */
+export async function serveDueDeferredDestinations(limit = 5): Promise<{ contacts: number; started: number }> {
+  const db = supabaseAdmin();
+  const contacts = await openDestinationContacts(db, limit);
+  let started = 0;
+  for (const c of contacts) if (await serveDeferredDestination(db, c.accountId, c.contactId)) started += 1;
+  return { contacts: contacts.length, started };
+}
+
+// ============================================================
 // Public entry point — the webhook calls this on every inbound.
 // ============================================================
 
@@ -1826,6 +1942,8 @@ export async function dispatchInboundToFlows(
           return { consumed: false, flow_run_id: activeRun.id, outcome: "no_match" };
         }
       }
+      const deferred = await tryDeferDestination(db, activeRun, input, nodes);
+      if (deferred) return deferred;
       return handleReplyForActiveRun(db, activeRun, input.message, nodes);
     }
 
@@ -2161,6 +2279,9 @@ async function createAndStartFlowRun(
 
   // Run the advance loop starting from the entry node.
   const outcome = await advanceFromNodeKey(db, run, resume?.nodeKey ?? flow.entry_node_id!, nodes);
+  // ROS-09A: a destination asked for during a product flow is served as soon as it finishes (the database checks that it really did).
+  const settings = await deferredDestinationSettings(db, flow.account_id);
+  if (settings && isProductFlow(nodes.values(), settings)) await serveDeferredDestination(db, flow.account_id, contactId);
   return { kind: "started", run, advanceOutcome: outcome.outcome };
 }
 
