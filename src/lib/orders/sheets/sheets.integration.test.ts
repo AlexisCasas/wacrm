@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { runSheetsExport } from './exporter'
+import { runSheetsExport, SHEETS_MAX_ATTEMPTS } from './exporter'
 import { reconcileAccount } from './reconcile'
 import { reconcileWithRetry } from './reconcile-run'
 import { classifyReconcileRun } from './status'
@@ -88,10 +88,10 @@ describe.skipIf(!E2E)('Sheets export (isolated DB)', { timeout: 90_000 }, () => 
   it('Sheets down: the commercial order is untouched, job backs off, then recovers; dead after max attempts and requeue works', async () => {
     const id = order(A, { price: 50, qty: 1 }); const before = sql(`select md5(o::text) from order_confirmations o where id='${id}'`)
     const sheet = new FakeSheet(); sheet.fault = 'always_503'
-    for (let i = 0; i < 7; i++) { await run(sheet); makeDue() }
+    for (let i = 0; i < SHEETS_MAX_ATTEMPTS - 1; i++) { await run(sheet); makeDue() }
     const last = await run(sheet)
     expect(last).toMatchObject({ dead: 1, deadOutstanding: 1 })
-    expect(sql(`select status||':'||attempts from order_sheet_exports`)).toBe('dead:8')
+    expect(sql(`select status||':'||attempts from order_sheet_exports`)).toBe(`dead:${SHEETS_MAX_ATTEMPTS}`)
     expect(sql(`select md5(o::text) from order_confirmations o where id='${id}'`)).toBe(before)   // delivery_status, inkaclick fields: unchanged
     sheet.fault = 'none'; expect((await run(sheet)).claimed).toBe(0)
     expect(sql(`select order_sheet_requeue('${A}')`)).toBe('1'); await run(sheet)

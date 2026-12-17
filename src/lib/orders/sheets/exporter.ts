@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { nextAttemptDelayMs, MAX_ATTEMPTS } from '../backoff'
+import { nextAttemptDelayMs } from '../backoff'
 import { SheetsError, type SheetsApi } from './google-client'
 import { indexRows } from './plan'
 import { HEADERS, ProjectionError, compareRow, projectOrder, type ItemInput, type OrderInput, type ProjectedOrder } from './layout'
@@ -23,6 +23,9 @@ export interface ExportResult {
   deadOutstanding: number     // jobs currently dead for this account (needs a person), not just this run
   error?: string
 }
+// Google outages / 403 (quota, permissions being fixed) can last hours. Backoff is capped at 1 h per attempt, so 40 attempts keep a job alive ~1.5 days
+// before it needs a person; the old limit of 8 killed jobs after ~1 h (7 orders were lost on 2026-12-16 this way).
+export const SHEETS_MAX_ATTEMPTS = 40
 export const emptyResult = (enabled: boolean): ExportResult => ({ enabled, discovered: 0, claimed: 0, exported: 0, alreadyPresent: 0, appendedLines: 0, retried: 0, dead: 0, mismatched: 0, deadOutstanding: 0 })
 
 interface Destination { account_id: string; spreadsheet_id: string; registry_tab: string; enabled: boolean }
@@ -77,7 +80,7 @@ export async function runSheetsExport(
   try {
     await checkLayout(api, dest)
     for (let b = 0; b < (opts.maxBatches ?? 10); b++) {
-      const claim = await admin.rpc('order_sheet_claim', { p_account: accountId, p_token: token, p_limit: opts.batch ?? 50, p_lock_seconds: 240, p_max_attempts: MAX_ATTEMPTS })
+      const claim = await admin.rpc('order_sheet_claim', { p_account: accountId, p_token: token, p_limit: opts.batch ?? 50, p_lock_seconds: 240, p_max_attempts: SHEETS_MAX_ATTEMPTS })
       if (claim.error) throw new Error(`order_sheet_claim failed: ${claim.error.message}`)
       const jobs = (claim.data ?? []) as Job[]
       if (jobs.length === 0) break
@@ -85,12 +88,14 @@ export async function runSheetsExport(
 
       const fail = async (job: Job, code: string, permanent: boolean, retryAfterMs?: number) => {
         const delay = Math.ceil(nextAttemptDelayMs(job.attempts, retryAfterMs, opts.random) / 1000)
-        const r = await admin.rpc('order_sheet_fail', { p_order: job.order_id, p_token: token, p_code: code, p_retry_in_seconds: delay, p_permanent: permanent, p_max_attempts: MAX_ATTEMPTS })
+        const r = await admin.rpc('order_sheet_fail', { p_order: job.order_id, p_token: token, p_code: code, p_retry_in_seconds: delay, p_permanent: permanent, p_max_attempts: SHEETS_MAX_ATTEMPTS })
         if (r.data === 'dead') result.dead++; else if (r.data === 'pending') result.retried++
         await logEvent(admin, accountId, r.data === 'dead' ? 'job_dead' : 'job_retry', code, { attempts: job.attempts }, job.order_id)
       }
 
       const { orders, items } = await loadOrders(admin, jobs.map((j) => j.order_id))
+      // Append in confirmation order: the claim only orders by creation time, which is identical for every job discovered in one pass (random uuid tie-break).
+      jobs.sort((a, b) => Date.parse(orders.get(a.order_id)?.confirmed_at ?? '') - Date.parse(orders.get(b.order_id)?.confirmed_at ?? '') || a.order_id.localeCompare(b.order_id))
       const projected = new Map<string, ProjectedOrder>()
       for (const job of jobs) {
         const o = orders.get(job.order_id)
