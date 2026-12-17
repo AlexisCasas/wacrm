@@ -64,6 +64,8 @@ jobs:
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/release/fin-fix-02-rollback.sql
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270130000000_admin_close_eligibility.sql
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/fin-fix-02-acl.sql
+          # later migrations that redefine the same functions must stay on top (FIN-FIX-03: no voucher gate)
+          psql "$url" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270206000000_admin_close_without_voucher.sql
           echo FIN_FIX_02_ROLLBACK_REAPPLY=PASS
       - name: LOGISTICS-CLOSE-01 QA (real stack; no WhatsApp transport involved)
         run: npx vitest run src/lib/orders/admin-close.qa.test.ts --no-file-parallelism

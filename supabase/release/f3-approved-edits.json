@@ -605,7 +605,20 @@
   "src/lib/media/gallery.test.ts": [
     "import { describe, it, expect } from \"vitest\";"
   ],
-  "scripts/qa/admin-close/admin-close.spec.mjs": [],
+  "scripts/qa/admin-close/admin-close.spec.mjs": [
+    "  // voucher not validated -> 409 with the reason, nothing changes; the GET says can_close=false",
+    "  expect(await g1.json()).toMatchObject({ closed: false, voucher_validated: false, can_close: false })",
+    "  const refused = await U.logi.request.post(api(pending))",
+    "  expect(refused.status()).toBe(409)",
+    "  expect((await refused.json()).error).toBe('voucher_not_validated')",
+    "  expect(await closure(pending)).toHaveLength(0)",
+    "test('desktop: the button is the LAST element of the Logistica panel; disabled until the voucher is validated; confirmation; closure; return to Comercial; later message', async ({ browser }) => {",
+    "  // (a) not validated -> visible but disabled, with the hint",
+    "  await order(waiting, 'espera', false)",
+    "  await expect(sec0.getByRole('button', { name: 'Finalizar pedido' })).toBeDisabled()",
+    "  await expect(sec0.getByText('Disponible cuando el voucher esté validado.')).toBeVisible()",
+    "  // (b) validated -> enabled, and it is the absolute end of the scrollable content"
+  ],
   "src/app/api/orders/logistics/orders/[orderId]/admin-close/route.ts": [
     "// \"Finalizar pedido\" (Inbox, Logistica tab): ADMINISTRATIVE closure of the logistics attention. It is NOT a physical delivery, sends no message and",
     "// never touches Shalom/Olva tracking. The database function close_order_administratively is the authority (role logistics|supervisor of the account,",
@@ -636,15 +649,28 @@
     "      can_close: voucherValidated && !closure.data && !cancelled.data,",
     "    }, { headers: { 'Cache-Control': 'no-store' } })"
   ],
-  "src/components/inbox/finalize-order-button.test.tsx": [],
+  "src/components/inbox/finalize-order-button.test.tsx": [
+    "  it('is disabled while the voucher is not validated and never calls the closure', async () => {",
+    "    vi.mocked(api).mockResolvedValue(state({ voucher_validated: false, can_close: false }) as never)",
+    "    expect(screen.getByText(/Disponible cuando el voucher esté validado/)).toBeInTheDocument()",
+    "  it('shows a clear message when the server refuses (e.g. the voucher changed)', async () => {",
+    "      Promise.resolve(init?.method === 'POST' ? { ok: false, status: 409, body: { error: 'voucher_not_validated' } } : state())) as never)",
+    "    expect(await screen.findByRole('alert')).toHaveTextContent(/voucher todavía no está validado/)"
+  ],
   "src/components/inbox/finalize-order-button.tsx": [
+    "// \"Finalizar pedido\": administrative closure of the logistics attention (NOT a physical delivery). Rendered ONLY at the very end of the scrollable",
     "type State = { closed: boolean; can_close: boolean; voucher_validated: boolean; cancelled: boolean };",
+    "  voucher_not_validated: \"El voucher todavía no está validado.\",",
     "    if (!window.confirm(\"¿Finalizar este pedido? La conversación volverá a Comercial y el pedido aparecerá como Finalizado. No se enviará ningún mensaje al cliente.\")) return;",
     "      setMessage(MESSAGES[res.body.error ?? \"\"] ?? \"No se pudo finalizar el pedido. Actualiza la pantalla antes de reintentar.\");",
     "      {!state.closed && !state.voucher_validated ? (",
     "        <p className=\"text-[11px] text-muted-foreground\">Disponible cuando el voucher esté validado.</p>"
   ],
   "src/lib/orders/admin-close.qa.test.ts": [
+    "  it('is refused while the voucher is missing or not validated, and nothing changes', async () => {",
+    "    expect((await close(none)).data).toMatchObject({ ok: false, reason: 'voucher_not_validated' })",
+    "    expect((await close(pending)).data).toMatchObject({ ok: false, reason: 'voucher_not_validated' })",
+    "    expect(await count('order_admin_closures', 'account_id', w.acc)).toBe(0)",
     "  it('refuses cancelled, excluded and physically delivered orders; none of them is altered', async () => {"
   ],
   "src/lib/orders/shalom/poller.ts": [],
@@ -675,5 +701,9 @@
     "import { resumeDueFlowWaits } from '@/lib/flows/engine'"
   ],
   "src/lib/flows/engine.ts": [],
-  "src/lib/flows/types.ts": []
+  "src/lib/flows/types.ts": [],
+  "docs/post-fix02/admin-close-order.md": [
+    "- Botón: Inbox → panel derecho → Logística → final absoluto del contenido desplazable (`FinalizeOrderButton`, tras `InboxCarrierShipping`). Deshabilitado sin voucher validado; confirmación antes de ejecutar; oculto si el servidor responde 403/404 (Comercial).",
+    "- RPC `close_order_administratively` (service_role): Logística/Supervisor de la cuenta, voucher validado, no cancelado/excluido/entregado, una transacción = cierre + devolución a Comercial (evento `order_admin_closed`), idempotente."
+  ]
 }

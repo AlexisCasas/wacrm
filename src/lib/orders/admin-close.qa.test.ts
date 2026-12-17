@@ -58,14 +58,35 @@ describe.skipIf(!QA_ENABLED)('Administrative closure of an order from the Inbox 
   beforeAll(async () => { w = await createWorld() }, 120_000)
   afterAll(async () => { if (w) await w.dispose() }, 120_000)
 
-  it('is refused while the voucher is missing or not validated, and nothing changes', async () => {
+  it('FIN-FIX-03: closes without a voucher (none, or not validated): eligible, audited, finances and deliveries untouched', async () => {
     const conv = await conversation('gate')
     const none = await w.mkOrder(w.acc, key('none'), { conversation_id: conv })
-    expect((await close(none)).data).toMatchObject({ ok: false, reason: 'voucher_not_validated' })
+    expect((await eligibility(none)).data).toMatchObject({ can_close: true, reason: null, voucher_validated: false, closed: false })
     const pending = await order('pending', conv, false)
-    expect((await close(pending)).data).toMatchObject({ ok: false, reason: 'voucher_not_validated' })
+    expect((await eligibility(pending)).data).toMatchObject({ can_close: true, reason: null, voucher_validated: false })
+    const snap = async (o: string) => JSON.stringify([
+      await count('order_payments', 'order_id', o), await count('order_manual_deliveries', 'order_id', o), await count('order_finalizations', 'order_id', o),
+      await count('order_shipments', 'order_id', o), await count('order_documents', 'order_id', o),
+      (await w.admin.from('order_financials').select('*').eq('order_id', o)).data,
+      (await w.admin.from('order_documents').select('id,status').eq('order_id', o)).data,
+    ])
+    const before = await snap(none)
+    const beforePending = await snap(pending)
+    expect((await close(none)).data).toMatchObject({ ok: true, changed: true })
+    expect(await snap(none)).toBe(before)
+    const row = (await w.admin.from('order_admin_closures').select('closed_by,conversation_id').eq('order_id', none).single()).data
+    expect(row).toMatchObject({ closed_by: w.logi.id, conversation_id: conv })
+    expect(await uiStates(none)).toBe('finalized')
+    // the other open order of the chat (voucher uploaded, NOT validated) keeps the chat in Logistica and can be closed as well; its document stays pending
     expect(await stage(conv)).toBe('logistics')
-    expect(await count('order_admin_closures', 'account_id', w.acc)).toBe(0)
+    expect((await close(pending, w.sup)).data).toMatchObject({ ok: true, changed: true, routing: 'returned' })
+    expect(await snap(pending)).toBe(beforePending)
+    expect(await stage(conv)).toBe('commercial')
+    expect(await count('order_admin_closures', 'account_id', w.acc)).toBe(2)
+    // still guarded: Comercial may not
+    const other = await w.mkOrder(w.acc, key('comm'), { conversation_id: await conversation('gate2') })
+    expect((await close(other, w.comm)).error?.code).toBe('42501')
+    expect(await count('order_admin_closures', 'order_id', other)).toBe(0)
   })
 
   it('closes a validated order once: closure row + conversation back to Comercial in one step, "Finalizado" everywhere, nothing sent', async () => {
