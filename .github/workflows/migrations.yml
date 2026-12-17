@@ -417,6 +417,15 @@ jobs:
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/release/ros09a-deferred-destination-rollback.sql
           psql "$DB" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270204000000_flow_deferred_destination.sql
 
+      - name: Verify ROS-02 chat document search (rules, isolation, permissions) and its rollback script
+        run: |
+          set -euo pipefail
+          DB="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/chat-document-search-test.sql 2>&1 | tee /tmp/ros02.log
+          grep -q 'ROS02_SQL: ALL PASS' /tmp/ros02.log
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/release/ros02-chat-document-search-rollback.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270205000000_chat_document_search.sql
+
       - name: Verify contact deletion controls (FIX 04)
         run: supabase db query --local --file supabase/ci/verify-contact-delete-controls.sql
 

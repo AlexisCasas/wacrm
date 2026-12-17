@@ -174,8 +174,24 @@ export function ConversationList({
   const [submittedDni, setSubmittedDni] = useState("");
   const [dniOrdersFound, setDniOrdersFound] = useState(0);
   const [dniTruncated, setDniTruncated] = useState(false);
-  // Confirmed-order DNI access currently belongs to logistics / supervisor only.
-  const canSearchConfirmedDni = operationalRole === "logistics" || operationalRole === "supervisor";
+  const [chatFound, setChatFound] = useState<number | null>(null);
+  // ROS-02: the owner gets the same option where the database says chat documents are enabled for the account.
+  const [ownerChatDocs, setOwnerChatDocs] = useState<string | null>(null);
+  useEffect(() => {
+    if (accountRole !== "owner" || !accountId) return;
+    let stale = false;
+    void (async () => {
+      try {
+        const { data } = await createClient().rpc("can_search_chat_documents", { p_account: accountId });
+        if (!stale && data === true) setOwnerChatDocs(accountId);
+      } catch {
+        // No option is offered when availability cannot be read.
+      }
+    })();
+    return () => { stale = true; };
+  }, [accountId, accountRole]);
+  // Confirmed-order DNI access belongs to logistics / supervisor; chat documents add the owner of an enabled account.
+  const canSearchConfirmedDni = operationalRole === "logistics" || operationalRole === "supervisor" || (accountRole === "owner" && ownerChatDocs === accountId && !!accountId);
   // The term the database search and the in-memory filter actually use.
   const appliedSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
   const [filter, setFilter] = useState<InboxFilter>("all");
@@ -334,6 +350,7 @@ export function ConversationList({
         if (!canSearchConfirmedDni || normalizeOrderDocumentSearch(submittedDni) === null) {
           data = [] as InboxRows;
           setDniOrdersFound(0);
+          setChatFound(null);
           setDniTruncated(false);
         } else {
           try {
@@ -350,7 +367,7 @@ export function ConversationList({
             if (!response.ok) throw new Error("DNI lookup unavailable");
             const matched = await response.json() as {
               contact_ids: string[]; conversation_ids: string[];
-              orders_found: number; truncated: boolean;
+              orders_found: number; truncated: boolean; chat_found?: number;
             };
             ensureActive();
             const unique = new Map<string, InboxRows[number]>();
@@ -365,6 +382,7 @@ export function ConversationList({
             data = Array.from(unique.values());
             orderOnly = new Set(data.map((row) => row.id));
             setDniOrdersFound(matched.orders_found);
+            setChatFound(matched.chat_found ?? null);
             setDniTruncated(matched.truncated);
           } catch (lookupError) {
             error = { message: lookupError instanceof Error ? lookupError.message : "DNI lookup failed" };
@@ -818,9 +836,9 @@ export function ConversationList({
         )}
         {searchMode === "dni" && submittedDni && !loading && !loadError && (
           <p className="text-xs text-muted-foreground" role="status">
-            {dniOrdersFound === 0 ? "No se encontraron pedidos confirmados." :
-              filtered.length === 0 ? "Pedido encontrado sin conversación accesible." :
-              `${filtered.length} conversación(es) vinculada(s)${dniTruncated ? " (más pedidos disponibles)" : ""}.`}
+            {dniOrdersFound === 0 && !chatFound ? (chatFound === null ? "No se encontraron pedidos confirmados." : "No se encontró en pedidos confirmados ni en los chats.") :
+              filtered.length === 0 ? (chatFound ? "Documento encontrado sin conversación accesible." : "Pedido encontrado sin conversación accesible.") :
+              `${filtered.length} conversación(es) vinculada(s)${dniTruncated ? (chatFound ? " (hay más resultados)" : " (más pedidos disponibles)") : ""}.${chatFound ? " Incluye documentos detectados en el chat, sin verificar." : ""}`}
           </p>
         )}
 

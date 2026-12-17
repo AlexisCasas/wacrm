@@ -4,7 +4,7 @@ import { normalizeOrderDocumentSearch } from "@/lib/orders/document-search";
 import { resolveConfirmedOrdersAccess } from "@/lib/orders/confirmed-orders";
 
 // Narrow, session-scoped lookup only. Never return the DNI or order/customer details.
-// Commercial cannot read confirmed orders under the existing access contract.
+// Commercial cannot read confirmed orders under the existing access contract. Chat documents (ROS-02) have their own rule in the database.
 export async function POST(request: Request) {
   try {
     if (request.headers.get("sec-fetch-site") === "cross-site") {
@@ -31,25 +31,41 @@ export async function POST(request: Request) {
 
     const ctx = await getCurrentAccount();
     const access = await resolveConfirmedOrdersAccess(ctx);
-    if (access.kind !== "ok") return NextResponse.json({ error: "forbidden" }, { status: 403 });
 
-    let query = ctx.supabase.from("order_confirmations")
-      .select("contact_id, conversation_id")
-      .eq("account_id", ctx.accountId)
-      .eq("dni", dni)
-      .order("confirmed_at", { ascending: false });
-    if (access.visibleFrom) query = query.gte("confirmed_at", access.visibleFrom);
-    const { data, error } = await query.limit(51);
-    if (error) {
-      console.error("[inbox] confirmed DNI lookup failed", { code: error.code });
+    // ROS-02: documents the customer typed in the chat. The database decides who may ask (enabled account; owner, logistics or supervisor).
+    const chat = await ctx.supabase.rpc("search_chat_documents", { p_account: ctx.accountId, p_document: dni });
+    // 42501 = not allowed; the other two = the function is not there yet. Both mean "confirmed orders only", as before.
+    if (chat.error && !["42501", "PGRST202", "42883"].includes(chat.error.code)) {
+      console.error("[inbox] chat document lookup failed", { code: chat.error.code });
       return NextResponse.json({ error: "lookup_failed" }, { status: 500 });
     }
-    const rows = (data ?? []).slice(0, 50);
+    const chatRows = chat.error ? null : ((chat.data ?? []) as { conversation_id: string }[]);
+    if (access.kind !== "ok" && chatRows === null) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+
+    let found: { contact_id: string | null; conversation_id: string | null }[] = [];
+    if (access.kind === "ok") {
+      let query = ctx.supabase.from("order_confirmations")
+        .select("contact_id, conversation_id")
+        .eq("account_id", ctx.accountId)
+        .eq("dni", dni)
+        .order("confirmed_at", { ascending: false });
+      if (access.visibleFrom) query = query.gte("confirmed_at", access.visibleFrom);
+      const { data, error } = await query.limit(51);
+      if (error) {
+        console.error("[inbox] confirmed DNI lookup failed", { code: error.code });
+        return NextResponse.json({ error: "lookup_failed" }, { status: 500 });
+      }
+      found = data ?? [];
+    }
+    const rows = found.slice(0, 50);
+    const chatIds = (chatRows ?? []).slice(0, 50).map((row) => row.conversation_id);
     return NextResponse.json({
       contact_ids: Array.from(new Set(rows.map((row) => row.contact_id).filter((id): id is string => typeof id === "string"))),
-      conversation_ids: Array.from(new Set(rows.map((row) => row.conversation_id).filter((id): id is string => typeof id === "string"))),
+      conversation_ids: Array.from(new Set([...rows.map((row) => row.conversation_id).filter((id): id is string => typeof id === "string"), ...chatIds])),
       orders_found: rows.length,
-      truncated: (data?.length ?? 0) > 50,
+      truncated: found.length > 50 || (chatRows?.length ?? 0) > 50,
+      // Present only when the chat documents were searched.
+      ...(chatRows === null ? {} : { chat_found: chatIds.length }),
     }, { headers: { "Cache-Control": "no-store, private" } });
   } catch (error) {
     return toErrorResponse(error);
