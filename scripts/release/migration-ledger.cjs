@@ -170,7 +170,16 @@ function verify() {
     if (!fs.existsSync(p)) problems.push('missing FIN-FIX-03 migration ' + r.file)
     else if (sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
   }
-  const known = new Set([...finFix03.migrations.map((r) => r.version), ...ros02.migrations.map((r) => r.version), ...ros09a.migrations.map((r) => r.version), ...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
+  // FLOW-DUP-01: duplicate a flow atomically; adds ONE function, no table/column change; own checksum inventory and rollback script.
+  const flowDup01 = JSON.parse(fs.readFileSync(path.join(repo, 'supabase', 'release', 'flow-dup-01-manifest.json'), 'utf8'))
+  if (flowDup01.schema !== 1 || flowDup01.scope !== 'flow-dup-01-duplicate-flow-only' || flowDup01.migrations.length !== 1) problems.push('invalid FLOW-DUP-01 manifest')
+  for (const r of flowDup01.migrations) {
+    const p = path.join(MIG, r.file || '')
+    if (r.version !== versionOf(r.file || '') || !/^\d{14}$/.test(r.version)) problems.push('invalid FLOW-DUP-01 migration version/name')
+    if (!fs.existsSync(p)) problems.push('missing FLOW-DUP-01 migration ' + r.file)
+    else if (sha(p) !== r.sha256) problems.push('checksum differs: ' + r.file)
+  }
+  const known = new Set([...flowDup01.migrations.map((r) => r.version), ...finFix03.migrations.map((r) => r.version), ...ros02.migrations.map((r) => r.version), ...ros09a.migrations.map((r) => r.version), ...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
   const unknownAfterBaseline = files.filter((f) => versionOf(f) > m.historical_main_max && !known.has(versionOf(f)))
   if (unknownAfterBaseline.length) problems.push(`migrations not described by the manifest: ${unknownAfterBaseline.join(', ')}`)
   if (problems.length) fail(`VERIFY FAILED\n - ${problems.join('\n - ')}`, 2)

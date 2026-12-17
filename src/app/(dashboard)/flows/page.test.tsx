@@ -46,6 +46,9 @@ const messages: Record<string, string> = {
   renameFolder: 'Rename folder',
   deleteFolder: 'Delete folder',
   moveTo: 'Move to…',
+  duplicate: 'Duplicate',
+  duplicateSuccess: 'Created {name}',
+  duplicateError: 'Duplicate failed',
 };
 
 const routerPush = vi.fn();
@@ -139,6 +142,70 @@ describe('FlowsPage E1 controls', () => {
   });
 });
 
+describe('FlowsPage FLOW-DUP-01 duplicate', () => {
+  function stubDuplicate(response: { ok: boolean; flow?: unknown }) {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/flows')
+        return { ok: true, json: async () => ({ flows }) } as Response;
+      if (url.endsWith('/duplicate') && init?.method === 'POST')
+        return {
+          ok: response.ok,
+          status: response.ok ? 201 : 500,
+          json: async () => ({ flow: response.flow }),
+        } as Response;
+      return { ok: true, json: async () => ({ templates: [] }) } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('POSTs to the duplicate endpoint of that flow only and lists the draft copy', async () => {
+    const fetchMock = stubDuplicate({
+      ok: true,
+      flow: {
+        ...flows[0],
+        id: 'copy-1',
+        name: 'Copia de Taladro activo',
+        status: 'draft',
+        execution_count: 0,
+      },
+    });
+    render(<FlowsPage />);
+    await screen.findByText('Taladro activo');
+
+    fireEvent.change(screen.getByPlaceholderText('Search flow by name...'), {
+      target: { value: 'taladro' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+
+    expect(
+      await screen.findByText('Copia de Taladro activo')
+    ).toBeInTheDocument();
+    const posts = fetchMock.mock.calls.filter(
+      ([, init]) => init?.method === 'POST'
+    );
+    expect(posts).toHaveLength(1);
+    expect(posts[0][0]).toBe('/api/flows/active-drill/duplicate');
+    expect(toastMock.success).toHaveBeenCalled();
+    // staying on the list: the copy is renamed later through the existing editor
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it('shows an error and adds nothing when the duplication fails', async () => {
+    stubDuplicate({ ok: false });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<FlowsPage />);
+    await screen.findByText('Menú de bienvenida');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Duplicate' })[0]);
+
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith('Duplicate failed')
+    );
+    expect(screen.getByText('Showing 2 of 2 flows')).toBeInTheDocument();
+  });
+});
+
 describe('FlowsPage E3 folder permissions', () => {
   it('does not expose folder or flow write actions to a viewer', async () => {
     canAct.value = false;
@@ -154,6 +221,9 @@ describe('FlowsPage E3 folder permissions', () => {
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Delete' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Duplicate' })
     ).not.toBeInTheDocument();
   });
 });
