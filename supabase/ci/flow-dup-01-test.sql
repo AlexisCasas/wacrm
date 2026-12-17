@@ -120,6 +120,8 @@ BEGIN
 END $$;
 
 -- 8. atomicity: a failure while copying the nodes leaves no flow behind (savepoint = the function's own transaction)
+-- fire the deferred triggers of the rows above first: ALTER TABLE refuses to run with pending trigger events
+SET CONSTRAINTS ALL IMMEDIATE;
 SAVEPOINT atomic_probe;
 ALTER TABLE flow_nodes ADD CONSTRAINT fdup_probe_fail CHECK (node_key <> 'end') NOT VALID;
 DO $$

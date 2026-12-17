@@ -125,6 +125,8 @@
     "      PRODUCTION_SHA: 0e66686c5091933f7ad81fdd46f8d49eca12a5fb",
     "          git diff --quiet \"$PRODUCTION_SHA\" HEAD -- supabase package.json package-lock.json"
   ],
+  "src/app/(dashboard)/flows/page.test.tsx": [],
+  "src/app/(dashboard)/flows/page.tsx": [],
   "src/app/api/whatsapp/send/route.ts": [],
   "src/components/contacts/contact-detail-view.tsx": [
     "import { useState, useEffect, useCallback } from 'react';",
