@@ -97,13 +97,15 @@ CREATE FUNCTION pg_temp.untouched(p_order text) RETURNS text LANGUAGE sql AS $$
     (SELECT coalesce(string_agg(logistic_status, ','), '-') FROM order_shipments WHERE order_id = pg_temp.uid(p_order))
   ) $$;
 
-SELECT pg_temp.mk_order(k) FROM unnest(ARRAY['o_nodoc','o_pending','o_both','o_cancel','o_deliv','o_hist','o_ship','o_multi_a','o_multi_b']) k;
+SELECT pg_temp.mk_order(k) FROM unnest(ARRAY['o_nodoc','o_pending','o_both','o_cancel','o_deliv','o_hist','o_ship','o_multi_a']) k;
 -- logistic attention for each chat (routing row), plus an order_logistics row without any voucher for o_both ("Pendiente voucher" in the UI)
 INSERT INTO conversation_routing (conversation_id, account_id, stage, version)
   SELECT pg_temp.uid('conv_' || k), pg_temp.uid('acc'), 'logistics', 1 FROM unnest(ARRAY['o_nodoc','o_pending','o_both','o_cancel','o_deliv','o_hist','o_ship']) k;
 INSERT INTO conversation_routing (conversation_id, account_id, stage, version) VALUES (pg_temp.uid('conv_o_multi_a'), pg_temp.uid('acc'), 'logistics', 1);
--- o_multi_b lives in the SAME chat as o_multi_a
-UPDATE order_confirmations SET conversation_id = pg_temp.uid('conv_o_multi_a'), contact_id = (SELECT contact_id FROM conversations WHERE id = pg_temp.uid('conv_o_multi_a')) WHERE id = pg_temp.uid('o_multi_b');
+-- o_multi_b is a second open order of the SAME chat as o_multi_a (inserted directly: confirmed orders are immutable)
+INSERT INTO order_confirmations (id, account_id, conversation_id, contact_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
+  SELECT gen_random_uuid(), pg_temp.uid('acc'), pg_temp.uid('conv_o_multi_a'), c.contact_id, 'LC o_multi_b', '900000000', 'Prod', 1, 10, 'Lima', 'Seller', 'Seller', 'LC-o_multi_b', 'held'
+    FROM conversations c WHERE c.id = pg_temp.uid('conv_o_multi_a');
 SELECT pg_temp.mk_voucher('v_pending', 'o_pending');
 SELECT pg_temp.mk_shipment('o_ship', 'at_destination');
 INSERT INTO order_manual_deliveries (order_id, account_id, delivered_at, delivered_by_name) VALUES (pg_temp.uid('o_deliv'), pg_temp.uid('acc'), now(), 'synthetic');
