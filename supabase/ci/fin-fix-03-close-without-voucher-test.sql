@@ -76,9 +76,6 @@ CREATE FUNCTION pg_temp.close_row(p_order text) RETURNS void LANGUAGE sql AS $$
   VALUES (pg_temp.uid(p_order), pg_temp.uid('acc'), pg_temp.uid('logi'), 'Logistica', 'no_conversation') $$;
 
 
-CREATE FUNCTION pg_temp.st(p_order text) RETURNS text LANGUAGE sql AS $$
-  SELECT tracking_state || '/' || coalesce(stop_reason, '-') || '/' || (next_poll_at IS NOT NULL)::text FROM order_shipments WHERE order_id = pg_temp.uid(p_order) $$;
-
 CREATE FUNCTION pg_temp.elig(p_order text, p_actor text DEFAULT 'logi') RETURNS jsonb LANGUAGE sql AS $$
   SELECT public.order_admin_close_eligibility(pg_temp.uid('acc'), pg_temp.uid(p_actor), pg_temp.uid(p_order)) $$;
 CREATE FUNCTION pg_temp.close(p_order text, p_actor text DEFAULT 'logi') RETURNS jsonb LANGUAGE sql AS $$
