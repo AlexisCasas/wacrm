@@ -110,7 +110,7 @@ SELECT pg_temp.mk_voucher('v_pending', 'o_pending');
 SELECT pg_temp.mk_shipment('o_ship', 'at_destination');
 INSERT INTO order_manual_deliveries (order_id, account_id, delivered_at, delivered_by_name) VALUES (pg_temp.uid('o_deliv'), pg_temp.uid('acc'), now(), 'synthetic');
 INSERT INTO order_cancellations (account_id, order_id, reason, actor_user_id, actor_name, paid_confirmed, refund_required)
-  VALUES (pg_temp.uid('acc'), pg_temp.uid('o_cancel'), 'synthetic', pg_temp.uid('sup'), 'QA', FALSE, FALSE);
+  VALUES (pg_temp.uid('acc'), pg_temp.uid('o_cancel'), 'synthetic', pg_temp.uid('sup'), 'QA', 0, FALSE);
 -- a HISTORICAL closure (made while the voucher gate existed) that must stay byte-identical
 SELECT pg_temp.mk_voucher('v_hist', 'o_hist');
 UPDATE order_documents SET status = 'validated' WHERE id = pg_temp.uid('v_hist');
