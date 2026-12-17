@@ -36,6 +36,7 @@ async function order(cv, label, validate = true) {
   }).select('id').single()
   if (o.error) throw new Error(JSON.stringify(o.error))
   const id = o.data.id
+  if (validate === 'none') return id // FIN-FIX-03: a confirmed order with NO documents at all ("Pendiente voucher")
   const up = await U.logi.request.post('/api/orders/logistics/documents', {
     multipart: { request_key: `ac-v-${seq}`, order_id: id, file: { name: `v${seq}.pdf`, mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.7\n% ac ${seq} ${Math.random()}\n`) } },
   })
@@ -85,13 +86,9 @@ test('real HTTP route: authentication, permissions, other account, errors, idemp
   expect([403, 404]).toContain(foreignPost.status())
   expect(await closure(ready)).toHaveLength(0)
   expect(await stage(cv.conv)).toBe('logistics')
-  // voucher not validated -> 409 with the reason, nothing changes; the GET says can_close=false
+  // FIN-FIX-03: an unvalidated voucher does NOT block; the server says can_close=true (voucher_validated stays informational). Closing it is covered below.
   const g1 = await U.logi.request.get(api(pending))
-  expect(await g1.json()).toMatchObject({ closed: false, voucher_validated: false, can_close: false })
-  const refused = await U.logi.request.post(api(pending))
-  expect(refused.status()).toBe(409)
-  expect((await refused.json()).error).toBe('voucher_not_validated')
-  expect(await closure(pending)).toHaveLength(0)
+  expect(await g1.json()).toMatchObject({ closed: false, voucher_validated: false, can_close: true })
   // validated order: GET can_close, concurrent POSTs by the supervisor -> exactly one change, everything else idempotent
   expect(await (await U.logi.request.get(api(ready))).json()).toMatchObject({ closed: false, voucher_validated: true, can_close: true })
   const sentBefore = await msgCount(cv.conv)
@@ -127,17 +124,40 @@ test('FIN-FIX-02 real GET/POST: list exclusion permits closure; delivery blocks 
   expect(await rejected.json()).toMatchObject({ error: 'already_delivered' })
 })
 
-test('desktop: the button is the LAST element of the Logistica panel; disabled until the voucher is validated; confirmation; closure; return to Comercial; later message', async ({ browser }) => {
-  // (a) not validated -> visible but disabled, with the hint
+test('desktop: the button is the LAST element of the Logistica panel; enabled without a voucher; confirmation; closure; return to Comercial; later message', async ({ browser }) => {
+  // (a) FIN-FIX-03 acceptance: confirmed order, no documents ("Pendiente voucher") -> enabled for Logistica, asks for confirmation, closes, finances/deliveries untouched
   const waiting = await conversation('AC Espera')
-  await order(waiting, 'espera', false)
+  const w = await order(waiting, 'espera', 'none')
   await U.logi.goto(`/inbox?c=${waiting.conv}`)
   const sec0 = finalizeSection(U.logi)
   await expect(sec0).toBeVisible({ timeout: 30_000 })
-  await expect(sec0.getByRole('button', { name: 'Finalizar pedido' })).toBeDisabled()
-  await expect(sec0.getByText('Disponible cuando el voucher esté validado.')).toBeVisible()
+  const btn0 = sec0.getByRole('button', { name: 'Finalizar pedido' })
+  await expect(btn0).toBeEnabled()
+  await expect(sec0.getByText('Disponible cuando el voucher esté validado.')).toHaveCount(0)
+  expect((await admin.from('order_documents').select('id', { count: 'exact', head: true }).eq('order_id', w)).count).toBe(0)
+  const payBefore = (await admin.from('order_payments').select('id', { count: 'exact', head: true }).eq('order_id', w)).count
+  const finBefore = JSON.stringify((await admin.from('order_financials').select('*').eq('order_id', w)).data)
+  let asked = ''
+  U.logi.once('dialog', (d) => { asked = d.message(); void d.dismiss() })
+  await btn0.click()
+  await U.logi.waitForTimeout(500)
+  expect(asked).toMatch(/¿Finalizar este pedido\?/)
+  expect(await closure(w)).toHaveLength(0)
+  U.logi.once('dialog', (d) => d.accept())
+  await btn0.click()
+  await expect(sec0.getByRole('button', { name: 'Pedido finalizado' })).toBeDisabled({ timeout: 30_000 })
+  expect(await closure(w)).toHaveLength(1)
+  expect((await closure(w))[0].closed_by).toBe(seed.logi)
+  expect(await stage(waiting.conv)).toBe('commercial')
+  expect((await admin.from('conversation_routing_events').select('reason').eq('conversation_id', waiting.conv).eq('reason', 'order_admin_closed')).data).toHaveLength(1)
+  expect((await admin.from('order_payments').select('id', { count: 'exact', head: true }).eq('order_id', w)).count).toBe(payBefore)
+  expect(JSON.stringify((await admin.from('order_financials').select('*').eq('order_id', w)).data)).toBe(finBefore)
+  for (const t of ['order_finalizations', 'order_manual_deliveries', 'order_shipments', 'order_documents']) {
+    expect((await admin.from(t).select('*', { count: 'exact', head: true }).eq('order_id', w)).count, t).toBe(0)
+  }
+  expect(JSON.stringify(await (await U.sup.request.get('/api/orders/confirmed?state=finalized')).json())).toContain(w)
 
-  // (b) validated -> enabled, and it is the absolute end of the scrollable content
+  // (b) validated voucher -> enabled too, and it is the absolute end of the scrollable content
   const cv = await conversation('AC Desktop')
   const o = await order(cv, 'desktop', true)
   await U.logi.goto(`/inbox?c=${cv.conv}`)

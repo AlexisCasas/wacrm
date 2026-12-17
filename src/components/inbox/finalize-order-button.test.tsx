@@ -14,12 +14,28 @@ const state = (over: Record<string, unknown> = {}) => ({ ok: true, status: 200, 
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks() })
 
 describe('Finalizar pedido button', () => {
-  it('is disabled while the voucher is not validated and never calls the closure', async () => {
-    vi.mocked(api).mockResolvedValue(state({ voucher_validated: false, can_close: false }) as never)
+  it('FIN-FIX-03: the server decides; without a validated voucher it is enabled, asks confirmation, then closes', async () => {
+    let release: (v: unknown) => void = () => undefined
+    vi.mocked(api).mockImplementation(((_p: string, init?: RequestInit) =>
+      init?.method === 'POST' ? new Promise((r) => { release = r }) : Promise.resolve(state({ voucher_validated: false, can_close: true }))) as never)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<FinalizeOrderButton orderId={ORDER} />)
+    const button = await screen.findByRole('button', { name: 'Finalizar pedido' })
+    expect(button).toBeEnabled()
+    expect(screen.queryByText(/voucher/i)).not.toBeInTheDocument()
+    fireEvent.click(button)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(String(confirm.mock.calls[0][0])).toMatch(/no registra pagos ni entrega física/)
+    expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    release({ ok: true, status: 200, body: { closed: true, changed: true } })
+    expect(await screen.findByRole('button', { name: 'Pedido finalizado' })).toBeDisabled()
+  })
+
+  it('does not enable the button on its own: can_close=false from the server stays disabled even with a validated voucher', async () => {
+    vi.mocked(api).mockResolvedValue(state({ voucher_validated: true, can_close: false, reason: 'order_cancelled' }) as never)
     render(<FinalizeOrderButton orderId={ORDER} />)
     const button = await screen.findByRole('button', { name: 'Finalizar pedido' })
     expect(button).toBeDisabled()
-    expect(screen.getByText(/Disponible cuando el voucher esté validado/)).toBeInTheDocument()
     fireEvent.click(button)
     expect(vi.mocked(api).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
   })
@@ -74,13 +90,13 @@ describe('Finalizar pedido button', () => {
     expect(onClosed).toHaveBeenCalledTimes(1)
   })
 
-  it('shows a clear message when the server refuses (e.g. the voucher changed)', async () => {
+  it('shows a clear message when the server refuses at click time (e.g. delivered meanwhile)', async () => {
     vi.mocked(api).mockImplementation(((_p: string, init?: RequestInit) =>
-      Promise.resolve(init?.method === 'POST' ? { ok: false, status: 409, body: { error: 'voucher_not_validated' } } : state())) as never)
+      Promise.resolve(init?.method === 'POST' ? { ok: false, status: 409, body: { error: 'already_delivered' } } : state())) as never)
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<FinalizeOrderButton orderId={ORDER} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Finalizar pedido' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/voucher todavía no está validado/)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/ya figura como entregado/)
   })
 })
 

@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "scope": "fin-fix-03-close-without-voucher-only",
+  "migrations": [
+    { "version": "20270206000000", "file": "20270206000000_admin_close_without_voucher.sql", "sha256": "53cdc855e3f0af9faea6108d90a566b642b7260ba795a9e052e7e186efbd5385" }
+  ]
+}

@@ -5,11 +5,10 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, notifyLogisticsChanged } from "@/components/orders/logistics/api";
 
-// "Finalizar pedido": administrative closure of the logistics attention (NOT a physical delivery). Rendered ONLY at the very end of the scrollable
+// FIN-FIX-03: the voucher is NOT a requirement; the server (can_close) is the only authority on eligibility. "Finalizar pedido": administrative closure of the logistics attention (NOT a physical delivery). Rendered ONLY at the very end of the scrollable
 // content of the Inbox Logistica tab. The server decides who may (403 -> nothing is rendered, e.g. Comercial) and re-validates everything on click.
-type State = { closed: boolean; can_close: boolean; voucher_validated: boolean; cancelled: boolean; reason?: string | null };
+type State = { closed: boolean; can_close: boolean; voucher_validated?: boolean; cancelled: boolean; reason?: string | null };
 const MESSAGES: Record<string, string> = {
-  voucher_not_validated: "El voucher todavía no está validado.",
   order_cancelled: "El pedido está cancelado.",
   already_delivered: "El pedido ya figura como entregado.",
   order_excluded: "El pedido no está disponible para finalizar.",
@@ -64,9 +63,7 @@ export function FinalizeOrderButton({ orderId, onClosed }: { orderId: string; on
       </Button>
       {!state.closed && !state.can_close && !message ? (
         <p className="text-[11px] text-muted-foreground">
-          {state.reason === "voucher_not_validated" || (!state.reason && !state.voucher_validated)
-            ? "Disponible cuando el voucher esté validado."
-            : MESSAGES[state.reason ?? ""] ?? "El pedido no está disponible para finalizar."}
+          {MESSAGES[state.reason ?? ""] ?? "El pedido no está disponible para finalizar."}
         </p>
       ) : null}
       {message ? <p role="alert" className="text-xs text-destructive">{message}</p> : null}
