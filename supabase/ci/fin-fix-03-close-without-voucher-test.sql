@@ -148,7 +148,9 @@ SELECT pg_temp.expect('routing audit event recorded', (SELECT count(*)::text FRO
 SELECT pg_temp.expect('payments, deliveries, documents, messages untouched', pg_temp.untouched('o_nodoc'), (SELECT u FROM before));
 SELECT pg_temp.expect('no payment row created', (SELECT count(*)::text FROM order_payments WHERE order_id = pg_temp.uid('o_nodoc')), '0');
 SELECT pg_temp.expect('no physical delivery created', (SELECT (SELECT count(*) FROM order_manual_deliveries WHERE order_id = pg_temp.uid('o_nodoc')) + (SELECT count(*) FROM order_finalizations WHERE order_id = pg_temp.uid('o_nodoc')))::text, '0');
-SELECT pg_temp.expect('UI state is Finalizado', (SELECT ui_status FROM order_ui_states(pg_temp.uid('acc'), ARRAY[pg_temp.uid('o_nodoc')])), 'finalized') ;
+-- order_ui_states needs an authenticated caller (order_logistics_access); the closure wrapper it uses is checked directly. The browser path is covered by the real-stack QA.
+SELECT pg_temp.expect('UI state is Finalizado', public.order_ui_status_closed(pg_temp.uid('acc'), pg_temp.uid('o_nodoc'), 'processed'), 'finalized');
+SELECT pg_temp.expect('an open order keeps its state', public.order_ui_status_closed(pg_temp.uid('acc'), pg_temp.uid('o_both'), 'processed'), 'processed');
 SELECT pg_temp.expect('eligibility now reports closed', pg_temp.elig('o_nodoc') ->> 'closed', 'true');
 
 -- 4. idempotent
