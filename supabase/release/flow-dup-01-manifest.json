@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "scope": "flow-dup-01-duplicate-flow-only",
+  "migrations": [
+    { "version": "20270207000000", "file": "20270207000000_flow_duplicate_atomic.sql", "sha256": "8db139ab87c00e632b10fb49f166315b80266ffe531b7a98a8ffb8f7827f6f6a" }
+  ]
+}

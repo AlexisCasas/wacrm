@@ -94,6 +94,17 @@ jobs:
       - name: Verify the resulting schema
         run: supabase db query --local --file supabase/ci/verify-schema.sql
 
+      - name: Verify FLOW-DUP-01 flow duplication (SQL behaviour, isolation, atomicity, ACL, rollback, reapply)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/flow-dup-01-test.sql 2>&1 | tee flow-dup-01-sql.log
+          grep -q 'FLOW_DUP_01_SQL: ALL PASS' flow-dup-01-sql.log
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/release/flow-dup-01-rollback.sql
+          psql "$url" -X -At -c "select to_regprocedure('public.duplicate_flow_atomic(uuid,uuid,uuid)') is null" | grep -qx t
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270207000000_flow_duplicate_atomic.sql
+          psql "$url" -X -At -c "select to_regprocedure('public.duplicate_flow_atomic(uuid,uuid,uuid)') is not null" | grep -qx t
+
       - name: Verify F3-01B stays OFF and test all five rules (psql, runner-only)
         shell: bash
         run: |

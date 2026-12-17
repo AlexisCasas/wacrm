@@ -19,6 +19,7 @@ import {
   Search,
   X,
   Folder,
+  Copy,
 } from 'lucide-react';
 
 import { useTranslations } from 'next-intl';
@@ -249,6 +250,28 @@ export default function FlowsPage() {
       toast.error(msg);
     } finally {
       setCreating(false);
+    }
+  }
+
+  // FLOW-DUP-01: one POST creates an independent DRAFT copy (nodes included) in a
+  // single transaction. The copy is added to the list; renaming uses the editor.
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+  async function handleDuplicate(flow: FlowRow) {
+    if (duplicatingId) return;
+    setDuplicatingId(flow.id);
+    try {
+      const res = await fetch(`/api/flows/${flow.id}/duplicate`, {
+        method: 'POST',
+      });
+      if (!res.ok) throw new Error(`Duplicate failed: ${res.status}`);
+      const json = (await res.json()) as { flow: FlowRow };
+      setFlows((prev) => [json.flow, ...prev]);
+      toast.success(t('duplicateSuccess', { name: json.flow.name }));
+    } catch (err) {
+      console.error(err);
+      toast.error(t('duplicateError'));
+    } finally {
+      setDuplicatingId(null);
     }
   }
 
@@ -614,6 +637,8 @@ export default function FlowsPage() {
                   canAct={canCreate}
                   onEdit={() => router.push(`/flows/${flow.id}`)}
                   onDelete={() => handleDelete(flow)}
+                  onDuplicate={() => handleDuplicate(flow)}
+                  duplicating={duplicatingId === flow.id}
                   onMove={() => {
                     setMoveTarget(flow.folder_id ?? 'unfiled');
                     setMoveFlow(flow);
@@ -854,6 +879,8 @@ function FlowCard({
   canAct,
   onEdit,
   onDelete,
+  onDuplicate,
+  duplicating,
   onMove,
   t,
 }: {
@@ -861,6 +888,8 @@ function FlowCard({
   canAct: boolean;
   onEdit: () => void;
   onDelete: () => void;
+  onDuplicate: () => void;
+  duplicating: boolean;
   onMove: () => void;
   t: ReturnType<typeof useTranslations>;
 }) {
@@ -912,6 +941,19 @@ function FlowCard({
           <Button variant="ghost" size="sm" onClick={onMove}>
             <Folder className="h-3.5 w-3.5" />
             {t('moveTo')}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onDuplicate}
+            disabled={duplicating}
+          >
+            {duplicating ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
+            {t('duplicate')}
           </Button>
           <Button
             variant="ghost"
