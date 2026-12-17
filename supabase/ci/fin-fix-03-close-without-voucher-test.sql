@@ -112,8 +112,6 @@ INSERT INTO order_manual_deliveries (order_id, account_id, delivered_at, deliver
 INSERT INTO order_cancellations (account_id, order_id, reason, actor_user_id, actor_name, paid_confirmed, refund_required)
   VALUES (pg_temp.uid('acc'), pg_temp.uid('o_cancel'), 'synthetic', pg_temp.uid('sup'), 'QA', 0, FALSE);
 -- a HISTORICAL closure (made while the voucher gate existed) that must stay byte-identical
-SELECT pg_temp.mk_voucher('v_hist', 'o_hist');
-UPDATE order_documents SET status = 'validated' WHERE id = pg_temp.uid('v_hist');
 INSERT INTO order_admin_closures (order_id, account_id, closed_by, closed_by_name, routing_result)
   VALUES (pg_temp.uid('o_hist'), pg_temp.uid('acc'), pg_temp.uid('sup'), 'Historic', 'returned');
 CREATE TEMP TABLE hist AS SELECT md5(c::text) AS h FROM order_admin_closures c WHERE c.order_id = pg_temp.uid('o_hist');
