@@ -85,6 +85,10 @@ BEGIN
   product := COALESCE((SELECT e.changes#>>'{product,old}' FROM order_edits e WHERE e.order_id = p_order AND e.changes ? 'product' ORDER BY e.created_at LIMIT 1), o.product);
   qty := COALESCE((SELECT (e.changes#>>'{quantity,old}')::INTEGER FROM order_edits e WHERE e.order_id = p_order AND e.changes ? 'quantity' ORDER BY e.created_at LIMIT 1), o.quantity);
   total := COALESCE((SELECT c.old_total FROM order_total_corrections c WHERE c.order_id = p_order ORDER BY c.created_at LIMIT 1), o.price);
+  -- never freeze a free-text variant as the sold product: it must be, exactly, an active name of the account's catalogue
+  IF NOT EXISTS (SELECT 1 FROM audio_guide_products c WHERE c.account_id = o.account_id AND c.active AND btrim(c.display_name) = product) THEN
+    RAISE EXCEPTION 'product_not_in_catalogue';
+  END IF;
   data := data || jsonb_build_object('product', product, 'quantity', qty, 'price', total);
 
   INSERT INTO order_sheet_snapshots (order_id, account_id, source, order_data, items) VALUES (p_order, o.account_id, 'historical_correction', data, '[]'::JSONB);

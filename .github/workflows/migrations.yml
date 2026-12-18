@@ -461,6 +461,19 @@ jobs:
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/order-sheet-snapshot-test.sql 2>&1 | tee order-sheet-snapshot.log
           grep -q 'ORDER_SHEET_SNAPSHOT_SQL: ALL PASS' order-sheet-snapshot.log
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Verify the three historical snapshots project the corrected sheet rows, reconcile to zero and rerun unchanged (ORDER-SHEET-SNAPSHOT)
+        run: |
+          set -euo pipefail
+          npm ci
+          QA_SNAPSHOT_DB="$(bash scripts/qa/voucher-drafts/db-url.sh)" npx vitest run src/lib/orders/sheets/snapshot-historical.qa.test.ts 2>&1 | tee snapshot-historical.log
+          grep -Eq 'Tests +.*4 passed' snapshot-historical.log
+          ! grep -q 'skipped' snapshot-historical.log
+
       - name: Verify contact deletion controls (FIX 04)
         run: supabase db query --local --file supabase/ci/verify-contact-delete-controls.sql
 

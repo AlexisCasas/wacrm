@@ -49,6 +49,11 @@ BEGIN
   INSERT INTO order_sheet_exports (order_id, account_id, status, exported_lines, exported_units, exported_total, exported_at)
     VALUES (h, acc, 'exported', 2, 2, 190, now() + interval '1 minute');
   SELECT md5(o::text) INTO before_order FROM order_confirmations o WHERE id = h;
+  -- the confirmed product must be a catalogue name: refused until it is, nothing written
+  failed := FALSE;
+  BEGIN PERFORM order_sheet_snapshot_historical(h); EXCEPTION WHEN OTHERS THEN failed := SQLERRM = 'product_not_in_catalogue'; END;
+  IF NOT failed OR EXISTS (SELECT 1 FROM order_sheet_snapshots WHERE order_id = h) THEN RAISE EXCEPTION 'accepted a product outside the catalogue'; END IF;
+  INSERT INTO audio_guide_products (account_id, product_key, display_name) VALUES (acc, 'guitarra qa', 'Guitarra QA');
   r := order_sheet_snapshot_historical(h);
   IF r <> 'snapshot_created' OR order_sheet_snapshot_historical(h) <> 'already_has_snapshot' THEN RAISE EXCEPTION 'not idempotent: %', r; END IF;
   SELECT * INTO s FROM order_sheet_snapshots WHERE order_id = h;
