@@ -21,6 +21,7 @@ import {
   sortConversationsByActivity,
   type ConversationActivitySnapshot,
 } from "@/lib/inbox/conversation-activity";
+import { callPermissionNoticeKind } from "@/lib/whatsapp/call-permission-notice";
 import type { Conversation, Message, Contact, ConversationStatus, Tag } from "@/types";
 import { useRealtime } from "@/hooks/use-realtime";
 import { useInboxResync } from "@/hooks/use-inbox-resync";
@@ -293,7 +294,9 @@ function InboxPageInner() {
       if (event.eventType === "INSERT") {
         // Capture activity before enqueueing state so an immediately
         // following optimistic send cannot snapshot the pre-realtime value.
-        rememberMessageActivity(newMsg);
+        // A call permission notice is shown in the thread but is not conversation activity (no preview, no unread).
+        const isNotice = callPermissionNoticeKind(newMsg) !== null;
+        if (!isNotice) rememberMessageActivity(newMsg);
         // Add to messages if it belongs to active conversation
         if (
           activeConversation &&
@@ -315,6 +318,7 @@ function InboxPageInner() {
         // the preview and triggering a hydrate — see the comment on
         // knownConvIdsRef for why a closure flag inside the updater would
         // always read false here.
+        if (isNotice) return;
         if (knownConvIdsRef.current.has(newMsg.conversation_id)) {
           setConversations((prev) =>
             applyMessageActivity(prev, newMsg, {

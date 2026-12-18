@@ -127,6 +127,18 @@ export function createMemoryDb(initial: Record<string, Row[]> = {}, options: Mem
       lt(col: string, v: unknown) { filters.push((r) => compare(readPath(r, col), v) < 0); return q; },
       in(col: string, vs: unknown[]) { filters.push((r) => vs.some((v) => same(readPath(r, col), v))); return q; },
       is(col: string, v: unknown) { filters.push((r) => (v === null ? readPath(r, col) == null : same(readPath(r, col), v))); return q; },
+      // Only the two forms the code under test sends: `col.is.null` and `col.not.like."prefix*"`.
+      or(expression: string) {
+        const branches = expression.split(",").map((part): Filter => {
+          const isNull = /^(\w+)\.is\.null$/.exec(part);
+          if (isNull) return (r) => r[isNull[1]] == null;
+          const notLike = /^(\w+)\.not\.like\."([^"*]*)\*"$/.exec(part);
+          if (notLike) return (r) => r[notLike[1]] != null && !String(r[notLike[1]]).startsWith(notLike[2]);
+          throw new Error(`unsupported or() branch: ${part}`);
+        });
+        filters.push((r) => branches.some((matches) => matches(r)));
+        return q;
+      },
       filter(col: string, operator: string, v: unknown) {
         if (operator !== "eq") throw new Error(`memory-db: unsupported filter operator ${operator}`);
         filters.push((r) => same(readPath(r, col), v)); return q;

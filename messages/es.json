@@ -451,6 +451,12 @@
       "template": "Plantilla",
       "buttonReply": "Respuesta de botón",
       "interactiveReply": "[Respuesta interactiva]",
+      "callPermission": {
+        "automatic": "Permiso de llamada concedido automáticamente",
+        "accepted": "El cliente autorizó las llamadas",
+        "rejected": "El cliente rechazó las llamadas",
+        "unknown": "Respuesta sobre permiso de llamada"
+      },
       "unsupported": "[Tipo de mensaje no compatible]",
       "aiBadge": "IA",
       "aiBadgeTitle": "Enviado automáticamente por el asistente de IA",

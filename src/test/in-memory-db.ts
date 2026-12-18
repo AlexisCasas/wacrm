@@ -126,6 +126,18 @@ export function createInMemoryDb(seed: Record<string, Row[]> = {}): InMemoryDb {
         filters.push((r) => String(r[c] ?? '').endsWith(suffix))
         return api
       },
+      // Only the two forms the code under test sends: `col.is.null` and `col.not.like."prefix*"`.
+      or(expression: string) {
+        const branches = expression.split(',').map((part) => {
+          const isNull = /^(\w+)\.is\.null$/.exec(part)
+          if (isNull) return (r: Row) => r[isNull[1]] == null
+          const notLike = /^(\w+)\.not\.like\."([^"*]*)\*"$/.exec(part)
+          if (notLike) return (r: Row) => r[notLike[1]] != null && !String(r[notLike[1]]).startsWith(notLike[2])
+          throw new Error(`unsupported or() branch: ${part}`)
+        })
+        filters.push((r) => branches.some((matches) => matches(r)))
+        return api
+      },
       order(c: string, o?: { ascending?: boolean }) { orderKey = c; orderAsc = o?.ascending !== false; return api },
       limit(n: number) { limitN = n; return api },
       maybeSingle: async () => { const r = run(); return r.error ? r : { data: (r.data as Row[])?.[0] ?? null, error: null } },

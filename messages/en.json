@@ -451,6 +451,12 @@
       "template": "Template",
       "buttonReply": "Button reply",
       "interactiveReply": "[Interactive reply]",
+      "callPermission": {
+        "automatic": "Call permission granted automatically",
+        "accepted": "Customer allowed calls",
+        "rejected": "Customer declined calls",
+        "unknown": "Call permission reply"
+      },
       "unsupported": "[Unsupported message type]",
       "aiBadge": "AI",
       "aiBadgeTitle": "Sent automatically by the AI assistant",

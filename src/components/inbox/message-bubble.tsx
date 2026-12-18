@@ -11,6 +11,7 @@ import {
   MapPin,
   LayoutTemplate,
   CornerDownLeft,
+  Phone,
   Sparkles,
 } from "lucide-react";
 import { format } from "date-fns";
@@ -24,6 +25,7 @@ import {
   MediaVideoBubble,
 } from "./message-media";
 import { InteractivePreview } from "@/components/interactive/interactive-preview";
+import { callPermissionNoticeKind } from "@/lib/whatsapp/call-permission-notice";
 import { useTranslations } from "next-intl";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -198,6 +200,15 @@ function MessageContent({
       //    it is our own message, NOT a customer tap.
       if (message.interactive_payload) {
         return <InteractivePreview payload={message.interactive_payload} />;
+      }
+      const callPermission = callPermissionNoticeKind(message);
+      if (callPermission) {
+        return (
+          <p className="inline-flex items-center gap-1.5 text-sm italic text-muted-foreground">
+            <Phone className="h-3.5 w-3.5 shrink-0" />
+            {t(`callPermission.${callPermission}`)}
+          </p>
+        );
       }
       if (message.sender_type === "customer") {
         return (
