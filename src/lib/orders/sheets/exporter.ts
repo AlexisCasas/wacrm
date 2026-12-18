@@ -3,6 +3,7 @@ import { nextAttemptDelayMs } from '../backoff'
 import { SheetsError, type SheetsApi } from './google-client'
 import { indexRows } from './plan'
 import { HEADERS, ProjectionError, compareRow, projectOrder, type ItemInput, type OrderInput, type ProjectedOrder } from './layout'
+import { SNAPSHOT_COLUMNS, soldAs, type SheetSnapshot } from './snapshot'
 
 // Sheets export worker. Order of operations is what makes it safe:
 //   discover (pull) -> take the destination lease -> claim jobs -> RE-READ the sheet -> append only the lines that are missing -> RE-READ and verify -> mark done.
@@ -54,7 +55,17 @@ async function loadOrders(admin: SupabaseClient, ids: string[]): Promise<{ order
   if (it.error) throw new Error(`items read failed: ${it.error.message}`)
   const items = new Map<string, ItemInput[]>()
   for (const r of (it.data ?? []) as (ItemInput & { order_id: string })[]) { const a = items.get(r.order_id) ?? []; a.push(r); items.set(r.order_id, a) }
-  return { orders: new Map(((o.data ?? []) as OrderInput[]).map((r) => [r.id, r])), items }
+  const orders = new Map(((o.data ?? []) as OrderInput[]).map((r) => [r.id, r]))
+  // What was sold wins over what Logistics edited later. A failed read throws: falling back would export the edited order.
+  const s = await admin.from('order_sheet_snapshots').select(SNAPSHOT_COLUMNS).in('order_id', ids)
+  if (s.error) throw new Error(`snapshots read failed: ${s.error.message}`)
+  for (const snap of (s.data ?? []) as SheetSnapshot[]) {
+    const live = orders.get(snap.order_id)
+    if (!live) continue
+    const sold = soldAs(live, items.get(snap.order_id) ?? [], snap)
+    orders.set(snap.order_id, sold.order); items.set(snap.order_id, sold.items)
+  }
+  return { orders, items }
 }
 
 export async function runSheetsExport(

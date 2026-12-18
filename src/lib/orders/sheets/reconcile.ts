@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SheetsApi } from './google-client'
 import { HEADERS, KEY_COLUMN_INDEX, ProjectionError, compareRow, projectOrder, toCents, type Cell, type ItemInput, type OrderInput } from './layout'
 import { loadDestination } from './exporter'
+import { SNAPSHOT_COLUMNS, soldAs, type SheetSnapshot } from './snapshot'
 
 // Read-only comparison DB <-> sheet. Output is aggregate counters plus order UUIDs of differences (no names, phones, DNIs or amounts per customer).
 
@@ -36,6 +37,8 @@ export async function reconcileAccount(admin: SupabaseClient, api: SheetsApi, ac
   const items = await pageAll<ItemInput & { order_id: string }>((a, b) => admin.from('order_confirmation_items').select('order_id, line_number, catalog_product_id, product_name, quantity, unit_price, subtotal').eq('account_id', accountId).order('order_id').order('line_number').range(a, b) as never)
   const excl = await pageAll<{ order_id: string; reason: string }>((a, b) => admin.from('order_sheet_exclusions').select('order_id, reason').eq('account_id', accountId).order('order_id').range(a, b) as never)
   const exports = await pageAll<{ status: string }>((a, b) => admin.from('order_sheet_exports').select('status').eq('account_id', accountId).order('order_id').range(a, b) as never)
+  const snapshots = await pageAll<SheetSnapshot>((a, b) => admin.from('order_sheet_snapshots').select(SNAPSHOT_COLUMNS).eq('account_id', accountId).order('order_id').range(a, b) as never)
+  const snapshot = new Map(snapshots.map((s) => [s.order_id, s]))
   const exclusion = new Map(excl.map((e) => [e.order_id, e.reason]))
   const byOrder = new Map<string, ItemInput[]>()
   for (const it of items) { const l = byOrder.get(it.order_id) ?? []; l.push(it); byOrder.set(it.order_id, l) }
@@ -54,7 +57,8 @@ export async function reconcileAccount(admin: SupabaseClient, api: SheetsApi, ac
     const why = exclusion.get(o.id)
     if (why) { r.excludedOrders++; r.excludedByReason[why] = (r.excludedByReason[why] ?? 0) + 1; continue }
     try {
-      const p = projectOrder(o, byOrder.get(o.id) ?? [], '')
+      const sold = soldAs(o, byOrder.get(o.id) ?? [], snapshot.get(o.id))
+      const p = projectOrder(sold.order, sold.items, '')
       r.eligibleOrders++; r.eligibleLines += p.lines.length; r.eligibleUnits += p.units; r.eligibleCents += p.totalCents
       for (const l of p.lines) expected.set(l.key, { qty: l.units, cents: l.cents, orderId: o.id, cells: l.cells })
     } catch (e) { r.projectionErrors.push(`${o.id}:${e instanceof ProjectionError ? e.code : 'error'}`) }

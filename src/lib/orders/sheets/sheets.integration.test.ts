@@ -41,7 +41,7 @@ describe.skipIf(!E2E)('Sheets export (isolated DB)', { timeout: 90_000 }, () => 
     }
   })
   beforeEach(() => {
-    sql(`truncate order_sheet_events, order_sheet_exports, order_sheet_exclusions, order_sheet_destinations, order_confirmation_items, order_confirmations cascade`)
+    sql(`truncate order_sheet_snapshots, order_sheet_events, order_sheet_exports, order_sheet_exclusions, order_sheet_destinations, order_confirmation_items, order_confirmations cascade`)
     sql(`insert into order_sheet_destinations (account_id, spreadsheet_id, enabled) values ('${A}','${SPREAD}',true)`)
   })
 
