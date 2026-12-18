@@ -29,6 +29,7 @@ import {
   isTemplateWebhookField,
 } from '@/lib/whatsapp/template-webhook'
 import { processCallingWebhookChange, processCallPermissionReply } from '@/lib/whatsapp/calling-webhook-processor'
+import { buildCallPermissionNotice, NOT_CALL_PERMISSION_NOTICE } from '@/lib/whatsapp/call-permission-notice'
 import { isWhatsAppCallingPhoneEnabled } from '@/lib/whatsapp/calling-pilot'
 
 export interface MetaWebhookPayload { entry?: WhatsAppWebhookEntry[] }
@@ -72,7 +73,8 @@ interface WhatsAppMessage {
    * to advance the per-contact run.
    */
   interactive?: {
-    type: 'button_reply' | 'list_reply'
+    type: 'button_reply' | 'list_reply' | 'call_permission_reply'
+    call_permission_reply?: { response?: string; response_source?: string }
     button_reply?: { id: string; title: string }
     list_reply?: { id: string; title: string; description?: string }
   }
@@ -626,6 +628,32 @@ async function processMessage(
     return
   }
 
+  // A call permission answer is a notice for the agent, not a customer message: store it and stop. No unread bump,
+  // reopen, Flow, automation, AI or external webhook. The permission itself was already saved by the caller.
+  if (message.type === 'interactive' && message.interactive?.type === 'call_permission_reply') {
+    const notice = buildCallPermissionNotice(message.interactive.call_permission_reply)
+    const { error: noticeError } = await supabaseAdmin()
+      .from('messages')
+      .upsert(
+        {
+          conversation_id: conversation.id,
+          sender_type: 'customer',
+          content_type: 'interactive',
+          content_text: notice.text,
+          message_id: message.id,
+          status: 'delivered',
+          created_at: new Date(parseInt(message.timestamp) * 1000).toISOString(),
+          interactive_reply_id: notice.marker,
+        },
+        { onConflict: 'conversation_id,message_id', ignoreDuplicates: true }
+      )
+    if (noticeError) {
+      console.error('[webhook] call permission notice insert failed', { code: noticeError.code ?? 'unknown' })
+      throw new Error('inbound_message_insert_failed')
+    }
+    return
+  }
+
   // Parse message content based on type
   const { contentText, mediaUrl, mediaType, interactiveReplyId } =
     await parseMessageContent(
@@ -682,6 +710,8 @@ async function processMessage(
     .select('id', { count: 'exact', head: true })
     .eq('conversation_id', conversation.id)
     .eq('sender_type', 'customer')
+    // A permission notice must not use up the contact's first message.
+    .or(NOT_CALL_PERMISSION_NOTICE)
   const isFirstInboundMessage = (priorCustomerMsgCount ?? 0) === 0
 
   // F3 write-ahead intent: recorded BEFORE the message exists, so a stored message always has its dispatch ledger row.

@@ -684,6 +684,7 @@
     "  return { providerCode: safeProviderCode(e.code), requestId: safeRequestId(e.request_id) }"
   ],
   "src/app/(dashboard)/inbox/page.tsx": [
+    "        rememberMessageActivity(newMsg);",
     "        setResyncToken((n) => n + 1);",
     "  }, [isConnected]);",
     "        setResyncToken((n) => n + 1);",
@@ -717,5 +718,19 @@
     "import { runSheetsExport } from './exporter'",
     "    for (let i = 0; i < 7; i++) { await run(sheet); makeDue() }",
     "    expect(sql(`select status||':'||attempts from order_sheet_exports`)).toBe('dead:8')"
-  ]
+  ],
+  "src/app/api/whatsapp/webhook/route.test.ts": [
+    "                      eq: () =>",
+    "                        Promise.resolve({",
+    "                          count: h.state.priorCustomerMsgCount,",
+    "                          error: null,",
+    "                        }),"
+  ],
+  "src/lib/whatsapp/webhook-processor.ledger-503.test.ts": [
+    "    from: (name: string) => mem.client.from(name),"
+  ],
+  "src/lib/whatsapp/webhook-processor.ts": [
+    "    type: 'button_reply' | 'list_reply'"
+  ],
+  "src/test/in-memory-db.ts": []
 }

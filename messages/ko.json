@@ -294,6 +294,12 @@
       "template": "템플릿",
       "buttonReply": "버튼 응답",
       "interactiveReply": "[인터랙티브 응답]",
+      "callPermission": {
+        "automatic": "통화 권한이 자동으로 허용됨",
+        "accepted": "고객이 통화를 허용함",
+        "rejected": "고객이 통화를 거부함",
+        "unknown": "통화 권한 응답"
+      },
       "unsupported": "[지원되지 않는 메시지 형식]",
       "aiBadge": "AI",
       "aiBadgeTitle": "AI 어시스턴트가 자동으로 전송함",

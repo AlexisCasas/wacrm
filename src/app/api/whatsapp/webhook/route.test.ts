@@ -138,11 +138,13 @@ vi.mock('@supabase/supabase-js', () => ({
                 ? // priorCustomerMsgCount: select('id',{count,head}).eq().eq()
                   {
                     eq: () => ({
-                      eq: () =>
-                        Promise.resolve({
-                          count: h.state.priorCustomerMsgCount,
-                          error: null,
-                        }),
+                      eq: () => ({
+                        or: () =>
+                          Promise.resolve({
+                            count: h.state.priorCustomerMsgCount,
+                            error: null,
+                          }),
+                      }),
                     }),
                   }
                 : // lookupInternalIdByMetaId: select('id').eq().eq().maybeSingle()
@@ -932,3 +934,39 @@ describe('inbound webhook: ad click history (Meta conversions) does not affect m
   })
 })
 
+
+describe('call permission replies', () => {
+  const reply = (response: string, source: string) => ({
+    id: 'wamid.PERMISSION',
+    from: '15551230000',
+    timestamp: '1700000000',
+    type: 'interactive',
+    context: { id: 'wacid.CALL' },
+    interactive: {
+      type: 'call_permission_reply',
+      call_permission_reply: { response, response_source: source, is_permanent: false, expiration_timestamp: 1700604800 },
+    },
+  })
+
+  it.each([
+    ['accept', 'automatic', 'call_permission:automatic', 'Permiso de llamada concedido automáticamente'],
+    ['accept', 'user_action', 'call_permission:accepted', 'El cliente autorizó las llamadas'],
+    ['reject', 'user_action', 'call_permission:rejected', 'El cliente rechazó las llamadas'],
+  ])('stores %s (%s) as a notice and dispatches nothing', async (response, source, marker, text) => {
+    await runWebhook(reply(response, source))
+
+    expect(h.state.upsertCalls).toHaveLength(1)
+    expect(h.state.upsertCalls[0].row).toMatchObject({
+      sender_type: 'customer',
+      content_type: 'interactive',
+      content_text: text,
+      interactive_reply_id: marker,
+      message_id: 'wamid.PERMISSION',
+    })
+    expect(h.state.rpcCalls.map((c) => c.name)).not.toContain('bump_conversation_on_inbound')
+    expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
+    expect(h.runAutomationsForTrigger).not.toHaveBeenCalled()
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
+  })
+})
