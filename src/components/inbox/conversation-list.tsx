@@ -329,6 +329,16 @@ export function ConversationList({
       // Inbox load, and page each branch so a matching conversation cannot
       // disappear merely because it falls after that cap.
       const PAGE_SIZE = 1_000;
+      // Supabase errors are plain objects: keep every field, or the code (e.g. 57014) is lost from the log.
+      const toQueryError = (value: unknown): InboxQueryError => {
+        const failure = value as Partial<InboxQueryError> | null;
+        return {
+          message: failure?.message ?? "Failed to load conversations",
+          details: failure?.details,
+          hint: failure?.hint,
+          code: failure?.code,
+        };
+      };
       const fetchAll = async (query: ReturnType<typeof baseQuery>) => {
         const rows: InboxRows = [];
         for (let from = 0; ; from += PAGE_SIZE) {
@@ -400,19 +410,14 @@ export function ConversationList({
           }
           data = rows;
         } catch (filterError) {
-          error = { message: (filterError as { message?: string })?.message ?? "Failed to load conversations" };
+          error = toQueryError(filterError);
         }
       } else if (!term && serverFilters) {
         // Estado / Cobranza without a search: the matching set (at most one chat per confirmed order) is read completely, not just the first page.
         try {
           data = await fetchAll(baseQuery());
         } catch (filterError) {
-          error = {
-            message:
-              filterError instanceof Error
-                ? filterError.message
-                : (filterError as { message?: string })?.message ?? "Failed to load conversations",
-          };
+          error = toQueryError(filterError);
         }
       } else if (!term) {
         requests++;
@@ -610,20 +615,39 @@ export function ConversationList({
   // Chips: ONE batched read for the loaded conversations (never one per row). New conversations (realtime / paging) are looked up
   // incrementally; successful list reloads and logistics / Shalom / payment events refresh the snapshot. No polling.
   const chipsRequestedRef = useRef<{ accountId: string | null; version: number; ids: Set<string> }>({ accountId: null, version: -1, ids: new Set() });
+  // At most one chip read at a time. A list change (realtime) must not cancel it: the database keeps working on an abandoned
+  // request, so restarting on every change piles up load. Only a new account or snapshot version supersedes it.
+  const chipsInFlightRef = useRef<{ accountId: string; version: number; controller: AbortController; timer?: ReturnType<typeof setTimeout> } | null>(null);
+  // Bumped when a read succeeds, to pick up the conversations that arrived while it was running.
+  const [chipsSettled, setChipsSettled] = useState(0);
+  const chipConversationsRef = useRef(conversations);
+  const cancelChipsRead = useCallback(() => {
+    clearTimeout(chipsInFlightRef.current?.timer);
+    chipsInFlightRef.current?.controller.abort();
+    chipsInFlightRef.current = null;
+  }, []);
+  useEffect(() => cancelChipsRead, [cancelChipsRead]);
   useEffect(() => {
+    chipConversationsRef.current = conversations;
     if (!accountId || !orderFiltersEnabled) {
+      cancelChipsRead();
       setChipSnapshot((prev) => prev.accountId === null && prev.chips.size === 0 ? prev : { accountId: null, chips: new Map() });
       chipsRequestedRef.current = { accountId: null, version: -1, ids: new Set() };
       return;
     }
+    const inFlight = chipsInFlightRef.current;
+    if (inFlight && inFlight.accountId === accountId && inFlight.version === orderStateVersion) return;
+    cancelChipsRead();
     const currentSnapshot = chipsRequestedRef.current.accountId === accountId && chipsRequestedRef.current.version === orderStateVersion;
-    const requested = currentSnapshot ? chipsRequestedRef.current.ids : new Set<string>();
-    const missing = conversations.map((c) => c.id).filter((id) => !requested.has(id));
-    if (missing.length === 0 && currentSnapshot) return;
+    const unrequested = (list: Conversation[]) =>
+      list.map((c) => c.id).filter((id) => !currentSnapshot || !chipsRequestedRef.current.ids.has(id));
+    if (unrequested(conversations).length === 0 && currentSnapshot) return;
     const controller = new AbortController();
-    const timer = setTimeout(async () => {
+    const read: NonNullable<typeof chipsInFlightRef.current> = { accountId, version: orderStateVersion, controller };
+    chipsInFlightRef.current = read;
+    read.timer = setTimeout(async () => {
       const fullRefresh = !currentSnapshot;
-      const ids = fullRefresh ? conversations.map((c) => c.id) : missing;
+      const ids = unrequested(chipConversationsRef.current);
       try {
         const found = await fetchOrderChips(createClient(), accountId, ids, controller.signal);
         if (controller.signal.aborted) return;
@@ -636,15 +660,14 @@ export function ConversationList({
           for (const [id, chip] of found) next.set(id, chip);
           return { accountId, chips: next };
         });
+        chipsInFlightRef.current = null;
+        setChipsSettled((n) => n + 1);
       } catch {
         // Keep the chips already shown; the next change retries. A failed chip lookup must never break the Inbox.
+        if (chipsInFlightRef.current === read) chipsInFlightRef.current = null;
       }
     }, 250);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [accountId, orderFiltersEnabled, conversations, orderStateVersion]);
+  }, [accountId, orderFiltersEnabled, conversations, orderStateVersion, chipsSettled, cancelChipsRead]);
 
   // Logistics / Shalom / payment changes: refresh chips, and reload the list only while a server-side filter is active.
   useEffect(() => {

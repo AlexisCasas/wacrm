@@ -24,7 +24,7 @@ import {
 import { callPermissionNoticeKind } from "@/lib/whatsapp/call-permission-notice";
 import type { Conversation, Message, Contact, ConversationStatus, Tag } from "@/types";
 import { useRealtime } from "@/hooks/use-realtime";
-import { useInboxResync } from "@/hooks/use-inbox-resync";
+import { useInboxListResync, useInboxResync } from "@/hooks/use-inbox-resync";
 import { ConversationList } from "@/components/inbox/conversation-list";
 import { MessageThread } from "@/components/inbox/message-thread";
 import { GlobalIncomingCallAlert } from "@/components/inbox/global-incoming-call-alert";
@@ -130,6 +130,13 @@ function InboxPageInner() {
    */
   const [resyncToken, setResyncToken] = useState(0);
   const { schedule: scheduleResync, flush: flushResync } = useInboxResync(setResyncToken);
+  const {
+    token: listResyncToken,
+    schedule: scheduleListResync,
+    scheduleIfStale: scheduleStaleListResync,
+    flush: flushListResync,
+    markSynced: markListSynced,
+  } = useInboxListResync();
 
   /**
    * P3 — bumped ONLY when a brand-new tag DEFINITION is created
@@ -446,12 +453,13 @@ function InboxPageInner() {
       // false → true transition
       if (initialConnectDoneRef.current) {
         scheduleResync();
+        scheduleListResync();
       } else {
         initialConnectDoneRef.current = true;
       }
     }
     wasConnectedRef.current = isConnected;
-  }, [isConnected, scheduleResync]);
+  }, [isConnected, scheduleResync, scheduleListResync]);
 
   /**
    * Refetch when the tab regains focus. Background tabs may have their
@@ -466,6 +474,7 @@ function InboxPageInner() {
         document.hasFocus()
       ) {
         scheduleResync();
+        scheduleStaleListResync();
         if (
           activeConversation?.unread_count &&
           activeConversation.unread_count > 0
@@ -483,7 +492,7 @@ function InboxPageInner() {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onReturnToInbox);
     };
-  }, [activeConversation, markConversationRead, scheduleResync]);
+  }, [activeConversation, markConversationRead, scheduleResync, scheduleStaleListResync]);
 
   /**
    * Manual refresh trigger for the thread-header refresh button.
@@ -493,10 +502,12 @@ function InboxPageInner() {
    */
   const handleManualRefresh = useCallback(() => {
     flushResync();
-  }, [flushResync]);
+    flushListResync();
+  }, [flushResync, flushListResync]);
 
   const handleConversationsLoaded = useCallback(
     (loaded: Conversation[]) => {
+      markListSynced();
       const ordered = sortConversationsByActivity(loaded);
       latestActivityByConversationRef.current.clear();
       for (const conversation of ordered) {
@@ -559,7 +570,7 @@ function InboxPageInner() {
         }
       }
     },
-    [deepLinkConvId, activeConversation?.id, markConversationRead]
+    [deepLinkConvId, activeConversation?.id, markConversationRead, markListSynced]
   );
 
   const handleSelectConversation = useCallback(
@@ -868,7 +879,7 @@ function InboxPageInner() {
             onSelect={handleSelectConversation}
             conversations={conversations}
             onConversationsLoaded={handleConversationsLoaded}
-            resyncToken={resyncToken}
+            resyncToken={listResyncToken}
             tagCatalogVersion={tagCatalogVersion}
             operationalRole={profile?.operational_role ?? null}
             accountRole={profile?.account_role ?? null}
