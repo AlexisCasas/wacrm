@@ -731,11 +731,13 @@
   ],
   "src/lib/orders/sheets/exporter.ts": [
     "import { nextAttemptDelayMs, MAX_ATTEMPTS } from '../backoff'",
+    "  return { orders: new Map(((o.data ?? []) as OrderInput[]).map((r) => [r.id, r])), items }",
     "      const claim = await admin.rpc('order_sheet_claim', { p_account: accountId, p_token: token, p_limit: opts.batch ?? 50, p_lock_seconds: 240, p_max_attempts: MAX_ATTEMPTS })",
     "        const r = await admin.rpc('order_sheet_fail', { p_order: job.order_id, p_token: token, p_code: code, p_retry_in_seconds: delay, p_permanent: permanent, p_max_attempts: MAX_ATTEMPTS })"
   ],
   "src/lib/orders/sheets/sheets.integration.test.ts": [
     "import { runSheetsExport } from './exporter'",
+    "    sql(`truncate order_sheet_events, order_sheet_exports, order_sheet_exclusions, order_sheet_destinations, order_confirmation_items, order_confirmations cascade`)",
     "    for (let i = 0; i < 7; i++) { await run(sheet); makeDue() }",
     "    expect(sql(`select status||':'||attempts from order_sheet_exports`)).toBe('dead:8')"
   ],
@@ -752,5 +754,9 @@
   "src/lib/whatsapp/webhook-processor.ts": [
     "    type: 'button_reply' | 'list_reply'"
   ],
-  "src/test/in-memory-db.ts": []
+  "src/test/in-memory-db.ts": [],
+  "scripts/qa/orders-sheets/setup.sh": [],
+  "src/lib/orders/sheets/reconcile.ts": [
+    "      const p = projectOrder(o, byOrder.get(o.id) ?? [], '')"
+  ]
 }
