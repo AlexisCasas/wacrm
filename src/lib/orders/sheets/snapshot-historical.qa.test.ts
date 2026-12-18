@@ -89,6 +89,6 @@ describe.skipIf(!DB)('historical snapshot of the three corrected orders', () => 
   })
 
   it('leaves the outbox counters matching the sheet', () => {
-    expect(fx.order_sheet_exports.map((x) => [x.exported_lines, x.exported_units, Number(x.exported_total)]).sort((a, b) => a[2]! - b[2]!)).toEqual([[1, 1, 170], [1, 1, 180], [1, 1, 250]])
+    expect(fx.order_sheet_exports.map((x) => [x.exported_lines, x.exported_units, Number(x.exported_total)]).sort((a, b) => Number(a[2]) - Number(b[2]))).toEqual([[1, 1, 170], [1, 1, 180], [1, 1, 250]])
   })
 })

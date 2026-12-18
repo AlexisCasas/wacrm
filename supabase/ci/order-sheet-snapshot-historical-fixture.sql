@@ -67,7 +67,7 @@ BEGIN
     THEN RAISE EXCEPTION 'operational data changed'; END IF;
 END $$;
 
-SELECT 'FIXTURE=' || jsonb_build_object(
+SELECT 'FIXTURE='::text || jsonb_build_object(
   'account', f.acc,
   'order_sheet_destinations', (SELECT jsonb_agg(to_jsonb(d)) FROM order_sheet_destinations d WHERE d.account_id = f.acc),
   'order_confirmations', (SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM order_confirmations o WHERE o.account_id = f.acc),
