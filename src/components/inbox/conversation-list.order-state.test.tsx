@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { ConversationList } from "./conversation-list";
 import { LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
@@ -24,6 +24,9 @@ const h = vi.hoisted(() => ({
   filteredRows: [] as unknown[],
   chipRows: [] as ChipRow[],
   chipError: false,
+  chipGate: null as Promise<void> | null,
+  chipSignals: [] as AbortSignal[],
+  filterError: null as Record<string, unknown> | null,
   filterCalls: [] as Array<Record<string, unknown>>,
   chipCalls: [] as Array<Record<string, unknown>>,
   accessCalls: 0,
@@ -44,7 +47,9 @@ vi.mock("@/lib/supabase/client", () => ({
         abortSignal: () => b,
         or: (filter: string) => (h.orFilters.push({ source, filter }), b),
         ilike: () => b,
-        range: (from: number, to: number) => Promise.resolve({ data: rows().slice(from, to + 1), error: null }),
+        range: (from: number, to: number) => Promise.resolve(source === "rpc" && h.filterError
+          ? { data: null, error: h.filterError }
+          : { data: rows().slice(from, to + 1), error: null }),
         then: (resolve: (r: unknown) => unknown) => Promise.resolve({ data: rows(), error: null }).then(resolve),
       };
       return b;
@@ -58,7 +63,7 @@ vi.mock("@/lib/supabase/client", () => ({
         if (name === "inbox_conversation_order_states") {
           h.chipCalls.push(args);
           const result = h.chipError ? { data: null, error: { message: "chips boom" } } : { data: h.chipRows, error: null };
-          return { abortSignal: () => Promise.resolve(result) };
+          return { abortSignal: (signal: AbortSignal) => (h.chipSignals.push(signal), (h.chipGate ?? Promise.resolve()).then(() => result)) };
         }
         if (name === "inbox_conversations_by_order_state") {
           h.filterCalls.push(args);
@@ -87,8 +92,11 @@ const mk = (id: string, name: string, extra: Partial<Conversation> = {}): Conver
     ...extra,
   }) as unknown as Conversation;
 
+let updateList: (next: (list: Conversation[]) => Conversation[]) => void;
+
 function Harness({ resyncToken = 0 }: { resyncToken?: number }) {
   const [list, setList] = useState<Conversation[]>([]);
+  useEffect(() => { updateList = setList; }, []);
   return (
     <ConversationList accountId="acct-1" resyncToken={resyncToken} activeConversationId={null} onSelect={() => {}} conversations={list} onConversationsLoaded={setList} />
   );
@@ -105,6 +113,7 @@ beforeEach(() => {
     { conversation_id: "2", ui_status: "confirmed", financial_status: "unpaid" },
   ];
   h.chipError = false;
+  h.chipGate = null; h.chipSignals = []; h.filterError = null;
   h.filterCalls = []; h.chipCalls = []; h.accessCalls = 0; h.plainConversationLoads = 0; h.sources = []; h.orFilters = [];
 });
 afterEach(cleanup);
@@ -169,6 +178,32 @@ describe("Inbox chips", () => {
     rerender(<Harness resyncToken={2} />);
     await screen.findByText("orderStates.processed");
     expect(screen.queryByText("orderStates.at_destination")).toBeNull();
+  });
+
+  it("list changes while a chip read is in flight neither cancel nor repeat it; new chats are read afterwards", async () => {
+    let release = () => {};
+    h.chipGate = new Promise<void>((resolve) => { release = resolve; });
+    render(<Harness />);
+    await waitFor(() => expect(h.chipCalls).toHaveLength(1));
+    act(() => updateList((list) => [...list, mk("4", "Dani")]));
+    await settle();
+    act(() => updateList((list) => list.map((c) => (c.id === "1" ? { ...c, unread_count: 3 } : c))));
+    await settle();
+    expect(h.chipCalls).toHaveLength(1);
+    expect(h.chipSignals[0].aborted).toBe(false);
+    await act(async () => { release(); });
+    await waitFor(() => expect(h.chipCalls).toHaveLength(2));
+    expect(h.chipCalls[1].p_conversation_ids).toEqual(["4"]);
+    expect(screen.getByText("orderStates.at_destination")).toBeTruthy();
+  });
+
+  it("a state change supersedes the chip read in flight", async () => {
+    h.chipGate = new Promise<void>(() => {});
+    render(<Harness />);
+    await waitFor(() => expect(h.chipCalls).toHaveLength(1));
+    act(() => { window.dispatchEvent(new CustomEvent(LOGISTICS_CHANGED_EVENT)); });
+    await waitFor(() => expect(h.chipCalls).toHaveLength(2));
+    expect(h.chipSignals[0].aborted).toBe(true);
   });
 
   it("a failing chip lookup never breaks the list", async () => {
@@ -315,6 +350,16 @@ describe("Inbox filters (server-side set)", () => {
     fireEvent.click(await screen.findByText("filterClosed"));
     await waitFor(() => expect(screen.queryByText("Ana")).toBeNull());
     expect(screen.getByText("Beto")).toBeTruthy();
+  });
+
+  it("a failed filtered load logs the database error code", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.filterError = { message: "canceling statement due to statement timeout", code: "57014", details: null, hint: null };
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText("Ana")).toBeTruthy());
+    await choose("orderState", "orderStates.at_destination");
+    await waitFor(() => expect(log).toHaveBeenCalledWith("Failed to fetch conversations:", expect.objectContaining({ code: "57014" })));
+    log.mockRestore();
   });
 
   it("a filter with no matches shows the empty state, not an error", async () => {
