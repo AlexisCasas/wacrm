@@ -65,7 +65,11 @@ function setup(o: Options = {}) {
     return true
   }
   h.db = {
-    from: (name: string) => mem.client.from(name),
+    // The memory db has no `.or()`; the processor only uses it to skip call permission notices, and there are none here.
+    from: (name: string) => {
+      const q = mem.client.from(name)
+      return Object.assign(q, { or: () => q })
+    },
     rpc: (fn: string) => {
       calls.push(fn)
       const gateway = { data: null, error: { message: 'upstream connect error' }, status: 503 }
