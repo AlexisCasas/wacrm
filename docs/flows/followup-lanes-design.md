@@ -79,7 +79,8 @@ a run is active outside `main`, any switch is not `off`, or the old index is mis
 
 ## 10. Increments
 1. FLOW-LANES-01 schema foundation (this change).
-2. Engine reads and writes lanes; behaviour identical while `off`. 3. Assignment at creation, lease and yield, product replacement.
+2. The dispatcher reads lanes and routes replies; behaviour identical while `off` (nothing assigns a lane yet). Not yet lane-aware:
+   assignment, the same-product check, the deferred-destination claim, the audio sequencer and the agent-message pause. 3. Assignment at creation, lease and yield, product replacement.
 4. Vendor-origin rule, audio sequencer. 5. Stop button, classification screen or script, activation runbook.
 
 ## 11. Decisions taken (product owner)
@@ -87,6 +88,9 @@ a run is active outside `main`, any switch is not `off`, or the old index is mis
 - Two requests are the same product only with a reliable identification in the data; names are never matched approximately.
 - Vendor manual messages stop neither the product follow-up nor the payment reminder, including the initial sequence.
 - The new product replaces the old one once it can safely be attended. A confirmed order stops the commercial follow-up.
+
+- **Open (D3):** many product follow-ups check "did the customer reply?" against every customer message. Asking for a destination or a
+  price would count as a reply and silence the follow-up. Should messages consumed by a side flow be ignored by that check?
 
 ## 12. Same product: proposed criterion
 What the data model offers today: the flow id, and the text a flow writes into the account's product contact field with

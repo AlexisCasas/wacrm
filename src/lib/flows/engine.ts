@@ -43,6 +43,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { LANE_COUNT, splitByLane, type ActiveRuns } from "./lanes";
 import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
@@ -265,11 +266,11 @@ export function evaluateConditionPredicate(args: {
 
 type AdminClient = ReturnType<typeof supabaseAdmin>;
 
-async function loadActiveRunForContact(
+async function loadActiveRunsForContact(
   db: AdminClient,
   accountId: string,
   contactId: string,
-): Promise<FlowRunRow | null> {
+): Promise<ActiveRuns> {
   // The partial unique index `idx_one_active_run_per_contact` was
   // rebuilt in migration 017 over `(account_id, contact_id)` — so
   // "two active runs for one contact in one account" is impossible
@@ -285,13 +286,16 @@ async function loadActiveRunForContact(
     .eq("contact_id", contactId)
     .eq("status", "active")
     .order("started_at", { ascending: false })
-    .limit(1);
+    .limit(LANE_COUNT);
   if (error) {
     console.error("[flows] loadActiveRunForContact error:", error.message);
-    return null;
+    return { main: null, followUp: null };
   }
-  const rows = (data as FlowRunRow[] | null) ?? [];
-  return rows[0] ?? null;
+  return splitByLane((data as FlowRunRow[] | null) ?? []);
+}
+
+async function loadActiveRunForContact(db: AdminClient, accountId: string, contactId: string): Promise<FlowRunRow | null> {
+  return (await loadActiveRunsForContact(db, accountId, contactId)).main;
 }
 
 async function loadFlow(
@@ -1887,20 +1891,62 @@ export async function serveDueDeferredDestinations(limit = 5): Promise<{ contact
   return { contacts: contacts.length, started };
 }
 
+/**
+ * A product follow-up is active next to (or without) a main run. The follow-up is never replaced by a keyword from here, and it only
+ * CONSUMES a message that answers its own question: a tap on one of its options, or anything when no main run wants it. Otherwise it
+ * keeps evidence that the customer wrote. `during_wait` (which cancels the return of a subflow with on_customer_reply = stop) is set
+ * only when no other flow took the message: asking another flow something is not a reply to the follow-up.
+ */
+async function dispatchBesideFollowUp(
+  db: AdminClient,
+  input: DispatchInboundInput & { isFirstInboundMessage: boolean },
+  main: FlowRunRow | null,
+  followUp: FlowRunRow,
+): Promise<DispatchInboundResult> {
+  if (input.restrictToFlowIds && !input.restrictToFlowIds.includes(followUp.flow_id)) return dispatchInboundToFlows(input, { mainLaneOnly: true });
+  if (await isDuplicateInbound(db, input.accountId, input.contactId, input.message.meta_message_id)) {
+    return { consumed: true, flow_run_id: (main ?? followUp).id, outcome: "duplicate_inbound_ignored" };
+  }
+  const nodes = await loadAllNodes(db, currentFlowIdOf(followUp));
+  const cursor = nodes.get(followUp.current_node_key ?? "");
+  const asking = !followUp.wait_until && ["send_buttons", "send_list", "collect_input"].includes(cursor?.node_type ?? "");
+  if (asking && cursor && input.message.kind === "interactive_reply" && matchReplyId(cursor, input.message.reply_id)) {
+    return handleReplyForActiveRun(db, followUp, input.message, nodes);
+  }
+  const result = await dispatchInboundToFlows(input, { mainLaneOnly: true });
+  if (result.consumed) {
+    await recordFollowUpEvidence(db, followUp, input.message, false);
+    return result;
+  }
+  if (asking && !main) return handleReplyForActiveRun(db, followUp, input.message, nodes);
+  await recordFollowUpEvidence(db, followUp, input.message, Boolean(followUp.wait_until));
+  return result;
+}
+
+async function recordFollowUpEvidence(db: AdminClient, run: FlowRunRow, message: ParsedInbound, spontaneous: boolean): Promise<void> {
+  const recorded = await logEventStrict(db, run.id, "reply_received", run.current_node_key, {
+    meta_message_id: message.meta_message_id, reply_kind: message.kind, lane: "follow_up", ...(spontaneous ? { during_wait: true } : {}),
+  });
+  if (!recorded) {
+    // Same rule as for any parked run: a reply that cannot be recorded stops what would have been sent on the strength of its absence.
+    await logEvent(db, run.id, "error", run.current_node_key, { reason: "reply_not_recorded" });
+    await endRun(db, run.id, "failed", "reply_not_recorded");
+  }
+}
+
 // ============================================================
 // Public entry point — the webhook calls this on every inbound.
 // ============================================================
 
 export async function dispatchInboundToFlows(
   input: DispatchInboundInput & { isFirstInboundMessage: boolean },
+  // Internal: the follow-up path asks for what happens without it. Accounts without lanes never have a follow-up.
+  opts: { mainLaneOnly?: boolean } = {},
 ): Promise<DispatchInboundResult> {
   const db = supabaseAdmin();
   try {
-    const activeRun = await loadActiveRunForContact(
-      db,
-      input.accountId,
-      input.contactId,
-    );
+    const { main: activeRun, followUp } = await loadActiveRunsForContact(db, input.accountId, input.contactId);
+    if (followUp && !opts.mainLaneOnly) return await dispatchBesideFollowUp(db, input, activeRun, followUp);
 
     // Idempotency — only matters if there's already a run for this
     // contact. For new runs, the partial unique index catches duplicate
