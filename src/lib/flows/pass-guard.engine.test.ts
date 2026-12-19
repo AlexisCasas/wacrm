@@ -64,7 +64,8 @@ const run = () => h.db.tables.flow_runs[0];
 const events = () => (h.db.tables.flow_run_events ?? []).map((e) => e.payload as Row);
 const loopDetails = () => events().filter((p) => p?.reason === "advance_loop_safety_break").map((p) => p.detail);
 
-beforeEach(() => { h.sent = []; vi.resetModules(); process.env.FLOW_SUBFLOW_EXECUTION_ACCOUNT_IDS = ACCOUNT; });
+const processDies = () => { delete (globalThis as { __flowBusyContacts?: unknown }).__flowBusyContacts; vi.resetModules(); };
+beforeEach(() => { h.sent = []; processDies(); process.env.FLOW_SUBFLOW_EXECUTION_ACCOUNT_IDS = ACCOUNT; });
 afterEach(() => { vi.useRealTimers(); delete process.env.FLOW_SUBFLOW_EXECUTION_ACCOUNT_IDS; });
 
 describe("loops", () => {
@@ -183,10 +184,31 @@ describe("a long pass (70 files, 207 s of pauses)", () => {
     void dispatch(tap);
     await vi.advanceTimersByTimeAsync(7_000);
     vi.clearAllTimers(); // the process dies: the pass never continues
-    vi.resetModules();   // and a new one starts with no memory of it
+    processDies();       // and a new one starts with no memory of it
     const before = [...h.sent];
     await dispatch({ kind: "text", text: "hola" });
     expect(h.sent.filter((s) => s.startsWith("file-"))).toEqual(before.filter((s) => s.startsWith("file-")));
     expect(run().status).toBe("active"); // left for review: nothing resumes it by itself
+  });
+
+  it("recovery leaves alone a pass that is still walking, however old its cursor looks", async () => {
+    // No question before the files: the stored cursor is still the entry node, which looks abandoned once it is old enough.
+    const files = Array.from({ length: 12 }, (_, i) => [
+      node("main", `w${i}`, "delay", { seconds: 3, next_node_key: `m${i}` }),
+      text("main", `m${i}`, `file-${i}`, i === 11 ? "end" : `w${i + 1}`),
+    ]).flat();
+    world([node("main", "start", "start", { next_node_key: "w0" }), ...files, node("main", "end", "end")]);
+    await engine(); // loaded before the clock is faked
+    vi.useFakeTimers();
+    const pass = dispatch();
+    await vi.advanceTimersByTimeAsync(7_000);
+    run().last_advanced_at = new Date(Date.now() - 10 * 60_000).toISOString();
+    vi.resetModules(); // the recovery route is another bundle of the same process
+    const { recoverStrandedRuns } = await engine();
+    expect(await recoverStrandedRuns({ accountIds: [ACCOUNT], mode: "active" })).toMatchObject({ eligible: 1, skipped: 1, ambiguous: 0, unsafe: 0, resumed: 0 });
+    expect(run().status).toBe("active");
+    await vi.advanceTimersByTimeAsync(60_000);
+    await pass;
+    expect(run()).toMatchObject({ status: "completed" });
   });
 });

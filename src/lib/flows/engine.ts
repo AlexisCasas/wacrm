@@ -2974,6 +2974,8 @@ export async function recoverStrandedRuns(options: { accountIds: string[]; minAg
         acted += 1;
         continue;
       }
+      // A pass of this process is still walking the contact: the cursor only looks old because it is persisted on suspension.
+      if (run.contact_id && isContactBusy(run.account_id, run.contact_id)) { summary.skipped += 1; continue; }
       const outcome = await recoverOneStrandedRun(db, run);
       summary.examined += outcome === "skipped" ? 0 : 1;
       summary[outcome] += 1;

@@ -7,7 +7,9 @@
  *
  * Limit: in memory, so it covers one application process (the current deployment). A restart empties it, which is right: the passes died too.
  */
-const busy = new Map<string, number>();
+// On globalThis: the webhook, the waits cron and the recovery cron are separate route bundles of the SAME process and must see one map.
+const holder = globalThis as typeof globalThis & { __flowBusyContacts?: Map<string, number> };
+const busy = (holder.__flowBusyContacts ??= new Map<string, number>());
 
 const key = (accountId: string, contactId: string) => `${accountId}:${contactId}`;
 
