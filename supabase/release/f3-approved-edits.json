@@ -723,7 +723,19 @@
   "src/app/api/flows/waits/cron/route.ts": [
     "import { resumeDueFlowWaits } from '@/lib/flows/engine'"
   ],
-  "src/lib/flows/engine.ts": [],
+  "src/lib/flows/engine.ts": [
+    "async function loadActiveRunForContact(",
+    "): Promise<FlowRunRow | null> {",
+    "    .limit(1);",
+    "    return null;",
+    "  const rows = (data as FlowRunRow[] | null) ?? [];",
+    "  return rows[0] ?? null;",
+    "    const activeRun = await loadActiveRunForContact(",
+    "      db,",
+    "      input.accountId,",
+    "      input.contactId,",
+    "    );"
+  ],
   "src/lib/flows/types.ts": [],
   "docs/post-fix02/admin-close-order.md": [
     "- Botón: Inbox → panel derecho → Logística → final absoluto del contenido desplazable (`FinalizeOrderButton`, tras `InboxCarrierShipping`). Deshabilitado sin voucher validado; confirmación antes de ejecutar; oculto si el servidor responde 403/404 (Comercial).",
