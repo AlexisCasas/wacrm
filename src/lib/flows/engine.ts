@@ -43,6 +43,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { createPassGuard, type PassVerdict } from "./pass-guard";
 import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
@@ -1142,9 +1143,10 @@ async function advanceFromNodeKey(
   // The graph the run is walking. It changes when the run enters a subflow or returns from one (execute_flow / end).
   let nodes = initialNodes;
   let referenceKeys = referencedSendKeys(nodes.values());
-  // Defensive cap — if a flow has a cycle (which the validator
-  // SHOULD catch but doesn't yet in v1), we bail rather than loop.
-  for (let safety = 0; safety < 64; safety += 1) {
+  // Loop protection (the validator does not reject cycles): see pass-guard.ts.
+  const guard = createPassGuard();
+  let stoppedBy: Exclude<PassVerdict, "ok"> = "step_limit";
+  for (;;) {
     if (!currentKey) {
       await logEvent(db, run.id, "error", null, {
         reason: "next_node_key was null mid-advance",
@@ -1159,6 +1161,11 @@ async function advanceFromNodeKey(
       });
       await endRun(db, run.id, "failed", "node_not_found");
       return { outcome: "completed" };
+    }
+    const verdict = guard.visit(node.node_key);
+    if (verdict !== "ok") {
+      stoppedBy = verdict;
+      break;
     }
     await logEvent(db, run.id, "node_entered", node.node_key, {
       node_type: node.node_type,
@@ -1563,6 +1570,7 @@ async function advanceFromNodeKey(
       const call = await enterSubflow(db, run, node);
       if (call.kind === "ended") return { outcome: "completed" };
       nodes = call.nodes; referenceKeys = referencedSendKeys(nodes.values()); currentKey = call.entryNodeKey;
+      guard.enterSubflow();
       continue;
     }
     if (node.node_type === "end") {
@@ -1571,6 +1579,7 @@ async function advanceFromNodeKey(
         const back = await leaveSubflow(db, run, node);
         if (back.kind === "ended") return { outcome: "completed" };
         nodes = back.nodes; referenceKeys = referencedSendKeys(nodes.values()); currentKey = back.returnNodeKey;
+        guard.leaveSubflow();
         continue;
       }
       // Default (historic behaviour): the whole execution ends, wherever the run is.
@@ -1588,6 +1597,7 @@ async function advanceFromNodeKey(
   // Safety break — log + fail.
   await logEvent(db, run.id, "error", currentKey, {
     reason: "advance_loop_safety_break",
+    detail: stoppedBy,
   });
   await endRun(db, run.id, "failed", "advance_loop_overflow");
   return { outcome: "completed" };
