@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "flow-queue-01-inbound-queue-only",
+  "migrations": [
+    {
+      "version": "20270213000000",
+      "file": "20270213000000_flow_inbound_queue.sql",
+      "sha256": "d196d39cfd7a010809424520643bbfddcc284bc024f9e1b98eb07012d515988b"
+    }
+  ]
+}

@@ -48,6 +48,7 @@ import { followUpConfig, hasFreshCustomerMessage, recordDestinationUse, repliesA
 import { createPassGuard, type PassVerdict } from "./pass-guard";
 import { claimContact, isContactBusy } from "./pass-registry";
 import { takeContactTurn, type ContactTurn } from "./contact-turn";
+import { contactsWithQueuedMessages, drainContactQueue, enqueueMessage, hasQueuedMessages, type QueuedMessage } from "./inbound-queue";
 import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
@@ -1945,8 +1946,10 @@ async function dispatchBesideFollowUp(
   main: FlowRunRow | null,
   followUp: FlowRunRow,
   busy: boolean,
+  opts: { queued?: boolean; rethrow?: boolean } = {},
 ): Promise<DispatchInboundResult> {
-  if (input.restrictToFlowIds && !input.restrictToFlowIds.includes(followUp.flow_id)) return dispatchInboundToFlows(input, { mainLaneOnly: true, busy });
+  const mainLane = () => dispatchInboundToFlows(input, { ...opts, mainLaneOnly: true, busy });
+  if (input.restrictToFlowIds && !input.restrictToFlowIds.includes(followUp.flow_id)) return mainLane();
   if (await isDuplicateInbound(db, input.accountId, input.contactId, input.message.meta_message_id)) {
     return { consumed: true, flow_run_id: (main ?? followUp).id, outcome: "duplicate_inbound_ignored" };
   }
@@ -1956,12 +1959,12 @@ async function dispatchBesideFollowUp(
   if (asking && busy) {
     // Its cursor is still the question while the branch is going out: record, never start the branch again.
     await recordFollowUpEvidence(db, followUp, input.message, false);
-    return dispatchInboundToFlows(input, { mainLaneOnly: true, busy });
+    return mainLane();
   }
   if (asking && cursor && input.message.kind === "interactive_reply" && matchReplyId(cursor, input.message.reply_id)) {
     return handleReplyForActiveRun(db, followUp, input.message, nodes);
   }
-  const result = await dispatchInboundToFlows(input, { mainLaneOnly: true, busy });
+  const result = await mainLane();
   if (result.consumed) {
     await recordFollowUpEvidence(db, followUp, input.message, false);
     return result;
@@ -1989,7 +1992,8 @@ async function recordFollowUpEvidence(db: AdminClient, run: FlowRunRow, message:
 export async function dispatchInboundToFlows(
   input: DispatchInboundInput & { isFirstInboundMessage: boolean },
   // Internal: the follow-up path asks for what happens without it. Accounts without lanes never have a follow-up.
-  opts: { mainLaneOnly?: boolean; busy?: boolean } = {},
+  // `queued`: the message comes from the contact's queue, whose turn is already held. `rethrow`: a failure must keep it there.
+  opts: { mainLaneOnly?: boolean; busy?: boolean; queued?: boolean; rethrow?: boolean } = {},
 ): Promise<DispatchInboundResult> {
   const db = supabaseAdmin();
   // Claimed BEFORE the run is read, synchronously: two messages arriving together cannot both act on the same cursor.
@@ -1997,9 +2001,17 @@ export async function dispatchInboundToFlows(
   const release = claimContact(input.accountId, input.contactId);
   const turn = await takeContactTurn(db, input.accountId, input.contactId, localBusy);
   const busy = opts.busy ?? turn.busy; // the follow-up path already asked for the turn
+  let lanesInPlay = false;
   try {
     const { main: activeRun, followUp } = await loadActiveRunsForContact(db, input.accountId, input.contactId);
-    if (followUp && !opts.mainLaneOnly) return await dispatchBesideFollowUp(db, input, activeRun, followUp, busy);
+    lanesInPlay = Boolean(followUp);
+    if (followUp && !opts.mainLaneOnly) {
+      if (!opts.queued) {
+        const queued = await queueBehindTheTurn(db, input, activeRun, followUp, busy);
+        if (queued) return queued;
+      }
+      return await dispatchBesideFollowUp(db, input, activeRun, followUp, busy, opts);
+    }
 
     // Idempotency — only matters if there's already a run for this
     // contact. For new runs, the partial unique index catches duplicate
@@ -2078,6 +2090,7 @@ export async function dispatchInboundToFlows(
     const nodes = await loadAllNodes(db, flow.id);
     return await startNewRun(db, flow, input, nodes);
   } catch (err) {
+    if (opts.rethrow) throw err;
     console.error(
       "[flows] dispatchInboundToFlows threw:",
       err instanceof Error ? err.message : err,
@@ -2086,7 +2099,94 @@ export async function dispatchInboundToFlows(
   } finally {
     release();
     await turn.release();
+    // A follow-up pass may have queued messages while it held the contact: handle them now rather than on the next cron pass.
+    if (!opts.queued && !opts.mainLaneOnly && (lanesInPlay || lanePasses.delete(`${input.accountId}:${input.contactId}`))) {
+      await drainQueuedMessages(db, input.accountId, input.contactId);
+    }
   }
+}
+
+/** Contacts this process has just started a follow-up lane run for. */
+const lanePasses = new Set<string>();
+
+/**
+ * A message that would SEND waits its turn when another pass has the contact, or when earlier messages are still waiting. One that
+ * would only be recorded is handled at once, so a follow-up sees the reply immediately.
+ */
+async function queueBehindTheTurn(
+  db: AdminClient,
+  input: DispatchInboundInput & { isFirstInboundMessage: boolean },
+  main: FlowRunRow | null,
+  followUp: FlowRunRow,
+  busy: boolean,
+): Promise<DispatchInboundResult | null> {
+  if (!busy && !(await hasQueuedMessages(db, input.accountId, input.contactId))) return null;
+  const wamid = input.message.meta_message_id;
+  if (await isDuplicateInbound(db, input.accountId, input.contactId, wamid)) return null;
+
+  const questionOf = async (run: FlowRunRow) => {
+    const node = (await loadAllNodes(db, currentFlowIdOf(run))).get(run.current_node_key ?? "");
+    return !run.wait_until && node && ["send_buttons", "send_list", "collect_input"].includes(node.node_type) ? node : null;
+  };
+  const followUpQuestion = await questionOf(followUp);
+  const tapsFollowUp = Boolean(followUpQuestion && input.message.kind === "interactive_reply" && matchReplyId(followUpQuestion, input.message.reply_id));
+  const entry = tapsFollowUp ? null : await findEntryFlow(db, input.accountId, input.message, input.isFirstInboundMessage, input.restrictToFlowIds, await keywordAutomationsPaused(db, input));
+  const wouldSend = tapsFollowUp || Boolean(entry)
+    || (main ? !main.wait_until : Boolean(followUpQuestion) || input.message.kind === "interactive_reply");
+  if (!wouldSend) return null;
+
+  const mainAnswered = main && !tapsFollowUp && (await questionOf(main)) ? main : null;
+  const answers = tapsFollowUp ? followUp : mainAnswered ?? (!main ? (followUpQuestion ? followUp : null) : null);
+  // Which flow will actually take it: the question it answers, or the one it starts when nothing else is active.
+  const taker = mainAnswered ? currentFlowIdOf(mainAnswered) : !main && entry ? entry.id : null;
+  const lanes = taker ? await followUpConfig(db, input.accountId) : null;
+  const servesDestination = Boolean(taker && lanes && isDestinationFlow((await loadAllNodes(db, taker)).values(), lanes));
+  const stored = await enqueueMessage(db, {
+    account_id: input.accountId, contact_id: input.contactId, message_wamid: wamid, input,
+    answers_run_id: answers?.id ?? null, answers_node_key: answers?.current_node_key ?? null, serves_destination: servesDestination,
+  });
+  return stored ? { consumed: true, flow_run_id: (main ?? followUp).id, outcome: "queued" } : null;
+}
+
+async function handleQueuedMessage(db: AdminClient, queued: QueuedMessage): Promise<void> {
+  const input = queued.input as DispatchInboundInput & { isFirstInboundMessage: boolean };
+  // Started before by a process that died: if anything was recorded for it, the run it touched is recovery's to judge. Never replayed.
+  if (queued.attempts > 1) {
+    const { data: runs, error } = await db.from("flow_runs").select("id").eq("account_id", queued.account_id).eq("contact_id", queued.contact_id);
+    if (error) throw new Error("queued_evidence_unavailable");
+    const ids = (runs as Array<{ id: string }> | null ?? []).map((r) => r.id);
+    if (ids.length) {
+      const { count, error: eventError } = await db.from("flow_run_events").select("id", { count: "exact", head: true }).in("flow_run_id", ids).filter("payload->>meta_message_id", "eq", queued.message_wamid);
+      if (eventError) throw new Error("queued_evidence_unavailable");
+      if (count) return;
+    }
+  }
+  // It was sent while that question was on screen and the run has since moved on by itself: it answers nothing now.
+  if (queued.answers_run_id) {
+    const { data } = await db.from("flow_runs").select("status, current_node_key").eq("id", queued.answers_run_id).maybeSingle();
+    const run = data as { status?: string; current_node_key?: string | null } | null;
+    if (run?.status === "active" && run.current_node_key !== queued.answers_node_key) {
+      await logEvent(db, queued.answers_run_id, "reply_received", queued.answers_node_key, { meta_message_id: queued.message_wamid, reply_kind: input.message.kind, ignored_while_sending: true });
+      return;
+    }
+  }
+  await dispatchInboundToFlows(input, { queued: true, busy: false, rethrow: true });
+}
+
+function drainQueuedMessages(db: AdminClient, accountId: string, contactId: string): Promise<number> {
+  return drainContactQueue(db, accountId, contactId, (queued) => handleQueuedMessage(db, queued)).catch((err) => {
+    console.error("[flows] queue drain failed:", err instanceof Error ? err.message : "error");
+    return 0;
+  });
+}
+
+/** Backstop for the cron: queues left by a process that died or by a walker that does not drain (manual start, recovery). */
+export async function drainDueFlowInbound(limit = 25): Promise<{ contacts: number; handled: number }> {
+  const db = supabaseAdmin();
+  const contacts = await contactsWithQueuedMessages(db, limit);
+  let handled = 0;
+  for (const c of contacts) handled += await drainQueuedMessages(db, c.accountId, c.contactId);
+  return { contacts: contacts.length, handled };
 }
 
 async function handleReplyForActiveRun(
@@ -2318,6 +2418,7 @@ async function assignFollowUpLane(
   nodes: Map<string, FlowNodeRow>,
 ): Promise<{ lane?: "follow_up" | "follow_up_pending"; kept?: boolean }> {
   if (lanes.mode !== "on" || !isProductFlow(nodes.values(), lanes)) return {};
+  lanePasses.add(`${flow.account_id}:${contactId}`);
   const { followUp } = await loadActiveRunsForContact(db, flow.account_id, contactId);
   if (!followUp) return { lane: "follow_up" };
   const current = await loadAllNodes(db, followUp.flow_id);
@@ -2889,13 +2990,16 @@ async function resumeOneWait(
     return "lost";
   }
   try {
-    if (run.conversation_id && (await followUpConfig(db, run.account_id)) && laneOf(run) !== "main" && (await hasFreshCustomerMessage(db, run.conversation_id))) {
+    const lanes = run.conversation_id ? await followUpConfig(db, run.account_id) : null;
+    // The customer goes first: a message still waiting for its turn is handled before any timer of this contact.
+    if (lanes && ((await hasQueuedMessages(db, run.account_id, run.contact_id!)) || (laneOf(run) !== "main" && (await hasFreshCustomerMessage(db, run.conversation_id!))))) {
       await db.from("flow_runs").update({ wait_claim_token: null, wait_claimed_at: null }).eq("id", run.id).eq("account_id", run.account_id).eq("wait_claim_token", claim.claim_token);
       return "lost";
     }
     return await consumeAndAdvance(db, run, claim, next, nodes);
   } finally {
     await turn?.release();
+    if (run.contact_id && laneOf(run) !== "main") await drainQueuedMessages(db, run.account_id, run.contact_id);
   }
 }
 

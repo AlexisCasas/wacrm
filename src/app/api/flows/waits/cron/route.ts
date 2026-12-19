@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { schedulerAccountIds } from '@/lib/flows/execution-gates'
-import { resumeDueFlowWaits, serveDueDeferredDestinations } from '@/lib/flows/engine'
+import { drainDueFlowInbound, resumeDueFlowWaits, serveDueDeferredDestinations } from '@/lib/flows/engine'
 
 /**
  * Resume durable waits whose time has come (flow_runs.wait_until, migration 069).
@@ -31,6 +31,13 @@ export async function GET(request: Request) {
     await serveDueDeferredDestinations()
   } catch (err) {
     console.error('[flows-waits-cron] deferred destinations failed:', err instanceof Error ? err.message : err)
+  }
+
+  // Messages still waiting for a contact's turn. Also independent of durable waits.
+  try {
+    await drainDueFlowInbound()
+  } catch (err) {
+    console.error('[flows-waits-cron] queued messages failed:', err instanceof Error ? err.message : err)
   }
 
   let accountIds: string[]

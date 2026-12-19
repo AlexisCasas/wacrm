@@ -157,7 +157,8 @@ describe("a destination answer and «replied»", () => {
     world([product("taladro", "Taladro")]);
     await productThen(() => say("cusco", "wamid.cusco"));
     expect(uses()).toEqual(["wamid.cusco"]);
-    expect(h.sent).toEqual(["info Taladro", "Agencias de Cusco", "reminder Taladro"]);
+    // Sent after the running pass, never in the middle of it; the reminder was decided while the answer was still waiting.
+    expect(h.sent).toEqual(["info Taladro", "reminder Taladro", "Agencias de Cusco"]);
   });
   it("any other reply still silences it, including one that starts a flow that is not a destination", async () => {
     for (const body of ["lo quiero", "gracias"]) {
@@ -209,5 +210,49 @@ describe("«Detener seguimiento» and confirmed orders", () => {
     const { stopFollowUp } = await import("./lanes-behaviour");
     expect(await stopFollowUp(h.db.client as never, ACCOUNT, "contact")).toBe(1);
     expect(h.db.table("flow_runs").find((r) => r.id === "main-run")!.status).toBe("active");
+  });
+});
+
+describe("messages that arrive while another pass is sending", () => {
+  const queue = () => h.db.table("flow_inbound_queue");
+  it("is sent after the pass, not in the middle of it", async () => {
+    world([product("taladro", "Taladro")]);
+    let during: string[] = [];
+    let outcome: unknown;
+    await productThen(async () => { outcome = (await say("gracias")).outcome; during = [...h.sent]; expect(queue()).toHaveLength(1); });
+    expect(outcome).toBe("queued");
+    expect(during).toEqual(["info Taladro"]);
+    expect(h.sent).toEqual(["info Taladro", "De nada"]);
+    expect(queue()).toHaveLength(0);
+  });
+  it("keeps arrival order and handles a redelivery once", async () => {
+    world([product("taladro", "Taladro")]);
+    await productThen(async () => { await say("cusco", "wamid.a"); await say("gracias", "wamid.b"); await say("cusco", "wamid.a"); });
+    expect(h.sent.filter((s) => s !== "reminder Taladro").slice(1)).toEqual(["Agencias de Cusco", "De nada"]);
+    expect(h.sent.filter((s) => s === "Agencias de Cusco")).toHaveLength(1);
+    expect(queue()).toHaveLength(0);
+  });
+  it("a message that starts nothing is not queued: the running pass sees the reply at once", async () => {
+    world([product("taladro", "Taladro")]);
+    await productThen(async () => { await say("lo quiero"); expect(queue()).toHaveLength(0); });
+    expect(h.sent).toEqual(["info Taladro"]);
+  });
+  it("a message that keeps failing is kept for review, never dropped", async () => {
+    world([parkedProduct("taladro", "Taladro")]);
+    await say("taladro");
+    queue().push({ account_id: ACCOUNT, contact_id: "contact", message_wamid: "wamid.bad", input: { message: { kind: "text", text: "x", meta_message_id: "wamid.bad" } }, attempts: 5, state: "pending", serves_destination: false });
+    const { drainDueFlowInbound } = await import("./engine");
+    await drainDueFlowInbound();
+    expect(queue()[0]).toMatchObject({ message_wamid: "wamid.bad", state: "review" });
+  });
+  it("left over by a process that died after starting it: not replayed", async () => {
+    world([parkedProduct("taladro", "Taladro")]);
+    await say("taladro", "wamid.started");
+    const sent = h.sent.length;
+    queue().push({ account_id: ACCOUNT, contact_id: "contact", message_wamid: "wamid.started", input: { accountId: ACCOUNT, userId: "user", contactId: "contact", conversationId: CONV, isFirstInboundMessage: false, message: { kind: "text", text: "taladro", meta_message_id: "wamid.started" } }, answers_run_id: null, answers_node_key: null, attempts: 1, state: "pending", serves_destination: false });
+    const { drainDueFlowInbound } = await import("./engine");
+    expect(await drainDueFlowInbound()).toEqual({ contacts: 1, handled: 1 });
+    expect(h.sent).toHaveLength(sent);
+    expect(queue()).toHaveLength(0);
   });
 });

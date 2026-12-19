@@ -16,7 +16,7 @@ const WORKER = process.env.QA_WORKER ? JSON.parse(process.env.QA_WORKER) as Job 
 vi.setConfig({ testTimeout: 180_000, hookTimeout: 60_000 })
 
 interface Job {
-  action: 'dispatch' | 'recover' | 'resume'
+  action: 'dispatch' | 'recover' | 'resume' | 'drain'
   account: string; user: string; contact: string; conversation: string; text?: string; reply?: string
   /** Block inside this send (1-based, counted per contact) until the gate row exists. */
   holdAt?: number
@@ -34,8 +34,8 @@ async function record(body: string) {
   const job = WORKER!
   await psql(`insert into public.qa_sends (contact_id, body, pid) values (${q(job.contact)}, ${q(body)}, ${process.pid})`)
   const n = Number(await psql(`select count(*) from public.qa_sends where contact_id=${q(job.contact)}`))
-  if (job.dieAt === n) process.kill(process.pid, 'SIGKILL')
   if (job.holdAt === n) while (!Number(await psql(`select count(*) from public.qa_gate where contact_id=${q(job.contact)}`))) await new Promise((r) => setTimeout(r, 200))
+  if (job.dieAt === n) process.kill(process.pid, 'SIGKILL')
   return { whatsapp_message_id: `wamid.sim.${job.contact}.${n}` }
 }
 vi.mock('./meta-send', () => ({
@@ -68,6 +68,7 @@ async function work(job: Job) {
   if (job.dieAfterMs) setTimeout(() => process.kill(process.pid, 'SIGKILL'), job.dieAfterMs)
   if (job.action === 'recover') return engine.recoverStrandedRuns({ accountIds: [job.account], mode: 'active' })
   if (job.action === 'resume') return engine.resumeDueFlowWaits({ accountIds: [job.account] })
+  if (job.action === 'drain') return engine.drainDueFlowInbound()
   return engine.dispatchInboundToFlows({
     accountId: job.account, userId: job.user, contactId: job.contact, conversationId: job.conversation, isFirstInboundMessage: false,
     message: job.reply ? { kind: 'interactive_reply', reply_id: job.reply, reply_title: job.reply, meta_message_id: `wamid.in.${randomUUID()}` } : { kind: 'text', text: job.text!, meta_message_id: `wamid.in.${randomUUID()}` },
@@ -203,5 +204,76 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('one contact, several pr
   it('only the service role can use the turn', async () => {
     const granted = await psql(`select has_table_privilege('authenticated','public.flow_contact_turns','select')::text || has_function_privilege('authenticated','public.flow_turn_acquire(uuid,uuid,uuid,integer)','execute')::text || has_function_privilege('anon','public.flow_turn_release(uuid,uuid,uuid)','execute')::text`)
     expect(granted).toBe('falsefalsefalse')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------- lanes
+describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, several processes', () => {
+  const PRODUCT = randomUUID(); const DEST = randomUUID()
+  beforeAll(async () => {
+    account = await psql(`select account_id from public.profiles where user_id='${UA}'`)
+    await psql(`create table if not exists public.qa_sends (id serial, contact_id uuid, body text, pid int); create table if not exists public.qa_gate (contact_id uuid)`)
+    await psql(`insert into public.custom_fields (id,user_id,account_id,field_name) values ('${PRODUCT}','${UA}','${account}','qa producto'), ('${DEST}','${UA}','${account}','qa destino')`)
+    await psql(`insert into public.account_flow_followup_settings (account_id, mode, product_field_id, destination_field_id) values ('${account}','on','${PRODUCT}','${DEST}')`)
+    // Only in this disposable database: the global index stays in production until a later migration, so lanes cannot run there.
+    await psql(`drop index if exists public.idx_one_active_run_per_contact`)
+  })
+
+  const set = (k: string, field: string, next: string): N => ({ k, t: 'set_contact_field', c: { field: `custom:${field}`, value: 'x', next_node_key: next } })
+  const product = [start_('mark'), set('mark', PRODUCT, 'p1'), message('p1', 'P1', 'p2'), message('p2', 'P2', 'end'), end]
+  const destination = [start_('mark'), set('mark', DEST, 'd'), message('d', 'DEST', 'end'), end]
+  async function twoFlows() {
+    const p = await scenario(product)
+    const d = await scenario(destination) // its own contact is unused; only the keyword matters
+    return { job: p.job, product: p.keyword, destination: d.keyword }
+  }
+  const queued = (contact: string) => psql(`select count(*) from public.flow_inbound_queue where contact_id='${contact}'`)
+
+  it('a destination asked for in another process while the product is sending goes out afterwards, once', async () => {
+    const s = await twoFlows()
+    const first = start({ ...s.job, action: 'dispatch', text: s.product, holdAt: 1 })
+    await until(async () => (await sends(s.job.contact)).length === 1)
+    expect(await start({ ...s.job, action: 'dispatch', text: s.destination })).toMatchObject({ outcome: 'queued', consumed: true })
+    expect(await sends(s.job.contact)).toEqual(['P1'])
+    expect(await queued(s.job.contact)).toBe('1')
+    await open(s.job.contact)
+    await first
+    expect(await sends(s.job.contact)).toEqual(['P1', 'P2', 'DEST'])
+    expect(await queued(s.job.contact)).toBe('0')
+    expect(await psql(`select count(*) from public.flow_inbound_uses where contact_id='${s.job.contact}'`)).toBe('1')
+  })
+
+  it('the holder dies with a message waiting: the cron of another process sends it, once', async () => {
+    const s = await twoFlows()
+    const first = start({ ...s.job, action: 'dispatch', text: s.product, holdAt: 1, dieAt: 1 })
+    await until(async () => (await sends(s.job.contact)).length === 1)
+    expect(await start({ ...s.job, action: 'dispatch', text: s.destination })).toMatchObject({ outcome: 'queued' })
+    await open(s.job.contact)
+    expect(await first).toBeNull()
+    expect(await start({ ...s.job, action: 'drain' })).toMatchObject({ handled: 0 }) // the dead holder's lease still runs
+    await expire(s.job.contact)
+    expect(await start({ ...s.job, action: 'drain' })).toMatchObject({ handled: 1 })
+    expect(await start({ ...s.job, action: 'drain' })).toMatchObject({ contacts: 0, handled: 0 })
+    expect(await sends(s.job.contact)).toEqual(['P1', 'DEST'])
+  })
+
+  it('dies while sending a queued message, after Meta accepted it: it is not sent again', async () => {
+    const s = await twoFlows()
+    const first = start({ ...s.job, action: 'dispatch', text: s.product, holdAt: 1, dieAt: 1 })
+    await until(async () => (await sends(s.job.contact)).length === 1)
+    await start({ ...s.job, action: 'dispatch', text: s.destination })
+    await open(s.job.contact)
+    await first
+    await expire(s.job.contact)
+    expect(await start({ ...s.job, action: 'drain', dieAt: 2 })).toBeNull()
+    expect(await queued(s.job.contact)).toBe('1')
+    await expire(s.job.contact)
+    expect(await start({ ...s.job, action: 'drain' })).toMatchObject({ handled: 1 })
+    expect(await sends(s.job.contact)).toEqual(['P1', 'DEST'])
+    expect(await queued(s.job.contact)).toBe('0')
+  })
+
+  it('only the service role can read the queue', async () => {
+    expect(await psql(`select has_table_privilege('authenticated','public.flow_inbound_queue','select')::text || has_table_privilege('anon','public.flow_inbound_queue','insert')::text`)).toBe('falsefalse')
   })
 })

@@ -61,6 +61,9 @@ export async function repliesAboutTheProduct(db: SupabaseClient, accountId: stri
   const { data, error } = await db.from("flow_inbound_uses").select("message_wamid").eq("account_id", accountId).eq("use", "destination").in("message_wamid", wamids);
   if (error) return replies;
   const used = new Set((data as Array<{ message_wamid: string }> | null ?? []).map((u) => u.message_wamid));
+  // Still waiting for the contact's turn, on its way to a destination flow. A read error keeps them.
+  const waiting = await db.from("flow_inbound_queue").select("message_wamid").eq("account_id", accountId).eq("serves_destination", true).in("message_wamid", wamids);
+  for (const row of (waiting.error ? [] : waiting.data as Array<{ message_wamid: string }> | null) ?? []) used.add(row.message_wamid);
   return replies.filter((r) => !r.message_id || !used.has(r.message_id));
 }
 

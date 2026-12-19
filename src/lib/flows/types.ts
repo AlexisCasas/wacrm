@@ -574,6 +574,8 @@ export interface DispatchInboundResult {
     | "fallback_fired"
     | "duplicate_inbound_ignored"
     | "waiting"
+    /** Follow-up lanes: the message waits for the contact's turn and is handled afterwards. */
+    | "queued"
     /** ROS-09A: a destination asked for during a product flow was recorded to be served afterwards. */
     | "destination_deferred"
     | "no_match";
