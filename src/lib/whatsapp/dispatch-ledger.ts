@@ -79,6 +79,10 @@ export interface LedgerRun {
   readonly flowConsumed: boolean | null
 }
 
+/** The claim lasts 180 s. While a step runs it is renewed this often, at most this many times: a step that hangs forever still expires. */
+export const LEDGER_HEARTBEAT_MS = 60_000
+export const LEDGER_HEARTBEAT_MAX = 15
+
 /** A runner for a successfully claimed ledger row. Every transition is fenced by the claim token. */
 export function ledgerRun(db: SupabaseClient, accountId: string, wamid: string, claim: LedgerClaim, contactId: string): LedgerRun {
   const token = claim.token as string
@@ -107,7 +111,19 @@ export function ledgerRun(db: SupabaseClient, accountId: string, wamid: string, 
         state = 'pending'
       }
       await mark(name, 'started')
-      const value = await fn()
+      // A long Flow pass outlives the 180 s claim. Without renewal a retry of the same message takes the row over, parks it for
+      // reconciliation and this worker then fails to record a step that succeeded. Re-marking `started` renews the claim.
+      let beats = 0
+      const heartbeat = setInterval(() => {
+        if (++beats >= LEDGER_HEARTBEAT_MAX) clearInterval(heartbeat)
+        void mark(name, 'started').catch(() => console.warn('[dispatch-ledger] claim renewal failed', { step: name }))
+      }, LEDGER_HEARTBEAT_MS)
+      let value: Awaited<ReturnType<typeof fn>>
+      try {
+        value = await fn()
+      } finally {
+        clearInterval(heartbeat)
+      }
       const consumed = opts?.consumedOf ? opts.consumedOf(value) : undefined
       if (consumed !== undefined) flowConsumed = consumed
       await mark(name, 'done', consumed)

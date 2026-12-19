@@ -44,6 +44,7 @@ import {
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { createPassGuard, type PassVerdict } from "./pass-guard";
+import { claimContact, isContactBusy } from "./pass-registry";
 import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
@@ -1133,7 +1134,25 @@ async function leaveSubflow(
 // new current_node_key before returning.
 // ============================================================
 
+/** Node types whose execution puts something in front of the customer (or hands them over). */
+const SENDING_NODES = new Set<string>(["send_message", "send_media", "send_product_audios", "collect_input", "send_buttons", "send_list", "handoff"]);
+
+/** Every pass, whoever starts it (webhook, scheduler, manual start, recovery), marks its contact busy while it runs. */
 async function advanceFromNodeKey(
+  db: AdminClient,
+  run: FlowRunRow,
+  startNodeKey: string,
+  initialNodes: Map<string, FlowNodeRow>,
+): Promise<{ outcome: "advanced" | "completed" | "handed_off" }> {
+  const release = claimContact(run.account_id, run.contact_id!);
+  try {
+    return await advancePass(db, run, startNodeKey, initialNodes);
+  } finally {
+    release();
+  }
+}
+
+async function advancePass(
   db: AdminClient,
   run: FlowRunRow,
   startNodeKey: string,
@@ -1162,7 +1181,7 @@ async function advanceFromNodeKey(
       await endRun(db, run.id, "failed", "node_not_found");
       return { outcome: "completed" };
     }
-    const verdict = guard.visit(node.node_key);
+    const verdict = guard.visit(currentFlowIdOf(run), node.node_key, SENDING_NODES.has(node.node_type));
     if (verdict !== "ok") {
       stoppedBy = verdict;
       break;
@@ -1570,7 +1589,7 @@ async function advanceFromNodeKey(
       const call = await enterSubflow(db, run, node);
       if (call.kind === "ended") return { outcome: "completed" };
       nodes = call.nodes; referenceKeys = referencedSendKeys(nodes.values()); currentKey = call.entryNodeKey;
-      guard.enterSubflow();
+      guard.enterSubflow(node.node_key);
       continue;
     }
     if (node.node_type === "end") {
@@ -1905,6 +1924,9 @@ export async function dispatchInboundToFlows(
   input: DispatchInboundInput & { isFirstInboundMessage: boolean },
 ): Promise<DispatchInboundResult> {
   const db = supabaseAdmin();
+  // Claimed BEFORE the run is read, synchronously: two messages arriving together cannot both act on the same cursor.
+  const busy = isContactBusy(input.accountId, input.contactId);
+  const release = claimContact(input.accountId, input.contactId);
   try {
     const activeRun = await loadActiveRunForContact(
       db,
@@ -1954,7 +1976,17 @@ export async function dispatchInboundToFlows(
       }
       const deferred = await tryDeferDestination(db, activeRun, input, nodes);
       if (deferred) return deferred;
-      return handleReplyForActiveRun(db, activeRun, input.message, nodes);
+      // Another call is sending for this contact and the cursor on record is still the question it came from: answering from it would send
+      // the question or the whole branch again. Keep the evidence, act on nothing. (Any other cursor re-sends nothing: unchanged.)
+      const staleQuestion = ["send_buttons", "send_list", "collect_input"].includes(nodes.get(activeRun.current_node_key ?? "")?.node_type ?? "");
+      if (busy && !activeRun.wait_until && staleQuestion) {
+        await logEvent(db, activeRun.id, "reply_received", activeRun.current_node_key, {
+          meta_message_id: input.message.meta_message_id, reply_kind: input.message.kind, ignored_while_sending: true,
+        });
+        const policy = resolveFallbackPolicy((await loadFlow(db, activeRun.flow_id))?.fallback_policy);
+        return { consumed: policy.on_unknown_reply !== "ignore", flow_run_id: activeRun.id, outcome: "waiting" };
+      }
+      return await handleReplyForActiveRun(db, activeRun, input.message, nodes);
     }
 
     // No active run → look for a flow whose entry trigger matches.
@@ -1971,13 +2003,15 @@ export async function dispatchInboundToFlows(
       return (await tryRecoverLateReply(db, input)) ?? { consumed: false, outcome: "no_match" };
     }
     const nodes = await loadAllNodes(db, flow.id);
-    return startNewRun(db, flow, input, nodes);
+    return await startNewRun(db, flow, input, nodes);
   } catch (err) {
     console.error(
       "[flows] dispatchInboundToFlows threw:",
       err instanceof Error ? err.message : err,
     );
     return { consumed: false, outcome: "no_match" };
+  } finally {
+    release();
   }
 }
 

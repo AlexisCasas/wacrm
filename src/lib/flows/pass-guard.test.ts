@@ -1,45 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { createPassGuard, MAX_STEPS_PER_PASS } from "./pass-guard";
+import { createPassGuard, MAX_STEPS_PER_PASS, MAX_VISITS_PER_NODE } from "./pass-guard";
 
 describe("pass guard", () => {
-  it("lets a long sequence of different nodes through, well past the old cap of 64", () => {
+  it("lets a node that sends nothing be revisited a bounded number of times", () => {
     const guard = createPassGuard();
-    for (let i = 0; i < 200; i += 1) expect(guard.visit(`n${i}`)).toBe("ok");
+    for (let i = 0; i < MAX_VISITS_PER_NODE; i += 1) expect(guard.visit("f", "cond", false)).toBe("ok");
+    expect(guard.visit("f", "cond", false)).toBe("revisit_limit");
   });
-  it("stops at the first node entered twice in the same frame", () => {
+  it("never lets a sending node run twice", () => {
     const guard = createPassGuard();
-    expect(guard.visit("a")).toBe("ok");
-    expect(guard.visit("b")).toBe("ok");
-    expect(guard.visit("a")).toBe("cycle");
+    expect(guard.visit("f", "say", true)).toBe("ok");
+    expect(guard.visit("f", "say", true)).toBe("repeated_send");
   });
-  it("treats a subflow as another graph, and the same subflow called twice in a row is not a loop", () => {
+  it("tells call sites apart, and the same call site is the same place", () => {
     const guard = createPassGuard();
-    for (const call of ["call_1", "call_2"]) {
-      expect(guard.visit(call)).toBe("ok");
-      guard.enterSubflow();
-      expect(guard.visit("start")).toBe("ok");
-      expect(guard.visit("end")).toBe("ok");
+    for (const [site, want] of [["one", "ok"], ["two", "ok"], ["one", "repeated_send"]]) {
+      guard.enterSubflow(site);
+      expect(guard.visit("sub", "say", true)).toBe(want);
       guard.leaveSubflow();
     }
   });
-  it("still sees a caller that loops back onto its own call node", () => {
+  it("tolerates returning from a subflow the pass started in", () => {
     const guard = createPassGuard();
-    expect(guard.visit("call")).toBe("ok");
-    guard.enterSubflow();
-    expect(guard.visit("call")).toBe("ok"); // same key in the callee is another node
     guard.leaveSubflow();
-    expect(guard.visit("call")).toBe("cycle");
-  });
-  it("works for a pass that started inside a subflow and returns to a caller it never recorded", () => {
-    const guard = createPassGuard();
-    expect(guard.visit("resume_here")).toBe("ok");
-    guard.leaveSubflow();
-    expect(guard.visit("resume_here")).toBe("ok");
-    expect(guard.visit("resume_here")).toBe("cycle");
+    expect(guard.visit("f", "say", true)).toBe("ok");
   });
   it("has a ceiling as a backstop", () => {
     const guard = createPassGuard();
-    for (let i = 0; i < MAX_STEPS_PER_PASS; i += 1) expect(guard.visit(`n${i}`)).toBe("ok");
-    expect(guard.visit("one_more")).toBe("step_limit");
+    for (let i = 0; i < MAX_STEPS_PER_PASS; i += 1) expect(guard.visit("f", `n${i}`, true)).toBe("ok");
+    expect(guard.visit("f", "one_more", true)).toBe("step_limit");
   });
 });
