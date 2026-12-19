@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "scope": "order-sheet-snapshot-only",
+  "migrations": [
+    { "version": "20270208000000", "file": "20270208000000_order_sheet_snapshots.sql", "sha256": "3e989b6bbed4cfd439c3fb8e6f132bda5a3b009ccd7fdca2ac107318ef9724e7" }
+  ]
+}

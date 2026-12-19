@@ -14,6 +14,7 @@ docker exec $PFX-pg psql -U supabase_admin -d postgres -qc "CREATE DATABASE wacr
 docker exec -i $PFX-pg pg_restore -s -U supabase_admin -d wacrm --no-owner < "$WACRM_SCHEMA_DUMP" 2>/dev/null || true
 docker exec $PFX-pg psql -U supabase_admin -d wacrm -Atc "select to_regclass('public.order_confirmation_items') is not null" | grep -q t || { echo "schema dump lacks the orders tables"; exit 1; }
 docker exec -i $PFX-pg psql -U supabase_admin -d wacrm -v ON_ERROR_STOP=1 -q < "$REPO/supabase/migrations/20261109000000_order_sheet_exports.sql"
+docker exec -i $PFX-pg psql -U supabase_admin -d wacrm -v ON_ERROR_STOP=1 -q < "$REPO/supabase/migrations/20270208000000_order_sheet_snapshots.sql"
 docker exec $PFX-pg psql -U supabase_admin -d wacrm -qc "GRANT USAGE ON SCHEMA public TO service_role" -c "NOTIFY pgrst, 'reload schema'"
 node -e '
 const c=require("crypto"),fs=require("fs");const secret=c.randomBytes(24).toString("hex");const b=o=>Buffer.from(JSON.stringify(o)).toString("base64url");
