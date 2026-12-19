@@ -105,6 +105,17 @@ jobs:
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270207000000_flow_duplicate_atomic.sql
           psql "$url" -X -At -c "select to_regprocedure('public.duplicate_flow_atomic(uuid,uuid,uuid)') is not null" | grep -qx t
 
+      - name: Verify FLOW-LANES-01 (one active run per contact is unchanged, lane switch, rollback, reapply)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/flow-lanes-01-test.sql 2>&1 | tee flow-lanes-01-sql.log
+          grep -q 'FLOW_LANES_01_SQL: ALL PASS' flow-lanes-01-sql.log
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/release/flow-lanes-01-rollback.sql
+          psql "$url" -X -At -c "select count(*) from information_schema.columns where table_name='flow_runs' and column_name='lane'" | grep -qx 0
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270209000000_flow_run_lanes_foundation.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/flow-lanes-01-test.sql
+
       - name: Verify F3-01B stays OFF and test all five rules (psql, runner-only)
         shell: bash
         run: |
