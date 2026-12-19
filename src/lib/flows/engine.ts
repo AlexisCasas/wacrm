@@ -45,6 +45,7 @@ import {
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { createPassGuard, type PassVerdict } from "./pass-guard";
 import { claimContact, isContactBusy } from "./pass-registry";
+import { takeContactTurn, type ContactTurn } from "./contact-turn";
 import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
@@ -1145,10 +1146,12 @@ async function advanceFromNodeKey(
   initialNodes: Map<string, FlowNodeRow>,
 ): Promise<{ outcome: "advanced" | "completed" | "handed_off" }> {
   const release = claimContact(run.account_id, run.contact_id!);
+  const turn = await takeContactTurn(db, run.account_id, run.contact_id!, false);
   try {
-    return await advancePass(db, run, startNodeKey, initialNodes);
+    return await advancePass(db, run, startNodeKey, initialNodes, turn);
   } finally {
     release();
+    await turn.release();
   }
 }
 
@@ -1157,6 +1160,7 @@ async function advancePass(
   run: FlowRunRow,
   startNodeKey: string,
   initialNodes: Map<string, FlowNodeRow>,
+  turn: ContactTurn,
 ): Promise<{ outcome: "advanced" | "completed" | "handed_off" }> {
   let currentKey: string | null = startNodeKey;
   // The graph the run is walking. It changes when the run enters a subflow or returns from one (execute_flow / end).
@@ -1185,6 +1189,11 @@ async function advancePass(
     if (verdict !== "ok") {
       stoppedBy = verdict;
       break;
+    }
+    // Fence: a pass that stalled past its lease and lost the contact to somebody else sends nothing more.
+    if (SENDING_NODES.has(node.node_type) && !(await turn.stillMine())) {
+      await logEvent(db, run.id, "error", node.node_key, { reason: "turn_lost" });
+      return { outcome: "advanced" };
     }
     await logEvent(db, run.id, "node_entered", node.node_key, {
       node_type: node.node_type,
@@ -1925,8 +1934,10 @@ export async function dispatchInboundToFlows(
 ): Promise<DispatchInboundResult> {
   const db = supabaseAdmin();
   // Claimed BEFORE the run is read, synchronously: two messages arriving together cannot both act on the same cursor.
-  const busy = isContactBusy(input.accountId, input.contactId);
+  const localBusy = isContactBusy(input.accountId, input.contactId);
   const release = claimContact(input.accountId, input.contactId);
+  const turn = await takeContactTurn(db, input.accountId, input.contactId, localBusy);
+  const busy = turn.busy;
   try {
     const activeRun = await loadActiveRunForContact(
       db,
@@ -2012,6 +2023,7 @@ export async function dispatchInboundToFlows(
     return { consumed: false, outcome: "no_match" };
   } finally {
     release();
+    await turn.release();
   }
 }
 
@@ -2762,6 +2774,27 @@ async function resumeOneWait(
     return "skipped";
   }
 
+  const turn = run.contact_id ? await takeContactTurn(db, run.account_id, run.contact_id, isContactBusy(run.account_id, run.contact_id)) : null;
+  if (turn?.busy) {
+    // Somebody else is walking this contact: give the claim back so the next pass retries, instead of waiting for it to expire.
+    await turn.release();
+    await db.from("flow_runs").update({ wait_claim_token: null, wait_claimed_at: null }).eq("id", run.id).eq("account_id", run.account_id).eq("wait_claim_token", claim.claim_token);
+    return "lost";
+  }
+  try {
+    return await consumeAndAdvance(db, run, claim, next, nodes);
+  } finally {
+    await turn?.release();
+  }
+}
+
+async function consumeAndAdvance(
+  db: AdminClient,
+  run: FlowRunRow,
+  claim: { claim_token: string; node_key: string; due_at: string },
+  next: string,
+  nodes: Map<string, FlowNodeRow>,
+): Promise<"resumed" | "lost" | "failed"> {
   // CONSUME: from this point the wait cannot be resumed again by anyone.
   const { data: consumed, error: consumeError } = await db.rpc("consume_flow_wait", {
     p_account_id: run.account_id,
@@ -2975,8 +3008,14 @@ export async function recoverStrandedRuns(options: { accountIds: string[]; minAg
         continue;
       }
       // A pass of this process is still walking the contact: the cursor only looks old because it is persisted on suspension.
-      if (run.contact_id && isContactBusy(run.account_id, run.contact_id)) { summary.skipped += 1; continue; }
-      const outcome = await recoverOneStrandedRun(db, run);
+      const turn = run.contact_id ? await takeContactTurn(db, run.account_id, run.contact_id, isContactBusy(run.account_id, run.contact_id)) : null;
+      let outcome: Awaited<ReturnType<typeof recoverOneStrandedRun>>;
+      try {
+        if (turn?.busy) { summary.skipped += 1; continue; }
+        outcome = await recoverOneStrandedRun(db, run);
+      } finally {
+        await turn?.release();
+      }
       summary.examined += outcome === "skipped" ? 0 : 1;
       summary[outcome] += 1;
       acted += 1;
