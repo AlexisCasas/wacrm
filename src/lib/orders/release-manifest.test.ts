@@ -26,6 +26,7 @@ const ros02 = JSON.parse(readFileSync(resolve(root, 'supabase/release/ros02-chat
 const finFix03 = JSON.parse(readFileSync(resolve(root, 'supabase/release/fin-fix-03-manifest.json'), 'utf8')) as typeof bsuidManual
 const flowDup01 = JSON.parse(readFileSync(resolve(root, 'supabase/release/flow-dup-01-manifest.json'), 'utf8')) as typeof bsuidManual
 const orderSheetSnapshot = JSON.parse(readFileSync(resolve(root, 'supabase/release/order-sheet-snapshot-manifest.json'), 'utf8')) as typeof bsuidManual
+const flowTurn01 = JSON.parse(readFileSync(resolve(root, 'supabase/release/flow-turn-01-manifest.json'), 'utf8')) as typeof bsuidManual
 const phaseThree = JSON.parse(readFileSync(resolve(root, 'supabase/release/f3-final-migration-manifest.json'), 'utf8')) as {
   migrations: Array<{ version: string; file: string; sha256: string }>
 }
@@ -81,7 +82,15 @@ describe('release migration block', () => {
       post_release_migrations?: Array<{ version: string; file: string; sha256: string }>
     }
     expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file)))
-      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file), ...phaseThree.migrations.map((m) => m.file), ...bsuidManual.migrations.map((m) => m.file), ...ros09a.migrations.map((m) => m.file), ...ros02.migrations.map((m) => m.file), ...finFix03.migrations.map((m) => m.file), ...flowDup01.migrations.map((m) => m.file), ...orderSheetSnapshot.migrations.map((m) => m.file)].sort())
+      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file), ...phaseThree.migrations.map((m) => m.file), ...bsuidManual.migrations.map((m) => m.file), ...ros09a.migrations.map((m) => m.file), ...ros02.migrations.map((m) => m.file), ...finFix03.migrations.map((m) => m.file), ...flowDup01.migrations.map((m) => m.file), ...orderSheetSnapshot.migrations.map((m) => m.file), ...flowTurn01.migrations.map((m) => m.file)].sort())
+  })
+
+  it('registers the FLOW-TURN-01 migration independently with immutable checksum', () => {
+    expect(flowTurn01.migrations.map((m) => m.file)).toEqual(['20270211000000_flow_contact_turns.sql'])
+    for (const m of flowTurn01.migrations) {
+      const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
+      expect(createHash('sha256').update(sql).digest('hex')).toBe(m.sha256)
+    }
   })
 
   it('registers the sales-snapshot migration independently with immutable checksum', () => {

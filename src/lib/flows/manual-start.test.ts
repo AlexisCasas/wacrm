@@ -174,6 +174,7 @@ vi.mock("./admin-client", () => {
     supabaseAdmin: () => ({
       from: (t: string) => builder(t),
       rpc: (_name: string, args: { p_flow_id: string }) => {
+        if (_name.startsWith("flow_turn_")) return Promise.resolve({ error: null }); // the contact turn is not what this counts
         state.execCountCalls.push(args.p_flow_id);
         return Promise.resolve({ error: null });
       },
