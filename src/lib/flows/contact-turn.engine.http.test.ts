@@ -1,0 +1,207 @@
+import { createHmac, randomUUID } from 'node:crypto'
+import { execFile, spawn } from 'node:child_process'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { createClient } from '@supabase/supabase-js'
+
+/**
+ * FLOW-TURN-01: SEPARATE operating-system processes (one vitest run each) walking the same contact against one disposable PostgreSQL 17
+ * behind PostgREST. Meta is simulated: each "send" is a row in qa_sends. What is not proven here: Meta's real latency, acceptance and
+ * delivery, and the deployed Next.js server. Skipped unless QA_REST_URL is set (qa/flow-turns/run.sh).
+ *
+ * This file is both the driver and the worker: with QA_WORKER set it performs one action and exits.
+ */
+const REST = process.env.QA_REST_URL ?? ''
+const CONTAINER = process.env.QA_PG_CONTAINER ?? ''
+const WORKER = process.env.QA_WORKER ? JSON.parse(process.env.QA_WORKER) as Job : null
+vi.setConfig({ testTimeout: 180_000, hookTimeout: 60_000 })
+
+interface Job {
+  action: 'dispatch' | 'recover' | 'resume'
+  account: string; user: string; contact: string; conversation: string; text?: string; reply?: string
+  /** Block inside this send (1-based, counted per contact) until the gate row exists. */
+  holdAt?: number
+  /** Kill this process inside this send, after "Meta" accepted it. */
+  dieAt?: number
+  /** Kill this process this many milliseconds after starting. */
+  dieAfterMs?: number
+}
+
+const psql = (sql: string) => new Promise<string>((resolve, reject) => execFile('docker', ['exec', '-i', CONTAINER, 'psql', '-U', 'supabase_admin', '-h', '/var/run/postgresql', '-d', 'postgres', '-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-c', sql], { maxBuffer: 8 << 20 }, (e, out, err) => (e ? reject(new Error(err || String(e))) : resolve(out.trim()))))
+const rows = async <T = Record<string, any>>(q: string) => JSON.parse(await psql(`select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) from (${q}) t`)) as T[] // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const q = (v: string) => `'${v.replace(/'/g, "''")}'`
+async function record(body: string) {
+  const job = WORKER!
+  await psql(`insert into public.qa_sends (contact_id, body, pid) values (${q(job.contact)}, ${q(body)}, ${process.pid})`)
+  const n = Number(await psql(`select count(*) from public.qa_sends where contact_id=${q(job.contact)}`))
+  if (job.dieAt === n) process.kill(process.pid, 'SIGKILL')
+  if (job.holdAt === n) while (!Number(await psql(`select count(*) from public.qa_gate where contact_id=${q(job.contact)}`))) await new Promise((r) => setTimeout(r, 200))
+  return { whatsapp_message_id: `wamid.sim.${job.contact}.${n}` }
+}
+vi.mock('./meta-send', () => ({
+  engineSendText: async (a: { text: string }) => record(a.text),
+  engineSendMedia: async (a: { link: string }) => record(a.link),
+  engineSendInteractiveButtons: async () => record('buttons'),
+  engineSendInteractiveList: async () => record('list'),
+}))
+vi.mock('./admin-client', () => {
+  const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+  const head = b64({ alg: 'HS256', typ: 'JWT' }); const body = b64({ role: 'service_role', iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600 })
+  const token = `${head}.${body}.${createHmac('sha256', process.env.QA_JWT_SECRET ?? '').update(`${head}.${body}`).digest('base64url')}`
+  const url = process.env.QA_REST_URL ?? ''
+  // This integration suite is skipped in ordinary CI. Do not construct the
+  // Supabase Realtime client unless the disposable QA stack is configured:
+  // Node 20 has no native WebSocket, and creating the unused client fails
+  // at import time before describe.skipIf() can skip the suite.
+  const client = url && process.env.QA_PG_CONTAINER ? createClient(url, token, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input, init) => { const u = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url; if (!u.startsWith(url)) throw new Error(`blocked: ${u}`); return fetch(u.replace('/rest/v1', ''), init) } },
+  }) : null
+  return { supabaseAdmin: () => {
+    if (!client) throw new Error('Disposable QA PostgREST/PostgreSQL not configured')
+    return client
+  } }
+})
+
+async function work(job: Job) {
+  const engine = await import('./engine')
+  if (job.dieAfterMs) setTimeout(() => process.kill(process.pid, 'SIGKILL'), job.dieAfterMs)
+  if (job.action === 'recover') return engine.recoverStrandedRuns({ accountIds: [job.account], mode: 'active' })
+  if (job.action === 'resume') return engine.resumeDueFlowWaits({ accountIds: [job.account] })
+  return engine.dispatchInboundToFlows({
+    accountId: job.account, userId: job.user, contactId: job.contact, conversationId: job.conversation, isFirstInboundMessage: false,
+    message: job.reply ? { kind: 'interactive_reply', reply_id: job.reply, reply_title: job.reply, meta_message_id: `wamid.in.${randomUUID()}` } : { kind: 'text', text: job.text!, meta_message_id: `wamid.in.${randomUUID()}` },
+  })
+}
+
+describe.skipIf(!WORKER)('flow turn worker', () => {
+  it('runs one action', async () => { console.log(`WORKER-RESULT ${JSON.stringify(await work(WORKER!))}`) })
+})
+
+// ---------------------------------------------------------------------------------------------------------------- driver
+/** Starts another process. Resolves with what it returned, or null when it died. */
+function start(job: Job, env: Record<string, string> = {}) {
+  const child = spawn('npx', ['vitest', 'run', 'src/lib/flows/contact-turn.engine.http.test.ts', '--disableConsoleIntercept'], { env: { ...process.env, ...env, QA_WORKER: JSON.stringify(job) } })
+  let out = ''
+  child.stdout.on('data', (d) => { out += d })
+  child.stderr.on('data', (d) => { out += d })
+  return new Promise<Record<string, unknown> | null>((resolve, reject) => child.on('close', (code) => {
+    const line = out.split('\n').find((l) => l.includes('WORKER-RESULT '))
+    if (line) resolve(JSON.parse(line.slice(line.indexOf('WORKER-RESULT ') + 14)))
+    else if (job.dieAt || job.dieAfterMs) resolve(null)
+    else reject(new Error(`worker ${job.action} failed (${code}): ${out.slice(-2000)}`))
+  }))
+}
+
+const UA = 'a1000000-0000-4000-8000-000000000001'
+let account = ''
+let seq = 0
+type N = { k: string; t: string; c: Record<string, unknown> }
+async function scenario(nodes: N[]) {
+  const keyword = `turn${++seq}x${Math.floor(Math.random() * 1e6)}`
+  const flow = (await psql(`insert into public.flows (user_id, account_id, name, trigger_type, trigger_config, entry_node_id) values ('${UA}','${account}',${q(keyword)},'keyword','{"keywords":["${keyword}"]}','start') returning id`)).split('\n')[0]
+  for (const n of nodes) await psql(`insert into public.flow_nodes (flow_id, node_key, node_type, config) values ('${flow}','${n.k}','${n.t}',${q(JSON.stringify(n.c))})`)
+  await psql(`select set_config('app.flow_publication','on',true); update public.flows set status='active' where id='${flow}'`)
+  const contact = randomUUID(); const conversation = randomUUID()
+  await psql(`insert into public.contacts (id,user_id,account_id,phone,name) values ('${contact}','${UA}','${account}','+1561${String(seq).padStart(7, '0')}','sim'); insert into public.conversations (id,user_id,account_id,contact_id) values ('${conversation}','${UA}','${account}','${contact}')`)
+  return { keyword, job: { account, user: UA, contact, conversation } }
+}
+const message = (k: string, body: string, next: string): N => ({ k, t: 'send_message', c: { text: body, next_node_key: next } })
+const start_ = (next: string): N => ({ k: 'start', t: 'start', c: { next_node_key: next } })
+const end: N = { k: 'end', t: 'end', c: {} }
+const asking = [start_('ask'), { k: 'ask', t: 'send_buttons', c: { text: '?', buttons: [{ reply_id: 'yes', title: 'Yes', next_node_key: 'a' }] } }, message('a', 'A', 'b'), message('b', 'B', 'end'), end]
+const straight = [start_('a'), message('a', 'A', 'b'), message('b', 'B', 'end'), end]
+const delayed = [start_('pause'), { k: 'pause', t: 'delay', c: { seconds: 20, next_node_key: 'a' } }, message('a', 'A', 'end'), end]
+
+const sends = async (contact: string) => (await rows<{ body: string }>(`select body from public.qa_sends where contact_id='${contact}' order by id`)).map((r) => r.body)
+const open = (contact: string) => psql(`insert into public.qa_gate values ('${contact}')`)
+const run = async (contact: string) => (await rows(`select id, status, end_reason from public.flow_runs where contact_id='${contact}' order by started_at desc limit 1`))[0]
+const age = (contact: string) => psql(`update public.flow_runs set last_advanced_at = clock_timestamp() - interval '10 minutes' where contact_id='${contact}' and status='active'`)
+const expire = (contact: string) => psql(`update public.flow_contact_turns set lease_until = clock_timestamp() - interval '1 second' where contact_id='${contact}'`)
+async function until(condition: () => Promise<boolean>) {
+  for (let i = 0; i < 300; i += 1) { if (await condition()) return; await new Promise((r) => setTimeout(r, 200)) }
+  throw new Error('condition never met')
+}
+
+describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('one contact, several processes', () => {
+  beforeAll(async () => {
+    account = await psql(`select account_id from public.profiles where user_id='${UA}'`)
+    await psql(`create table if not exists public.qa_sends (id serial, contact_id uuid, body text, pid int); create table if not exists public.qa_gate (contact_id uuid)`)
+  })
+
+  it('a second tap in another process while the first is still sending sends nothing twice, past several lease lengths', async () => {
+    const s = await scenario(asking)
+    await start({ ...s.job, action: 'dispatch', text: s.keyword })
+    const lease = { FLOW_TURN_LEASE_SECONDS: '3' }
+    const first = start({ ...s.job, action: 'dispatch', reply: 'yes', holdAt: 2 }, lease)
+    await until(async () => (await sends(s.job.contact)).length === 2)
+    await new Promise((r) => setTimeout(r, 8_000)) // longer than the lease: only the heartbeat keeps it
+    expect(await start({ ...s.job, action: 'dispatch', reply: 'yes' }, lease)).toMatchObject({ outcome: 'waiting' })
+    await open(s.job.contact)
+    await first
+    expect(await sends(s.job.contact)).toEqual(['buttons', 'A', 'B'])
+    expect(await run(s.job.contact)).toMatchObject({ status: 'completed' })
+    expect(await psql(`select count(*) from public.flow_contact_turns where contact_id='${s.job.contact}'`)).toBe('0')
+  })
+
+  it('recovery in another process leaves a live pass alone', async () => {
+    const s = await scenario(straight)
+    const first = start({ ...s.job, action: 'dispatch', text: s.keyword, holdAt: 1 })
+    await until(async () => (await sends(s.job.contact)).length === 1)
+    await age(s.job.contact)
+    expect(await start({ ...s.job, action: 'recover' })).toMatchObject({ skipped: 1, ambiguous: 0, resumed: 0 })
+    await open(s.job.contact)
+    await first
+    expect(await sends(s.job.contact)).toEqual(['A', 'B'])
+    expect(await run(s.job.contact)).toMatchObject({ status: 'completed' })
+  })
+
+  it('killed after Meta accepted and before the confirmation: nothing is repeated, the run is closed as unknown', async () => {
+    const s = await scenario(straight)
+    expect(await start({ ...s.job, action: 'dispatch', text: s.keyword, dieAt: 1 })).toBeNull()
+    await age(s.job.contact)
+    expect(await start({ ...s.job, action: 'recover' })).toMatchObject({ skipped: 1 }) // the dead process's lease has not expired yet
+    await expire(s.job.contact)
+    expect(await start({ ...s.job, action: 'recover' })).toMatchObject({ ambiguous: 1 })
+    expect(await sends(s.job.contact)).toEqual(['A'])
+    expect(await run(s.job.contact)).toMatchObject({ status: 'failed', end_reason: 'send_outcome_unknown' })
+  })
+
+  it('killed between two sends: the sent one is not repeated and the run is left closed for review', async () => {
+    const s = await scenario([start_('a'), message('a', 'A', 'pause'), { k: 'pause', t: 'delay', c: { seconds: 20, next_node_key: 'b' } }, message('b', 'B', 'end'), end])
+    const first = start({ ...s.job, action: 'dispatch', text: s.keyword, dieAfterMs: 9_000 })
+    await until(async () => Number(await psql(`select count(*) from public.flow_run_events e join public.flow_runs r on r.id=e.flow_run_id where r.contact_id='${s.job.contact}' and e.event_type='message_sent'`)) === 1)
+    await psql(`select pg_sleep(0.1)`)
+    expect(await first).toBeNull()
+    await age(s.job.contact); await expire(s.job.contact)
+    // The events must be newer than the aged cursor, as they are for a real run.
+    expect(await start({ ...s.job, action: 'recover' })).toMatchObject({ unsafe: 1, resumed: 0 })
+    expect(await sends(s.job.contact)).toEqual(['A'])
+    expect(await run(s.job.contact)).toMatchObject({ status: 'failed', end_reason: 'recovery_not_safe' })
+  })
+
+  it('killed before anything was sent: resumed once by another process', async () => {
+    const s = await scenario(delayed)
+    expect(await start({ ...s.job, action: 'dispatch', text: s.keyword, dieAfterMs: 8_000 })).toBeNull()
+    await age(s.job.contact); await expire(s.job.contact)
+    expect(await start({ ...s.job, action: 'recover' })).toMatchObject({ resumed: 1 })
+    expect(await sends(s.job.contact)).toEqual(['A'])
+    expect(await run(s.job.contact)).toMatchObject({ status: 'completed' })
+  })
+
+  it('a stalled process whose lease was taken over sends nothing more', async () => {
+    const s = await scenario(straight)
+    const first = start({ ...s.job, action: 'dispatch', text: s.keyword, holdAt: 1 })
+    await until(async () => (await sends(s.job.contact)).length === 1)
+    await psql(`update public.flow_contact_turns set holder = gen_random_uuid(), lease_until = clock_timestamp() + interval '1 minute' where contact_id='${s.job.contact}'`)
+    await open(s.job.contact)
+    await first
+    expect(await sends(s.job.contact)).toEqual(['A'])
+    expect(await run(s.job.contact)).toMatchObject({ status: 'active' })
+  })
+
+  it('only the service role can use the turn', async () => {
+    const granted = await psql(`select has_table_privilege('authenticated','public.flow_contact_turns','select')::text || has_function_privilege('authenticated','public.flow_turn_acquire(uuid,uuid,uuid,integer)','execute')::text || has_function_privilege('anon','public.flow_turn_release(uuid,uuid,uuid)','execute')::text`)
+    expect(granted).toBe('falsefalsefalse')
+  })
+})

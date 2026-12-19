@@ -15,6 +15,7 @@
  *   - A request is `completed` only when every audio is `sent`.
  */
 
+import { FOLLOW_UP_LANES } from "@/lib/flows/lanes-behaviour";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ContactBlockedError, isExecutionStoppedByOrder } from "@/lib/contacts/blocking";
@@ -183,6 +184,12 @@ export async function runAudioSequence(args: {
 }
 
 // ----------------------------------------------------------------------------------------------------------------- halt checks
+/** Any doubt (no column, read error) answers false, which keeps the previous behaviour: the sequence stops. */
+async function isFollowUpRun(db: SequencerDb, accountId: string, runId: string): Promise<boolean> {
+  const { data, error } = await db.from("flow_runs").select("lane").eq("id", runId).eq("account_id", accountId).maybeSingle();
+  return !error && FOLLOW_UP_LANES.includes((data as { lane?: string } | null)?.lane ?? "");
+}
+
 /** Why a sequence must stop before the next audio, or null. Fails CLOSED: if it cannot tell, it stops. */
 export function makeHaltCheck(args: {
   db: SequencerDb; accountId: string; contactId: string; conversationId: string; runId?: string | null; requestCreatedAtIso: string;
@@ -216,7 +223,8 @@ export function makeHaltCheck(args: {
     // An agent wrote in this conversation after the request was opened: a person took over.
     const { data: agent, error: agentError } = await db.from("messages").select("id").eq("conversation_id", conversationId).eq("sender_type", "agent").gte("created_at", requestCreatedAtIso).limit(1);
     if (agentError) return "halt_check_failed";
-    if ((agent as unknown[] | null)?.length) return "human_takeover";
+    // Except for a product follow-up: only «Detener seguimiento» (which closes the run, checked above) stops it.
+    if ((agent as unknown[] | null)?.length && !(runId && (await isFollowUpRun(db, accountId, runId)))) return "human_takeover";
     return null;
   };
 }

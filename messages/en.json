@@ -365,6 +365,11 @@
       "blockContactError": "Couldn't block the contact. Please try again.",
       "blockedBanner": "This contact is blocked. Unblock them to send messages again."
     },
+    "followUpStop": {
+      "label": "Stop follow-up",
+      "stopped": "Follow-up stopped",
+      "failed": "Could not stop the follow-up"
+    },
     "flowStartPicker": {
       "title": "Start Flow",
       "searchPlaceholder": "Search flows...",

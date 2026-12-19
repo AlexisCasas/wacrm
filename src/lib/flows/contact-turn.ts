@@ -1,0 +1,84 @@
+import { randomUUID } from "node:crypto";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+/**
+ * One contact, one walker. `pass-registry` covers this process synchronously; the database lease (migration 20270211000000) extends it
+ * to every process. Without the migration, or if the database cannot answer, only the in-process registry applies (the behaviour
+ * before this module): reception never becomes less available because of the turn.
+ */
+export interface ContactTurn {
+  /** Another walker (this process or another) had the contact when the turn was asked for. */
+  busy: boolean;
+  /** Asked before every send. False ONLY when this turn was held in the database and somebody else has taken it since. */
+  stillMine(): Promise<boolean>;
+  release(): Promise<void>;
+}
+
+interface Entry { count: number; holder: string; held: boolean; timer?: ReturnType<typeof setInterval> }
+interface Store { entries: Map<string, Entry>; releasing: Map<string, Promise<unknown>>; missingUntil: number }
+
+const holderOfStore = globalThis as typeof globalThis & { __flowContactTurns?: Store };
+const store = () => (holderOfStore.__flowContactTurns ??= { entries: new Map(), releasing: new Map(), missingUntil: 0 });
+
+const leaseSeconds = () => Number(process.env.FLOW_TURN_LEASE_SECONDS) || 90;
+const MISSING_CODES = new Set(["PGRST202", "42883"]);
+const MISSING_RETRY_MS = 60_000;
+
+async function call(db: SupabaseClient, fn: string, args: Record<string, unknown>): Promise<unknown> {
+  try {
+    const { data, error } = await db.rpc(fn, args);
+    if (!error) return data;
+    if (MISSING_CODES.has((error as { code?: string }).code ?? "")) store().missingUntil = Date.now() + MISSING_RETRY_MS;
+    else console.error("[flows] contact turn unavailable:", (error as { code?: string }).code ?? "error");
+  } catch {
+    console.error("[flows] contact turn unavailable: request failed");
+  }
+  return null;
+}
+
+/** `localBusy` is read by the caller from the in-process registry BEFORE claiming it, with no await in between. */
+export async function takeContactTurn(db: SupabaseClient, accountId: string, contactId: string, localBusy: boolean): Promise<ContactTurn> {
+  const s = store();
+  const key = `${accountId}:${contactId}`;
+  let entry = s.entries.get(key);
+  if (!entry) { entry = { count: 0, holder: randomUUID(), held: false }; s.entries.set(key, entry); }
+  const mine = entry;
+  mine.count += 1;
+  const ids = { p_account: accountId, p_contact: contactId, p_holder: mine.holder };
+
+  let refused = false;
+  if (Date.now() >= s.missingUntil) {
+    await s.releasing.get(key);
+    const got = await call(db, "flow_turn_acquire", { ...ids, p_seconds: leaseSeconds() });
+    if (got === false) refused = true;
+    else if (got === true) {
+      mine.held = true;
+      if (!mine.timer) {
+        mine.timer = setInterval(() => { void call(db, "flow_turn_renew", { ...ids, p_seconds: leaseSeconds() }); }, (leaseSeconds() * 1000) / 3);
+        mine.timer.unref?.();
+      }
+    }
+  }
+
+  let released = false;
+  return {
+    busy: localBusy || refused,
+    async stillMine() {
+      if (!mine.held) return true;
+      return (await call(db, "flow_turn_renew", { ...ids, p_seconds: leaseSeconds() })) !== false;
+    },
+    async release() {
+      if (released) return;
+      released = true;
+      mine.count -= 1;
+      if (mine.count > 0) return;
+      if (mine.timer) clearInterval(mine.timer);
+      s.entries.delete(key);
+      if (!mine.held) return;
+      const done = call(db, "flow_turn_release", ids);
+      s.releasing.set(key, done);
+      await done;
+      if (s.releasing.get(key) === done) s.releasing.delete(key);
+    },
+  };
+}

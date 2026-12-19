@@ -143,7 +143,9 @@
   "src/lib/whatsapp/send-message.ts": [
     "import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';",
     "    target = await resolveContactTarget(db, accountId, contact, { origin, actor });",
-    "      media_url: mediaUrl || null,"
+    "      media_url: mediaUrl || null,",
+    "    const { error: pauseErr } = await supabaseAdmin()",
+    "    const { error: pauseErr } = await supabaseAdmin()"
   ],
   "src/lib/whatsapp/template-send-builder.test.ts": [],
   "src/app/api/contacts/[id]/tags/route.ts": [],
@@ -730,11 +732,20 @@
     "    return null;",
     "  const rows = (data as FlowRunRow[] | null) ?? [];",
     "  return rows[0] ?? null;",
+    "  let query = db.from(\"messages\").select(\"id\").in(\"conversation_id\", conversationIds).eq(\"sender_type\", \"customer\").gte(\"created_at\", ref.window_start);",
+    "  const { data: replies, error: repliesError } = await query.limit(1);",
+    "  return (replies ?? []).length > 0;",
+    "  // Defensive cap — if a flow has a cycle (which the validator",
+    "  // SHOULD catch but doesn't yet in v1), we bail rather than loop.",
+    "  for (let safety = 0; safety < 64; safety += 1) {",
     "    const activeRun = await loadActiveRunForContact(",
     "      db,",
     "      input.accountId,",
     "      input.contactId,",
-    "    );"
+    "    );",
+    "      return handleReplyForActiveRun(db, activeRun, input.message, nodes);",
+    "    return startNewRun(db, flow, input, nodes);",
+    "      const outcome = await recoverOneStrandedRun(db, run);"
   ],
   "src/lib/flows/types.ts": [],
   "docs/post-fix02/admin-close-order.md": [
@@ -770,5 +781,12 @@
   "scripts/qa/orders-sheets/setup.sh": [],
   "src/lib/orders/sheets/reconcile.ts": [
     "      const p = projectOrder(o, byOrder.get(o.id) ?? [], '')"
+  ],
+  "src/lib/whatsapp/dispatch-ledger.ts": [
+    "      const value = await fn()"
+  ],
+  "src/lib/flows/manual-start.test.ts": [],
+  "src/lib/audio-guide/sequencer.ts": [
+    "    if ((agent as unknown[] | null)?.length) return \"human_takeover\";"
   ]
 }

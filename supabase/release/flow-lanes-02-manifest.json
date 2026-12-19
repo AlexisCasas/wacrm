@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "flow-lanes-02-behaviour-only",
+  "migrations": [
+    {
+      "version": "20270212000000",
+      "file": "20270212000000_flow_followup_behaviour.sql",
+      "sha256": "4bafd0385bbc57a44ad6f24942165c69f97c5796d8af0cc67990c5a3f8fd13ad"
+    }
+  ]
+}
