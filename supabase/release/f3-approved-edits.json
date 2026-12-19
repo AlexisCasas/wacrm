@@ -723,7 +723,11 @@
   "src/app/api/flows/waits/cron/route.ts": [
     "import { resumeDueFlowWaits } from '@/lib/flows/engine'"
   ],
-  "src/lib/flows/engine.ts": [],
+  "src/lib/flows/engine.ts": [
+    "  // Defensive cap — if a flow has a cycle (which the validator",
+    "  // SHOULD catch but doesn't yet in v1), we bail rather than loop.",
+    "  for (let safety = 0; safety < 64; safety += 1) {"
+  ],
   "src/lib/flows/types.ts": [],
   "docs/post-fix02/admin-close-order.md": [
     "- Botón: Inbox → panel derecho → Logística → final absoluto del contenido desplazable (`FinalizeOrderButton`, tras `InboxCarrierShipping`). Deshabilitado sin voucher validado; confirmación antes de ejecutar; oculto si el servidor responde 403/404 (Comercial).",
