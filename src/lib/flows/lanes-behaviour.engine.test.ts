@@ -1,0 +1,213 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMemoryDb, type Row } from "./test-support/memory-db";
+
+// The REAL dispatcher and runner over an in-memory database with lanes switched ON. No constraints and no transactions here: the
+// promotion function is reproduced below, and the real one is proven in supabase/ci/flow-lanes-02-test.sql. Meta is simulated.
+
+const h = vi.hoisted(() => ({ db: null as unknown as ReturnType<typeof import("./test-support/memory-db").createMemoryDb>, sent: [] as string[], failOn: "" }));
+vi.mock("./admin-client", () => ({ supabaseAdmin: () => h.db.client }));
+vi.mock("@/lib/whatsapp/recipient", () => {
+  class BsuidSendBlockedError extends Error { constructor(readonly code: string) { super(code); } }
+  class ContactRecipientUnavailableError extends Error {}
+  return { BsuidSendBlockedError, ContactRecipientUnavailableError, resolveContactTarget: vi.fn() };
+});
+vi.mock("./meta-send", () => ({
+  engineSendText: vi.fn(async (a: { text: string }) => {
+    if (a.text === h.failOn) throw new Error("simulated Meta rejection");
+    h.sent.push(a.text);
+    const wamid = `wamid.out.${randomUUID()}`;
+    h.db.table("messages").push({ id: randomUUID(), conversation_id: CONV, sender_type: "bot", message_id: wamid, created_at: new Date().toISOString() });
+    return { whatsapp_message_id: wamid };
+  }),
+  engineSendMedia: vi.fn(async () => ({ whatsapp_message_id: "wamid.media" })),
+  engineSendInteractiveButtons: vi.fn(async () => ({ whatsapp_message_id: "wamid.btn" })),
+  engineSendInteractiveList: vi.fn(async () => ({ whatsapp_message_id: "wamid.list" })),
+}));
+
+const ACCOUNT = "11111111-1111-4111-8111-111111111111";
+const CONV = "22222222-2222-4222-8222-222222222222";
+const PRODUCT = "33333333-3333-4333-8333-333333333333";
+const DEST = "44444444-4444-4444-8444-444444444444";
+
+const node = (flow: string, node_key: string, node_type: string, config: Row = {}): Row => ({ id: `${flow}:${node_key}`, flow_id: flow, node_key, node_type, config });
+const text = (flow: string, key: string, body: string, next: string) => node(flow, key, "send_message", { text: body, next_node_key: next });
+const set = (flow: string, key: string, field: string, value: string, next: string) => node(flow, key, "set_contact_field", { field: `custom:${field}`, value, next_node_key: next });
+const flow = (id: string, keyword: string): Row => ({ id, account_id: ACCOUNT, user_id: "user", name: id, status: "active", trigger_type: "keyword", trigger_config: { keywords: [keyword], match_type: "contains" }, entry_node_id: "start" });
+
+/** A product flow: says what it is, waits, and reminds only if the customer has not replied. */
+const product = (id: string, value: string) => [
+  node(id, "start", "start", { next_node_key: "mark" }), set(id, "mark", PRODUCT, value, "info"), text(id, "info", `info ${value}`, "wait"),
+  node(id, "wait", "delay", { seconds: 3, next_node_key: "replied" }),
+  node(id, "replied", "condition", { subject: "customer_activity", operator: "replied_after_reference", subject_key: "info", true_next: "end", false_next: "remind" }),
+  text(id, "remind", `reminder ${value}`, "end"), node(id, "end", "end"),
+];
+/** The same, parked for hours: stays active between messages. */
+const parkedProduct = (id: string, value: string) => [
+  node(id, "start", "start", { next_node_key: "mark" }), set(id, "mark", PRODUCT, value, "info"), text(id, "info", `info ${value}`, "ask"),
+  node(id, "ask", "collect_input", { prompt_text: `ask ${value}`, var_key: "a", next_node_key: "end" }), node(id, "end", "end"),
+];
+const destination = [node("cusco", "start", "start", { next_node_key: "mark" }), set("cusco", "mark", DEST, "Cusco", "say"), text("cusco", "say", "Agencias de Cusco", "end"), node("cusco", "end", "end")];
+
+function world(products: Row[][], mode = "on") {
+  h.sent = [];
+  h.failOn = "";
+  const nodes = [...products.flat(), ...destination, node("gracias", "start", "start", { next_node_key: "say" }), text("gracias", "say", "De nada", "end"), node("gracias", "end", "end")];
+  const ids = [...new Set(nodes.map((n) => n.flow_id as string))];
+  h.db = createMemoryDb(
+    {
+      flows: ids.map((id) => flow(id, id)), flow_nodes: nodes,
+      contacts: [{ id: "contact", account_id: ACCOUNT, blocked: false, phone: "+10000000000", name: "sim" }],
+      conversations: [{ id: CONV, account_id: ACCOUNT, contact_id: "contact" }],
+      custom_fields: [{ id: PRODUCT, account_id: ACCOUNT, field_name: "Producto" }, { id: DEST, account_id: ACCOUNT, field_name: "Destino" }],
+      account_flow_followup_settings: [{ account_id: ACCOUNT, mode, product_field_id: PRODUCT, destination_field_id: DEST }],
+    },
+    {
+      rpc: {
+        flow_followup_promote: (a) => {
+          const runs = h.db.table("flow_runs");
+          const next = runs.find((r) => r.id === a.p_run && r.lane === "follow_up_pending");
+          if (!next) return { data: false };
+          for (const r of runs) if (r.lane === "follow_up" && r.status === "active") Object.assign(r, { status: "paused_by_agent", end_reason: "followup_replaced" });
+          if (next.status === "active") next.lane = "follow_up";
+          return { data: true };
+        },
+      },
+    },
+  );
+}
+
+let n = 0;
+async function say(body: string, wamid = `wamid.in.${++n}`, at = Date.now()) {
+  const { dispatchInboundToFlows } = await import("./engine");
+  h.db.table("messages").push({ id: randomUUID(), conversation_id: CONV, sender_type: "customer", message_id: wamid, created_at: new Date(at).toISOString() });
+  return dispatchInboundToFlows({ accountId: ACCOUNT, userId: "user", contactId: "contact", conversationId: CONV, message: { kind: "text", text: body, meta_message_id: wamid }, isFirstInboundMessage: false });
+}
+const runs = (flowId: string) => h.db.table("flow_runs").filter((r) => r.flow_id === flowId);
+const uses = () => h.db.table("flow_inbound_uses").map((u) => u.message_wamid);
+const reasons = () => h.db.table("flow_run_events").map((e) => (e.payload as Row | null)?.reason).filter(Boolean);
+
+/** Starts the product and lets `during` happen while it is inside its wait. */
+async function productThen(during: () => Promise<unknown>) {
+  await import("./engine");
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2030-01-01T10:00:00Z"));
+  // Stored before our first send's second: the opener is not a reply to what we send next.
+  const pass = say("taladro", `wamid.open.${++n}`, Date.now() - 60_000);
+  await vi.advanceTimersByTimeAsync(1_500);
+  await during();
+  await vi.advanceTimersByTimeAsync(10_000);
+  await pass;
+  expect(reasons()).not.toContain("condition_evaluation_failed"); // the reminder's fate below was DECIDED, not an error
+}
+
+beforeEach(() => {
+  delete (globalThis as { __flowBusyContacts?: unknown }).__flowBusyContacts;
+  vi.resetModules();
+  process.env.FLOW_CUSTOMER_REPLY_CONDITION_ACCOUNT_IDS = ACCOUNT;
+  process.env.FLOW_DURABLE_WAIT_EXECUTION_ACCOUNT_IDS = ACCOUNT;
+});
+afterEach(() => { vi.useRealTimers(); delete process.env.FLOW_CUSTOMER_REPLY_CONDITION_ACCOUNT_IDS; delete process.env.FLOW_DURABLE_WAIT_EXECUTION_ACCOUNT_IDS; });
+
+describe("lane assignment", () => {
+  it("a product flow is the follow-up from its creation; a destination flow is not", async () => {
+    world([parkedProduct("taladro", "Taladro")]);
+    await say("taladro");
+    await say("cusco");
+    expect(runs("taladro")[0]).toMatchObject({ lane: "follow_up", status: "active" });
+    expect(runs("cusco")[0].lane).toBeUndefined();
+  });
+  it("another product replaces it once it has sent something", async () => {
+    world([parkedProduct("taladro", "Taladro"), parkedProduct("sierra", "Sierra")]);
+    await say("taladro");
+    await say("sierra");
+    expect(runs("taladro")[0]).toMatchObject({ status: "paused_by_agent", end_reason: "followup_replaced" });
+    expect(runs("sierra")[0]).toMatchObject({ lane: "follow_up", status: "active" });
+  });
+  it("another product that cannot send keeps the old follow-up and records why", async () => {
+    world([parkedProduct("taladro", "Taladro"), parkedProduct("sierra", "Sierra")]);
+    await say("taladro");
+    h.failOn = "info Sierra";
+    await say("sierra");
+    expect(runs("taladro")[0]).toMatchObject({ lane: "follow_up", status: "active" });
+    expect(reasons()).toContain("followup_replacement_not_served");
+  });
+  it("the same product by literal value, in another flow, keeps the one in place", async () => {
+    world([parkedProduct("taladro", "Taladro"), parkedProduct("oferta", "Taladro")]);
+    await say("taladro");
+    await say("oferta");
+    expect(runs("oferta")).toHaveLength(0);
+    expect(reasons()).toContain("followup_kept_same_product");
+  });
+  it("similar names are different products", async () => {
+    world([parkedProduct("taladro", "Taladro"), parkedProduct("percutor", "Taladro percutor")]);
+    await say("taladro");
+    await say("percutor");
+    expect(runs("percutor")[0]).toMatchObject({ lane: "follow_up" });
+  });
+  it("draining assigns nothing new", async () => {
+    world([parkedProduct("taladro", "Taladro")], "draining");
+    await say("taladro");
+    expect(runs("taladro")[0].lane).toBeUndefined();
+  });
+});
+
+describe("a destination answer and «replied»", () => {
+  it("does not silence the product reminder", async () => {
+    world([product("taladro", "Taladro")]);
+    await productThen(() => say("cusco", "wamid.cusco"));
+    expect(uses()).toEqual(["wamid.cusco"]);
+    expect(h.sent).toEqual(["info Taladro", "Agencias de Cusco", "reminder Taladro"]);
+  });
+  it("any other reply still silences it, including one that starts a flow that is not a destination", async () => {
+    for (const body of ["lo quiero", "gracias"]) {
+      world([product("taladro", "Taladro")]);
+      await productThen(() => say(body));
+      expect(uses()).toEqual([]);
+      expect(h.sent).not.toContain("reminder Taladro");
+    }
+  });
+  it("a destination answer AND a normal reply: silenced", async () => {
+    world([product("taladro", "Taladro")]);
+    await productThen(async () => { await say("cusco"); await say("lo quiero"); });
+    expect(h.sent).not.toContain("reminder Taladro");
+  });
+  it("an ambiguous word that selects no destination flow counts as a reply", async () => {
+    world([product("taladro", "Taladro")]);
+    await productThen(() => say("cusc"));
+    expect(uses()).toEqual([]);
+    expect(h.sent).toEqual(["info Taladro"]);
+  });
+  it("a redelivered destination message is handled once and still does not count", async () => {
+    world([product("taladro", "Taladro")]);
+    await productThen(async () => { await say("cusco", "wamid.twice"); await say("cusco", "wamid.twice"); });
+    expect(h.sent.filter((s) => s === "Agencias de Cusco")).toHaveLength(1);
+    expect(h.sent).toContain("reminder Taladro");
+  });
+  it("without lanes «replied» is unchanged: the destination answer silences it", async () => {
+    world([product("taladro", "Taladro")], "off");
+    await productThen(() => say("cusco"));
+    expect(uses()).toEqual([]);
+    expect(h.sent).not.toContain("reminder Taladro");
+  });
+});
+
+describe("«Detener seguimiento» and confirmed orders", () => {
+  it("stops only the follow-up, and nothing more is sent for it", async () => {
+    world([product("taladro", "Taladro")]);
+    const { stopFollowUp } = await import("./lanes-behaviour");
+    let stopped = 0;
+    await productThen(async () => { stopped = await stopFollowUp(h.db.client as never, ACCOUNT, "contact"); });
+    expect(stopped).toBe(1);
+    expect(runs("taladro")[0]).toMatchObject({ status: "paused_by_agent", end_reason: "followup_stopped" });
+    expect(h.sent).toEqual(["info Taladro"]);
+  });
+  it("leaves a main run alone", async () => {
+    world([parkedProduct("taladro", "Taladro")]);
+    await say("taladro");
+    h.db.table("flow_runs").push({ id: "main-run", account_id: ACCOUNT, contact_id: "contact", status: "active", lane: "main" });
+    const { stopFollowUp } = await import("./lanes-behaviour");
+    expect(await stopFollowUp(h.db.client as never, ACCOUNT, "contact")).toBe(1);
+    expect(h.db.table("flow_runs").find((r) => r.id === "main-run")!.status).toBe("active");
+  });
+});

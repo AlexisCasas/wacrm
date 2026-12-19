@@ -63,6 +63,7 @@ import { formatRemaining } from "@/lib/whatsapp/fep-window";
 import { toast } from "sonner";
 import { useCan } from "@/hooks/use-can";
 import { FlowStartPicker } from "./flow-start-picker";
+import { FollowUpStopButton } from "./follow-up-stop-button";
 import { CallingPanel } from "./calling-panel";
 import {
   Dialog,
@@ -1262,6 +1263,7 @@ export function MessageThread({
             </button>
           )}
 
+          {canStartFlow && <FollowUpStopButton contactId={conversation.contact_id} refreshKey={messages.length} />}
           {/* Start Flow — P0 manual dispatch from the Inbox. A customer
               may arrive via an ad/link tied to a commercial Flow but
               type something the keyword trigger doesn't match; this

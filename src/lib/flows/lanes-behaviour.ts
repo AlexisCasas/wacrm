@@ -1,0 +1,84 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+import { isDestinationFlow, isProductFlow, type DeferredDestinationSettings } from "./deferred-destination";
+
+/**
+ * What an account with follow-up lanes does differently (migration 20270212000000). Every entry point first asks `followUpConfig`;
+ * a missing table, row or column and any read error all mean "off", which is the behaviour of every account today.
+ *
+ * Flows are classified by what they RECORD, never by their name: a product flow writes the product field, a destination flow writes the
+ * destination field and no product.
+ */
+export interface FollowUpConfig extends DeferredDestinationSettings {
+  mode: "on" | "draining";
+}
+
+export async function followUpConfig(db: SupabaseClient, accountId: string): Promise<FollowUpConfig | null> {
+  try {
+    const { data, error } = await db
+      .from("account_flow_followup_settings").select("mode, product_field_id, destination_field_id").eq("account_id", accountId).maybeSingle();
+    const row = data as { mode?: string; product_field_id?: string; destination_field_id?: string } | null;
+    if (error || (row?.mode !== "on" && row?.mode !== "draining") || !row.product_field_id || !row.destination_field_id) return null;
+    return { mode: row.mode, productFieldId: row.product_field_id, destinationFieldId: row.destination_field_id };
+  } catch {
+    return null;
+  }
+}
+
+type NodeLike = { node_type: string; config: unknown };
+export { isDestinationFlow, isProductFlow };
+
+/** The literal product values a flow records. A templated value identifies nothing. */
+function productValues(nodes: Iterable<NodeLike>, fieldId: string): Set<string> {
+  const out = new Set<string>();
+  for (const node of nodes) {
+    const config = node.config as { field?: unknown; value?: unknown } | null;
+    if (node.node_type === "set_contact_field" && config?.field === `custom:${fieldId}` && typeof config.value === "string" && config.value && !config.value.includes("{{")) out.add(config.value);
+  }
+  return out;
+}
+
+/** Same product only on reliable identity: the same flow, or exactly the same literal value in the product field. */
+export function sameProduct(a: { flowId: string; nodes: Iterable<NodeLike> }, b: { flowId: string; nodes: Iterable<NodeLike> }, productFieldId: string): boolean {
+  if (a.flowId === b.flowId) return true;
+  const values = productValues(a.nodes, productFieldId);
+  return [...productValues(b.nodes, productFieldId)].some((v) => values.has(v));
+}
+
+export async function recordDestinationUse(db: SupabaseClient, row: { accountId: string; contactId: string; wamid: string; runId: string }): Promise<void> {
+  const { error } = await db.from("flow_inbound_uses").upsert(
+    { account_id: row.accountId, contact_id: row.contactId, message_wamid: row.wamid, use: "destination", run_id: row.runId },
+    { onConflict: "account_id,message_wamid", ignoreDuplicates: true },
+  );
+  // Not recorded = it counts as a reply, which only ever sends LESS.
+  if (error) console.error("[flows] destination use not recorded:", error.code ?? "error");
+}
+
+/** Of these customer messages, the ones that were NOT used to serve a destination. A read error keeps them all. */
+export async function repliesAboutTheProduct(db: SupabaseClient, accountId: string, replies: Array<{ id: string; message_id?: string | null }>): Promise<Array<{ id: string }>> {
+  const wamids = replies.map((r) => r.message_id).filter((v): v is string => Boolean(v));
+  if (!wamids.length) return replies;
+  const { data, error } = await db.from("flow_inbound_uses").select("message_wamid").eq("account_id", accountId).eq("use", "destination").in("message_wamid", wamids);
+  if (error) return replies;
+  const used = new Set((data as Array<{ message_wamid: string }> | null ?? []).map((u) => u.message_wamid));
+  return replies.filter((r) => !r.message_id || !used.has(r.message_id));
+}
+
+/** A customer message so recent that it may not be classified yet: a timer about to judge "did they reply?" waits one pass. */
+export const UNCLASSIFIED_WINDOW_MS = 30_000;
+export async function hasFreshCustomerMessage(db: SupabaseClient, conversationId: string): Promise<boolean> {
+  const { data, error } = await db.from("messages").select("id").eq("conversation_id", conversationId).eq("sender_type", "customer")
+    .gte("created_at", new Date(Date.now() - UNCLASSIFIED_WINDOW_MS).toISOString()).limit(1);
+  return !error && Boolean((data as unknown[] | null)?.length);
+}
+
+export const FOLLOW_UP_LANES = ["follow_up", "follow_up_pending"];
+
+/** The seller's explicit «Detener seguimiento». Only follow-up runs; nothing is sent afterwards because no other state can send. */
+export async function stopFollowUp(db: SupabaseClient, accountId: string, contactId: string): Promise<number> {
+  const { data, error } = await db.from("flow_runs")
+    .update({ status: "paused_by_agent", ended_at: new Date().toISOString(), end_reason: "followup_stopped", wait_until: null, wait_node_key: null, wait_claim_token: null, wait_claimed_at: null })
+    .eq("account_id", accountId).eq("contact_id", contactId).eq("status", "active").in("lane", FOLLOW_UP_LANES).select("id");
+  if (error) throw new Error("followup_stop_failed");
+  return (data as unknown[] | null)?.length ?? 0;
+}

@@ -20,6 +20,7 @@
 // ============================================================
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { followUpConfig } from '@/lib/flows/lanes-behaviour';
 
 import {
   sendTextMessage,
@@ -710,7 +711,9 @@ export async function sendMessageToConversation(
   // Pause any active Flow run for this contact — the agent stepping in
   // is the strongest "yield, human is here" signal. Best-effort.
   try {
-    const { error: pauseErr } = await supabaseAdmin()
+    // Accounts with follow-up lanes: a seller's message does not stop the product follow-up (the «Detener seguimiento» button does).
+    const keepFollowUp = await followUpConfig(supabaseAdmin(), accountId);
+    const pause = supabaseAdmin()
       .from('flow_runs')
       .update({
         status: 'paused_by_agent',
@@ -720,6 +723,7 @@ export async function sendMessageToConversation(
       .eq('account_id', accountId)
       .eq('contact_id', contact.id)
       .eq('status', 'active');
+    const { error: pauseErr } = await (keepFollowUp ? pause.eq('lane', 'main') : pause);
     if (pauseErr) {
       console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
     }
@@ -844,7 +848,9 @@ async function sendViaManyChat(
   // Pause any active Flow run — same "agent stepped in" signal as the
   // Meta path. Best-effort.
   try {
-    const { error: pauseErr } = await supabaseAdmin()
+    // Accounts with follow-up lanes: a seller's message does not stop the product follow-up (the «Detener seguimiento» button does).
+    const keepFollowUp = await followUpConfig(supabaseAdmin(), accountId);
+    const pause = supabaseAdmin()
       .from('flow_runs')
       .update({
         status: 'paused_by_agent',
@@ -854,6 +860,7 @@ async function sendViaManyChat(
       .eq('account_id', accountId)
       .eq('contact_id', contactId)
       .eq('status', 'active');
+    const { error: pauseErr } = await (keepFollowUp ? pause.eq('lane', 'main') : pause);
     if (pauseErr) {
       console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
     }

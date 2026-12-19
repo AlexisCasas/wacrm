@@ -217,6 +217,11 @@
       "blockContactError": "연락처를 차단하지 못했습니다. 다시 시도해 주세요.",
       "blockedBanner": "이 연락처는 차단되었습니다. 다시 메시지를 보내려면 차단을 해제하세요."
     },
+    "followUpStop": {
+      "label": "후속 메시지 중지",
+      "stopped": "후속 메시지를 중지했습니다",
+      "failed": "후속 메시지를 중지하지 못했습니다"
+    },
     "flowStartPicker": {
       "title": "Flow 시작",
       "searchPlaceholder": "Flow 검색...",

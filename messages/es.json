@@ -365,6 +365,11 @@
       "blockContactError": "No se pudo bloquear el contacto. Intenta de nuevo.",
       "blockedBanner": "Este contacto está bloqueado. Desbloquéalo para volver a enviar mensajes."
     },
+    "followUpStop": {
+      "label": "Detener seguimiento",
+      "stopped": "Seguimiento detenido",
+      "failed": "No se pudo detener el seguimiento"
+    },
     "flowStartPicker": {
       "title": "Iniciar Flow",
       "searchPlaceholder": "Buscar flows...",

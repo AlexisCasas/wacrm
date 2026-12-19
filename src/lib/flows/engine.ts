@@ -43,7 +43,8 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
-import { LANE_COUNT, splitByLane, type ActiveRuns } from "./lanes";
+import { LANE_COUNT, laneOf, splitByLane, type ActiveRuns } from "./lanes";
+import { followUpConfig, hasFreshCustomerMessage, recordDestinationUse, repliesAboutTheProduct, sameProduct, type FollowUpConfig } from "./lanes-behaviour";
 import { createPassGuard, type PassVerdict } from "./pass-guard";
 import { claimContact, isContactBusy } from "./pass-registry";
 import { takeContactTurn, type ContactTurn } from "./contact-turn";
@@ -647,11 +648,13 @@ async function customerRepliedAfterReference(db: AdminClient, run: FlowRunRow, r
     throw new Error("customer_reply_reference_invalid");
   }
 
-  let query = db.from("messages").select("id").in("conversation_id", conversationIds).eq("sender_type", "customer").gte("created_at", ref.window_start);
+  const lanes = await followUpConfig(db, run.account_id);
+  let query = db.from("messages").select(lanes ? "id, message_id" : "id").in("conversation_id", conversationIds).eq("sender_type", "customer").gte("created_at", ref.window_start);
   if (ref.pre_ids.length) query = query.not("id", "in", `(${ref.pre_ids.join(",")})`);
-  const { data: replies, error: repliesError } = await query.limit(1);
+  const { data: replies, error: repliesError } = await query.limit(lanes ? 100 : 1);
   if (repliesError) throw new Error("customer_reply_query_failed");
-  return (replies ?? []).length > 0;
+  if (!lanes) return (replies ?? []).length > 0;
+  return (await repliesAboutTheProduct(db, run.account_id, (replies ?? []) as unknown as Array<{ id: string; message_id?: string | null }>)).length > 0;
 }
 
 /** Resolve the reference a condition names: a send node of the CURRENT flow, or the one handed down by the calling flow. */
@@ -1154,6 +1157,7 @@ async function advanceFromNodeKey(
   try {
     return await advancePass(db, run, startNodeKey, initialNodes, turn);
   } finally {
+    if (laneOf(run) === "follow_up_pending") await promoteIfSent(db, run);
     release();
     await turn.release();
   }
@@ -2049,7 +2053,13 @@ export async function dispatchInboundToFlows(
         const policy = resolveFallbackPolicy((await loadFlow(db, activeRun.flow_id))?.fallback_policy);
         return { consumed: policy.on_unknown_reply !== "ignore", flow_run_id: activeRun.id, outcome: "waiting" };
       }
-      return await handleReplyForActiveRun(db, activeRun, input.message, nodes);
+      const lanes = await followUpConfig(db, input.accountId);
+      const answersDestination = Boolean(lanes) && isDestinationFlow(nodes.values(), lanes!);
+      const answered = await handleReplyForActiveRun(db, activeRun, input.message, nodes);
+      if (answersDestination && answered.consumed && answered.outcome !== "duplicate_inbound_ignored") {
+        await recordDestinationUse(db, { accountId: input.accountId, contactId: input.contactId, wamid: input.message.meta_message_id, runId: activeRun.id });
+      }
+      return answered;
     }
 
     // No active run → look for a flow whose entry trigger matches.
@@ -2295,6 +2305,41 @@ async function handleReplyForActiveRun(
  * `trigger_source`/`initiated_by_user_id` instead. Neither caller may
  * fabricate the other's fields.
  */
+/**
+ * The lane of a run about to be created. A product flow is the follow-up; while another one is in place it starts as
+ * `follow_up_pending` and only replaces it once it has actually sent something (decision: never close the old one for a new one that
+ * cannot serve the customer). Same product by reliable identity: the one in place is kept.
+ */
+async function assignFollowUpLane(
+  db: AdminClient,
+  lanes: FollowUpConfig,
+  flow: FlowRow,
+  contactId: string,
+  nodes: Map<string, FlowNodeRow>,
+): Promise<{ lane?: "follow_up" | "follow_up_pending"; kept?: boolean }> {
+  if (lanes.mode !== "on" || !isProductFlow(nodes.values(), lanes)) return {};
+  const { followUp } = await loadActiveRunsForContact(db, flow.account_id, contactId);
+  if (!followUp) return { lane: "follow_up" };
+  const current = await loadAllNodes(db, followUp.flow_id);
+  if (sameProduct({ flowId: followUp.flow_id, nodes: current.values() }, { flowId: flow.id, nodes: nodes.values() }, lanes.productFieldId)) {
+    await logEvent(db, followUp.id, "node_entered", followUp.current_node_key, { reason: "followup_kept_same_product", requested_flow_id: flow.id });
+    return { kept: true };
+  }
+  return { lane: "follow_up_pending" };
+}
+
+/** Replaces the old follow-up only when the event log proves the new run sent something; otherwise records why it was kept. */
+async function promoteIfSent(db: AdminClient, run: FlowRunRow): Promise<void> {
+  const { count, error } = await db.from("flow_run_events").select("id", { count: "exact", head: true }).eq("flow_run_id", run.id).eq("event_type", "message_sent");
+  if (!error && (count ?? 0) > 0) {
+    const { error: promoteError } = await db.rpc("flow_followup_promote", { p_account: run.account_id, p_contact: run.contact_id, p_run: run.id });
+    if (promoteError) console.error("[flows] follow-up promotion failed:", promoteError.code ?? "error");
+    return;
+  }
+  const { followUp } = await loadActiveRunsForContact(db, run.account_id, run.contact_id!);
+  if (followUp) await logEvent(db, followUp.id, "error", followUp.current_node_key, { reason: "followup_replacement_not_served", requested_flow_id: run.flow_id });
+}
+
 async function createAndStartFlowRun(
   db: AdminClient,
   flow: FlowRow,
@@ -2327,6 +2372,10 @@ async function createAndStartFlowRun(
   const contactName =
     (contactRow as { name?: string | null } | null)?.name?.trim() || "";
 
+  const lanes = await followUpConfig(db, flow.account_id);
+  const assigned = lanes ? await assignFollowUpLane(db, lanes, flow, contactId, nodes) : null;
+  if (assigned?.kept) return { kind: "duplicate_active_run" }; // same product: the follow-up in place stays as it is
+
   // INSERT — partial unique index `idx_one_active_run_per_contact`
   // catches concurrent inserts with 23505. We catch and report it as
   // a controlled conflict, never a thrown 500.
@@ -2350,6 +2399,7 @@ async function createAndStartFlowRun(
       // (`{ ...run.vars, [var_key]: captured }`), so this survives
       // every later variable a flow captures.
       vars: { contact_name: contactName, ...resume?.vars },
+      ...(assigned?.lane ? { lane: assigned.lane } : {}), // accounts without lanes insert exactly what they always did
     })
     .select("*")
     .maybeSingle();
@@ -2383,6 +2433,11 @@ async function createAndStartFlowRun(
   if (incErr) {
     // Non-fatal — the run itself succeeded; only the counter is off.
     console.error("[flows] execution_count rpc error:", incErr.message);
+  }
+
+  const inboundWamid = startedEventPayloadExtra.meta_message_id;
+  if (lanes && typeof inboundWamid === "string" && isDestinationFlow(nodes.values(), lanes)) {
+    await recordDestinationUse(db, { accountId: flow.account_id, contactId, wamid: inboundWamid, runId: run.id });
   }
 
   // Run the advance loop starting from the entry node.
@@ -2834,6 +2889,10 @@ async function resumeOneWait(
     return "lost";
   }
   try {
+    if (run.conversation_id && (await followUpConfig(db, run.account_id)) && laneOf(run) !== "main" && (await hasFreshCustomerMessage(db, run.conversation_id))) {
+      await db.from("flow_runs").update({ wait_claim_token: null, wait_claimed_at: null }).eq("id", run.id).eq("account_id", run.account_id).eq("wait_claim_token", claim.claim_token);
+      return "lost";
+    }
     return await consumeAndAdvance(db, run, claim, next, nodes);
   } finally {
     await turn?.release();
