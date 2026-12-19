@@ -115,6 +115,8 @@ jobs:
           psql "$url" -X -At -c "select count(*) from information_schema.columns where table_name='flow_runs' and column_name='lane'" | grep -qx 0
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270209000000_flow_run_lanes_foundation.sql
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/flow-lanes-01-test.sql
+      - name: Race the lane switch against runs, and prove the rollback conditions (FLOW-LANES-01)
+        run: bash supabase/ci/flow-lanes-01-concurrency.sh
 
       - name: Verify F3-01B stays OFF and test all five rules (psql, runner-only)
         shell: bash

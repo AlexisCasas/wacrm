@@ -1,12 +1,17 @@
--- Rollback of 20270209000000_flow_run_lanes_foundation.sql. Refuses while any state depends on lanes.
+-- Rollback of 20270209000000_flow_run_lanes_foundation.sql. Refuses while any state depends on lanes. Discards historical lane values.
 BEGIN;
-LOCK TABLE public.flow_runs IN SHARE ROW EXCLUSIVE MODE;
+SET LOCAL lock_timeout = '5s';
+LOCK TABLE public.flow_runs, public.account_flow_followup_settings IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM public.flow_runs WHERE status = 'active' AND lane <> 'main') THEN
     RAISE EXCEPTION 'flow lanes rollback refused: active non-main runs exist';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'idx_one_active_run_per_contact') THEN
+  IF EXISTS (SELECT 1 FROM public.account_flow_followup_settings WHERE mode <> 'off') THEN
+    RAISE EXCEPTION 'flow lanes rollback refused: an account is not off';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+                 WHERE c.relname = 'idx_one_active_run_per_contact' AND i.indrelid = 'public.flow_runs'::regclass AND i.indisunique AND i.indisvalid) THEN
     RAISE EXCEPTION 'flow lanes rollback refused: recreate idx_one_active_run_per_contact first';
   END IF;
 END $$;

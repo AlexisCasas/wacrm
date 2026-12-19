@@ -2,6 +2,6 @@
   "schema": 1,
   "scope": "flow-lanes-01-foundation-only",
   "migrations": [
-    { "version": "20270209000000", "file": "20270209000000_flow_run_lanes_foundation.sql", "sha256": "14a969077463da6d763cc6d08f2ee2f7a184c84ab79cb5b1ba3ffb27032e3853" }
+    { "version": "20270209000000", "file": "20270209000000_flow_run_lanes_foundation.sql", "sha256": "7f16e4709c0d2ee438d8e3e26c7ca57b97fd23bbeef92bd1c35d6763e6e09282" }
   ]
 }

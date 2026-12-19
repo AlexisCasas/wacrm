@@ -23,7 +23,9 @@ A flow is a product flow only if it is explicitly classified as such. Unclassifi
 - I5. Order confirmation and block stop runs of **all** lanes.
 - I6. A follow-up is replaced only once the new product run has actually sent something.
 - I7. An inbound message is consumed by at most one run; other runs only record evidence, idempotently by message id.
-- I8. `mode` cannot become `off`, and the lane index cannot be dropped, while active non-main runs exist.
+- I8. While active non-main runs exist, the switch cannot be turned off, deleted or truncated, and the rollback refuses to run.
+- I9. A non-main run cannot be created, moved or **reactivated** unless its account allows it. Triggers enforce I1/I9; a restore that
+  disables triggers (`session_replication_role = replica`) bypasses them and must be followed by the I1 check.
 
 ## 4. Concurrency: who sends
 Rule: **the customer's latest request goes first; the follow-up yields.**
@@ -67,7 +69,8 @@ Order: foundation migration → lane-aware engine (all accounts `off`) → drop 
 
 Rollback: `mode='draining'` → wait, or end non-main runs explicitly (counted, reason `followup_rollback`) → verify zero active
 non-main runs → `mode='off'` → only then deploy an older application → recreate `idx_one_active_run_per_contact` (fails if any
-duplicate remains, which is the verification) → optionally run `supabase/release/flow-lanes-01-rollback.sql`.
+duplicate remains, which is the verification) → optionally run `supabase/release/flow-lanes-01-rollback.sql`, which refuses while
+a run is active outside `main`, any switch is not `off`, or the old index is missing. It discards the lane of historical runs.
 
 | application | schema with foundation, all `off` | any account `on`/`draining` |
 |---|---|---|
@@ -79,7 +82,15 @@ duplicate remains, which is the verification) → optionally run `supabase/relea
 2. Engine reads and writes lanes; behaviour identical while `off`. 3. Assignment at creation, lease and yield, product replacement.
 4. Vendor-origin rule, audio sequencer. 5. Stop button, classification screen or script, activation runbook.
 
-## 11. Decisions pending
-- D1. A different product is requested but its flow ends without sending anything (product field already filled): keep the previous
-  follow-up (proposed default), or stop it anyway? Should that product flow instead send again?
-- D2. When is a request the "same product"? Proposed: same flow, or another product flow that writes the same product value.
+## 11. Decisions taken (product owner)
+- If the flow of a new product does not manage to attend it, the previous follow-up is kept and the reason is recorded.
+- Two requests are the same product only with a reliable identification in the data; names are never matched approximately.
+- Vendor manual messages stop neither the product follow-up nor the payment reminder, including the initial sequence.
+- The new product replaces the old one once it can safely be attended. A confirmed order stops the commercial follow-up.
+
+## 12. Same product: proposed criterion
+What the data model offers today: the flow id, and the text a flow writes into the account's product contact field with
+`set_contact_field`. There is no product id on a flow. Proposal, in this order: (1) same flow id; (2) both flows write the same
+**literal** product value (exact string, no interpolation, no case or accent folding). Anything else counts as a different product.
+Two flows of one product with different literals would be treated as different: the newer replaces the older, never two follow-ups.
+A catalogue id on the flow would be the robust alternative and is not part of this design yet.

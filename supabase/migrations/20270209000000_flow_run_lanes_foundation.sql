@@ -22,40 +22,67 @@ CREATE TABLE IF NOT EXISTS public.account_flow_followup_settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.account_flow_followup_settings ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.account_flow_followup_settings FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.account_flow_followup_settings FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_flow_followup_settings TO service_role;
 
--- A run may only be non-main while its account allows it. FOR SHARE serialises against a concurrent mode change.
+-- A non-main run may only be CREATED, MOVED to another lane or account, or REACTIVATED while its account allows it. Closing or
+-- touching a run that is already in place is always possible. FOR SHARE serialises against a concurrent mode change or delete.
 CREATE OR REPLACE FUNCTION public.flow_run_lane_guard() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE v_mode text;
 BEGIN
   IF NEW.lane = 'main' THEN RETURN NEW; END IF;
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.lane = OLD.lane AND NEW.account_id = OLD.account_id AND (NEW.status <> 'active' OR OLD.status = 'active') THEN
+      RETURN NEW;
+    END IF;
+  END IF;
   SELECT s.mode INTO v_mode FROM account_flow_followup_settings s WHERE s.account_id = NEW.account_id FOR SHARE;
-  IF v_mode = 'on' OR (v_mode = 'draining' AND TG_OP = 'UPDATE' AND OLD.lane <> 'main' AND OLD.account_id = NEW.account_id) THEN
-    RETURN NEW;
+  IF v_mode = 'on' THEN RETURN NEW; END IF;
+  IF v_mode = 'draining' AND TG_OP = 'UPDATE' THEN
+    -- only a live non-main run may change lane (promotion); nothing is created or brought back
+    IF OLD.lane <> 'main' AND OLD.status = 'active' AND OLD.account_id = NEW.account_id THEN RETURN NEW; END IF;
   END IF;
   RAISE EXCEPTION 'flow_lane_not_enabled' USING ERRCODE = 'check_violation';
 END $$;
 
 DROP TRIGGER IF EXISTS flow_runs_lane_guard ON public.flow_runs;
-CREATE TRIGGER flow_runs_lane_guard BEFORE INSERT OR UPDATE OF lane, account_id ON public.flow_runs
+CREATE TRIGGER flow_runs_lane_guard BEFORE INSERT OR UPDATE OF lane, account_id, status ON public.flow_runs
   FOR EACH ROW EXECUTE FUNCTION public.flow_run_lane_guard();
 
+-- The switch cannot be turned off, deleted or truncated while active non-main runs exist. The check must see what concurrent
+-- transactions committed while this one waited for the row lock, hence READ COMMITTED only.
 CREATE OR REPLACE FUNCTION public.flow_followup_mode_guard() RETURNS trigger
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
-  IF NEW.account_id <> OLD.account_id THEN RAISE EXCEPTION 'flow_followup_account_is_immutable' USING ERRCODE = 'check_violation'; END IF;
-  IF NEW.mode = 'off' AND EXISTS (SELECT 1 FROM flow_runs r WHERE r.account_id = NEW.account_id AND r.status = 'active' AND r.lane <> 'main') THEN
+  IF TG_OP = 'TRUNCATE' THEN
+    IF EXISTS (SELECT 1 FROM flow_runs r WHERE r.status = 'active' AND r.lane <> 'main') THEN
+      RAISE EXCEPTION 'flow_followup_runs_still_active' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NULL;
+  END IF;
+  IF TG_OP = 'UPDATE' THEN
+    IF NEW.account_id <> OLD.account_id THEN RAISE EXCEPTION 'flow_followup_account_is_immutable' USING ERRCODE = 'check_violation'; END IF;
+    NEW.updated_at := now();
+    IF NEW.mode <> 'off' THEN RETURN NEW; END IF;
+  ELSIF NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = OLD.account_id) THEN
+    RETURN OLD; -- cascade of an account deletion: its runs go with it
+  END IF;
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'flow_followup_needs_read_committed' USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM flow_runs r WHERE r.account_id = OLD.account_id AND r.status = 'active' AND r.lane <> 'main') THEN
     RAISE EXCEPTION 'flow_followup_runs_still_active' USING ERRCODE = 'check_violation';
   END IF;
-  NEW.updated_at := now();
-  RETURN NEW;
+  RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
 END $$;
 
 DROP TRIGGER IF EXISTS account_flow_followup_mode_guard ON public.account_flow_followup_settings;
-CREATE TRIGGER account_flow_followup_mode_guard BEFORE UPDATE ON public.account_flow_followup_settings
+CREATE TRIGGER account_flow_followup_mode_guard BEFORE UPDATE OR DELETE ON public.account_flow_followup_settings
   FOR EACH ROW EXECUTE FUNCTION public.flow_followup_mode_guard();
+DROP TRIGGER IF EXISTS account_flow_followup_truncate_guard ON public.account_flow_followup_settings;
+CREATE TRIGGER account_flow_followup_truncate_guard BEFORE TRUNCATE ON public.account_flow_followup_settings
+  FOR EACH STATEMENT EXECUTE FUNCTION public.flow_followup_mode_guard();
 
 REVOKE ALL ON FUNCTION public.flow_run_lane_guard(), public.flow_followup_mode_guard() FROM PUBLIC, anon, authenticated;
 
