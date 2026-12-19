@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "flow-turn-01-contact-lease-only",
+  "migrations": [
+    {
+      "version": "20270211000000",
+      "file": "20270211000000_flow_contact_turns.sql",
+      "sha256": "0a178931885266d8edb46dc0d23884daf1db3a426d0d15dda3dc33c22e934426"
+    }
+  ]
+}

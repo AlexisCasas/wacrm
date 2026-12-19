@@ -770,5 +770,8 @@
   "scripts/qa/orders-sheets/setup.sh": [],
   "src/lib/orders/sheets/reconcile.ts": [
     "      const p = projectOrder(o, byOrder.get(o.id) ?? [], '')"
+  ],
+  "src/lib/whatsapp/dispatch-ledger.ts": [
+    "      const value = await fn()"
   ]
 }
