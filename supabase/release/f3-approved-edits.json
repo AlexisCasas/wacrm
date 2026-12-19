@@ -724,6 +724,7 @@
     "import { resumeDueFlowWaits } from '@/lib/flows/engine'"
   ],
   "src/lib/flows/engine.ts": [
+<<<<<<< HEAD
     "async function loadActiveRunForContact(",
     "): Promise<FlowRunRow | null> {",
     "    .limit(1);",
@@ -735,6 +736,14 @@
     "      input.accountId,",
     "      input.contactId,",
     "    );"
+=======
+    "  // Defensive cap — if a flow has a cycle (which the validator",
+    "  // SHOULD catch but doesn't yet in v1), we bail rather than loop.",
+    "  for (let safety = 0; safety < 64; safety += 1) {",
+    "      return handleReplyForActiveRun(db, activeRun, input.message, nodes);",
+    "    return startNewRun(db, flow, input, nodes);",
+    "      const outcome = await recoverOneStrandedRun(db, run);"
+>>>>>>> fix/flow-contact-turn
   ],
   "src/lib/flows/types.ts": [],
   "docs/post-fix02/admin-close-order.md": [
@@ -773,5 +782,6 @@
   ],
   "src/lib/whatsapp/dispatch-ledger.ts": [
     "      const value = await fn()"
-  ]
+  ],
+  "src/lib/flows/manual-start.test.ts": []
 }
