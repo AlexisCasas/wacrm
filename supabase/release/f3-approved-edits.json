@@ -793,5 +793,6 @@
     "          // dispatchInboundToFlows already catches internally and never",
     "          // throws — this is belt-and-braces so a future change there",
     "          // can't silently skip the AI fallback below."
-  ]
+  ],
+  "src/app/api/integrations/manychat/inbound/route.test.ts": []
 }
