@@ -293,16 +293,23 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<St
     if (!automations || automations.length === 0) return 'skipped'
 
     let result: StageResult = 'ok'
+    let unstarted = false
+    let ranAny = false
     for (const automation of automations as Automation[]) {
       if (!triggerMatches(automation, input.context)) continue
       effectsStarted = true
       try {
-        await executeAutomation(automation, input)
+        const one = await executeAutomation(automation, input)
+        if (one === 'uncertain') result = 'uncertain'
+        else if (one === 'failed_safe') unstarted = true
+        else ranAny = true
       } catch (err) {
         console.error('[automations] execute failed:', automation.id, err)
         result = 'uncertain'
       }
     }
+    // A run that never started is safe to retry only when nothing else in this stage ran: repeating the stage would repeat the others.
+    if (result === 'ok' && unstarted) return ranAny ? 'uncertain' : 'failed_safe'
     return result
   } catch (err) {
     console.error('[automations] dispatch failed:', err)
@@ -655,7 +662,12 @@ async function resumeAndUnwind(
 // Internal execution
 // ------------------------------------------------------------
 
-async function executeAutomation(automation: Automation, input: DispatchInput) {
+/**
+ * What the queue needs to know about ONE run. `completed` and `paused` (a durable wait, resumed later by the cron) are success. A run that
+ * never got its log row did nothing yet: failed_safe. Any `failed` outcome is uncertain: steps before the failing one may have sent, and the
+ * failure is already on record in automation_logs. It is never retried by the queue.
+ */
+async function executeAutomation(automation: Automation, input: DispatchInput): Promise<StageResult> {
   const db = supabaseAdmin()
 
   const { data: log, error: logErr } = await db
@@ -686,10 +698,10 @@ async function executeAutomation(automation: Automation, input: DispatchInput) {
 
   if (logErr || !log) {
     console.error('[automations] cannot create log:', logErr)
-    return
+    return 'failed_safe'
   }
 
-  await executeStepsFrom({
+  const outcome = await executeStepsFrom({
     automation,
     contactId: input.contactId ?? null,
     context: input.context ?? {},
@@ -713,6 +725,7 @@ async function executeAutomation(automation: Automation, input: DispatchInput) {
   if (rpcErr) {
     console.error('[automations] increment counter failed:', rpcErr)
   }
+  return outcome.kind === 'failed' ? 'uncertain' : 'ok'
 }
 
 interface ExecuteArgs {

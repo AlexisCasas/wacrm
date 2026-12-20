@@ -3724,3 +3724,27 @@ describe("Confirmar pedido — an Automation already running cannot send after t
     expect(h.state.logUpdates[0]).toMatchObject({ status: "partial", error_message: "order_confirmed" });
   });
 });
+
+describe("stage result of a dispatch (what the inbound queue reads)", () => {
+  const automation = (id: string) => ({ id, account_id: ACCOUNT, user_id: "u1", name: id, trigger_type: "tag_added", trigger_config: { tag_id: "tag-a" }, is_active: true });
+  const step = (automation_id: string) => ({ id: `s-${automation_id}`, automation_id, step_type: "send_message", position: 0, parent_step_id: null, step_config: { text: "Hello" } });
+  const fire = () => runAutomationsForTrigger({ accountId: ACCOUNT, triggerType: "tag_added", contactId: "c1", context: { tag_id: "tag-a" } });
+
+  it("a run whose step failed is uncertain, not done: it is recorded and never repeated blindly", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.automations = [automation("a1")];
+    h.state.steps = [step("a1")];
+    await expect(fire()).resolves.toBe("uncertain");
+  });
+  it("one failing automation among several makes the whole stage uncertain", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.automations = [automation("a1"), automation("a2")];
+    h.state.steps = [step("a1"), step("a2")];
+    await expect(fire()).resolves.toBe("uncertain");
+  });
+  it("nothing matching is skipped", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.automations = [];
+    await expect(fire()).resolves.toBe("skipped");
+  });
+});

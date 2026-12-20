@@ -72,7 +72,7 @@ Contrato real antes: `runAutomationsForTrigger` y `dispatchInboundToAiReply` dev
 
 Si en una etapa de automatizaciones un disparador ya corrió (`ok`) y uno posterior falla antes de efectos, se trata como incierto (repetir la etapa repetiría el primero).
 
-**Límites que siguen:** (1) `executeAutomation` registra sus propios fallos en `automation_logs` sin lanzar: eso queda trazado ahí, no reintentado por la cola. (2) La ruta directa del webhook (mensaje que no esperó) conserva su conducta y su libro de despacho. (3) Un fallo de lectura de la configuración de IA se trata como «apagado» (`skipped`). (4) El traspaso con UPDATE fallido se clasifica `uncertain` (conservador).
+**Límites que siguen:** (1) _Resuelto en FLOW-AUTO-OUTCOME-01:_ `executeAutomation` ahora devuelve su resultado: completada o en espera durable = `ok`; sin fila de log (nada ocurrió) = `failed_safe`; cualquier paso fallido = `uncertain` (queda en `automation_logs` y la cola lo retiene en revisión, nunca lo repite). Con varias automatizaciones en una etapa, una fallida hace incierta toda la etapa; una que no arrancó solo se reintenta si ninguna otra corrió. La IA conserva su comportamiento (ver backlog). (2) La ruta directa del webhook (mensaje que no esperó) conserva su conducta y su libro de despacho. (3) Un fallo de lectura de la configuración de IA se trata como «apagado» (`skipped`). (4) El traspaso con UPDATE fallido se clasifica `uncertain` (conservador).
 
 ### ManyChat
 El puente `/api/integrations/manychat/inbound` responde 201 antes de procesar y descarta repeticiones: **no puede reintentar ni guardar trabajo en la cola**. Con carriles `on` o configuración desconocida no ejecuta flujos ni IA (bloqueo explícito); el mensaje queda visible en el Inbox y **no se garantiza** su procesamiento. Verificación de solo lectura (2026-12-20): `MANYCHAT_FLOWS_ENABLED=false`, `MANYCHAT_AI_AUTOREPLY_ENABLED=false` y la cuenta de ingesta configurada no es la de Keyler. **No pude consultar la base de la aplicación desde este entorno**: antes de activar hay que contar en esa base los mensajes `manychat:%` de Keyler de los últimos 30 días; si existen, bloqueo hasta decisión.
@@ -82,3 +82,7 @@ Las cuentas sin carriles (`mode='off'`) no cambian: el código de carriles solo 
 
 ### Audio del recordatorio interrumpido por un error de base
 El libro de despacho marca cada paso como iniciado antes del envío: un audio ya aceptado por Meta no se reenvía; un paso que quedó «iniciado» sin rastro se reconcilia y con rastro no se repite (recuperación existente, ver FLOW-TURN). Con el recordatorio en su carril no hay cambios sobre eso; el límite conocido es que el secuenciador se detiene si no puede leer su configuración.
+
+### Backlog (no se hace ahora)
+- **IA:** el manejo de errores de `dispatchInboundToAiReply` (clasificación ok/skipped/failed_safe/uncertain de #382, tratamiento de lectura de configuración y del traspaso) no se activa ni amplía: la IA no se usa hoy. Entrada de backlog: «revisar contrato de errores de la IA antes de usarla con carriles».
+- **ManyChat:** ya no se usa; se mantiene el bloqueo, sin compatibilidad nueva ni eliminación de código.
