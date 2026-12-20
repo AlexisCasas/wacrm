@@ -33,3 +33,27 @@ describe("a seller's message", () => {
     expect(status(h.db)).toEqual(["active", "active"]);
   });
 });
+
+describe("stopReminder records who stopped it", () => {
+  it("writes the actor and falls back when the column does not exist yet", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    let first = true;
+    const db = {
+      from: (table: string) => table === "flow_followup_roles"
+        ? { select: () => ({ eq: () => ({ eq: async () => ({ data: [], error: null }) }) }) }
+        : {
+          select: () => ({ eq: () => ({ eq: () => ({ eq: async () => ({ data: [{ id: "r1", flow_id: "f", lane: "reminder" }], error: null }) }) }) }),
+          update: (patch: Record<string, unknown>) => {
+            calls.push(patch);
+            const result = first && "ended_by_user_id" in patch ? { data: null, error: { code: "42703", message: "no column" } } : { data: [{ id: "r1" }], error: null };
+            if (first) first = false;
+            return { in: () => ({ eq: () => ({ eq: () => ({ select: async () => result }) }) }) };
+          },
+        },
+    };
+    const { stopReminder } = await import("./followup-roles");
+    expect(await stopReminder(db as never, "a", "c", "user-1")).toBe(1);
+    expect(calls[0]).toMatchObject({ ended_by_user_id: "user-1", end_reason: "reminder_stopped" });
+    expect("ended_by_user_id" in calls[1]).toBe(false);
+  });
+});

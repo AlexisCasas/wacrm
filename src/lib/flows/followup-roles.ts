@@ -31,13 +31,14 @@ export async function activeReminderRuns(db: SupabaseClient, accountId: string, 
   return ((data as Array<RunRef & { lane?: string }> | null) ?? []).filter((r) => r.lane === "reminder" || ((r.lane ?? "main") === "main" && isMarked(r, marked))).map((r) => r.id);
 }
 
-/** The explicit «Detener recordatorio de pago». */
-export async function stopReminder(db: SupabaseClient, accountId: string, contactId: string): Promise<number> {
+/** The explicit «Detener recordatorio de pago»: records who and when (ended_by_user_id, ended_at) once the column exists. */
+export async function stopReminder(db: SupabaseClient, accountId: string, contactId: string, actorUserId?: string): Promise<number> {
   const ids = await activeReminderRuns(db, accountId, contactId);
   if (!ids.length) return 0;
-  const { data, error } = await db.from("flow_runs")
-    .update({ status: "paused_by_agent", ended_at: new Date().toISOString(), end_reason: "reminder_stopped", wait_until: null, wait_node_key: null, wait_claim_token: null, wait_claimed_at: null })
-    .in("id", ids).eq("account_id", accountId).eq("status", "active").select("id");
+  const patch = { status: "paused_by_agent", ended_at: new Date().toISOString(), end_reason: "reminder_stopped", wait_until: null, wait_node_key: null, wait_claim_token: null, wait_claimed_at: null };
+  const run = (extra: Record<string, unknown>) => db.from("flow_runs").update({ ...patch, ...extra }).in("id", ids).eq("account_id", accountId).eq("status", "active").select("id");
+  let { data, error } = await run(actorUserId ? { ended_by_user_id: actorUserId } : {});
+  if (error && actorUserId && ["42703", "PGRST204"].includes(error.code ?? "")) ({ data, error } = await run({}));
   if (error) throw new Error("reminder_stop_failed");
   return (data as unknown[] | null)?.length ?? 0;
 }

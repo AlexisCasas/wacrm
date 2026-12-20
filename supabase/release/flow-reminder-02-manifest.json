@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "flow-reminder-02-after-confirm-only",
+  "migrations": [
+    {
+      "version": "20270218000000",
+      "file": "20270218000000_flow_reminder_after_confirm.sql",
+      "sha256": "8ecafe3eb22375ec277f01e704bffc54ca71602ac5d08a1aa7ade45010b889c5"
+    }
+  ]
+}

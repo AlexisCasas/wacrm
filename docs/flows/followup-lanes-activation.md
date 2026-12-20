@@ -38,3 +38,25 @@ Un resultado incierto se revisa en la conversación y se marca como visto en el 
 
 ## Mejora futura (no implementada)
 Atender destino o precio en las pausas propias de la secuencia del producto, nunca dentro de un audio ni entre un archivo y su texto. Exige reentrada bajo el mismo turno y pruebas propias.
+
+## Recordatorio de pago después de «Confirmar pedido» (FLOW-REMINDER-02, migración 20270218)
+Opción por cuenta `account_flow_followup_settings.reminder_after_confirm` (apagada por defecto; exige carriles `on`/`draining` y `order_payments_enabled`). Con la opción apagada todas las funciones responden como antes: la protección que detiene automatizaciones al confirmar se mantiene intacta para el resto de cuentas y flujos.
+
+**Pago completo** = `order_financials.financial_status = 'paid'`, es decir, los pagos **confirmados** (`order_payments.status='confirmed'`) suman al menos el precio del pedido. Un voucher solo registrado, rechazado o anulado no cuenta. Fuente única: `order_payments_recalc`.
+
+**Asociación pedido ↔ recordatorio** (`flow_runs.order_id`): un recordatorio (carril `reminder`) se vincula solo si el contacto tiene **exactamente un** pedido abierto (confirmado, sin cancelar, con saldo y con fila financiera), al crearse o al confirmarse ese pedido. Con varios candidatos queda sin vínculo y la confirmación lo detiene como hoy. Nunca se continúa o detiene un recordatorio por el solo contacto: si el contacto tiene el pedido A (con su recordatorio) y se confirma el B, el recordatorio sigue siendo de A.
+
+| Evento | Efecto |
+|---|---|
+| Confirmar pedido con saldo | Se detiene el seguimiento y lo demás; sobrevive solo el recordatorio vinculado |
+| Pago parcial confirmado | Continúa |
+| Voucher solo registrado | Sin efecto |
+| Pago completo | Se detiene en la misma transacción (`reminder_paid`); el cerco de envío lo rechaza antes de cualquier envío posterior |
+| Anular un pago después de pagado / corregir | No reactiva nada; hace falta iniciar un recordatorio nuevo (decisión de negocio pendiente si se desea otra cosa) |
+| Pedido cancelado | Se detiene (`reminder_order_cancelled`) |
+| «Detener recordatorio» | Se detiene y guarda quién (`ended_by_user_id`) y cuándo (`ended_at`) |
+| Contacto bloqueado | Detiene todo y el guardián de envío rechaza (sin cambios) |
+
+**Carreras:** confirmación, pago y vendedor serializan sobre las filas de `flow_runs`/`order_financials`. El cerco `flow_run_stopped_by_order` se evalúa justo antes de cada envío con el estado vigente. Un envío que ya pasó el cerco y está en vuelo puede completarse: es la única ventana, y el envío siguiente ya se rechaza. El resultado incierto de un envío no se reintenta a ciegas (libro de despacho existente). Si no se puede leer el estado el cerco falla cerrado (el envío falla y se registra), nunca asume saldo.
+
+**Límites:** un solo recordatorio por contacto (carril único); si la cuenta tiene pedidos históricos sin fila financiera no hay recordatorio posible para ellos; un cambio de precio del pedido lo evalúa el cerco en vivo pero no detiene el recorrido hasta el siguiente envío.

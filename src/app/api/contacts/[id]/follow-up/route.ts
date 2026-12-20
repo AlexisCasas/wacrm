@@ -38,7 +38,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const action = ((await request.json().catch(() => null)) as { action?: string } | null)?.action;
   if (action === "stop_reminder") {
     try {
-      return NextResponse.json({ stopped: await stopReminder(db, target.accountId, target.contactId) });
+      return NextResponse.json({ stopped: await stopReminder(db, target.accountId, target.contactId, target.userId) });
     } catch {
       return NextResponse.json({ error: "Could not stop the reminder" }, { status: 500 });
     }

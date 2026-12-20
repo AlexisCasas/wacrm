@@ -34,6 +34,7 @@ const flowQueue02 = JSON.parse(readFileSync(resolve(root, 'supabase/release/flow
 const flowRoles01 = JSON.parse(readFileSync(resolve(root, 'supabase/release/flow-roles-01-manifest.json'), 'utf8')) as typeof bsuidManual
 const flowReminder01 = JSON.parse(readFileSync(resolve(root, 'supabase/release/flow-reminder-01-manifest.json'), 'utf8')) as typeof bsuidManual
 const flowDrain01 = JSON.parse(readFileSync(resolve(root, 'supabase/release/flow-drain-01-manifest.json'), 'utf8')) as typeof bsuidManual
+const flowReminder02 = JSON.parse(readFileSync(resolve(root, 'supabase/release/flow-reminder-02-manifest.json'), 'utf8')) as typeof bsuidManual
 const phaseThree = JSON.parse(readFileSync(resolve(root, 'supabase/release/f3-final-migration-manifest.json'), 'utf8')) as {
   migrations: Array<{ version: string; file: string; sha256: string }>
 }
@@ -89,7 +90,7 @@ describe('release migration block', () => {
       post_release_migrations?: Array<{ version: string; file: string; sha256: string }>
     }
     expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file)))
-      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file), ...phaseThree.migrations.map((m) => m.file), ...bsuidManual.migrations.map((m) => m.file), ...ros09a.migrations.map((m) => m.file), ...ros02.migrations.map((m) => m.file), ...finFix03.migrations.map((m) => m.file), ...flowDup01.migrations.map((m) => m.file), ...orderSheetSnapshot.migrations.map((m) => m.file), ...flowLanes01.migrations.map((m) => m.file), ...flowTurn01.migrations.map((m) => m.file), ...flowLanes02.migrations.map((m) => m.file), ...flowQueue01.migrations.map((m) => m.file), ...flowQueue02.migrations.map((m) => m.file), ...flowRoles01.migrations.map((m) => m.file), ...flowReminder01.migrations.map((m) => m.file), ...flowDrain01.migrations.map((m) => m.file)].sort())
+      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file), ...phaseThree.migrations.map((m) => m.file), ...bsuidManual.migrations.map((m) => m.file), ...ros09a.migrations.map((m) => m.file), ...ros02.migrations.map((m) => m.file), ...finFix03.migrations.map((m) => m.file), ...flowDup01.migrations.map((m) => m.file), ...orderSheetSnapshot.migrations.map((m) => m.file), ...flowLanes01.migrations.map((m) => m.file), ...flowTurn01.migrations.map((m) => m.file), ...flowLanes02.migrations.map((m) => m.file), ...flowQueue01.migrations.map((m) => m.file), ...flowQueue02.migrations.map((m) => m.file), ...flowRoles01.migrations.map((m) => m.file), ...flowReminder01.migrations.map((m) => m.file), ...flowDrain01.migrations.map((m) => m.file), ...flowReminder02.migrations.map((m) => m.file)].sort())
   })
 
   it('registers the FLOW-LANES-01 foundation migration independently with immutable checksum', () => {
@@ -143,6 +144,14 @@ describe('release migration block', () => {
   it('registers the flow-drain-01 migration independently with immutable checksum', () => {
     expect(flowDrain01.migrations.map((m) => m.file)).toEqual(['20270217000000_flow_lanes_draining_and_review.sql'])
     for (const m of flowDrain01.migrations) {
+      const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
+      expect(createHash('sha256').update(sql).digest('hex')).toBe(m.sha256)
+    }
+  })
+
+  it('registers the flow-reminder-02 migration independently with immutable checksum', () => {
+    expect(flowReminder02.migrations.map((m) => m.file)).toEqual(['20270218000000_flow_reminder_after_confirm.sql'])
+    for (const m of flowReminder02.migrations) {
       const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
       expect(createHash('sha256').update(sql).digest('hex')).toBe(m.sha256)
     }
