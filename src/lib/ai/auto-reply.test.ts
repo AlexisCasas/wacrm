@@ -386,7 +386,7 @@ describe('dispatchInboundToAiReply — handoff (model chose to hand off, or retu
     h.engineSendText.mockRejectedValue(new Error('Meta API error: 500'))
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()
+    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBe('ok')
 
     // Handoff state committed BEFORE the send attempt — unaffected by
     // its failure.
@@ -551,7 +551,7 @@ describe('handOffConversation — the handoff UPDATE can fail without throwing (
     h.generateReply.mockResolvedValue({ text: '', handoff: true })
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()
+    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBe('uncertain')
 
     expect(h.state.updateCalls).toHaveLength(1) // the UPDATE was attempted
     expect(h.engineSendText).not.toHaveBeenCalled() // but never the notice
@@ -563,7 +563,7 @@ describe('handOffConversation — the handoff UPDATE can fail without throwing (
     h.state.conv = capConv()
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()
+    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBe('uncertain')
 
     expect(h.state.updateCalls).toHaveLength(1)
     expect(h.engineSendText).not.toHaveBeenCalled()
@@ -614,7 +614,7 @@ describe('handOffConversation — the handoff UPDATE can fail without throwing (
     h.engineSendText.mockRejectedValue(new Error('Meta API error: 500'))
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()
+    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBe('ok')
 
     // The UPDATE succeeded (no handoffUpdateError set) and was attempted
     // exactly once — the handoff itself is persisted.
@@ -697,7 +697,7 @@ describe('dispatchInboundToAiReply — Confirmar pedido fence (order_stop_at)', 
 
   it('a read error of the fence fails closed: nothing is generated or sent (the dispatcher logs it and never throws)', async () => {
     h.state.orderStopError = true
-    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()
+    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBe('failed_safe')
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
   })

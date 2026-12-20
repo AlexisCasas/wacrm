@@ -1,3 +1,4 @@
+import { StageFailedSafeError, StageUncertainError } from "./stage-result";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { takeContactTurn } from "./contact-turn";
@@ -92,13 +93,13 @@ export async function drainContactQueue(db: SupabaseClient, accountId: string, c
       const next = (data as QueuedMessage[] | null)?.[0];
       if (error || !next || !(await turn.stillMine())) break;
       const id = next.message_wamid;
+      let stage: QueueStage = next.stage;
       try {
         const attempts = next.attempts + 1;
         if (attempts > MAX_ATTEMPTS) { await review(id, "attempts_exhausted"); continue; }
         // Counted BEFORE handling: a process that dies here still leaves the attempt on record.
         await set(id, { attempts });
 
-        let stage: QueueStage = next.stage;
         if (next.stage_started) {
           if (stage !== "flows") { await review(id, `${stage}_outcome_unknown`); continue; }
           const evidence = await stages.flowsEvidence(next);
@@ -123,6 +124,13 @@ export async function drainContactQueue(db: SupabaseClient, accountId: string, c
         handled += 1;
       } catch (err) {
         console.error("[flows] queued message failed:", err instanceof Error ? err.message : "error");
+        // Cut after an effect may have happened: held with everything it carries, never repeated blindly.
+        if (err instanceof StageUncertainError) {
+          await review(id, `${stage}_outcome_unknown`).catch(() => undefined);
+          continue;
+        }
+        // Failed before any effect: the stage is not "started" any more, so the next pass runs it again (counted, then held).
+        if (err instanceof StageFailedSafeError) await set(id, { stage_started: false }).catch(() => undefined);
         break;
       }
     }

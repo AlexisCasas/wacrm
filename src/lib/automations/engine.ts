@@ -33,6 +33,7 @@ import { classifyMetaSendError } from '@/lib/whatsapp/meta-error-classify'
 import { MAX_META_RATE_LIMIT_RETRIES, metaRateLimitDelayMs } from './meta-retry-backoff'
 import { resolveOutboundTransport } from '@/lib/whatsapp/send-message'
 import { hasPhone } from '@/lib/contacts/display'
+import type { StageResult } from '@/lib/flows/stage-result'
 import { accountInPilotScopes } from '@/lib/whatsapp/bsuid-pilot'
 import { getDbPilotScopes } from '@/lib/whatsapp/bsuid-flow-auth'
 
@@ -230,7 +231,9 @@ export interface DispatchInput {
  * All errors are caught and logged; per-automation failures are
  * recorded into automation_logs with status='failed'.
  */
-export async function runAutomationsForTrigger(input: DispatchInput): Promise<void> {
+export async function runAutomationsForTrigger(input: DispatchInput): Promise<StageResult> {
+  // Flips when the first automation starts: from then on a failure may have sent something and must never be repeated blindly.
+  let effectsStarted = false
   try {
     const db = supabaseAdmin()
 
@@ -250,30 +253,30 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
         .maybeSingle()
       if (ownErr) {
         console.error('[automations] contact ownership check failed:', ownErr)
-        return
+        return 'failed_safe'
       }
       if (!owned) {
         console.warn('[automations] contact not in account, refusing dispatch', input.contactId)
-        return
+        return 'skipped'
       }
       // Blocked contacts never trigger new automations — checked here,
       // before any automation lookup, so a blocked contact costs one
       // query and nothing else.
-      if (owned.blocked) return
+      if (owned.blocked) return 'skipped'
       // BSUID pilot: a contact known only by a WhatsApp user id never starts an automation (their sends are refused anyway, so the run
       // would only park a wait row and fail later). Accounts outside the pilot are not touched. The decision is audited.
       if (!hasPhone(owned as { phone?: string | null }) && accountInPilotScopes(input.accountId, await getDbPilotScopes())) {
         await db
           .rpc('audit_bsuid_event', { p_account_id: input.accountId, p_contact_id: input.contactId, p_event: 'automation_skipped', p_origin: 'automation', p_detail: { reason: 'pilot_hold_phoneless_contact', trigger: input.triggerType } })
           .then(undefined, () => undefined)
-        return
+        return 'skipped'
       }
     }
 
     // Per-contact pause of keyword automations: ONLY the keyword_match trigger is gated. Every other trigger is untouched. A failed read
     // fails closed (nothing starts), a missing table means not paused (see keywordAutomationsPausedFailClosed).
     if (input.triggerType === 'keyword_match' && input.contactId) {
-      if (await keywordAutomationsPausedFailClosed(db, input.accountId, input.contactId)) return
+      if (await keywordAutomationsPausedFailClosed(db, input.accountId, input.contactId)) return 'skipped'
     }
 
     const { data: automations, error } = await db
@@ -285,20 +288,25 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
 
     if (error) {
       console.error('[automations] fetch failed:', error)
-      return
+      return 'failed_safe'
     }
-    if (!automations || automations.length === 0) return
+    if (!automations || automations.length === 0) return 'skipped'
 
+    let result: StageResult = 'ok'
     for (const automation of automations as Automation[]) {
       if (!triggerMatches(automation, input.context)) continue
+      effectsStarted = true
       try {
         await executeAutomation(automation, input)
       } catch (err) {
         console.error('[automations] execute failed:', automation.id, err)
+        result = 'uncertain'
       }
     }
+    return result
   } catch (err) {
     console.error('[automations] dispatch failed:', err)
+    return effectsStarted ? 'uncertain' : 'failed_safe'
   }
 }
 

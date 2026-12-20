@@ -13,6 +13,7 @@ import { isExecutionStoppedByOrder } from '@/lib/contacts/blocking'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { keywordAutomationsPausedFailClosed } from '@/lib/contacts/automation-pause'
 import type { AiConfig, ChatMessage } from './types'
+import type { StageResult } from '@/lib/flows/stage-result'
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -156,7 +157,9 @@ async function handOffConversation(args: {
  */
 export async function dispatchInboundToAiReply(
   args: DispatchArgs,
-): Promise<void> {
+): Promise<StageResult> {
+  // Flips at the first thing that changes the conversation (a hand-off, a consumed reply slot, the send): after it a failure is uncertain.
+  let effectsStarted = false
   const {
     accountId,
     conversationId,
@@ -173,12 +176,12 @@ export async function dispatchInboundToAiReply(
     const db = supabaseAdmin()
 
     const config = await loadAiConfig(db, accountId)
-    if (!config || !config.autoReplyEnabled) return
+    if (!config || !config.autoReplyEnabled) return 'skipped'
 
     // Stand down before spending anything (no model call, no handoff, no reply slot) when an order stopped this contact's automations.
     // A read error fails closed: the dispatch's own catch below logs it and nothing is sent.
     const stoppedByOrder = () => isExecutionStoppedByOrder(db, accountId, contactId, { aiActivityStartedAt: activityStartedAt })
-    if (await stoppedByOrder()) return
+    if (await stoppedByOrder()) return 'skipped'
 
     // Deterministic, user-configured responders win over the LLM — but
     // only on paths that actually dispatch Automations for this same
@@ -206,7 +209,7 @@ export async function dispatchInboundToAiReply(
         .eq('is_active', true)
         .in('trigger_type', keywordPaused ? ['new_message_received'] : ['new_message_received', 'keyword_match'])
         .limit(1)
-      if (autoResponders && autoResponders.length > 0) return
+      if (autoResponders && autoResponders.length > 0) return 'skipped'
     }
 
     const { data: conv, error: convErr } = await db
@@ -214,16 +217,17 @@ export async function dispatchInboundToAiReply(
       .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
       .eq('id', conversationId)
       .maybeSingle()
-    if (convErr || !conv) return
-    if (conv.assigned_agent_id) return // a human owns this thread
+    if (convErr) return 'failed_safe'
+    if (!conv) return 'skipped'
+    if (conv.assigned_agent_id) return 'skipped' // a human owns this thread
     // Handed off / turned off here already — also makes the cap-reached
     // handoff below idempotent: once this fires, no later inbound on
     // this thread reaches the cap branch again, so it can never send a
     // second handoff notice.
-    if (conv.ai_autoreply_disabled) return
+    if (conv.ai_autoreply_disabled) return 'skipped'
 
     const messages = await buildConversationContext(db, conversationId)
-    if (messages.length === 0) return
+    if (messages.length === 0) return 'skipped'
 
     // Cheap early-out; the authoritative cap check is the atomic claim
     // further down for a normal reply (this read can race a concurrent
@@ -232,6 +236,7 @@ export async function dispatchInboundToAiReply(
     // human routed in, contradicting the documented "hits the reply cap
     // → pauses and routes the chat" behavior. Never calls the model.
     if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) {
+      effectsStarted = true
       await handOffConversation({
         db,
         accountId,
@@ -244,7 +249,7 @@ export async function dispatchInboundToAiReply(
         reason: 'cap',
         activityStartedAt,
       })
-      return
+      return 'ok'
     }
 
     // Account-wide throttle on the shared BYO key. The per-conversation
@@ -260,7 +265,7 @@ export async function dispatchInboundToAiReply(
       console.warn(
         `[ai auto-reply] account ${accountId} hit the per-account rate limit — skipping this inbound.`,
       )
-      return
+      return 'skipped'
     }
 
     // Ground the reply in the account's knowledge base (best-effort).
@@ -298,12 +303,13 @@ export async function dispatchInboundToAiReply(
     })
 
     // The order may have been confirmed while the model was generating: re-check right before anything is persisted or sent.
-    if (await stoppedByOrder()) return
+    if (await stoppedByOrder()) return 'skipped'
 
     if (handoff || !text) {
       // The model can't (or shouldn't) answer — stop auto-replying on
       // this thread and hand it to a human (pause, route, notify the
       // customer). See handOffConversation for the fail-safe ordering.
+      effectsStarted = true
       await handOffConversation({
         db,
         accountId,
@@ -316,7 +322,7 @@ export async function dispatchInboundToAiReply(
         reason: 'model',
         activityStartedAt,
       })
-      return
+      return 'ok'
     }
 
     // Atomically claim a reply slot: the cap check + increment happen in
@@ -337,9 +343,10 @@ export async function dispatchInboundToAiReply(
       // service role, or the migration not applied. Log it loudly: a
       // silent return makes "auto-reply never fires" undiagnosable.
       console.error('[ai auto-reply] claim_ai_reply_slot failed:', claimErr)
-      return
+      return 'failed_safe'
     }
-    if (claimed !== true) return // lost the per-conversation cap race
+    if (claimed !== true) return 'skipped' // lost the per-conversation cap race
+    effectsStarted = true
 
     // Transport-aware: sends via ManyChat while this account is bridged
     // (WHATSAPP_OUTBOUND_TRANSPORT=manychat + MANYCHAT_INGEST_ACCOUNT_ID
@@ -354,7 +361,9 @@ export async function dispatchInboundToAiReply(
       configOwnerUserId,
       activityStartedAt,
     })
+    return 'ok'
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
+    return effectsStarted ? 'uncertain' : 'failed_safe'
   }
 }
