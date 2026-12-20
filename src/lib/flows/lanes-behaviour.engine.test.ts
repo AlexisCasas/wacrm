@@ -466,3 +466,18 @@ describe("a payment reminder next to other flows", () => {
     expect(runs("pago")[0].lane).toBeUndefined();
   });
 });
+
+describe("draining", () => {
+  it("a flow the database refuses for a contact with a run leaves the message to the later stages", async () => {
+    world([parkedProduct("taladro", "Taladro")], "draining");
+    const client = h.db.client as { from: (table: string) => { insert: (row: unknown) => unknown } };
+    const from = client.from.bind(client);
+    client.from = (table) => {
+      const q = from(table);
+      if (table === "flow_runs") q.insert = () => ({ select: () => ({ maybeSingle: async () => ({ data: null, error: { code: "23505", message: "duplicate key: flow_lane_draining" } }) }) });
+      return q;
+    };
+    expect(await say("cusco")).toMatchObject({ consumed: false });
+    expect(h.sent).toEqual([]);
+  });
+});

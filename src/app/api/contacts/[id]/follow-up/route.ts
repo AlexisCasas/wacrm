@@ -11,7 +11,7 @@ async function authorize(context: { params: Promise<{ id: string }> }) {
   const ctx = await requireRole("agent");
   // RLS-scoped read: a contact of another account is indistinguishable from a missing one.
   const { data } = await ctx.supabase.from("contacts").select("id").eq("id", id).eq("account_id", ctx.accountId).maybeSingle();
-  return data ? { accountId: ctx.accountId, contactId: id } : null;
+  return data ? { accountId: ctx.accountId, userId: ctx.userId, contactId: id } : null;
 }
 const notFound = () => NextResponse.json({ error: "Contact not found" }, { status: 404 });
 
@@ -24,9 +24,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const { data, error } = await db.from("flow_runs").select("id").eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("status", "active").in("lane", FOLLOW_UP_LANES).limit(1);
   if (error) return NextResponse.json({ error: "Could not read the follow-up" }, { status: 500 });
   // Messages that waited their turn and could not be decided: a person has to look at the conversation.
-  const held = await db.from("flow_inbound_queue").select("message_wamid").eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review").limit(50);
+  const held = await db.from("flow_inbound_queue").select("stage, review_reason, created_at").eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review").is("reviewed_at", null).order("created_at", { ascending: true }).limit(50);
   const reminder = await activeReminderRuns(db, target.accountId, target.contactId).catch(() => []);
-  return NextResponse.json({ active: Boolean(data?.length), reminder: reminder.length > 0, review: held.data?.length ?? 0 });
+  return NextResponse.json({ active: Boolean(data?.length), reminder: reminder.length > 0, review: held.data?.length ?? 0, held: held.data ?? [] });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -44,8 +44,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
   }
   if (action === "review_seen") {
-    const { error } = await db.from("flow_inbound_queue").update({ state: "done", done_at: new Date().toISOString(), input: {}, downstream: null })
-      .eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review");
+    // Seen, not erased: the message, its stage and why it was held stay on record.
+    const { error } = await db.from("flow_inbound_queue").update({ reviewed_at: new Date().toISOString(), reviewed_by: target.userId })
+      .eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review").is("reviewed_at", null);
     return error ? NextResponse.json({ error: "Could not mark as seen" }, { status: 500 }) : NextResponse.json({ seen: true });
   }
   try {

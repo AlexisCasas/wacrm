@@ -2602,6 +2602,7 @@ async function createAndStartFlowRun(
 ): Promise<
   | { kind: "started"; run: FlowRunRow; advanceOutcome: string }
   | { kind: "duplicate_active_run" }
+  | { kind: "draining" }
   | { kind: "insert_error"; message: string }
 > {
   // Seed `vars.contact_name` so an authored flow can write
@@ -2659,6 +2660,7 @@ async function createAndStartFlowRun(
     // 23505 = unique_violation → someone else already started a run
     // for this contact (a racing webhook, or a racing manual start).
     const msg = insErr.message ?? "";
+    if (msg.includes("flow_lane_draining")) return { kind: "draining" };
     if (msg.includes("23505") || msg.includes("duplicate key")) {
       return { kind: "duplicate_active_run" };
     }
@@ -2779,6 +2781,8 @@ async function startNewRun(
   if (result.kind === "duplicate_active_run") {
     return { consumed: true, outcome: "duplicate_inbound_ignored" };
   }
+  // The account is leaving lanes and this contact already has a run: nothing starts, and the later stages may take the message.
+  if (result.kind === "draining") return { consumed: false, outcome: "no_match" };
   if (result.kind === "insert_error") {
     if (retryOnInsertError) throw new Error("flow_run_insert_failed"); // queued: keep it, do not hand it to the later stages
     return { consumed: false, outcome: "no_match" };
@@ -2975,7 +2979,7 @@ async function startManualRun(db: AdminClient, args: StartFlowManuallyArgs, flow
   }
   const result = created;
 
-  if (result.kind === "duplicate_active_run") {
+  if (result.kind === "duplicate_active_run" || result.kind === "draining") {
     // Lost the race despite the pre-check — recover conflict details
     // best-effort so the caller still gets a useful message.
     const active = await loadActiveRunsForContact(db, accountId, contactId);

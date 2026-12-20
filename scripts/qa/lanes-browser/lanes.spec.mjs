@@ -52,7 +52,8 @@ test('an agent marks the held message as seen and stops the follow-up', async ({
   await expect(held).toBeVisible({ timeout: 30_000 })
   await held.click()
   await expect(held).toHaveCount(0)
-  expect(sql(`select state from public.flow_inbound_queue where message_wamid = 'wamid.qa.held'`)).toBe('done')
+  // seen, not erased: the reason stays on record with who saw it
+  expect(sql(`select state || '/' || review_reason || '/' || (reviewed_at is not null and reviewed_by is not null)::text from public.flow_inbound_queue where message_wamid = 'wamid.qa.held'`)).toBe('review/ai_outcome_unknown/true')
   await stopButton(page).click()
   await expect(page.getByText('Seguimiento detenido')).toBeVisible()
   await expect(stopButton(page)).toHaveCount(0)

@@ -11,14 +11,14 @@ export function FollowUpStopButton({ contactId, refreshKey }: { contactId: strin
   const [activeFor, setActiveFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reminderFor, setReminderFor] = useState<string | null>(null);
-  const [review, setReview] = useState<{ contactId: string; count: number } | null>(null);
+  const [review, setReview] = useState<{ contactId: string; count: number; reasons: string } | null>(null);
   const url = `/api/contacts/${contactId}/follow-up`;
 
   useEffect(() => {
     let cancelled = false;
     fetch(url)
       .then((r) => (r.ok ? r.json() : null))
-      .then((body) => { if (!cancelled) { setActiveFor(body?.active ? contactId : null); setReview({ contactId, count: body?.review ?? 0 }); setReminderFor(body?.reminder ? contactId : null); } })
+      .then((body) => { if (!cancelled) { setActiveFor(body?.active ? contactId : null); setReview({ contactId, count: body?.review ?? 0, reasons: ((body?.held ?? []) as Array<{ stage: string; review_reason: string; created_at: string }>).map((h) => `${new Date(h.created_at).toLocaleString()} · ${h.stage}: ${h.review_reason}`).join("\n") }); setReminderFor(body?.reminder ? contactId : null); } })
       .catch(() => { if (!cancelled) setActiveFor(null); });
     return () => { cancelled = true; };
   }, [url, contactId, refreshKey]);
@@ -51,7 +51,7 @@ export function FollowUpStopButton({ contactId, refreshKey }: { contactId: strin
 
   const pending = review?.contactId === contactId ? review.count : 0;
   const warning = pending > 0 && (
-    <button type="button" onClick={seen} title={t("reviewHint")} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-amber-600 hover:bg-muted">
+    <button type="button" onClick={seen} title={`${t("reviewHint")}\n${review?.reasons ?? ""}`} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-amber-600 hover:bg-muted">
       <AlertTriangle className="h-3.5 w-3.5" />
       {t("review", { count: pending })}
     </button>

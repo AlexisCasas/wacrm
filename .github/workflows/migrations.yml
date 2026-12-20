@@ -140,22 +140,12 @@ jobs:
         run: |
           set -euo pipefail
           url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270217000000_flow_lanes_draining_and_review.sql
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/release/flow-lanes-index-drop.sql
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/flow-lanes-index-test.sql 2>&1 | tee flow-lanes-index-sql.log
           grep -q 'FLOW_LANES_INDEX_SQL: ALL PASS' flow-lanes-index-sql.log
-          psql "$url" -X -v ON_ERROR_STOP=1 <<'SQL'
-          INSERT INTO auth.users (id, email) VALUES ('a9000000-0000-4000-8000-000000000001', 'restore@example.invalid');
-          INSERT INTO flows (id, user_id, account_id, name, status, trigger_type) SELECT 'a9000000-0000-4000-8000-000000000002', user_id, account_id, 'R', 'draft', 'manual' FROM profiles WHERE user_id = 'a9000000-0000-4000-8000-000000000001';
-          INSERT INTO contacts (id, user_id, account_id, phone, name) SELECT 'a9000000-0000-4000-8000-000000000003', user_id, account_id, '+10000000007', 'S' FROM profiles WHERE user_id = 'a9000000-0000-4000-8000-000000000001';
-          INSERT INTO account_flow_followup_settings (account_id, mode) SELECT account_id, 'on' FROM profiles WHERE user_id = 'a9000000-0000-4000-8000-000000000001';
-          INSERT INTO flow_runs (flow_id, user_id, account_id, contact_id, status, lane) SELECT 'a9000000-0000-4000-8000-000000000002', user_id, account_id, 'a9000000-0000-4000-8000-000000000003', 'active', l FROM profiles, unnest(ARRAY['main','follow_up']) l WHERE user_id = 'a9000000-0000-4000-8000-000000000001';
-          SQL
-          if psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/release/flow-lanes-index-restore.sql; then echo 'restore accepted with an account on' >&2; exit 1; fi
-          psql "$url" -X -v ON_ERROR_STOP=1 -c "UPDATE account_flow_followup_settings SET mode='draining'"
-          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/release/flow-lanes-index-restore.sql
-          psql "$url" -X -At -c "select string_agg(lane || ':' || status || ':' || coalesce(end_reason,''), ' ' order by lane) from flow_runs where contact_id='a9000000-0000-4000-8000-000000000003'" | grep -qx 'follow_up:paused_by_agent:lanes_reverted main:active:'
-          psql "$url" -X -At -c "select to_regclass('public.idx_one_active_run_per_contact') is not null" | grep -qx t
-          psql "$url" -X -v ON_ERROR_STOP=1 -c "DELETE FROM flow_runs WHERE contact_id='a9000000-0000-4000-8000-000000000003'; DELETE FROM account_flow_followup_settings;"
+          bash supabase/ci/flow-lanes-reversal-qa.sh "$url" 2>&1 | tee flow-lanes-reversal.log
+          grep -q 'FLOW_LANES_REVERSAL: ALL PASS' flow-lanes-reversal.log
 
       - name: Verify FLOW-LANES-01 (one active run per contact is unchanged, lane switch, rollback, reapply)
         run: |

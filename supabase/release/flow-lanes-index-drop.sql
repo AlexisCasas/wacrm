@@ -11,7 +11,8 @@ BEGIN
     RAISE EXCEPTION 'refused: uq_flow_runs_active_lane is missing';
   END IF;
   IF to_regclass('public.flow_inbound_queue') IS NULL OR to_regclass('public.flow_contact_turns') IS NULL OR to_regclass('public.flow_followup_roles') IS NULL
-     OR to_regprocedure('public.flow_pause_for_seller(uuid,uuid)') IS NULL THEN
+     OR to_regprocedure('public.flow_pause_for_seller(uuid,uuid)') IS NULL
+     OR to_regprocedure('public.flow_run_drain_guard()') IS NULL THEN
     RAISE EXCEPTION 'refused: the lane migrations are not all applied';
   END IF;
 END $$;
