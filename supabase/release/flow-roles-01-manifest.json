@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "flow-roles-01-followup-roles-only",
+  "migrations": [
+    {
+      "version": "20270215000000",
+      "file": "20270215000000_flow_followup_roles.sql",
+      "sha256": "e48b08df1d7260061d81c6a44b1f8b7ee2113db1344b67a0a8d7f4ec2fe09541"
+    }
+  ]
+}
