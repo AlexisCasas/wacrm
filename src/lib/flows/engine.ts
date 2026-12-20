@@ -1805,6 +1805,7 @@ async function tryReplaceWaitingRunByKeyword(
 ): Promise<DispatchInboundResult | null> {
   const flow = await findEntryFlow(db, input.accountId, input.message, false, input.restrictToFlowIds);
   if (!flow || !flow.entry_node_id || flow.id === waiting.flow_id || flow.trigger_type !== "keyword") return null;
+  if (await isProtectedReminder(db, waiting)) return null;
 
   const { data: contactData } = await db
     .from("contacts")
@@ -2564,6 +2565,15 @@ async function assignFollowUpLane(
   return { lane: "follow_up_pending" };
 }
 
+/**
+ * A marked payment reminder is never swapped out by another flow, whatever lane it is in and whatever the lane mode: it is protected from its
+ * start, not once another message moves it. Only an account proven off keeps the old replacement rule; an unreadable switch is not proof.
+ */
+async function isProtectedReminder(db: AdminClient, run: FlowRunRow): Promise<boolean> {
+  if ((await laneState(db, run.account_id)).state === "off") return false;
+  return isMarked(run, await paymentReminderFlows(db, run.account_id));
+}
+
 async function goesToReminderLane(db: AdminClient, flow: FlowRow, nodes: Map<string, FlowNodeRow>): Promise<boolean> {
   const lanes = await followUpConfig(db, flow.account_id);
   return lanes?.mode === "on" && !isProductFlow(nodes.values(), lanes) && (await paymentReminderFlows(db, flow.account_id)).has(flow.id);
@@ -2962,7 +2972,7 @@ async function startManualRun(db: AdminClient, args: StartFlowManuallyArgs, flow
     };
   };
   // Only a run parked on a durable delay, and only for a DIFFERENT flow, may be replaced; every other active run keeps the conflict.
-  const replacing = existingActive && existingActive.flow_id !== flow.id && isReplaceableWaitingRun(existingActive) ? existingActive : null;
+  const replacing = existingActive && existingActive.flow_id !== flow.id && isReplaceableWaitingRun(existingActive) && !(await isProtectedReminder(db, existingActive)) ? existingActive : null;
   if (existingActive && !replacing) return activeConflict(existingActive);
 
   const nodes = await loadAllNodes(db, flow.id);

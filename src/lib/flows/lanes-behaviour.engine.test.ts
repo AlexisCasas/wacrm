@@ -439,6 +439,17 @@ describe("a payment reminder next to other flows", () => {
     expect(state("pago")).toBe("reminder/active");
     expect(h.sent).toContain("Agencias de Cusco");
   });
+  it.each(["draining", "unreadable"])("a marked reminder still in the main lane is not replaced by a keyword (%s account)", async (mode) => {
+    world([parkedProduct("taladro", "Taladro"), reminder("pago")], mode === "draining" ? "draining" : "on");
+    mark("pago");
+    await say("pago");
+    if (mode === "draining") Object.assign(runs("pago")[0], { lane: "main" });
+    else h.unreadable = "account_flow_followup_settings";
+    Object.assign(runs("pago")[0], { wait_until: "2030-01-01T00:00:00Z", wait_node_key: runs("pago")[0].current_node_key });
+    await say("taladro");
+    expect(runs("pago")[0].status).toBe("active");
+    expect(runs("taladro")).toHaveLength(0);
+  });
   it("each explicit stop button stops only its own", async () => {
     world([parkedProduct("taladro", "Taladro"), reminder("pago")]);
     mark("pago");
