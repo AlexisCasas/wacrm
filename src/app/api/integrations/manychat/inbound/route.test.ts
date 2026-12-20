@@ -808,6 +808,8 @@ describe('Flow dispatch (MANYCHAT_FLOWS_ENABLED)', () => {
         meta_message_id: expect.stringMatching(/^manychat:/),
       },
       isFirstInboundMessage: true,
+      // What a follow-up lane account does if the message has to wait and no flow uses it; same tenancy, no automations here.
+      downstream: { conversationId: 'conv-1', configOwnerUserId: 'user-1', text: VALID_PAYLOAD.text, interactiveReplyId: null, automations: false, ai: null },
     })
   })
 
