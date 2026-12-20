@@ -351,6 +351,8 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, se
 
   it('an account without lanes keeps sending when the turn cannot be confirmed', async () => {
     const s = await twoFlows()
+    // The switch cannot go off while follow-ups are active (database guard): close what the earlier cases left.
+    await psql(`update public.flow_runs set status='paused_by_agent', ended_at=now() where account_id='${account}' and status='active' and lane <> 'main'`)
     await psql(`update public.account_flow_followup_settings set mode='off' where account_id='${account}'`)
     try {
       await start({ ...s.job, action: 'dispatch', text: s.product, failRpc: noTurn })
