@@ -20,6 +20,9 @@ sql -c "insert into flows (id, user_id, account_id, name, status, trigger_type) 
         insert into flow_runs (flow_id, user_id, account_id, contact_id, status, lane) values ('$F','$U','$A','$C','active','reminder');"
 R=$(sql -c "select id from flow_runs where contact_id='$C'")
 [ "$(sql -c "select order_id::text from flow_runs where id='$R'")" = "$O" ] || { echo "FAIL: not bound"; exit 1; }
+# Leave the shared disposable database as found: later steps assume no account is on and no run is active.
+cleanup() { sql -c "delete from flow_runs where contact_id='$C'; delete from order_confirmations where id='$O'; delete from account_flow_followup_settings where account_id='$A'; delete from order_payment_settings where account_id='$A'; delete from contacts where id='$C'; delete from flows where id='$F'" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
 fence() { sql -c "select flow_run_stopped_by_order('$A','$C','$R')"; }
 sql -c "select stop_contact_automations_for_order('$A','$C','$U')" >/dev/null
 [ "$(fence)" = f ] || { echo "FAIL: fence should allow a bound reminder with a balance"; exit 1; }
