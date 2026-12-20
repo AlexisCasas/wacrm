@@ -152,7 +152,7 @@ async function until(condition: () => Promise<boolean>) {
 describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('one contact, several processes', () => {
   beforeAll(async () => {
     account = await psql(`select account_id from public.profiles where user_id='${UA}'`)
-    await psql(`create table if not exists public.qa_sends (id serial, contact_id uuid, body text, pid int); create table if not exists public.qa_gate (contact_id uuid)`)
+    await psql(`create table if not exists public.qa_sends (id serial, contact_id uuid, body text, pid int, at timestamptz not null default clock_timestamp()); create table if not exists public.qa_gate (contact_id uuid)`)
   })
 
   it('a second tap in another process while the first is still sending sends nothing twice, past several lease lengths', async () => {
@@ -237,7 +237,7 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, se
   const PRODUCT = randomUUID(); const DEST = randomUUID()
   beforeAll(async () => {
     account = await psql(`select account_id from public.profiles where user_id='${UA}'`)
-    await psql(`create table if not exists public.qa_sends (id serial, contact_id uuid, body text, pid int); create table if not exists public.qa_gate (contact_id uuid)`)
+    await psql(`create table if not exists public.qa_sends (id serial, contact_id uuid, body text, pid int, at timestamptz not null default clock_timestamp()); create table if not exists public.qa_gate (contact_id uuid)`)
     await psql(`insert into public.custom_fields (id,user_id,account_id,field_name) values ('${PRODUCT}','${UA}','${account}','qa producto'), ('${DEST}','${UA}','${account}','qa destino')`)
     await psql(`insert into public.account_flow_followup_settings (account_id, mode, product_field_id, destination_field_id) values ('${account}','on','${PRODUCT}','${DEST}')`)
     // Only in this disposable database: the global index stays in production until a later migration, so lanes cannot run there.
@@ -420,6 +420,77 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, se
     // the second message is a new message: once the first run has finished it may start the reminder again, never overlap it
     expect(['R1,R2', 'R1,R2,R1,R2']).toContain(sent.join(','))
   })
+
+  // ---- how long a message really waits behind a product sequence. Measured, not promised: no latency is asserted.
+  // 7 messages with 33 s of pauses between them, about the median product sequence observed in production (34 s). Meta is
+  // simulated (no network latency) and there is no cron here, so the real wait can be longer.
+  const sequence = [start_('mark'), set('mark', PRODUCT, 'm1'), ...[1, 2, 3, 4, 5, 6].flatMap((i) => [
+    message(`m${i}`, `M${i}`, `w${i}`), { k: `w${i}`, t: 'delay', c: { seconds: i === 6 ? 3 : 5, next_node_key: i === 6 ? 'm7' : `m${i + 1}` } } as N]), message('m7', 'M7', 'end'), end]
+  async function timed(offsets: number[], extra: Partial<Job> = {}) {
+    const p = await scenario(sequence); const d = await scenario(destination)
+    const first = start({ ...p.job, action: 'dispatch', text: p.keyword, ...extra })
+    await until(async () => (await sends(p.job.contact)).length >= 1)
+    const started = Date.now()
+    await Promise.all(offsets.map(async (offset) => {
+      await new Promise((r) => setTimeout(r, Math.max(0, started + offset * 1000 - Date.now())))
+      await start({ ...p.job, action: 'dispatch', text: d.keyword })
+    }))
+    return { job: p.job, first }
+  }
+  /** Seconds from the message being stored to each destination send, in order. */
+  const waits = async (contact: string) => (await rows<{ s: number }>(`
+    with q as (select created_at, row_number() over (order by seq) n from public.flow_inbound_queue where contact_id='${contact}'),
+         x as (select at, row_number() over (order by id) n from public.qa_sends where contact_id='${contact}' and body='DEST')
+    select round(extract(epoch from (x.at - q.created_at))::numeric, 1)::float8 as s from q join x using (n) order by n`)).map((r) => r.s)
+  const summary = (label: string, values: number[]) => {
+    const v = [...values].sort((a, b) => a - b)
+    const at = (p: number) => v[Math.max(0, Math.ceil(p * v.length) - 1)]
+    console.log(`FLOW-TIMING ${label}: n=${v.length} median=${at(0.5)}s p75=${at(0.75)}s p90=${at(0.9)}s max_observed=${v[v.length - 1]}s all=${v.join(',')}`)
+  }
+  const inOrderOnce = async (contact: string, destinations: number) => {
+    const sent = await sends(contact)
+    expect(sent).toEqual(['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', ...Array(destinations).fill('DEST')])
+  }
+
+  it('timing: one message arriving at different moments of the sequence', async () => {
+    const all: number[] = []
+    for (let round = 0; round < 5; round++) {
+      await Promise.all([0, 1, 2, 3].map(async (lane) => {
+        const run = await timed([1 + (round * 4 + lane) * 1.5])
+        await run.first
+        await inOrderOnce(run.job.contact, 1)
+        all.push(...await waits(run.job.contact))
+      }))
+    }
+    expect(all).toHaveLength(20)
+    summary('single message', all)
+  }, 900_000)
+
+  it('timing: three messages piling up behind one sequence', async () => {
+    const all: number[] = []
+    await Promise.all([0, 1, 2].map(async (lane) => {
+      const run = await timed([3 + lane, 12 + lane, 21 + lane])
+      await run.first
+      await inOrderOnce(run.job.contact, 3)
+      all.push(...await waits(run.job.contact))
+    }))
+    expect(all).toHaveLength(9)
+    summary('accumulated', all)
+  }, 300_000)
+
+  it('timing: the process holding the contact dies; the queue is picked up after its lease', async () => {
+    const run = await timed([2], { holdAt: 1, dieAt: 1 })
+    await open(run.job.contact)
+    expect(await run.first).toBeNull()
+    await until_(async () => { await start({ ...run.job, action: 'drain' }); return (await sends(run.job.contact)).includes('DEST') })
+    expect(await sends(run.job.contact)).toEqual(['M1', 'DEST'])
+    summary('holder died (90 s lease, drain retried every few seconds; in production add up to one cron interval)', await waits(run.job.contact))
+  }, 300_000)
+
+  async function until_(condition: () => Promise<boolean>) {
+    for (let i = 0; i < 60; i += 1) { if (await condition()) return; await new Promise((r) => setTimeout(r, 3_000)) }
+    throw new Error('condition never met')
+  }
 
   it('only the service role can read the queue', async () => {
     expect(await psql(`select has_table_privilege('authenticated','public.flow_inbound_queue','select')::text || has_table_privilege('anon','public.flow_inbound_queue','insert')::text`)).toBe('falsefalse')

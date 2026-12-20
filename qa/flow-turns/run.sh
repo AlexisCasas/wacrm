@@ -23,6 +23,6 @@ IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}
 for _ in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' "http://$IP:3001/ready" 2>/dev/null)" = 200 ] && break; sleep 1; done
 export QA_REST_URL="http://$IP:3000" QA_JWT_SECRET="$SECRET" QA_PG_CONTAINER="$DB" QA_ENGINE_ADMIN_NOW=1
 set +e
-npx vitest run src/lib/flows/contact-turn.engine.http.test.ts --reporter=verbose --no-file-parallelism 2>&1 | tee /tmp/turnine-$ID.log | grep -E "✓|×|Tests |AssertionError|Error:|worker "
+npx vitest run src/lib/flows/contact-turn.engine.http.test.ts --reporter=verbose --no-file-parallelism 2>&1 | tee /tmp/turnine-$ID.log | grep -E "FLOW-TIMING|✓|×|Tests |AssertionError|Error:|worker "
 RC=${PIPESTATUS[0]}; rm -f /tmp/turnine-$ID.log
 [ "$RC" = 0 ] && echo "FLOW TURN QA PASS" || { echo "FLOW TURN QA FAILED" >&2; exit 1; }
