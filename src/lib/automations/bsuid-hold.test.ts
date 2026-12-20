@@ -67,7 +67,7 @@ describe('automations and contacts without a phone number (BSUID pilot)', () => 
   })
   it('if the scope table cannot be read, nothing is held (previous behavior) and nothing breaks', async () => {
     world({ dbScope: true }); h.db.failReads.add('bsuid_pilot_scopes'); resetBsuidScopeCache()
-    await expect(fire('phone-contact')).resolves.toBeUndefined()
+    await expect(fire('phone-contact')).resolves.toBeDefined() // a stage result now, not void
     expect(logs()).toBe(1)
   })
 })
