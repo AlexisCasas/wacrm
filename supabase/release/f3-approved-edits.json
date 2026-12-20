@@ -765,6 +765,7 @@
     "      return handleReplyForActiveRun(db, activeRun, input.message, nodes);",
     "    return startNewRun(db, flow, input, nodes);",
     "  const existingActive = await loadActiveRunForContact(db, accountId, contactId);",
+    "  const replacing = existingActive && existingActive.flow_id !== flow.id && isReplaceableWaitingRun(existingActive) ? existingActive : null;",
     "  if (result.kind === \"duplicate_active_run\") {",
     "    const raced = await loadActiveRunForContact(db, accountId, contactId);",
     "      const outcome = await recoverOneStrandedRun(db, run);"
