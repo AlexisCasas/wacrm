@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { requireRole, toErrorResponse } from "@/lib/auth/account";
 import { supabaseAdmin } from "@/lib/flows/admin-client";
+import { activeReminderRuns, stopReminder } from "@/lib/flows/followup-roles";
 import { FOLLOW_UP_LANES, followUpConfig, stopFollowUp } from "@/lib/flows/lanes-behaviour";
 
 /** GET: is a product follow-up running for this contact? POST: «Detener seguimiento». Accounts without lanes always answer "none". */
@@ -19,12 +20,13 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   try { target = await authorize(context); } catch (err) { return toErrorResponse(err); }
   if (!target) return notFound();
   const db = supabaseAdmin();
-  if (!(await followUpConfig(db, target.accountId))) return NextResponse.json({ active: false, review: 0 });
+  if (!(await followUpConfig(db, target.accountId))) return NextResponse.json({ active: false, reminder: false, review: 0 });
   const { data, error } = await db.from("flow_runs").select("id").eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("status", "active").in("lane", FOLLOW_UP_LANES).limit(1);
   if (error) return NextResponse.json({ error: "Could not read the follow-up" }, { status: 500 });
   // Messages that waited their turn and could not be decided: a person has to look at the conversation.
   const held = await db.from("flow_inbound_queue").select("message_wamid").eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review").limit(50);
-  return NextResponse.json({ active: Boolean(data?.length), review: held.data?.length ?? 0 });
+  const reminder = await activeReminderRuns(db, target.accountId, target.contactId).catch(() => []);
+  return NextResponse.json({ active: Boolean(data?.length), reminder: reminder.length > 0, review: held.data?.length ?? 0 });
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -33,7 +35,15 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!target) return notFound();
   const db = supabaseAdmin();
   if (!(await followUpConfig(db, target.accountId))) return NextResponse.json({ stopped: 0 });
-  if (((await request.json().catch(() => null)) as { action?: string } | null)?.action === "review_seen") {
+  const action = ((await request.json().catch(() => null)) as { action?: string } | null)?.action;
+  if (action === "stop_reminder") {
+    try {
+      return NextResponse.json({ stopped: await stopReminder(db, target.accountId, target.contactId) });
+    } catch {
+      return NextResponse.json({ error: "Could not stop the reminder" }, { status: 500 });
+    }
+  }
+  if (action === "review_seen") {
     const { error } = await db.from("flow_inbound_queue").update({ state: "done", done_at: new Date().toISOString(), input: {}, downstream: null })
       .eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review");
     return error ? NextResponse.json({ error: "Could not mark as seen" }, { status: 500 }) : NextResponse.json({ seen: true });

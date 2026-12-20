@@ -389,6 +389,38 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, se
     }
   })
 
+  // ---- payment reminder (migration 20270216000000)
+  async function reminderScenario() {
+    const s = await twoFlows()
+    const r = await scenario([start_('r1'), message('r1', 'R1', 'r2'), message('r2', 'R2', 'end'), end])
+    await psql(`insert into public.flow_followup_roles (account_id, flow_id, role) select '${account}', id, 'payment_reminder' from public.flows where trigger_config->'keywords' ? ${q(r.keyword)}`)
+    return { ...s, reminder: r.keyword }
+  }
+  const lanes = (contact: string) => psql(`select coalesce(string_agg(lane, ',' order by lane), '') from public.flow_runs where contact_id='${contact}'`)
+
+  it('while the reminder is sending, another process queues a destination and a seller pause leaves it running', async () => {
+    const s = await reminderScenario()
+    const first = start({ ...s.job, action: 'dispatch', text: s.reminder, holdAt: 1 })
+    await until(async () => (await sends(s.job.contact)).length === 1)
+    expect(await start({ ...s.job, action: 'dispatch', text: s.destination })).toMatchObject({ outcome: 'queued' })
+    expect(await psql(`select public.flow_pause_for_seller('${account}','${s.job.contact}')`)).toBe('0')
+    await open(s.job.contact)
+    await first
+    expect(await sends(s.job.contact)).toEqual(['R1', 'R2', 'DEST'])
+    expect(await lanes(s.job.contact)).toBe('main,reminder')
+  })
+
+  it('two processes starting the same reminder at once send it once', async () => {
+    const s = await reminderScenario()
+    const job = { ...s.job, action: 'dispatch' as const, text: s.reminder }
+    await Promise.all([start(job), start(job)])
+    for (let i = 0; i < 3; i++) await start({ ...s.job, action: 'drain' })
+    const sent = await sends(s.job.contact)
+    expect(sent.slice(0, 2)).toEqual(['R1', 'R2'])
+    // the second message is a new message: once the first run has finished it may start the reminder again, never overlap it
+    expect(['R1,R2', 'R1,R2,R1,R2']).toContain(sent.join(','))
+  })
+
   it('only the service role can read the queue', async () => {
     expect(await psql(`select has_table_privilege('authenticated','public.flow_inbound_queue','select')::text || has_table_privilege('anon','public.flow_inbound_queue','insert')::text`)).toBe('falsefalse')
   })

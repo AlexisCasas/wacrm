@@ -366,6 +366,8 @@
       "blockedBanner": "Este contacto está bloqueado. Desbloquéalo para volver a enviar mensajes."
     },
     "followUpStop": {
+      "stopReminder": "Detener recordatorio",
+      "reminderStopped": "Recordatorio de pago detenido",
       "review": "{count} por revisar",
       "reviewHint": "Mensajes del cliente que no se pudieron procesar. Revisa la conversación y pulsa para marcarlo como visto.",
       "label": "Detener seguimiento",
@@ -1486,7 +1488,7 @@
       "product": "producto",
       "destination": "destino",
       "other": "otro flujo",
-      "paymentReminder": "Recordatorio de pago: sigue aunque escriba el vendedor",
+      "paymentReminder": "Recordatorio de pago: sigue aunque escriba el vendedor o se active otro flujo",
       "failed": "No se pudo guardar"
     },
     "list": {

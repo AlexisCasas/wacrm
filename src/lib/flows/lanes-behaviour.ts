@@ -73,9 +73,9 @@ export function sameProduct(a: { flowId: string; nodes: Iterable<NodeLike> }, b:
   return [...productValues(b.nodes, productFieldId)].some((v) => values.has(v));
 }
 
-export async function recordDestinationUse(db: SupabaseClient, row: { accountId: string; contactId: string; wamid: string; runId: string }): Promise<void> {
+export async function recordDestinationUse(db: SupabaseClient, row: { accountId: string; contactId: string; wamid: string; runId: string; use?: "destination" | "other_flow" }): Promise<void> {
   const { error } = await db.from("flow_inbound_uses").upsert(
-    { account_id: row.accountId, contact_id: row.contactId, message_wamid: row.wamid, use: "destination", run_id: row.runId },
+    { account_id: row.accountId, contact_id: row.contactId, message_wamid: row.wamid, use: row.use ?? "destination", run_id: row.runId },
     { onConflict: "account_id,message_wamid", ignoreDuplicates: true },
   );
   // Not recorded = it counts as a reply, which only ever sends LESS.
@@ -83,10 +83,10 @@ export async function recordDestinationUse(db: SupabaseClient, row: { accountId:
 }
 
 /** Of these customer messages, the ones that were NOT used to serve a destination. A read error keeps them all. */
-export async function repliesAboutTheProduct(db: SupabaseClient, accountId: string, replies: Array<{ id: string; message_id?: string | null }>): Promise<Array<{ id: string }>> {
+export async function repliesAboutTheProduct(db: SupabaseClient, accountId: string, replies: Array<{ id: string; message_id?: string | null }>, forReminder = false): Promise<Array<{ id: string }>> {
   const wamids = replies.map((r) => r.message_id).filter((v): v is string => Boolean(v));
   if (!wamids.length) return replies;
-  const { data, error } = await db.from("flow_inbound_uses").select("message_wamid").eq("account_id", accountId).eq("use", "destination").in("message_wamid", wamids);
+  const { data, error } = await db.from("flow_inbound_uses").select("message_wamid").eq("account_id", accountId).in("use", forReminder ? ["destination", "other_flow"] : ["destination"]).in("message_wamid", wamids);
   if (error) return replies;
   const used = new Set((data as Array<{ message_wamid: string }> | null ?? []).map((u) => u.message_wamid));
   // Still waiting for the contact's turn, on its way to a destination flow. A read error keeps them.

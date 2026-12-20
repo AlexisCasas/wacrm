@@ -221,7 +221,13 @@ function verify() {
     const sql = fs.readFileSync(path.join(repo, 'supabase', 'migrations', r.file), 'utf8').replace(/\r\n/g, '\n')
     if (require('node:crypto').createHash('sha256').update(sql).digest('hex') !== r.sha256) problems.push(`checksum mismatch: ${r.file}`)
   }
-  const known = new Set([...flowRoles01.migrations.map((r) => r.version), ...flowQueue02.migrations.map((r) => r.version), ...flowQueue01.migrations.map((r) => r.version), ...flowLanes02.migrations.map((r) => r.version), ...flowTurn01.migrations.map((r) => r.version), ...flowLanes01.migrations.map((r) => r.version), ...sheetSnapshot.migrations.map((r) => r.version), ...flowDup01.migrations.map((r) => r.version), ...finFix03.migrations.map((r) => r.version), ...ros02.migrations.map((r) => r.version), ...ros09a.migrations.map((r) => r.version), ...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
+  const flowReminder01 = JSON.parse(fs.readFileSync(path.join(repo, 'supabase', 'release', 'flow-reminder-01-manifest.json'), 'utf8'))
+  if (flowReminder01.schema !== 1 || flowReminder01.scope !== 'flow-reminder-01-reminder-lane-only' || flowReminder01.migrations.length !== 1) problems.push('invalid flow-reminder-01 manifest')
+  for (const r of flowReminder01.migrations) {
+    const sql = fs.readFileSync(path.join(repo, 'supabase', 'migrations', r.file), 'utf8').replace(/\r\n/g, '\n')
+    if (require('node:crypto').createHash('sha256').update(sql).digest('hex') !== r.sha256) problems.push(`checksum mismatch: ${r.file}`)
+  }
+  const known = new Set([...flowReminder01.migrations.map((r) => r.version), ...flowRoles01.migrations.map((r) => r.version), ...flowQueue02.migrations.map((r) => r.version), ...flowQueue01.migrations.map((r) => r.version), ...flowLanes02.migrations.map((r) => r.version), ...flowTurn01.migrations.map((r) => r.version), ...flowLanes01.migrations.map((r) => r.version), ...sheetSnapshot.migrations.map((r) => r.version), ...flowDup01.migrations.map((r) => r.version), ...finFix03.migrations.map((r) => r.version), ...ros02.migrations.map((r) => r.version), ...ros09a.migrations.map((r) => r.version), ...bsuidManualVersions, ...phaseThree.map((r) => r.version), ...carrierVersions, ...postVersions, ...m.production_baseline.map((p) => p.version), ...integrated.map((r) => r.version), ...m.release_migrations.map((r) => r.new_version), ...patches.map((r) => r.new_version)])
   const unknownAfterBaseline = files.filter((f) => versionOf(f) > m.historical_main_max && !known.has(versionOf(f)))
   if (unknownAfterBaseline.length) problems.push(`migrations not described by the manifest: ${unknownAfterBaseline.join(', ')}`)
   if (problems.length) fail(`VERIFY FAILED\n - ${problems.join('\n - ')}`, 2)

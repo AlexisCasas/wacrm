@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "flow-reminder-01-reminder-lane-only",
+  "migrations": [
+    {
+      "version": "20270216000000",
+      "file": "20270216000000_flow_reminder_lane.sql",
+      "sha256": "763f6050ef8018c5e222d6693b824ab6e88f1a449bf4961579bc5e98116d1cfe"
+    }
+  ]
+}

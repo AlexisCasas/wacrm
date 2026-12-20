@@ -9,27 +9,27 @@ const world = (marked: string[]) => createMemoryDb({
 });
 const status = (db: ReturnType<typeof world>) => db.table("flow_runs").map((r) => r.status);
 
-describe("a seller's message on a lane account", () => {
-  it("leaves a marked payment reminder and the product follow-up running", async () => {
-    const db = world(["payment"]);
-    expect(await pauseRunsForSellerMessage(db.client as never, "a", "c")).toBeNull();
-    expect(status(db)).toEqual(["active", "active"]);
+// What stops is decided inside the database (supabase/ci/flow-reminder-test.sql); here, only what the app does with the answer.
+const answering = (error: { code: string; message: string } | null) => {
+  const db = world([]);
+  const calls: string[] = [];
+  return { db, calls, client: { from: db.client.from, rpc: async (fn: string) => { calls.push(fn); return { error }; } } as never };
+};
+describe("a seller's message", () => {
+  it("is decided by the database in one call", async () => {
+    const h = answering(null);
+    expect(await pauseRunsForSellerMessage(h.client, "a", "c")).toBeNull();
+    expect(h.calls).toEqual(["flow_pause_for_seller"]);
+    expect(status(h.db)).toEqual(["active", "active"]);
   });
-  it("stops an unmarked main flow, not the follow-up", async () => {
-    const db = world([]);
-    await pauseRunsForSellerMessage(db.client as never, "a", "c");
-    expect(status(db)).toEqual(["paused_by_agent", "active"]);
+  it("without the migration stops every active run, as before", async () => {
+    const h = answering({ code: "PGRST202", message: "missing" });
+    await pauseRunsForSellerMessage(h.client, "a", "c");
+    expect(status(h.db)).toEqual(["paused_by_agent", "paused_by_agent"]);
   });
-  it("recognises the reminder when it runs as a subflow", async () => {
-    const db = world(["payment-sub"]);
-    db.table("flow_runs")[0].current_flow_id = "payment-sub";
-    await pauseRunsForSellerMessage(db.client as never, "a", "c");
-    expect(status(db)).toEqual(["active", "active"]);
-  });
-  it("another account's mark does not count", async () => {
-    const db = world([]);
-    db.table("flow_followup_roles").push({ account_id: "other", flow_id: "payment", role: "payment_reminder" });
-    await pauseRunsForSellerMessage(db.client as never, "a", "c");
-    expect(status(db)).toEqual(["paused_by_agent", "active"]);
+  it("a database error stops nothing on a guess", async () => {
+    const h = answering({ code: "XX000", message: "down" });
+    expect(await pauseRunsForSellerMessage(h.client, "a", "c")).toMatchObject({ code: "XX000" });
+    expect(status(h.db)).toEqual(["active", "active"]);
   });
 });

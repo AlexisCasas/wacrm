@@ -37,4 +37,9 @@ sql(`insert into public.messages (conversation_id, sender_type, content_type, co
   insert into public.flow_runs (flow_id, user_id, account_id, contact_id, conversation_id, status, lane, current_node_key) values ('${flow}','${users.agent.id}','${account}','${contact}','${conversation}','active','follow_up','mark');
   insert into public.flow_inbound_queue (account_id, contact_id, message_wamid, input, state, review_reason) values ('${account}','${contact}','wamid.qa.held','{}','review','ai_outcome_unknown')`)
 
-fs.writeFileSync('scripts/qa/lanes-browser/seed.json', JSON.stringify({ password, users, account, contact, conversation, flow }))
+const contact2 = first(`insert into public.contacts (user_id, account_id, phone, name) values ('${users.agent.id}','${account}','+15610000002','Cliente Recordatorio') returning id`)
+const conversation2 = first(`insert into public.conversations (user_id, account_id, contact_id) values ('${users.agent.id}','${account}','${contact2}') returning id`)
+sql(`insert into public.messages (conversation_id, sender_type, content_type, content_text, message_id, status) values ('${conversation2}','customer','text','hola','wamid.qa.2','delivered');
+  insert into public.flow_runs (flow_id, user_id, account_id, contact_id, conversation_id, status, lane, current_node_key) values ('${flow}','${users.agent.id}','${account}','${contact2}','${conversation2}','active','reminder','mark')`)
+
+fs.writeFileSync('scripts/qa/lanes-browser/seed.json', JSON.stringify({ password, users, account, contact, conversation, flow, contact2, conversation2 }))

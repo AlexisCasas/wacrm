@@ -45,6 +45,7 @@ import {
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { LANE_COUNT, laneOf, splitByLane, type ActiveRuns } from "./lanes";
 import { followUpConfig, laneState, hasFreshCustomerMessage, recordDestinationUse, repliesAboutTheProduct, sameProduct, type FollowUpConfig } from "./lanes-behaviour";
+import { isMarked, paymentReminderFlows } from "./followup-roles";
 import { createPassGuard, type PassVerdict } from "./pass-guard";
 import { claimContact, isContactBusy } from "./pass-registry";
 import { takeContactTurn, type ContactTurn } from "./contact-turn";
@@ -295,7 +296,7 @@ async function loadActiveRunsForContact(
     .limit(LANE_COUNT);
   if (error) {
     console.error("[flows] loadActiveRunForContact error:", error.message);
-    return { main: null, followUp: null };
+    return { main: null, followUp: null, reminder: null };
   }
   return splitByLane((data as FlowRunRow[] | null) ?? []);
 }
@@ -656,7 +657,7 @@ async function customerRepliedAfterReference(db: AdminClient, run: FlowRunRow, r
   const { data: replies, error: repliesError } = await query.limit(lanes ? 100 : 1);
   if (repliesError) throw new Error("customer_reply_query_failed");
   if (!lanes) return (replies ?? []).length > 0;
-  return (await repliesAboutTheProduct(db, run.account_id, (replies ?? []) as unknown as Array<{ id: string; message_id?: string | null }>)).length > 0;
+  return (await repliesAboutTheProduct(db, run.account_id, (replies ?? []) as unknown as Array<{ id: string; message_id?: string | null }>, laneOf(run) === "reminder")).length > 0;
 }
 
 /** Resolve the reference a condition names: a send node of the CURRENT flow, or the one handed down by the calling flow. */
@@ -1821,7 +1822,9 @@ async function tryReplaceWaitingRunByKeyword(
   const nodes = await loadAllNodes(db, flow.id);
   if (!nodes.has(flow.entry_node_id)) return null;
 
-  const result = await replaceWaitingRunAndStart(db, waiting, "replaced_by_keyword_flow", flow, input.contactId, input.conversationId, nodes, {
+  const result = (await goesToReminderLane(db, flow, nodes))
+    ? await createAndStartFlowRun(db, flow, input.contactId, input.conversationId, nodes, { meta_message_id: input.message.meta_message_id })
+    : await replaceWaitingRunAndStart(db, waiting, "replaced_by_keyword_flow", flow, input.contactId, input.conversationId, nodes, {
     meta_message_id: input.message.meta_message_id,
   });
   if (result.kind !== "started") return null;
@@ -1939,43 +1942,87 @@ export async function serveDueDeferredDestinations(limit = 5): Promise<{ contact
   return { contacts: contacts.length, started };
 }
 
+/** The run whose own prompt the customer quoted (a tap carries it). */
+async function runThatAsked(db: AdminClient, runs: FlowRunRow[], wamid: string | null | undefined): Promise<FlowRunRow | null> {
+  const ids = runs.map((r) => (r as FlowRunRow & { last_prompt_message_id?: string | null }).last_prompt_message_id).filter((v): v is string => Boolean(v));
+  if (!wamid || !ids.length) return null;
+  const { data } = await db.from("messages").select("id").in("id", ids).eq("message_id", wamid).limit(1);
+  const id = (data as Array<{ id: string }> | null)?.[0]?.id;
+  return runs.find((r) => id && (r as FlowRunRow & { last_prompt_message_id?: string | null }).last_prompt_message_id === id) ?? null;
+}
+
 /**
- * A product follow-up is active next to (or without) a main run. The follow-up is never replaced by a keyword from here, and it only
- * CONSUMES a message that answers its own question: a tap on one of its options, or anything when no main run wants it. Otherwise it
- * keeps evidence that the customer wrote. `during_wait` (which cancels the return of a subflow with on_customer_reply = stop) is set
- * only when no other flow took the message: asking another flow something is not a reply to the follow-up.
+ * A product follow-up and/or a payment reminder are active next to (or without) a main run. Neither is replaced by a keyword from
+ * here, and each only CONSUMES a message that answers its own question: a tap on one of its options, or anything when nobody else
+ * wants it. When two questions could take the same message and nothing says which, neither does. Otherwise they keep evidence
+ * that the customer wrote. `during_wait` (which cancels the return of a subflow with on_customer_reply = stop) is set only when no
+ * other flow took the message: asking another flow something is not a reply to them.
  */
 async function dispatchBesideFollowUp(
   db: AdminClient,
   input: DispatchInboundInput & { isFirstInboundMessage: boolean },
   main: FlowRunRow | null,
-  followUp: FlowRunRow,
+  beside: FlowRunRow[],
   busy: boolean,
   opts: { queued?: boolean; rethrow?: boolean } = {},
 ): Promise<DispatchInboundResult> {
   const mainLane = () => dispatchInboundToFlows(input, { ...opts, mainLaneOnly: true, busy });
-  if (input.restrictToFlowIds && !input.restrictToFlowIds.includes(followUp.flow_id)) return mainLane();
-  if (await isDuplicateInbound(db, input.accountId, input.contactId, input.message.meta_message_id)) {
-    return { consumed: true, flow_run_id: (main ?? followUp).id, outcome: "duplicate_inbound_ignored" };
+  const runs = input.restrictToFlowIds ? beside.filter((r) => input.restrictToFlowIds!.includes(r.flow_id)) : beside;
+  if (!runs.length) return mainLane();
+  const wamid = input.message.meta_message_id;
+  if (await isDuplicateInbound(db, input.accountId, input.contactId, wamid)) {
+    return { consumed: true, flow_run_id: (main ?? runs[0]).id, outcome: "duplicate_inbound_ignored" };
   }
-  const nodes = await loadAllNodes(db, currentFlowIdOf(followUp));
-  const cursor = nodes.get(followUp.current_node_key ?? "");
-  const asking = !followUp.wait_until && ["send_buttons", "send_list", "collect_input"].includes(cursor?.node_type ?? "");
-  if (asking && busy) {
+  const views = await Promise.all(runs.map(async (run) => {
+    const nodes = await loadAllNodes(db, currentFlowIdOf(run));
+    const cursor = nodes.get(run.current_node_key ?? "");
+    return { run, nodes, cursor, asking: !run.wait_until && ["send_buttons", "send_list", "collect_input"].includes(cursor?.node_type ?? "") };
+  }));
+  const note = async (except?: FlowRunRow, spontaneous = false) => {
+    for (const run of runs) if (run !== except) await recordFollowUpEvidence(db, run, input.message, spontaneous && Boolean(run.wait_until));
+  };
+  /** Somebody else took the message: the reminder does not count it as a reply. */
+  const notForTheReminder = async (takenBy?: FlowRunRow) => {
+    const reminder = runs.find((r) => laneOf(r) === "reminder" && r !== takenBy);
+    if (reminder) await recordDestinationUse(db, { accountId: input.accountId, contactId: input.contactId, wamid, runId: reminder.id, use: "other_flow" });
+  };
+  const answer = async (view: (typeof views)[number]) => {
+    await note(view.run);
+    const result = await answerFollowUp(db, view.run, input, view.nodes);
+    if (result.consumed) await notForTheReminder(view.run);
+    return result;
+  };
+  const ambiguous = async (): Promise<DispatchInboundResult> => {
+    await note();
+    for (const run of runs) await logEvent(db, run.id, "error", run.current_node_key, { reason: "ambiguous_reply", meta_message_id: wamid });
+    return { consumed: false, outcome: "no_match" };
+  };
+
+  if (busy && views.some((v) => v.asking)) {
     // Its cursor is still the question while the branch is going out: record, never start the branch again.
-    await recordFollowUpEvidence(db, followUp, input.message, false);
+    await note();
     return mainLane();
   }
-  if (asking && cursor && input.message.kind === "interactive_reply" && matchReplyId(cursor, input.message.reply_id)) {
-    return answerFollowUp(db, followUp, input, nodes);
+  if (input.message.kind === "interactive_reply") {
+    const reply = input.message.reply_id;
+    const matches = views.filter((v) => v.asking && v.cursor && matchReplyId(v.cursor, reply));
+    if (matches.length) {
+      const quoted = await runThatAsked(db, main ? [main, ...runs] : runs, input.message.context_message_id);
+      const chosen = matches.find((v) => v.run === quoted) ?? (quoted !== main || !main ? (matches.length === 1 ? matches[0] : null) : undefined);
+      if (chosen) return answer(chosen);
+      if (chosen === null) return ambiguous();
+    }
   }
   const result = await mainLane();
   if (result.consumed) {
-    await recordFollowUpEvidence(db, followUp, input.message, false);
+    await note();
+    await notForTheReminder();
     return result;
   }
-  if (asking && !main) return answerFollowUp(db, followUp, input, nodes);
-  await recordFollowUpEvidence(db, followUp, input.message, Boolean(followUp.wait_until));
+  const askers = views.filter((v) => v.asking);
+  if (!main && askers.length === 1) return answer(askers[0]);
+  if (!main && askers.length > 1) return ambiguous();
+  await note(undefined, true);
   return result;
 }
 
@@ -2020,10 +2067,10 @@ export async function dispatchInboundToFlows(
     if (input.redelivery && !opts.queued && !opts.mainLaneOnly && (await wasQueued(db, input.accountId, input.message.meta_message_id))) {
       return { consumed: true, outcome: "duplicate_inbound_ignored" };
     }
-    const { main: activeRun, followUp } = await loadActiveRunsForContact(db, input.accountId, input.contactId);
-    lanesInPlay = Boolean(followUp);
+    let active = await loadActiveRunsForContact(db, input.accountId, input.contactId);
     if (!opts.mainLaneOnly) {
       const lanes = await laneState(db, input.accountId);
+      if (lanes.state === "on" && lanes.config.mode === "on") active = await settleReminderLane(db, input.accountId, active);
       // Unknown is not «off», and a lane account never sends without proof that it has the contact: the message waits.
       const mustWait = lanes.state === "unknown" || (lanes.state !== "off" && !turn.proven);
       if (opts.queued) {
@@ -2031,16 +2078,19 @@ export async function dispatchInboundToFlows(
       } else if (mustWait || (lanes.state === "off" && (await hasQueuedMessages(db, input.accountId, input.contactId)))) {
         // The second case: something held during an outage goes first, also for an account that turned out to be off.
         lanesInPlay = true;
-        const held = await holdInbound(db, input, activeRun, followUp);
+        const held = await holdInbound(db, input, active.main ?? active.followUp ?? active.reminder);
         if (held) return held;
       }
     }
-    if (followUp && !opts.mainLaneOnly) {
+    const activeRun = active.main;
+    const beside = [active.followUp, active.reminder].filter((r): r is FlowRunRow => Boolean(r));
+    lanesInPlay = lanesInPlay || beside.length > 0;
+    if (beside.length && !opts.mainLaneOnly) {
       if (!opts.queued && turn.proven) {
-        const queued = await queueBehindTheTurn(db, input, activeRun, followUp, busy);
+        const queued = await queueBehindTheTurn(db, input, activeRun, beside, busy);
         if (queued) return queued;
       }
-      return await dispatchBesideFollowUp(db, input, activeRun, followUp, busy, opts);
+      return await dispatchBesideFollowUp(db, input, activeRun, beside, busy, opts);
     }
 
     // Idempotency — only matters if there's already a run for this
@@ -2148,14 +2198,14 @@ const lanePasses = new Set<string>();
  * Stores a message that cannot be handled now. Null only when it may safely be handled right away instead (not stored, but the
  * turn is ours); throws when it can be neither stored nor handled, so the caller's durable retry keeps it.
  */
-async function holdInbound(db: AdminClient, input: DispatchInboundInput & { isFirstInboundMessage: boolean }, main: FlowRunRow | null, followUp: FlowRunRow | null): Promise<DispatchInboundResult | null> {
+async function holdInbound(db: AdminClient, input: DispatchInboundInput & { isFirstInboundMessage: boolean }, active: FlowRunRow | null): Promise<DispatchInboundResult | null> {
   const wamid = input.message.meta_message_id;
   if (await isDuplicateInbound(db, input.accountId, input.contactId, wamid)) return null;
   const stored = await enqueueMessage(db, {
     account_id: input.accountId, contact_id: input.contactId, message_wamid: wamid, input,
     answers_run_id: null, answers_node_key: null, serves_destination: false, downstream: input.downstream ?? null,
   });
-  if (stored) return { consumed: true, flow_run_id: (main ?? followUp)?.id, outcome: "queued" };
+  if (stored) return { consumed: true, flow_run_id: active?.id, outcome: "queued" };
   throw new FlowTurnUnavailableError();
 }
 
@@ -2167,7 +2217,7 @@ async function queueBehindTheTurn(
   db: AdminClient,
   input: DispatchInboundInput & { isFirstInboundMessage: boolean },
   main: FlowRunRow | null,
-  followUp: FlowRunRow | null,
+  beside: FlowRunRow[],
   busy: boolean,
 ): Promise<DispatchInboundResult | null> {
   if (!busy && !(await hasQueuedMessages(db, input.accountId, input.contactId))) return null;
@@ -2178,17 +2228,23 @@ async function queueBehindTheTurn(
     const node = (await loadAllNodes(db, currentFlowIdOf(run))).get(run.current_node_key ?? "");
     return !run.wait_until && node && ["send_buttons", "send_list", "collect_input"].includes(node.node_type) ? node : null;
   };
-  const followUpQuestion = followUp ? await questionOf(followUp) : null;
-  const tapsFollowUp = Boolean(followUpQuestion && input.message.kind === "interactive_reply" && matchReplyId(followUpQuestion, input.message.reply_id));
-  const entry = tapsFollowUp ? null : await findEntryFlow(db, input.accountId, input.message, input.isFirstInboundMessage, input.restrictToFlowIds, await keywordAutomationsPaused(db, input));
-  const wouldSend = tapsFollowUp || Boolean(entry)
-    || (main ? !main.wait_until : Boolean(followUpQuestion) || input.message.kind === "interactive_reply");
+  const questions: FlowRunRow[] = [];
+  let tapped: FlowRunRow | null = null;
+  for (const run of beside) {
+    const node = await questionOf(run);
+    if (!node) continue;
+    questions.push(run);
+    if (input.message.kind === "interactive_reply" && matchReplyId(node, input.message.reply_id)) tapped ??= run;
+  }
+  const entry = tapped ? null : await findEntryFlow(db, input.accountId, input.message, input.isFirstInboundMessage, input.restrictToFlowIds, await keywordAutomationsPaused(db, input));
+  const wouldSend = Boolean(tapped) || Boolean(entry)
+    || (main ? !main.wait_until : questions.length > 0 || input.message.kind === "interactive_reply");
   if (!wouldSend) return null;
 
-  const mainAnswered = main && !tapsFollowUp && (await questionOf(main)) ? main : null;
-  const answers = tapsFollowUp ? followUp : mainAnswered ?? (!main ? (followUpQuestion ? followUp : null) : null);
+  const mainAnswered = main && !tapped && (await questionOf(main)) ? main : null;
+  const answers = tapped ?? mainAnswered ?? (!main && questions.length === 1 ? questions[0] : null);
   // Which flow will actually take it: the question it answers, or the one it starts when nothing else is active.
-  const taker = mainAnswered ? currentFlowIdOf(mainAnswered) : answers && answers === followUp ? currentFlowIdOf(followUp) : !main && entry ? entry.id : null;
+  const taker = answers ? currentFlowIdOf(answers) : !main && entry ? entry.id : null;
   const lanes = taker ? await followUpConfig(db, input.accountId) : null;
   const servesDestination = Boolean(taker && lanes && isDestinationFlow((await loadAllNodes(db, taker)).values(), lanes));
   const stored = await enqueueMessage(db, {
@@ -2196,7 +2252,7 @@ async function queueBehindTheTurn(
     answers_run_id: answers?.id ?? null, answers_node_key: answers?.current_node_key ?? null, serves_destination: servesDestination,
     downstream: input.downstream ?? null,
   });
-  if (stored) return { consumed: true, flow_run_id: (main ?? followUp)?.id, outcome: "queued" };
+  if (stored) return { consumed: true, flow_run_id: (main ?? beside[0])?.id, outcome: "queued" };
   // With the turn proven, handling it now is safe (another pass has been serialised). Without proof it is not.
   if (!(await takeTurnProof(db, input.accountId, input.contactId))) throw new FlowTurnUnavailableError();
   return null;
@@ -2486,8 +2542,17 @@ async function assignFollowUpLane(
   flow: FlowRow,
   contactId: string,
   nodes: Map<string, FlowNodeRow>,
-): Promise<{ lane?: "follow_up" | "follow_up_pending"; kept?: boolean }> {
-  if (lanes.mode !== "on" || !isProductFlow(nodes.values(), lanes)) return {};
+): Promise<{ lane?: "follow_up" | "follow_up_pending" | "reminder"; kept?: boolean }> {
+  if (lanes.mode !== "on") return {};
+  if (!isProductFlow(nodes.values(), lanes)) {
+    if (!(await paymentReminderFlows(db, flow.account_id)).has(flow.id)) return {};
+    lanePasses.add(`${flow.account_id}:${contactId}`);
+    const { reminder } = await loadActiveRunsForContact(db, flow.account_id, contactId);
+    if (!reminder) return { lane: "reminder" };
+    // One reminder at a time: the one running is never closed to make room.
+    await logEvent(db, reminder.id, "node_entered", reminder.current_node_key, { reason: "reminder_kept", requested_flow_id: flow.id });
+    return { kept: true };
+  }
   lanePasses.add(`${flow.account_id}:${contactId}`);
   const { followUp } = await loadActiveRunsForContact(db, flow.account_id, contactId);
   if (!followUp) return { lane: "follow_up" };
@@ -2497,6 +2562,20 @@ async function assignFollowUpLane(
     return { kept: true };
   }
   return { lane: "follow_up_pending" };
+}
+
+async function goesToReminderLane(db: AdminClient, flow: FlowRow, nodes: Map<string, FlowNodeRow>): Promise<boolean> {
+  const lanes = await followUpConfig(db, flow.account_id);
+  return lanes?.mode === "on" && !isProductFlow(nodes.values(), lanes) && (await paymentReminderFlows(db, flow.account_id)).has(flow.id);
+}
+
+/** A marked run started before the mark, or before the lanes were on, moves to the reminder lane so nothing replaces it. */
+async function settleReminderLane(db: AdminClient, accountId: string, active: ActiveRuns): Promise<ActiveRuns> {
+  const run = active.main;
+  if (!run || active.reminder || !isMarked(run, await paymentReminderFlows(db, accountId))) return active;
+  const { data, error } = await db.from("flow_runs").update({ lane: "reminder" }).eq("id", run.id).eq("account_id", accountId).eq("status", "active").select("id");
+  if (error || !(data as unknown[] | null)?.length) return active;
+  return { ...active, main: null, reminder: Object.assign(run, { lane: "reminder" }) };
 }
 
 /** Replaces the old follow-up only when the event log proves the new run sent something; otherwise records why it was kept. */
@@ -2864,7 +2943,11 @@ async function startManualRun(db: AdminClient, args: StartFlowManuallyArgs, flow
   // informative conflict in the common case; the DB's partial unique
   // index (checked again below via 23505) is the last line of defense
   // against a genuine race.
-  const existingActive = await loadActiveRunForContact(db, accountId, contactId);
+  const lanesOn = (await followUpConfig(db, accountId))?.mode === "on";
+  const current = lanesOn ? await settleReminderLane(db, accountId, await loadActiveRunsForContact(db, accountId, contactId)) : null;
+  // A payment reminder starts beside whatever the contact has; only another reminder is a conflict (found at insert).
+  const asReminder = lanesOn && (await goesToReminderLane(db, flow, await loadAllNodes(db, flow.id)));
+  const existingActive = asReminder ? null : current ? current.main : await loadActiveRunForContact(db, accountId, contactId);
   const activeConflict = async (run: FlowRunRow): Promise<StartFlowManuallyResult> => {
     const activeFlow = await loadFlow(db, run.flow_id);
     return {
@@ -2896,7 +2979,7 @@ async function startManualRun(db: AdminClient, args: StartFlowManuallyArgs, flow
     // Lost the race despite the pre-check — recover conflict details
     // best-effort so the caller still gets a useful message.
     const active = await loadActiveRunsForContact(db, accountId, contactId);
-    const raced = active.main ?? active.followUp; // the follow-up: the same product is already being followed
+    const raced = asReminder ? active.reminder : active.main ?? active.followUp ?? active.reminder; // the follow-up: the same product is already being followed
     const racedFlow = raced ? await loadFlow(db, raced.flow_id) : null;
     return {
       outcome: "active_flow_exists",

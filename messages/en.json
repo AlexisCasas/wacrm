@@ -366,6 +366,8 @@
       "blockedBanner": "This contact is blocked. Unblock them to send messages again."
     },
     "followUpStop": {
+      "stopReminder": "Stop reminder",
+      "reminderStopped": "Payment reminder stopped",
       "review": "{count} to review",
       "reviewHint": "Customer messages that could not be processed. Check the conversation, then click to mark as seen.",
       "label": "Stop follow-up",
@@ -1486,7 +1488,7 @@
       "product": "product",
       "destination": "destination",
       "other": "other flow",
-      "paymentReminder": "Payment reminder: keeps going when the seller writes",
+      "paymentReminder": "Payment reminder: keeps going when the seller writes or another flow starts",
       "failed": "Could not save"
     },
     "list": {

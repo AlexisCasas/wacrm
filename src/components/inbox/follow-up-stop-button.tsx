@@ -10,6 +10,7 @@ export function FollowUpStopButton({ contactId, refreshKey }: { contactId: strin
   const t = useTranslations("Inbox.followUpStop");
   const [activeFor, setActiveFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reminderFor, setReminderFor] = useState<string | null>(null);
   const [review, setReview] = useState<{ contactId: string; count: number } | null>(null);
   const url = `/api/contacts/${contactId}/follow-up`;
 
@@ -17,7 +18,7 @@ export function FollowUpStopButton({ contactId, refreshKey }: { contactId: strin
     let cancelled = false;
     fetch(url)
       .then((r) => (r.ok ? r.json() : null))
-      .then((body) => { if (!cancelled) { setActiveFor(body?.active ? contactId : null); setReview({ contactId, count: body?.review ?? 0 }); } })
+      .then((body) => { if (!cancelled) { setActiveFor(body?.active ? contactId : null); setReview({ contactId, count: body?.review ?? 0 }); setReminderFor(body?.reminder ? contactId : null); } })
       .catch(() => { if (!cancelled) setActiveFor(null); });
     return () => { cancelled = true; };
   }, [url, contactId, refreshKey]);
@@ -36,6 +37,12 @@ export function FollowUpStopButton({ contactId, refreshKey }: { contactId: strin
     }
   }, [url, t]);
 
+  const stopReminder = async () => {
+    const response = await fetch(url, { method: "POST", body: JSON.stringify({ action: "stop_reminder" }) }).catch(() => null);
+    if (response?.ok) { setReminderFor(null); toast.success(t("reminderStopped")); }
+    else toast.error(t("failed"));
+  };
+
   const seen = async () => {
     const response = await fetch(url, { method: "POST", body: JSON.stringify({ action: "review_seen" }) }).catch(() => null);
     if (response?.ok) setReview(null);
@@ -49,10 +56,17 @@ export function FollowUpStopButton({ contactId, refreshKey }: { contactId: strin
       {t("review", { count: pending })}
     </button>
   );
-  if (activeFor !== contactId) return warning || null;
+  const reminder = reminderFor === contactId && (
+    <button type="button" onClick={stopReminder} title={t("stopReminder")} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+      <BellOff className="h-3.5 w-3.5" />
+      <span className="hidden sm:inline">{t("stopReminder")}</span>
+    </button>
+  );
+  if (activeFor !== contactId) return warning || reminder ? <>{warning}{reminder}</> : null;
   return (
     <>
     {warning}
+    {reminder}
     <button
       type="button"
       onClick={stop}

@@ -190,7 +190,7 @@ async function isFollowUpRun(db: SequencerDb, accountId: string, runId: string):
   const { data, error } = await db.from("flow_runs").select("id, lane, flow_id, current_flow_id").eq("id", runId).eq("account_id", accountId).maybeSingle();
   const run = data as { id: string; lane?: string; flow_id: string; current_flow_id?: string | null } | null;
   if (error || !run) return false;
-  if (FOLLOW_UP_LANES.includes(run.lane ?? "")) return true;
+  if (run.lane === "reminder" || FOLLOW_UP_LANES.includes(run.lane ?? "")) return true;
   // A payment reminder keeps going too, on lane accounts only.
   return Boolean(await followUpConfig(db as SupabaseClient, accountId)) && isMarked(run, await paymentReminderFlows(db as SupabaseClient, accountId));
 }

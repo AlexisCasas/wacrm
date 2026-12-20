@@ -25,7 +25,12 @@ vi.mock("./meta-send", () => ({
     return { whatsapp_message_id: wamid };
   }),
   engineSendMedia: vi.fn(async () => ({ whatsapp_message_id: "wamid.media" })),
-  engineSendInteractiveButtons: vi.fn(async () => ({ whatsapp_message_id: "wamid.btn" })),
+  engineSendInteractiveButtons: vi.fn(async (a: { bodyText?: string }) => {
+    h.sent.push(a.bodyText ?? "buttons");
+    const wamid = `wamid.btn.${randomUUID()}`;
+    h.db.table("messages").push({ id: randomUUID(), conversation_id: CONV, sender_type: "bot", message_id: wamid, created_at: new Date().toISOString() });
+    return { whatsapp_message_id: wamid };
+  }),
   engineSendInteractiveList: vi.fn(async () => ({ whatsapp_message_id: "wamid.list" })),
 }));
 
@@ -354,5 +359,110 @@ describe("the lane setting cannot be read", () => {
     expect(await say("cusco")).toMatchObject({ consumed: true });
     expect(h.sent).toHaveLength(1);
     expect(queue()).toHaveLength(0);
+  });
+});
+
+describe("a payment reminder next to other flows", () => {
+  /** Says what to pay and stays waiting on its own question. */
+  const reminder = (id: string) => [
+    node(id, "start", "start", { next_node_key: "say" }), text(id, "say", `info ${id}`, "ask"),
+    node(id, "ask", "collect_input", { prompt_text: `ask ${id}`, var_key: "a", next_node_key: "end" }), node(id, "end", "end"),
+  ];
+  const buttons = (id: string) => [
+    node(id, "start", "start", { next_node_key: "ask" }),
+    node(id, "ask", "send_buttons", { text: `ask ${id}`, buttons: [{ reply_id: "yes", title: "Si", next_node_key: "done" }] }),
+    text(id, "done", `done ${id}`, "end"), node(id, "end", "end"),
+  ];
+  const mark = (...ids: string[]) => h.db.table("flow_followup_roles").push(...ids.map((flow_id) => ({ account_id: ACCOUNT, flow_id, role: "payment_reminder" })));
+  const state = (id: string) => `${runs(id)[0]?.lane ?? "main"}/${runs(id)[0]?.status}`;
+  const start = async (flowId: string) => (await import("./engine")).startFlowManually({ accountId: ACCOUNT, initiatedByUserId: "agent", flowId, conversationId: CONV });
+
+  it("product, reminder and a destination question live side by side", async () => {
+    world([parkedProduct("taladro", "Taladro"), reminder("pago")]);
+    mark("pago");
+    await say("taladro");
+    await say("pago");
+    expect(state("pago")).toBe("reminder/active");
+    await say("cusco");
+    expect(h.sent).toContain("Agencias de Cusco");
+    expect([state("taladro"), state("pago")]).toEqual(["follow_up/active", "reminder/active"]);
+    expect(uses()).toHaveLength(1);
+  });
+  it("a second reminder never closes the one running", async () => {
+    world([reminder("pago"), reminder("saldo")]);
+    mark("pago", "saldo");
+    await say("pago");
+    await say("saldo");
+    expect(state("pago")).toBe("reminder/active");
+    expect(runs("saldo")).toHaveLength(0);
+    expect(reasons()).toContain("reminder_kept");
+  });
+  it("two open questions and a text: neither takes it, both record it", async () => {
+    world([parkedProduct("taladro", "Taladro"), reminder("pago")]);
+    mark("pago");
+    await say("taladro");
+    await say("pago");
+    const sent = h.sent.length;
+    expect(await say("si claro")).toMatchObject({ consumed: false });
+    expect(h.sent).toHaveLength(sent);
+    expect([state("taladro"), state("pago")]).toEqual(["follow_up/active", "reminder/active"]);
+    expect(reasons()).toContain("ambiguous_reply");
+  });
+  it("a tap goes to the question it quotes", async () => {
+    world([buttons("uno"), buttons("dos")]);
+    mark("dos");
+    await say("uno");
+    Object.assign(runs("uno")[0], { lane: "follow_up" });
+    await say("dos");
+    const quoted = h.db.table("messages").filter((m) => String(m.message_id).startsWith("wamid.btn"))[1];
+    for (const id of ["uno", "dos"]) Object.assign(runs(id)[0], { last_prompt_message_id: h.db.table("messages").filter((m) => String(m.message_id).startsWith("wamid.btn"))[id === "uno" ? 0 : 1].id });
+    const { dispatchInboundToFlows } = await import("./engine");
+    await dispatchInboundToFlows({ accountId: ACCOUNT, userId: "user", contactId: "contact", conversationId: CONV, isFirstInboundMessage: false,
+      message: { kind: "interactive_reply", reply_id: "yes", reply_title: "Si", meta_message_id: "wamid.tap", context_message_id: quoted.message_id as string } });
+    expect(h.sent).toContain("done dos");
+    expect(h.sent).not.toContain("done uno");
+  });
+  it("manual starts coexist with it in both directions", async () => {
+    world([reminder("pago"), reminder("consulta")]);
+    mark("pago");
+    await say("consulta");
+    expect(await start("pago")).toMatchObject({ outcome: "started" });
+    expect([state("consulta"), state("pago")]).toEqual(["main/active", "reminder/active"]);
+    expect(await start("pago")).toMatchObject({ outcome: "active_flow_exists", active_flow_id: "pago" });
+  });
+  it("one started before it was marked moves aside instead of being replaced", async () => {
+    world([parkedProduct("taladro", "Taladro"), reminder("pago")]);
+    await say("pago");
+    Object.assign(runs("pago")[0], { wait_until: "2030-01-01T00:00:00Z", wait_node_key: "ask" });
+    mark("pago");
+    await say("cusco");
+    expect(state("pago")).toBe("reminder/active");
+    expect(h.sent).toContain("Agencias de Cusco");
+  });
+  it("each explicit stop button stops only its own", async () => {
+    world([parkedProduct("taladro", "Taladro"), reminder("pago")]);
+    mark("pago");
+    await say("taladro");
+    await say("pago");
+    const { stopFollowUp } = await import("./lanes-behaviour");
+    const { stopReminder } = await import("./followup-roles");
+    expect(await stopFollowUp(h.db.client as never, ACCOUNT, "contact")).toBe(1);
+    expect(state("pago")).toBe("reminder/active");
+    expect(await stopReminder(h.db.client as never, ACCOUNT, "contact")).toBe(1);
+    expect(runs("pago")[0]).toMatchObject({ status: "paused_by_agent", end_reason: "reminder_stopped" });
+  });
+  it("«did not reply»: what another flow took does not count, a normal reply does", async () => {
+    const { repliesAboutTheProduct } = await import("./lanes-behaviour");
+    world([reminder("pago")]);
+    h.db.table("flow_inbound_uses").push({ account_id: ACCOUNT, message_wamid: "w.price", use: "other_flow" });
+    const replies = [{ id: "1", message_id: "w.price" }, { id: "2", message_id: "w.plain" }];
+    expect((await repliesAboutTheProduct(h.db.client as never, ACCOUNT, replies, true)).map((r) => r.id)).toEqual(["2"]);
+    expect(await repliesAboutTheProduct(h.db.client as never, ACCOUNT, replies)).toHaveLength(2);
+  });
+  it("an account without lanes starts a marked flow exactly as before", async () => {
+    world([reminder("pago")], "off");
+    mark("pago");
+    await say("pago");
+    expect(runs("pago")[0].lane).toBeUndefined();
   });
 });

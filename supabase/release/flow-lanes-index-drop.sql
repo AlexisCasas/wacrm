@@ -10,7 +10,8 @@ BEGIN
                  WHERE c.relname = 'uq_flow_runs_active_lane' AND i.indrelid = 'public.flow_runs'::regclass AND i.indisunique AND i.indisvalid) THEN
     RAISE EXCEPTION 'refused: uq_flow_runs_active_lane is missing';
   END IF;
-  IF to_regclass('public.flow_inbound_queue') IS NULL OR to_regclass('public.flow_contact_turns') IS NULL OR to_regclass('public.flow_followup_roles') IS NULL THEN
+  IF to_regclass('public.flow_inbound_queue') IS NULL OR to_regclass('public.flow_contact_turns') IS NULL OR to_regclass('public.flow_followup_roles') IS NULL
+     OR to_regprocedure('public.flow_pause_for_seller(uuid,uuid)') IS NULL THEN
     RAISE EXCEPTION 'refused: the lane migrations are not all applied';
   END IF;
 END $$;

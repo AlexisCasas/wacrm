@@ -62,6 +62,18 @@ test('an agent marks the held message as seen and stops the follow-up', async ({
   await expect(stopButton(page)).toHaveCount(0)
 })
 
+test('an agent stops a payment reminder with its own button', async ({ browser }) => {
+  const page = await as(browser, 'agent')
+  await page.goto(`/inbox?c=${seed.conversation2}`)
+  const button = page.getByRole('button', { name: 'Detener recordatorio' })
+  await expect(button).toBeVisible({ timeout: 30_000 })
+  await expect(stopButton(page)).toHaveCount(0)
+  await button.click()
+  await expect(page.getByText('Recordatorio de pago detenido')).toBeVisible()
+  await expect(button).toHaveCount(0)
+  expect(sql(`select status || '/' || end_reason from public.flow_runs where contact_id = '${seed.contact2}'`)).toBe('paused_by_agent/reminder_stopped')
+})
+
 test('the flow editor shows the automatic class and saves the payment reminder mark', async ({ browser }) => {
   const page = await as(browser, 'agent')
   await page.goto(`/flows/${seed.flow}`)
