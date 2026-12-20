@@ -15,7 +15,7 @@
  *   - A request is `completed` only when every audio is `sent`.
  */
 
-import { FOLLOW_UP_LANES, usesLanes } from "@/lib/flows/lanes-behaviour";
+import { FOLLOW_UP_LANES, followUpConfig } from "@/lib/flows/lanes-behaviour";
 import { isMarked, paymentReminderFlows } from "@/lib/flows/followup-roles";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -192,7 +192,7 @@ async function isFollowUpRun(db: SequencerDb, accountId: string, runId: string):
   if (error || !run) return false;
   if (FOLLOW_UP_LANES.includes(run.lane ?? "")) return true;
   // A payment reminder keeps going too, on lane accounts only.
-  return (await usesLanes(db as SupabaseClient, accountId)) && isMarked(run, await paymentReminderFlows(db as SupabaseClient, accountId));
+  return Boolean(await followUpConfig(db as SupabaseClient, accountId)) && isMarked(run, await paymentReminderFlows(db as SupabaseClient, accountId));
 }
 
 /** Why a sequence must stop before the next audio, or null. Fails CLOSED: if it cannot tell, it stops. */

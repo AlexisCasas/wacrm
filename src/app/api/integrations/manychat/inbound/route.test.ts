@@ -43,6 +43,9 @@ vi.mock('@/lib/ai/auto-reply', () => ({
   dispatchInboundToAiReply: h.dispatchInboundToAiReply,
 }))
 
+vi.mock('@/lib/flows/lanes-behaviour', () => ({ laneState: async () => ({ state: lanes.state }) }))
+const lanes = vi.hoisted(() => ({ state: 'off' }))
+
 vi.mock('@/lib/flows/engine', () => ({
   dispatchInboundToFlows: h.dispatchInboundToFlows,
 }))
@@ -982,5 +985,18 @@ describe('Flow + AI dispatch ordering', () => {
   it('never registers two separate after() callbacks — Flow and AI always share one', async () => {
     await POST(inboundRequest(VALID_PAYLOAD))
     expect(h.state.afterCallbacks.length).toBeLessThanOrEqual(1)
+  })
+
+  it.each(['on', 'unknown'])('follow-up lanes %s: neither a flow nor the AI is run from this bridge', async (state) => {
+    lanes.state = state
+    try {
+      const res = await POST(inboundRequest(VALID_PAYLOAD))
+      expect(res.status).toBe(201)
+      await drainAfterCallbacks()
+      expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
+      expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    } finally {
+      lanes.state = 'off'
+    }
   })
 })

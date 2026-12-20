@@ -7,6 +7,7 @@ import { findOrCreateConversation } from '@/lib/conversations/find-or-create'
 import { reopenClosedConversation } from '@/lib/conversations/reopen'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import { laneState } from '@/lib/flows/lanes-behaviour'
 
 /**
  * TEMPORARY bridge: mirrors inbound WhatsApp messages from ManyChat
@@ -382,7 +383,12 @@ export async function POST(request: Request) {
   // the response. Tenancy args come entirely from server-resolved
   // state (config.account_id/user_id, the contact/conversation just
   // created or found) — never from the request body.
-  if (flowEnabled || aiEligible) {
+  // This bridge answers 201 before processing and drops a repeated delivery, so nothing here can be retried. With follow-up
+  // lanes on, or unreadable, no flow or AI is run from it: the message stays in the Inbox for a person.
+  const lanesBlock = (flowEnabled || aiEligible) && (await laneState(supabaseAdmin(), config.account_id)).state !== 'off'
+  if (lanesBlock) console.error('[manychat-inbound] flows and AI skipped: follow-up lanes are not supported on this bridge')
+
+  if (!lanesBlock && (flowEnabled || aiEligible)) {
     after(async () => {
       let flowConsumed = false
       if (flowEnabled) {

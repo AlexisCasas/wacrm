@@ -16,6 +16,8 @@ type Result = { data: unknown; error: { message: string; code?: string } | null;
 export interface MemoryDbOptions {
   /** Return an error to make an insert into `table` fail; return undefined to let it through. */
   failInsert?: (table: string, row: Row) => { message: string; code?: string } | undefined;
+  /** Same for a read of `table`. */
+  failSelect?: (table: string) => { message: string; code?: string } | undefined;
   /** Scripted `rpc` results by function name. Unlisted functions succeed with `data: null`. */
   rpc?: Record<string, (args: Row) => { data?: unknown; error?: { message: string; code?: string } | null }>;
 }
@@ -95,6 +97,8 @@ export function createMemoryDb(initial: Record<string, Row[]> = {}, options: Mem
         tables[name] = rows.filter((r) => !hit.has(r));
         return { data: null, error: null };
       }
+      const unreadable = options.failSelect?.(name);
+      if (unreadable) return { data: null, error: unreadable };
       let hit = matching();
       if (order) {
         const { col, ascending } = order;

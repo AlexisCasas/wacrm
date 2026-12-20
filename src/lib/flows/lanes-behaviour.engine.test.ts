@@ -5,7 +5,7 @@ import { createMemoryDb, type Row } from "./test-support/memory-db";
 // The REAL dispatcher and runner over an in-memory database with lanes switched ON. No constraints and no transactions here: the
 // promotion function is reproduced below, and the real one is proven in supabase/ci/flow-lanes-02-test.sql. Meta is simulated.
 
-const h = vi.hoisted(() => ({ db: null as unknown as ReturnType<typeof import("./test-support/memory-db").createMemoryDb>, sent: [] as string[], failOn: "", after: [] as string[] }));
+const h = vi.hoisted(() => ({ db: null as unknown as ReturnType<typeof import("./test-support/memory-db").createMemoryDb>, sent: [] as string[], failOn: "", unreadable: "", after: [] as string[] }));
 vi.mock("./queued-downstream", () => ({
   runQueuedAutomations: async (_a: string, contact: string) => { h.after.push(`automations ${contact}`); },
   runQueuedAiReply: async (_a: string, contact: string) => { h.after.push(`ai ${contact}`); },
@@ -57,6 +57,7 @@ function world(products: Row[][], mode = "on") {
   h.sent = [];
   h.after = [];
   h.failOn = "";
+  h.unreadable = "";
   const nodes = [...products.flat(), ...destination, node("gracias", "start", "start", { next_node_key: "say" }), text("gracias", "say", "De nada", "end"), node("gracias", "end", "end")];
   const ids = [...new Set(nodes.map((n) => n.flow_id as string))];
   h.db = createMemoryDb(
@@ -68,6 +69,7 @@ function world(products: Row[][], mode = "on") {
       account_flow_followup_settings: [{ account_id: ACCOUNT, mode, product_field_id: PRODUCT, destination_field_id: DEST }],
     },
     {
+      failSelect: (table) => (table === h.unreadable ? { message: "qa outage", code: "XX000" } : undefined),
       rpc: {
         flow_turn_acquire: () => ({ data: true }),
         flow_turn_renew: () => ({ data: true }),
@@ -318,5 +320,39 @@ describe("manual start and the follow-up's own destination question", () => {
     Object.assign(runs("taladro")[0], { current_flow_id: "where", current_node_key: "ask" });
     await say("cusco centro", "wamid.where");
     expect(uses()).toContain("wamid.where");
+  });
+});
+
+describe("the lane setting cannot be read", () => {
+  const drain = async () => (await import("./engine")).drainDueFlowInbound();
+  const queue = () => h.db.table("flow_inbound_queue");
+  it.each(["on", "off"])("a process that never read it stores the message and sends nothing; after recovery it goes out once (%s)", async (mode) => {
+    world([parkedProduct("taladro", "Taladro")], mode);
+    h.unreadable = "account_flow_followup_settings";
+    expect(await say("cusco", "wamid.outage")).toMatchObject({ consumed: true, outcome: "queued" });
+    // however many passes run during the outage, no attempt is spent and nothing becomes «review»
+    for (let i = 0; i < 8; i++) await drain();
+    expect(h.sent).toEqual([]);
+    expect(queue()[0]).toMatchObject({ state: "pending", attempts: 0 });
+    h.unreadable = "";
+    await drain();
+    await drain();
+    expect(h.sent).toHaveLength(1);
+    expect(queue()[0].state).toBe("done");
+  });
+  it("cannot read and cannot store: the dispatch fails so the durable webhook keeps the message", async () => {
+    world([parkedProduct("taladro", "Taladro")]);
+    h.unreadable = "account_flow_followup_settings";
+    const client = h.db.client as { from: (table: string) => object };
+    const from = client.from.bind(client);
+    client.from = (table) => (table === "flow_inbound_queue" ? Object.assign(from(table), { upsert: () => Promise.resolve({ data: null, error: { code: "XX000", message: "qa outage" } }) }) : from(table));
+    await expect(say("cusco")).rejects.toThrow("flow_turn_unavailable");
+    expect(h.sent).toEqual([]);
+  });
+  it("an account proven off keeps its behaviour", async () => {
+    world([parkedProduct("taladro", "Taladro")], "off");
+    expect(await say("cusco")).toMatchObject({ consumed: true });
+    expect(h.sent).toHaveLength(1);
+    expect(queue()).toHaveLength(0);
   });
 });

@@ -29,6 +29,8 @@ export interface QueuedMessage {
 }
 
 export interface QueueStages {
+  /** False while the account's lane configuration cannot be read: the queue waits and no attempt is spent. */
+  ready?(): Promise<boolean>;
   /** True when a flow used the message. Throws when it was not dealt with. */
   flows(message: QueuedMessage): Promise<boolean>;
   /** Asked only for a flows stage cut by a crash: was the message used, not touched at all, or can it not be told? */
@@ -73,7 +75,7 @@ export async function drainContactQueue(db: SupabaseClient, accountId: string, c
   const turn = await takeContactTurn(db, accountId, contactId, false);
   let handled = 0;
   try {
-    if (turn.busy || !turn.proven) return 0;
+    if (turn.busy || !turn.proven || (stages.ready && !(await stages.ready()))) return 0;
     const set = async (wamid: string, patch: Record<string, unknown>) => {
       const { error } = await db.from("flow_inbound_queue").update(patch).eq("account_id", accountId).eq("message_wamid", wamid);
       if (error) throw new Error("queue_write_failed");

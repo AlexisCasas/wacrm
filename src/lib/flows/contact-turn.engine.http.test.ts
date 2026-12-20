@@ -26,6 +26,8 @@ interface Job {
   dieAfterMs?: number
   /** These database functions answer with an error after their first `after` calls. */
   failRpc?: { fn: string; after: number }
+  /** Every read of this table fails, as during a database outage. */
+  failRead?: string
   /** Kill this process just before or just after its `nth` update of the queue: every transition of a queued message. */
   dieOnQueueWrite?: { nth: number; when: 'before' | 'after' }
   wamid?: string
@@ -68,6 +70,7 @@ vi.mock('./admin-client', () => {
       if (!u.startsWith(url)) throw new Error(`blocked: ${u}`)
       const job = JSON.parse(process.env.QA_WORKER ?? '{}') as Job
       if (job.failRpc && u.includes(`/rpc/${job.failRpc.fn}`) && (rpcSeen += 1) > job.failRpc.after) return new Response(JSON.stringify({ code: 'XX000', message: 'qa failure' }), { status: 500, headers: { 'content-type': 'application/json' } })
+      if (job.failRead && (init?.method ?? 'GET') === 'GET' && u.includes(`/${job.failRead}?`)) return new Response(JSON.stringify({ code: 'XX000', message: 'qa failure' }), { status: 500, headers: { 'content-type': 'application/json' } })
       const dies = job.dieOnQueueWrite && init?.method === 'PATCH' && u.includes('/flow_inbound_queue') && (queueWrites += 1) === job.dieOnQueueWrite.nth
       if (dies && job.dieOnQueueWrite!.when === 'before') process.kill(process.pid, 'SIGKILL')
       const response = await fetch(u.replace('/rest/v1', ''), init)
@@ -357,6 +360,29 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, se
     try {
       await start({ ...s.job, action: 'dispatch', text: s.product, failRpc: noTurn })
       expect(await sends(s.job.contact)).toEqual(['P1', 'P2'])
+      expect(await queued(s.job.contact)).toBe('0')
+    } finally {
+      await psql(`update public.account_flow_followup_settings set mode='on' where account_id='${account}'`)
+    }
+  })
+
+  // ---- the lane setting cannot be read: every worker is a new process, so none has ever read it
+  const unreadable = 'account_flow_followup_settings'
+  it.each(['on', 'off'])('setting unreadable on a new process (%s account): stored once by several processes, sent once after recovery', async (mode) => {
+    const s = await twoFlows()
+    await psql(`update public.flow_runs set status='paused_by_agent', ended_at=now() where account_id='${account}' and status='active' and lane <> 'main'`)
+    await psql(`update public.account_flow_followup_settings set mode='${mode}' where account_id='${account}'`)
+    try {
+      const wamid = `wamid.in.${randomUUID()}`
+      const job = { ...s.job, action: 'dispatch' as const, text: s.destination, wamid }
+      const both = await Promise.all([start({ ...job, failRead: unreadable }), start({ ...job, failRead: unreadable })])
+      for (const r of both) expect(r).toMatchObject({ consumed: true })
+      for (let i = 0; i < 6; i++) await start({ ...s.job, action: 'drain', failRead: unreadable })
+      expect(await sends(s.job.contact)).toEqual([])
+      expect(await psql(`select state || attempts::text from public.flow_inbound_queue where contact_id='${s.job.contact}'`)).toBe('pending0')
+      await Promise.all([start({ ...s.job, action: 'drain' }), start({ ...s.job, action: 'drain' })])
+      await start({ ...s.job, action: 'drain' })
+      expect(await sends(s.job.contact)).toEqual(['DEST'])
       expect(await queued(s.job.contact)).toBe('0')
     } finally {
       await psql(`update public.account_flow_followup_settings set mode='on' where account_id='${account}'`)

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { usesLanes } from "./lanes-behaviour";
+import { mayContinueUnconfirmed } from "./lanes-behaviour";
 
 /**
  * One contact, one walker. `pass-registry` covers this process synchronously; the database lease (migration 20270211000000) extends it
@@ -78,7 +78,7 @@ export async function takeContactTurn(db: SupabaseClient, accountId: string, con
       const renewed = mine.held ? await call(db, "flow_turn_renew", { ...ids, p_seconds: leaseSeconds() }) : null;
       if (renewed === true) return true;
       if (renewed === false) return false;
-      if (!(await usesLanes(db, accountId))) return true;
+      if (await mayContinueUnconfirmed(db, accountId)) return true;
       turn.unconfirmed = true;
       return false;
     },

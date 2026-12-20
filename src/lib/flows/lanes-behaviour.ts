@@ -3,8 +3,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { isDestinationFlow, isProductFlow, type DeferredDestinationSettings } from "./deferred-destination";
 
 /**
- * What an account with follow-up lanes does differently (migration 20270212000000). Every entry point first asks `followUpConfig`;
- * a missing table, row or column and any read error all mean "off", which is the behaviour of every account today.
+ * What an account with follow-up lanes does differently (migration 20270212000000). Three answers, never two: «off» is only what
+ * the database demonstrably says (no table, no row, or mode off); a read that fails, or a switched-on row that cannot be used, is
+ * «unknown», and nothing is sent on the strength of it.
  *
  * Flows are classified by what they RECORD, never by their name: a product flow writes the product field, a destination flow writes the
  * destination field and no product.
@@ -12,38 +13,44 @@ import { isDestinationFlow, isProductFlow, type DeferredDestinationSettings } fr
 export interface FollowUpConfig extends DeferredDestinationSettings {
   mode: "on" | "draining";
 }
+export type LaneState = { state: "off" } | { state: "unknown" } | { state: "on"; config: FollowUpConfig };
 
-export async function followUpConfig(db: SupabaseClient, accountId: string): Promise<FollowUpConfig | null> {
+/** Table or column not there yet: the migrations are not applied, which is a proven «off». */
+const ABSENT = new Set(["42P01", "PGRST205", "42703", "PGRST204"]);
+const RECENT_MS = 5 * 60_000;
+const provenOff = new Map<string, number>();
+
+export async function laneState(db: SupabaseClient, accountId: string): Promise<LaneState> {
   try {
     const { data, error } = await db
       .from("account_flow_followup_settings").select("mode, product_field_id, destination_field_id").eq("account_id", accountId).maybeSingle();
-    const row = data as { mode?: string; product_field_id?: string; destination_field_id?: string } | null;
-    if (error || (row?.mode !== "on" && row?.mode !== "draining") || !row.product_field_id || !row.destination_field_id) return null;
-    return { mode: row.mode, productFieldId: row.product_field_id, destinationFieldId: row.destination_field_id };
+    if (error && !ABSENT.has(error.code ?? "")) return { state: "unknown" };
+    const row = error ? null : data as { mode?: string; product_field_id?: string; destination_field_id?: string } | null;
+    if (row?.mode !== "on" && row?.mode !== "draining") {
+      provenOff.set(accountId, Date.now());
+      return { state: "off" };
+    }
+    provenOff.delete(accountId);
+    if (!row.product_field_id || !row.destination_field_id) return { state: "unknown" };
+    return { state: "on", config: { mode: row.mode, productFieldId: row.product_field_id, destinationFieldId: row.destination_field_id } };
   } catch {
-    return null;
+    return { state: "unknown" };
   }
 }
 
+export async function followUpConfig(db: SupabaseClient, accountId: string): Promise<FollowUpConfig | null> {
+  const lanes = await laneState(db, accountId);
+  return lanes.state === "on" ? lanes.config : null;
+}
+
 /**
- * Does this account use lanes? Asked only when the contact turn cannot be proven, to decide between waiting (lanes) and sending as
- * before (everyone else). A read error answers with the last thing read, so a lane account stays careful through an outage.
+ * Only for a pass ALREADY walking a contact whose turn can no longer be confirmed: may it go on as an account without lanes?
+ * Yes if the database says so now, or said so for this account moments ago (the pass started then). Entry points never use this.
  */
-const lastKnown = new Map<string, boolean>();
-export async function usesLanes(db: SupabaseClient, accountId: string): Promise<boolean> {
-  try {
-    const { data, error } = await db.from("account_flow_followup_settings").select("mode").eq("account_id", accountId).maybeSingle();
-    if (error) {
-      if (["42P01", "PGRST205"].includes(error.code ?? "")) return false;
-      return lastKnown.get(accountId) ?? false;
-    }
-    const mode = (data as { mode?: string } | null)?.mode;
-    const uses = mode === "on" || mode === "draining";
-    lastKnown.set(accountId, uses);
-    return uses;
-  } catch {
-    return lastKnown.get(accountId) ?? false;
-  }
+export async function mayContinueUnconfirmed(db: SupabaseClient, accountId: string): Promise<boolean> {
+  const lanes = await laneState(db, accountId);
+  if (lanes.state === "off") return true;
+  return lanes.state === "unknown" && Date.now() - (provenOff.get(accountId) ?? 0) < RECENT_MS;
 }
 
 type NodeLike = { node_type: string; config: unknown };

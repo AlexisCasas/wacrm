@@ -44,7 +44,7 @@ import {
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { LANE_COUNT, laneOf, splitByLane, type ActiveRuns } from "./lanes";
-import { followUpConfig, usesLanes, hasFreshCustomerMessage, recordDestinationUse, repliesAboutTheProduct, sameProduct, type FollowUpConfig } from "./lanes-behaviour";
+import { followUpConfig, laneState, hasFreshCustomerMessage, recordDestinationUse, repliesAboutTheProduct, sameProduct, type FollowUpConfig } from "./lanes-behaviour";
 import { createPassGuard, type PassVerdict } from "./pass-guard";
 import { claimContact, isContactBusy } from "./pass-registry";
 import { takeContactTurn, type ContactTurn } from "./contact-turn";
@@ -2022,11 +2022,18 @@ export async function dispatchInboundToFlows(
     }
     const { main: activeRun, followUp } = await loadActiveRunsForContact(db, input.accountId, input.contactId);
     lanesInPlay = Boolean(followUp);
-    // A lane account never sends without proof that it has the contact: the message waits instead. Other accounts go on as always.
-    if (!turn.proven && !opts.mainLaneOnly && (await usesLanes(db, input.accountId))) {
-      if (opts.queued) throw new FlowTurnUnavailableError();
-      const held = await queueBehindTheTurn(db, input, activeRun, followUp, true);
-      if (held) return held;
+    if (!opts.mainLaneOnly) {
+      const lanes = await laneState(db, input.accountId);
+      // Unknown is not «off», and a lane account never sends without proof that it has the contact: the message waits.
+      const mustWait = lanes.state === "unknown" || (lanes.state !== "off" && !turn.proven);
+      if (opts.queued) {
+        if (mustWait) throw new FlowTurnUnavailableError();
+      } else if (mustWait || (lanes.state === "off" && (await hasQueuedMessages(db, input.accountId, input.contactId)))) {
+        // The second case: something held during an outage goes first, also for an account that turned out to be off.
+        lanesInPlay = true;
+        const held = await holdInbound(db, input, activeRun, followUp);
+        if (held) return held;
+      }
     }
     if (followUp && !opts.mainLaneOnly) {
       if (!opts.queued && turn.proven) {
@@ -2138,6 +2145,21 @@ export class FlowTurnUnavailableError extends Error {
 const lanePasses = new Set<string>();
 
 /**
+ * Stores a message that cannot be handled now. Null only when it may safely be handled right away instead (not stored, but the
+ * turn is ours); throws when it can be neither stored nor handled, so the caller's durable retry keeps it.
+ */
+async function holdInbound(db: AdminClient, input: DispatchInboundInput & { isFirstInboundMessage: boolean }, main: FlowRunRow | null, followUp: FlowRunRow | null): Promise<DispatchInboundResult | null> {
+  const wamid = input.message.meta_message_id;
+  if (await isDuplicateInbound(db, input.accountId, input.contactId, wamid)) return null;
+  const stored = await enqueueMessage(db, {
+    account_id: input.accountId, contact_id: input.contactId, message_wamid: wamid, input,
+    answers_run_id: null, answers_node_key: null, serves_destination: false, downstream: input.downstream ?? null,
+  });
+  if (stored) return { consumed: true, flow_run_id: (main ?? followUp)?.id, outcome: "queued" };
+  throw new FlowTurnUnavailableError();
+}
+
+/**
  * A message that would SEND waits its turn when another pass has the contact, or when earlier messages are still waiting. One that
  * would only be recorded is handled at once, so a follow-up sees the reply immediately.
  */
@@ -2216,6 +2238,7 @@ async function queuedFlowEvidence(db: AdminClient, queued: QueuedMessage): Promi
 
 function drainQueuedMessages(db: AdminClient, accountId: string, contactId: string): Promise<number> {
   const stages: QueueStages = {
+    ready: async () => (await laneState(db, accountId)).state !== "unknown",
     flows: (m) => queuedFlowStage(db, m),
     flowsEvidence: (m) => queuedFlowEvidence(db, m),
     automations: (m) => runQueuedAutomations(m.account_id, m.contact_id, m.downstream!),
@@ -2520,7 +2543,9 @@ async function createAndStartFlowRun(
   const contactName =
     (contactRow as { name?: string | null } | null)?.name?.trim() || "";
 
-  const lanes = await followUpConfig(db, flow.account_id);
+  const known = await laneState(db, flow.account_id);
+  if (known.state === "unknown") throw new FlowTurnUnavailableError(); // which lane it belongs to cannot be decided: start nothing
+  const lanes = known.state === "on" ? known.config : null;
   const assigned = lanes ? await assignFollowUpLane(db, lanes, flow, contactId, nodes) : null;
   if (assigned?.kept) return { kind: "duplicate_active_run" }; // same product: the follow-up in place stays as it is
 
@@ -2815,7 +2840,9 @@ export async function startFlowManually(
     return { outcome: "error", message };
   }
 
-  if (!(await usesLanes(db, accountId))) return startManualRun(db, args, { ...flow, entry_node_id: flow.entry_node_id }, contactId);
+  const lanes = await laneState(db, accountId);
+  if (lanes.state === "unknown") return { outcome: "contact_busy" };
+  if (lanes.state === "off") return startManualRun(db, args, { ...flow, entry_node_id: flow.entry_node_id }, contactId);
   // Lanes: a person is watching, so this does not queue; it starts only with the contact to itself.
   const busyHere = isContactBusy(accountId, contactId);
   const release = claimContact(accountId, contactId);
@@ -3053,9 +3080,10 @@ async function resumeOneWait(
   }
 
   const turn = run.contact_id ? await takeContactTurn(db, run.account_id, run.contact_id, isContactBusy(run.account_id, run.contact_id)) : null;
-  if (turn && (turn.busy || (!turn.proven && (await usesLanes(db, run.account_id))))) {
-    // Somebody else is walking this contact: give the claim back so the next pass retries, instead of waiting for it to expire.
-    await turn.release();
+  const state = (await laneState(db, run.account_id)).state;
+  if (state === "unknown" || (turn && (turn.busy || (!turn.proven && state !== "off")))) {
+    // Somebody else is walking this contact, or what this account does cannot be read: give the claim back so the next pass retries, instead of waiting for it to expire.
+    await turn?.release();
     await db.from("flow_runs").update({ wait_claim_token: null, wait_claimed_at: null }).eq("id", run.id).eq("account_id", run.account_id).eq("wait_claim_token", claim.claim_token);
     return "lost";
   }
@@ -3296,7 +3324,8 @@ export async function recoverStrandedRuns(options: { accountIds: string[]; minAg
       const turn = run.contact_id ? await takeContactTurn(db, run.account_id, run.contact_id, isContactBusy(run.account_id, run.contact_id)) : null;
       let outcome: Awaited<ReturnType<typeof recoverOneStrandedRun>>;
       try {
-        if (turn && (turn.busy || (!turn.proven && (await usesLanes(db, run.account_id))))) { summary.skipped += 1; continue; }
+        const state = (await laneState(db, run.account_id)).state;
+        if (state === "unknown" || (turn && (turn.busy || (!turn.proven && state !== "off")))) { summary.skipped += 1; continue; }
         outcome = await recoverOneStrandedRun(db, run);
       } finally {
         await turn?.release();
