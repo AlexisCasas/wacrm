@@ -20,5 +20,6 @@ DROP INDEX IF EXISTS public.uq_flow_runs_active_lane;
 DROP TABLE IF EXISTS public.account_flow_followup_settings;
 DROP FUNCTION IF EXISTS public.flow_run_lane_guard();
 DROP FUNCTION IF EXISTS public.flow_followup_mode_guard();
+DROP TRIGGER IF EXISTS flow_runs_reminder_bind ON public.flow_runs; -- 20270218 depends on the column; its own rollback comes first, this only unblocks the drop
 ALTER TABLE public.flow_runs DROP COLUMN IF EXISTS lane;
 COMMIT;
