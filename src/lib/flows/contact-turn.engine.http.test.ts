@@ -457,7 +457,7 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, se
     const all: number[] = []
     for (let round = 0; round < 5; round++) {
       await Promise.all([0, 1, 2, 3].map(async (lane) => {
-        const run = await timed([1 + (round * 4 + lane) * 1.5])
+        const run = await timed([1 + (round * 4 + lane) * 1.2]) // last one early enough to still find the sequence sending
         await run.first
         await inOrderOnce(run.job.contact, 1)
         all.push(...await waits(run.job.contact))
