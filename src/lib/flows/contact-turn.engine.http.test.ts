@@ -124,12 +124,13 @@ let account = ''
 let seq = 0
 type N = { k: string; t: string; c: Record<string, unknown> }
 async function scenario(nodes: N[]) {
-  const keyword = `turn${++seq}x${Math.floor(Math.random() * 1e6)}`
+  const n = ++seq // read once: concurrent scenarios must not share a phone
+  const keyword = `turn${n}x${Math.floor(Math.random() * 1e6)}`
   const flow = (await psql(`insert into public.flows (user_id, account_id, name, trigger_type, trigger_config, entry_node_id) values ('${UA}','${account}',${q(keyword)},'keyword','{"keywords":["${keyword}"]}','start') returning id`)).split('\n')[0]
-  for (const n of nodes) await psql(`insert into public.flow_nodes (flow_id, node_key, node_type, config) values ('${flow}','${n.k}','${n.t}',${q(JSON.stringify(n.c))})`)
+  for (const node of nodes) await psql(`insert into public.flow_nodes (flow_id, node_key, node_type, config) values ('${flow}','${node.k}','${node.t}',${q(JSON.stringify(node.c))})`)
   await psql(`select set_config('app.flow_publication','on',true); update public.flows set status='active' where id='${flow}'`)
   const contact = randomUUID(); const conversation = randomUUID()
-  await psql(`insert into public.contacts (id,user_id,account_id,phone,name) values ('${contact}','${UA}','${account}','+1561${String(seq).padStart(7, '0')}','sim'); insert into public.conversations (id,user_id,account_id,contact_id) values ('${conversation}','${UA}','${account}','${contact}')`)
+  await psql(`insert into public.contacts (id,user_id,account_id,phone,name) values ('${contact}','${UA}','${account}','+1561${String(n).padStart(7, '0')}','sim'); insert into public.conversations (id,user_id,account_id,contact_id) values ('${conversation}','${UA}','${account}','${contact}')`)
   return { keyword, job: { account, user: UA, contact, conversation } }
 }
 const message = (k: string, body: string, next: string): N => ({ k, t: 'send_message', c: { text: body, next_node_key: next } })
