@@ -6,7 +6,8 @@
 3. Migraciones, en orden: 20270209, 20270211, 20270212, 20270213, 20270214, 20270215. Todas aditivas; con la cuenta apagada no cambia el envío.
 4. Desplegar el código con **todas** las cuentas apagadas. No solapar el contenedor anterior con el nuevo. Observar al menos un día.
 5. Cron de esperas activo (cada minuto) y `FLOW_RECOVERY_ACTIVE` con la cuenta incluida: la cola y la continuación tras un fallo dependen de ellos.
-6. Decisiones abiertas: demora de destino/precio; si una palabra clave puede reemplazar un recordatorio de pago en espera.
+6. Decidido (2026-12-20): en la primera activación se acepta la demora de la cola; destino y precio se responden cuando la secuencia termina o pausa (medido en 7 días: producto, mediana 34 s, p90 42 s). No se atiende entre mensajes.
+   Decisión abierta: si una palabra clave puede reemplazar un recordatorio de pago en espera.
 7. Marcar los flujos de recordatorio de pago (editor del flujo) después de crear la fila de la cuenta con `mode='off'`.
 
 ## Activación de una cuenta
