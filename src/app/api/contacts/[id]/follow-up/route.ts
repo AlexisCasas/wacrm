@@ -26,7 +26,28 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   // Messages that waited their turn and could not be decided: a person has to look at the conversation.
   const held = await db.from("flow_inbound_queue").select("stage, review_reason, created_at").eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review").is("reviewed_at", null).order("created_at", { ascending: true }).limit(50);
   const reminder = await activeReminderRuns(db, target.accountId, target.contactId).catch(() => []);
-  return NextResponse.json({ active: Boolean(data?.length), reminder: reminder.length > 0, review: held.data?.length ?? 0, held: held.data ?? [] });
+  const ambiguous = await unattributedReplies(db, target.accountId, target.contactId).catch(() => 0);
+  return NextResponse.json({ active: Boolean(data?.length), reminder: reminder.length > 0, review: held.data?.length ?? 0, held: held.data ?? [], ambiguous });
+}
+
+/**
+ * Replies the lanes would not give to either of two open questions (event `ambiguous_reply`) that nobody has answered since: the message
+ * itself stays in the conversation and continues to the later stages; this only tells the seller that one is waiting for a person.
+ */
+async function unattributedReplies(db: ReturnType<typeof supabaseAdmin>, accountId: string, contactId: string): Promise<number> {
+  const { data: runs } = await db.from("flow_runs").select("id").eq("account_id", accountId).eq("contact_id", contactId).eq("status", "active");
+  const ids = ((runs as Array<{ id: string }> | null) ?? []).map((r) => r.id);
+  if (!ids.length) return 0;
+  const { data: events } = await db.from("flow_run_events").select("payload, created_at").in("flow_run_id", ids).eq("event_type", "error").order("created_at", { ascending: false }).limit(50);
+  const ambiguous = ((events as Array<{ payload: { reason?: string; meta_message_id?: string }; created_at: string }> | null) ?? []).filter((e) => e.payload?.reason === "ambiguous_reply");
+  if (!ambiguous.length) return 0;
+  const { data: conversations } = await db.from("conversations").select("id").eq("account_id", accountId).eq("contact_id", contactId);
+  const conversationIds = ((conversations as Array<{ id: string }> | null) ?? []).map((c) => c.id);
+  const { data: last } = conversationIds.length
+    ? await db.from("messages").select("created_at").in("conversation_id", conversationIds).neq("sender_type", "customer").order("created_at", { ascending: false }).limit(1)
+    : { data: [] };
+  const since = (last as Array<{ created_at: string }> | null)?.[0]?.created_at ?? "";
+  return new Set(ambiguous.filter((e) => e.created_at > since).map((e) => e.payload.meta_message_id)).size;
 }
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {

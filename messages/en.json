@@ -369,6 +369,8 @@
       "stopReminder": "Stop reminder",
       "reminderStopped": "Payment reminder stopped",
       "review": "{count} to review",
+      "ambiguous": "Unattributed reply ({count})",
+      "ambiguousHint": "The customer replied with something that could answer two open questions at once. It was not given to either: answer them yourself. The notice clears when you send a message.",
       "reviewHint": "Customer messages that could not be processed. Check the conversation, then click to mark as seen.",
       "label": "Stop follow-up",
       "stopped": "Follow-up stopped",

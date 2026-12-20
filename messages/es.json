@@ -369,6 +369,8 @@
       "stopReminder": "Detener recordatorio",
       "reminderStopped": "Recordatorio de pago detenido",
       "review": "{count} por revisar",
+      "ambiguous": "Respuesta sin atribuir ({count})",
+      "ambiguousHint": "El cliente respondió algo que podría contestar a dos preguntas abiertas a la vez. No se asignó a ninguna: respóndele tú. El aviso se quita cuando envíes un mensaje.",
       "reviewHint": "Mensajes del cliente que no se pudieron procesar. Revisa la conversación y pulsa para marcarlo como visto.",
       "label": "Detener seguimiento",
       "stopped": "Seguimiento detenido",
