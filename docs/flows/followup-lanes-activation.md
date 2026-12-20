@@ -60,3 +60,25 @@ Opción por cuenta `account_flow_followup_settings.reminder_after_confirm` (apag
 **Carreras:** confirmación, pago y vendedor serializan sobre las filas de `flow_runs`/`order_financials`. El cerco `flow_run_stopped_by_order` se evalúa justo antes de cada envío con el estado vigente. Un envío que ya pasó el cerco y está en vuelo puede completarse: es la única ventana, y el envío siguiente ya se rechaza. El resultado incierto de un envío no se reintenta a ciegas (libro de despacho existente). Si no se puede leer el estado el cerco falla cerrado (el envío falla y se registra), nunca asume saldo.
 
 **Límites:** un solo recordatorio por contacto (carril único); si la cuenta tiene pedidos históricos sin fila financiera no hay recordatorio posible para ellos; un cambio de precio del pedido lo evalúa el cerco en vivo pero no detiene el recorrido hasta el siguiente envío.
+
+## Resultado de las etapas de la cola: automatizaciones e IA (FLOW-QUEUE-RESULT-01)
+Contrato real antes: `runAutomationsForTrigger` y `dispatchInboundToAiReply` devolvían `void` y tragaban todo error; la cola marcaba la etapa «hecha» pasara lo que pasara. Ahora devuelven `ok | skipped | failed_safe | uncertain` (`src/lib/flows/stage-result.ts`):
+
+| Resultado | Cuándo | Qué hace la cola |
+|---|---|---|
+| ok / skipped | terminó o no había nada que hacer (apagado, bloqueado, humano a cargo, pausa) | siguiente etapa |
+| failed_safe | falló **antes de cualquier efecto** (lectura de contacto, de automatizaciones o de conversación; reserva de turno rechazada; fallo del modelo) | reintenta en el siguiente pase, contando intentos; tras 5 → «revisión» |
+| uncertain | falló **después** de un posible efecto (una automatización lanzó error; hubo traspaso, reserva de respuesta o envío) | «revisión» (`automations_outcome_unknown` / `ai_outcome_unknown`) con mensaje y evidencia; **nunca se repite solo** |
+
+Si en una etapa de automatizaciones un disparador ya corrió (`ok`) y uno posterior falla antes de efectos, se trata como incierto (repetir la etapa repetiría el primero).
+
+**Límites que siguen:** (1) `executeAutomation` registra sus propios fallos en `automation_logs` sin lanzar: eso queda trazado ahí, no reintentado por la cola. (2) La ruta directa del webhook (mensaje que no esperó) conserva su conducta y su libro de despacho. (3) Un fallo de lectura de la configuración de IA se trata como «apagado» (`skipped`). (4) El traspaso con UPDATE fallido se clasifica `uncertain` (conservador).
+
+### ManyChat
+El puente `/api/integrations/manychat/inbound` responde 201 antes de procesar y descarta repeticiones: **no puede reintentar ni guardar trabajo en la cola**. Con carriles `on` o configuración desconocida no ejecuta flujos ni IA (bloqueo explícito); el mensaje queda visible en el Inbox y **no se garantiza** su procesamiento. Verificación de solo lectura (2026-12-20): `MANYCHAT_FLOWS_ENABLED=false`, `MANYCHAT_AI_AUTOREPLY_ENABLED=false` y la cuenta de ingesta configurada no es la de Keyler. **No pude consultar la base de la aplicación desde este entorno**: antes de activar hay que contar en esa base los mensajes `manychat:%` de Keyler de los últimos 30 días; si existen, bloqueo hasta decisión.
+
+### Destino diferido (ROS-09A)
+Las cuentas sin carriles (`mode='off'`) no cambian: el código de carriles solo actúa con `mode` `on`/`draining`. Para cuentas activadas el destino diferido (SQL) espera mientras exista cualquier ejecución activa del contacto, incluido un recordatorio; Keyler no lo usa. No se cambió.
+
+### Audio del recordatorio interrumpido por un error de base
+El libro de despacho marca cada paso como iniciado antes del envío: un audio ya aceptado por Meta no se reenvía; un paso que quedó «iniciado» sin rastro se reconcilia y con rastro no se repite (recuperación existente, ver FLOW-TURN). Con el recordatorio en su carril no hay cambios sobre eso; el límite conocido es que el secuenciador se detiene si no puede leer su configuración.
