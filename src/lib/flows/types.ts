@@ -554,6 +554,19 @@ export interface DispatchInboundInput {
    * nor answered. Undefined (every phone contact) = unchanged behavior.
    */
   restrictToFlowIds?: string[];
+  /** What happens after the flows if none uses the message. Only needed when it has to wait its turn (follow-up lanes). */
+  downstream?: QueuedDownstream;
+  /** A retry of a message seen before: if it already went through the contact's queue it is not handled again. */
+  redelivery?: boolean;
+}
+
+export interface QueuedDownstream {
+  conversationId: string;
+  configOwnerUserId: string;
+  text: string;
+  interactiveReplyId: string | null;
+  automations: boolean;
+  ai: { suppressWhenAutomationsActive: boolean } | null;
 }
 
 export interface DispatchInboundResult {

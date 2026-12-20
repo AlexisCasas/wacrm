@@ -918,6 +918,9 @@ async function processMessage(
     conversationId: conversation.id,
     message: flowInboundMessage,
     isFirstInboundMessage: isFirstEffective,
+    redelivery: isReplay,
+    // Only used if the message has to wait its turn and no flow ends up using it: the same stages as below.
+    downstream: { conversationId: conversation.id, configOwnerUserId, text: contentText ?? message.text?.body ?? '', interactiveReplyId: interactiveReplyId ?? null, automations: true, ai: { suppressWhenAutomationsActive: true } },
   }), { consumedOf: (r) => r.consumed })
   // On a resume where the Flow step already finished, its recorded verdict decides the content-level triggers below.
   // A Flow step left in reconciliation has an unknown verdict: assume it consumed the message, so content-level automations / the AI

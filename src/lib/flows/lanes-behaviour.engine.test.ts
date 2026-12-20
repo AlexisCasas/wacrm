@@ -5,7 +5,11 @@ import { createMemoryDb, type Row } from "./test-support/memory-db";
 // The REAL dispatcher and runner over an in-memory database with lanes switched ON. No constraints and no transactions here: the
 // promotion function is reproduced below, and the real one is proven in supabase/ci/flow-lanes-02-test.sql. Meta is simulated.
 
-const h = vi.hoisted(() => ({ db: null as unknown as ReturnType<typeof import("./test-support/memory-db").createMemoryDb>, sent: [] as string[], failOn: "" }));
+const h = vi.hoisted(() => ({ db: null as unknown as ReturnType<typeof import("./test-support/memory-db").createMemoryDb>, sent: [] as string[], failOn: "", after: [] as string[] }));
+vi.mock("./queued-downstream", () => ({
+  runQueuedAutomations: async (_a: string, contact: string) => { h.after.push(`automations ${contact}`); },
+  runQueuedAiReply: async (_a: string, contact: string) => { h.after.push(`ai ${contact}`); },
+}));
 vi.mock("./admin-client", () => ({ supabaseAdmin: () => h.db.client }));
 vi.mock("@/lib/whatsapp/recipient", () => {
   class BsuidSendBlockedError extends Error { constructor(readonly code: string) { super(code); } }
@@ -51,6 +55,7 @@ const destination = [node("cusco", "start", "start", { next_node_key: "mark" }),
 
 function world(products: Row[][], mode = "on") {
   h.sent = [];
+  h.after = [];
   h.failOn = "";
   const nodes = [...products.flat(), ...destination, node("gracias", "start", "start", { next_node_key: "say" }), text("gracias", "say", "De nada", "end"), node("gracias", "end", "end")];
   const ids = [...new Set(nodes.map((n) => n.flow_id as string))];
@@ -64,6 +69,8 @@ function world(products: Row[][], mode = "on") {
     },
     {
       rpc: {
+        flow_turn_acquire: () => ({ data: true }),
+        flow_turn_renew: () => ({ data: true }),
         flow_followup_promote: (a) => {
           const runs = h.db.table("flow_runs");
           const next = runs.find((r) => r.id === a.p_run && r.lane === "follow_up_pending");
@@ -215,32 +222,44 @@ describe("«Detener seguimiento» and confirmed orders", () => {
 
 describe("messages that arrive while another pass is sending", () => {
   const queue = () => h.db.table("flow_inbound_queue");
+  const waiting = () => queue().filter((r) => r.state === "pending");
   it("is sent after the pass, not in the middle of it", async () => {
     world([product("taladro", "Taladro")]);
     let during: string[] = [];
     let outcome: unknown;
-    await productThen(async () => { outcome = (await say("gracias")).outcome; during = [...h.sent]; expect(queue()).toHaveLength(1); });
+    await productThen(async () => { outcome = (await say("gracias")).outcome; during = [...h.sent]; expect(waiting()).toHaveLength(1); });
     expect(outcome).toBe("queued");
     expect(during).toEqual(["info Taladro"]);
     expect(h.sent).toEqual(["info Taladro", "De nada"]);
-    expect(queue()).toHaveLength(0);
+    expect(waiting()).toHaveLength(0);
   });
   it("keeps arrival order and handles a redelivery once", async () => {
     world([product("taladro", "Taladro")]);
     await productThen(async () => { await say("cusco", "wamid.a"); await say("gracias", "wamid.b"); await say("cusco", "wamid.a"); });
     expect(h.sent.filter((s) => s !== "reminder Taladro").slice(1)).toEqual(["Agencias de Cusco", "De nada"]);
     expect(h.sent.filter((s) => s === "Agencias de Cusco")).toHaveLength(1);
-    expect(queue()).toHaveLength(0);
+    expect(waiting()).toHaveLength(0);
   });
   it("a message that starts nothing is not queued: the running pass sees the reply at once", async () => {
     world([product("taladro", "Taladro")]);
-    await productThen(async () => { await say("lo quiero"); expect(queue()).toHaveLength(0); });
+    await productThen(async () => { await say("lo quiero"); expect(waiting()).toHaveLength(0); });
     expect(h.sent).toEqual(["info Taladro"]);
+  });
+  it("one that no flow ends up using goes on to automations and AI, once", async () => {
+    world([parkedProduct("taladro", "Taladro")]);
+    await say("taladro");
+    const down = { conversationId: CONV, configOwnerUserId: "user", text: "hola", interactiveReplyId: null, automations: true, ai: { suppressWhenAutomationsActive: true } };
+    queue().push({ account_id: ACCOUNT, contact_id: "other", message_wamid: "wamid.unused", input: { accountId: ACCOUNT, userId: "user", contactId: "other", conversationId: CONV, isFirstInboundMessage: false, message: { kind: "text", text: "hola", meta_message_id: "wamid.unused" } }, downstream: down, answers_run_id: null, answers_node_key: null, attempts: 0, state: "pending", stage: "flows", stage_started: false, serves_destination: false });
+    const { drainDueFlowInbound } = await import("./engine");
+    await drainDueFlowInbound();
+    await drainDueFlowInbound();
+    expect(h.after).toEqual(["automations other", "ai other"]);
+    expect(queue()[0]).toMatchObject({ state: "done", input: {}, downstream: null });
   });
   it("a message that keeps failing is kept for review, never dropped", async () => {
     world([parkedProduct("taladro", "Taladro")]);
     await say("taladro");
-    queue().push({ account_id: ACCOUNT, contact_id: "contact", message_wamid: "wamid.bad", input: { message: { kind: "text", text: "x", meta_message_id: "wamid.bad" } }, attempts: 5, state: "pending", serves_destination: false });
+    queue().push({ account_id: ACCOUNT, contact_id: "contact", message_wamid: "wamid.bad", input: { message: { kind: "text", text: "x", meta_message_id: "wamid.bad" } }, attempts: 5, state: "pending", stage: "flows", stage_started: false, serves_destination: false });
     const { drainDueFlowInbound } = await import("./engine");
     await drainDueFlowInbound();
     expect(queue()[0]).toMatchObject({ message_wamid: "wamid.bad", state: "review" });
@@ -249,10 +268,10 @@ describe("messages that arrive while another pass is sending", () => {
     world([parkedProduct("taladro", "Taladro")]);
     await say("taladro", "wamid.started");
     const sent = h.sent.length;
-    queue().push({ account_id: ACCOUNT, contact_id: "contact", message_wamid: "wamid.started", input: { accountId: ACCOUNT, userId: "user", contactId: "contact", conversationId: CONV, isFirstInboundMessage: false, message: { kind: "text", text: "taladro", meta_message_id: "wamid.started" } }, answers_run_id: null, answers_node_key: null, attempts: 1, state: "pending", serves_destination: false });
+    queue().push({ account_id: ACCOUNT, contact_id: "contact", message_wamid: "wamid.started", input: { accountId: ACCOUNT, userId: "user", contactId: "contact", conversationId: CONV, isFirstInboundMessage: false, message: { kind: "text", text: "taladro", meta_message_id: "wamid.started" } }, answers_run_id: null, answers_node_key: null, attempts: 1, state: "pending", stage: "flows", stage_started: true, downstream: null, serves_destination: false });
     const { drainDueFlowInbound } = await import("./engine");
     expect(await drainDueFlowInbound()).toEqual({ contacts: 1, handled: 1 });
     expect(h.sent).toHaveLength(sent);
-    expect(queue()).toHaveLength(0);
+    expect(waiting()).toHaveLength(0);
   });
 });

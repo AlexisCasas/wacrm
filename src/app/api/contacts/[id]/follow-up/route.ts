@@ -19,18 +19,25 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   try { target = await authorize(context); } catch (err) { return toErrorResponse(err); }
   if (!target) return notFound();
   const db = supabaseAdmin();
-  if (!(await followUpConfig(db, target.accountId))) return NextResponse.json({ active: false });
+  if (!(await followUpConfig(db, target.accountId))) return NextResponse.json({ active: false, review: 0 });
   const { data, error } = await db.from("flow_runs").select("id").eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("status", "active").in("lane", FOLLOW_UP_LANES).limit(1);
   if (error) return NextResponse.json({ error: "Could not read the follow-up" }, { status: 500 });
-  return NextResponse.json({ active: Boolean(data?.length) });
+  // Messages that waited their turn and could not be decided: a person has to look at the conversation.
+  const held = await db.from("flow_inbound_queue").select("message_wamid").eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review").limit(50);
+  return NextResponse.json({ active: Boolean(data?.length), review: held.data?.length ?? 0 });
 }
 
-export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   let target: Awaited<ReturnType<typeof authorize>>;
   try { target = await authorize(context); } catch (err) { return toErrorResponse(err); }
   if (!target) return notFound();
   const db = supabaseAdmin();
   if (!(await followUpConfig(db, target.accountId))) return NextResponse.json({ stopped: 0 });
+  if (((await request.json().catch(() => null)) as { action?: string } | null)?.action === "review_seen") {
+    const { error } = await db.from("flow_inbound_queue").update({ state: "done", done_at: new Date().toISOString(), input: {}, downstream: null })
+      .eq("account_id", target.accountId).eq("contact_id", target.contactId).eq("state", "review");
+    return error ? NextResponse.json({ error: "Could not mark as seen" }, { status: 500 }) : NextResponse.json({ seen: true });
+  }
   try {
     return NextResponse.json({ stopped: await stopFollowUp(db, target.accountId, target.contactId) });
   } catch {

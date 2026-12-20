@@ -404,12 +404,12 @@ export async function POST(request: Request) {
               meta_message_id: messageId,
             },
             isFirstInboundMessage,
+            downstream: { conversationId: conversation.id, configOwnerUserId: config.user_id, text: payload.text, interactiveReplyId: null, automations: false, ai: aiEligible ? { suppressWhenAutomationsActive: false } : null },
           })
           flowConsumed = flowResult.consumed
         } catch (err) {
-          // dispatchInboundToFlows already catches internally and never
-          // throws — this is belt-and-braces so a future change there
-          // can't silently skip the AI fallback below.
+          // The engine throws only when a follow-up lane account could neither send nor store the message: the AI must not answer it either.
+          if (err instanceof Error && err.message === 'flow_turn_unavailable') flowConsumed = true
           console.error(
             '[manychat-inbound] Flow dispatch threw:',
             err instanceof Error ? err.message : err,

@@ -366,6 +366,8 @@
       "blockedBanner": "Este contacto está bloqueado. Desbloquéalo para volver a enviar mensajes."
     },
     "followUpStop": {
+      "review": "{count} por revisar",
+      "reviewHint": "Mensajes del cliente que no se pudieron procesar. Revisa la conversación y pulsa para marcarlo como visto.",
       "label": "Detener seguimiento",
       "stopped": "Seguimiento detenido",
       "failed": "No se pudo detener el seguimiento"

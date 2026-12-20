@@ -44,11 +44,12 @@ import {
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
 import { LANE_COUNT, laneOf, splitByLane, type ActiveRuns } from "./lanes";
-import { followUpConfig, hasFreshCustomerMessage, recordDestinationUse, repliesAboutTheProduct, sameProduct, type FollowUpConfig } from "./lanes-behaviour";
+import { followUpConfig, usesLanes, hasFreshCustomerMessage, recordDestinationUse, repliesAboutTheProduct, sameProduct, type FollowUpConfig } from "./lanes-behaviour";
 import { createPassGuard, type PassVerdict } from "./pass-guard";
 import { claimContact, isContactBusy } from "./pass-registry";
 import { takeContactTurn, type ContactTurn } from "./contact-turn";
-import { contactsWithQueuedMessages, drainContactQueue, enqueueMessage, hasQueuedMessages, type QueuedMessage } from "./inbound-queue";
+import { contactsWithQueuedMessages, drainContactQueue, enqueueMessage, hasQueuedMessages, wasQueued, type QueuedMessage, type QueueStages } from "./inbound-queue";
+import { runQueuedAiReply, runQueuedAutomations } from "./queued-downstream";
 import { assessLateReply, claimExpiredRun, isLateReplyRecoveryEnabled, promptVersionEvidence, releaseExpiredRun } from "./late-reply";
 import { pickEntryFlow, wordMatchSpecificity } from "./keyword-match";
 import { keywordAutomationsPausedFailClosed } from "@/lib/contacts/automation-pause";
@@ -1201,7 +1202,11 @@ async function advancePass(
     }
     // Fence: a pass that stalled past its lease and lost the contact to somebody else sends nothing more.
     if (SENDING_NODES.has(node.node_type) && !(await turn.stillMine())) {
-      await logEvent(db, run.id, "error", node.node_key, { reason: "turn_lost" });
+      if (turn.unconfirmed) {
+        // Nobody is known to have taken it and nothing was sent for this node: record it, so recovery resumes here and repeats nothing.
+        await db.from("flow_runs").update({ current_node_key: node.node_key, last_advanced_at: new Date().toISOString() }).eq("id", run.id).eq("account_id", run.account_id).eq("status", "active");
+      }
+      await logEvent(db, run.id, "error", node.node_key, { reason: turn.unconfirmed ? "turn_unconfirmed" : "turn_lost" });
       return { outcome: "advanced" };
     }
     await logEvent(db, run.id, "node_entered", node.node_key, {
@@ -2003,10 +2008,19 @@ export async function dispatchInboundToFlows(
   const busy = opts.busy ?? turn.busy; // the follow-up path already asked for the turn
   let lanesInPlay = false;
   try {
+    if (input.redelivery && !opts.queued && !opts.mainLaneOnly && (await wasQueued(db, input.accountId, input.message.meta_message_id))) {
+      return { consumed: true, outcome: "duplicate_inbound_ignored" };
+    }
     const { main: activeRun, followUp } = await loadActiveRunsForContact(db, input.accountId, input.contactId);
     lanesInPlay = Boolean(followUp);
+    // A lane account never sends without proof that it has the contact: the message waits instead. Other accounts go on as always.
+    if (!turn.proven && !opts.mainLaneOnly && (await usesLanes(db, input.accountId))) {
+      if (opts.queued) throw new FlowTurnUnavailableError();
+      const held = await queueBehindTheTurn(db, input, activeRun, followUp, true);
+      if (held) return held;
+    }
     if (followUp && !opts.mainLaneOnly) {
-      if (!opts.queued) {
+      if (!opts.queued && turn.proven) {
         const queued = await queueBehindTheTurn(db, input, activeRun, followUp, busy);
         if (queued) return queued;
       }
@@ -2088,9 +2102,9 @@ export async function dispatchInboundToFlows(
       return (await tryRecoverLateReply(db, input)) ?? { consumed: false, outcome: "no_match" };
     }
     const nodes = await loadAllNodes(db, flow.id);
-    return await startNewRun(db, flow, input, nodes);
+    return await startNewRun(db, flow, input, nodes, opts.rethrow);
   } catch (err) {
-    if (opts.rethrow) throw err;
+    if (opts.rethrow || err instanceof FlowTurnUnavailableError) throw err;
     console.error(
       "[flows] dispatchInboundToFlows threw:",
       err instanceof Error ? err.message : err,
@@ -2106,6 +2120,11 @@ export async function dispatchInboundToFlows(
   }
 }
 
+/** A lane account's message that could be neither sent nor stored: the caller must keep it and try again. */
+export class FlowTurnUnavailableError extends Error {
+  constructor() { super("flow_turn_unavailable"); }
+}
+
 /** Contacts this process has just started a follow-up lane run for. */
 const lanePasses = new Set<string>();
 
@@ -2117,7 +2136,7 @@ async function queueBehindTheTurn(
   db: AdminClient,
   input: DispatchInboundInput & { isFirstInboundMessage: boolean },
   main: FlowRunRow | null,
-  followUp: FlowRunRow,
+  followUp: FlowRunRow | null,
   busy: boolean,
 ): Promise<DispatchInboundResult | null> {
   if (!busy && !(await hasQueuedMessages(db, input.accountId, input.contactId))) return null;
@@ -2128,7 +2147,7 @@ async function queueBehindTheTurn(
     const node = (await loadAllNodes(db, currentFlowIdOf(run))).get(run.current_node_key ?? "");
     return !run.wait_until && node && ["send_buttons", "send_list", "collect_input"].includes(node.node_type) ? node : null;
   };
-  const followUpQuestion = await questionOf(followUp);
+  const followUpQuestion = followUp ? await questionOf(followUp) : null;
   const tapsFollowUp = Boolean(followUpQuestion && input.message.kind === "interactive_reply" && matchReplyId(followUpQuestion, input.message.reply_id));
   const entry = tapsFollowUp ? null : await findEntryFlow(db, input.accountId, input.message, input.isFirstInboundMessage, input.restrictToFlowIds, await keywordAutomationsPaused(db, input));
   const wouldSend = tapsFollowUp || Boolean(entry)
@@ -2144,37 +2163,56 @@ async function queueBehindTheTurn(
   const stored = await enqueueMessage(db, {
     account_id: input.accountId, contact_id: input.contactId, message_wamid: wamid, input,
     answers_run_id: answers?.id ?? null, answers_node_key: answers?.current_node_key ?? null, serves_destination: servesDestination,
+    downstream: input.downstream ?? null,
   });
-  return stored ? { consumed: true, flow_run_id: (main ?? followUp).id, outcome: "queued" } : null;
+  if (stored) return { consumed: true, flow_run_id: (main ?? followUp)?.id, outcome: "queued" };
+  // With the turn proven, handling it now is safe (another pass has been serialised). Without proof it is not.
+  if (!(await takeTurnProof(db, input.accountId, input.contactId))) throw new FlowTurnUnavailableError();
+  return null;
 }
 
-async function handleQueuedMessage(db: AdminClient, queued: QueuedMessage): Promise<void> {
+/** True when the database confirms the contact is ours right now. */
+async function takeTurnProof(db: AdminClient, accountId: string, contactId: string): Promise<boolean> {
+  const turn = await takeContactTurn(db, accountId, contactId, false);
+  const proven = turn.proven;
+  await turn.release();
+  return proven;
+}
+
+async function queuedFlowStage(db: AdminClient, queued: QueuedMessage): Promise<boolean> {
   const input = queued.input as DispatchInboundInput & { isFirstInboundMessage: boolean };
-  // Started before by a process that died: if anything was recorded for it, the run it touched is recovery's to judge. Never replayed.
-  if (queued.attempts > 1) {
-    const { data: runs, error } = await db.from("flow_runs").select("id").eq("account_id", queued.account_id).eq("contact_id", queued.contact_id);
-    if (error) throw new Error("queued_evidence_unavailable");
-    const ids = (runs as Array<{ id: string }> | null ?? []).map((r) => r.id);
-    if (ids.length) {
-      const { count, error: eventError } = await db.from("flow_run_events").select("id", { count: "exact", head: true }).in("flow_run_id", ids).filter("payload->>meta_message_id", "eq", queued.message_wamid);
-      if (eventError) throw new Error("queued_evidence_unavailable");
-      if (count) return;
-    }
-  }
   // It was sent while that question was on screen and the run has since moved on by itself: it answers nothing now.
   if (queued.answers_run_id) {
     const { data } = await db.from("flow_runs").select("status, current_node_key").eq("id", queued.answers_run_id).maybeSingle();
     const run = data as { status?: string; current_node_key?: string | null } | null;
     if (run?.status === "active" && run.current_node_key !== queued.answers_node_key) {
       await logEvent(db, queued.answers_run_id, "reply_received", queued.answers_node_key, { meta_message_id: queued.message_wamid, reply_kind: input.message.kind, ignored_while_sending: true });
-      return;
+      return true;
     }
   }
-  await dispatchInboundToFlows(input, { queued: true, busy: false, rethrow: true });
+  return (await dispatchInboundToFlows(input, { queued: true, busy: false, rethrow: true })).consumed;
+}
+
+/** A flow stage cut by a crash: a run started by the message used it; any other trace cannot say; no trace means untouched. */
+async function queuedFlowEvidence(db: AdminClient, queued: QueuedMessage): Promise<"used" | "untouched" | "unknown"> {
+  const { data: runs, error } = await db.from("flow_runs").select("id").eq("account_id", queued.account_id).eq("contact_id", queued.contact_id);
+  if (error) throw new Error("queued_evidence_unavailable");
+  const ids = (runs as Array<{ id: string }> | null ?? []).map((r) => r.id);
+  if (!ids.length) return "untouched";
+  const { data, error: eventError } = await db.from("flow_run_events").select("event_type").in("flow_run_id", ids).filter("payload->>meta_message_id", "eq", queued.message_wamid);
+  if (eventError) throw new Error("queued_evidence_unavailable");
+  const types = (data as Array<{ event_type: string }> | null ?? []).map((e) => e.event_type);
+  return types.includes("started") ? "used" : types.length ? "unknown" : "untouched";
 }
 
 function drainQueuedMessages(db: AdminClient, accountId: string, contactId: string): Promise<number> {
-  return drainContactQueue(db, accountId, contactId, (queued) => handleQueuedMessage(db, queued)).catch((err) => {
+  const stages: QueueStages = {
+    flows: (m) => queuedFlowStage(db, m),
+    flowsEvidence: (m) => queuedFlowEvidence(db, m),
+    automations: (m) => runQueuedAutomations(m.account_id, m.contact_id, m.downstream!),
+    ai: (m) => runQueuedAiReply(m.account_id, m.contact_id, m.downstream!),
+  };
+  return drainContactQueue(db, accountId, contactId, stages).catch((err) => {
     console.error("[flows] queue drain failed:", err instanceof Error ? err.message : "error");
     return 0;
   });
@@ -2615,6 +2653,7 @@ async function startNewRun(
   flow: FlowRow,
   input: DispatchInboundInput,
   nodes: Map<string, FlowNodeRow>,
+  retryOnInsertError = false,
 ): Promise<DispatchInboundResult> {
   const result = await createAndStartFlowRun(
     db,
@@ -2628,6 +2667,7 @@ async function startNewRun(
     return { consumed: true, outcome: "duplicate_inbound_ignored" };
   }
   if (result.kind === "insert_error") {
+    if (retryOnInsertError) throw new Error("flow_run_insert_failed"); // queued: keep it, do not hand it to the later stages
     return { consumed: false, outcome: "no_match" };
   }
   return {
@@ -2983,7 +3023,7 @@ async function resumeOneWait(
   }
 
   const turn = run.contact_id ? await takeContactTurn(db, run.account_id, run.contact_id, isContactBusy(run.account_id, run.contact_id)) : null;
-  if (turn?.busy) {
+  if (turn && (turn.busy || (!turn.proven && (await usesLanes(db, run.account_id))))) {
     // Somebody else is walking this contact: give the claim back so the next pass retries, instead of waiting for it to expire.
     await turn.release();
     await db.from("flow_runs").update({ wait_claim_token: null, wait_claimed_at: null }).eq("id", run.id).eq("account_id", run.account_id).eq("wait_claim_token", claim.claim_token);
@@ -3226,7 +3266,7 @@ export async function recoverStrandedRuns(options: { accountIds: string[]; minAg
       const turn = run.contact_id ? await takeContactTurn(db, run.account_id, run.contact_id, isContactBusy(run.account_id, run.contact_id)) : null;
       let outcome: Awaited<ReturnType<typeof recoverOneStrandedRun>>;
       try {
-        if (turn?.busy) { summary.skipped += 1; continue; }
+        if (turn && (turn.busy || (!turn.proven && (await usesLanes(db, run.account_id))))) { summary.skipped += 1; continue; }
         outcome = await recoverOneStrandedRun(db, run);
       } finally {
         await turn?.release();

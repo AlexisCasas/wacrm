@@ -25,6 +25,27 @@ export async function followUpConfig(db: SupabaseClient, accountId: string): Pro
   }
 }
 
+/**
+ * Does this account use lanes? Asked only when the contact turn cannot be proven, to decide between waiting (lanes) and sending as
+ * before (everyone else). A read error answers with the last thing read, so a lane account stays careful through an outage.
+ */
+const lastKnown = new Map<string, boolean>();
+export async function usesLanes(db: SupabaseClient, accountId: string): Promise<boolean> {
+  try {
+    const { data, error } = await db.from("account_flow_followup_settings").select("mode").eq("account_id", accountId).maybeSingle();
+    if (error) {
+      if (["42P01", "PGRST205"].includes(error.code ?? "")) return false;
+      return lastKnown.get(accountId) ?? false;
+    }
+    const mode = (data as { mode?: string } | null)?.mode;
+    const uses = mode === "on" || mode === "draining";
+    lastKnown.set(accountId, uses);
+    return uses;
+  } catch {
+    return lastKnown.get(accountId) ?? false;
+  }
+}
+
 type NodeLike = { node_type: string; config: unknown };
 export { isDestinationFlow, isProductFlow };
 

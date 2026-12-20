@@ -366,6 +366,8 @@
       "blockedBanner": "This contact is blocked. Unblock them to send messages again."
     },
     "followUpStop": {
+      "review": "{count} to review",
+      "reviewHint": "Customer messages that could not be processed. Check the conversation, then click to mark as seen.",
       "label": "Stop follow-up",
       "stopped": "Follow-up stopped",
       "failed": "Could not stop the follow-up"

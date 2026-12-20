@@ -1,15 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { usesLanes } from "./lanes-behaviour";
+
 /**
  * One contact, one walker. `pass-registry` covers this process synchronously; the database lease (migration 20270211000000) extends it
- * to every process. Without the migration, or if the database cannot answer, only the in-process registry applies (the behaviour
- * before this module): reception never becomes less available because of the turn.
+ * to every process. Without the migration, or if the database cannot answer, the turn is NOT proven: an account with follow-up
+ * lanes then waits (nothing is sent without the turn), and every other account behaves as before this module, with only the
+ * in-process registry.
  */
 export interface ContactTurn {
   /** Another walker (this process or another) had the contact when the turn was asked for. */
   busy: boolean;
-  /** Asked before every send. False ONLY when this turn was held in the database and somebody else has taken it since. */
+  /** The database confirmed, on this call, that the turn is ours. */
+  proven: boolean;
+  /** After `stillMine` answered false: true when it could not be confirmed, false when somebody else has it. */
+  unconfirmed: boolean;
+  /** Asked before every send. False when somebody else has taken the turn, or, on a lane account, when it cannot be confirmed. */
   stillMine(): Promise<boolean>;
   release(): Promise<void>;
 }
@@ -47,11 +54,13 @@ export async function takeContactTurn(db: SupabaseClient, accountId: string, con
   const ids = { p_account: accountId, p_contact: contactId, p_holder: mine.holder };
 
   let refused = false;
+  let proven = false;
   if (Date.now() >= s.missingUntil) {
     await s.releasing.get(key);
     const got = await call(db, "flow_turn_acquire", { ...ids, p_seconds: leaseSeconds() });
     if (got === false) refused = true;
     else if (got === true) {
+      proven = true;
       mine.held = true;
       if (!mine.timer) {
         mine.timer = setInterval(() => { void call(db, "flow_turn_renew", { ...ids, p_seconds: leaseSeconds() }); }, (leaseSeconds() * 1000) / 3);
@@ -61,11 +70,17 @@ export async function takeContactTurn(db: SupabaseClient, accountId: string, con
   }
 
   let released = false;
-  return {
+  const turn: ContactTurn = {
     busy: localBusy || refused,
+    proven,
+    unconfirmed: false,
     async stillMine() {
-      if (!mine.held) return true;
-      return (await call(db, "flow_turn_renew", { ...ids, p_seconds: leaseSeconds() })) !== false;
+      const renewed = mine.held ? await call(db, "flow_turn_renew", { ...ids, p_seconds: leaseSeconds() }) : null;
+      if (renewed === true) return true;
+      if (renewed === false) return false;
+      if (!(await usesLanes(db, accountId))) return true;
+      turn.unconfirmed = true;
+      return false;
     },
     async release() {
       if (released) return;
@@ -81,4 +96,5 @@ export async function takeContactTurn(db: SupabaseClient, accountId: string, con
       if (s.releasing.get(key) === done) s.releasing.delete(key);
     },
   };
+  return turn;
 }

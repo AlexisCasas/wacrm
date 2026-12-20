@@ -24,6 +24,12 @@ interface Job {
   dieAt?: number
   /** Kill this process this many milliseconds after starting. */
   dieAfterMs?: number
+  /** These database functions answer with an error after their first `after` calls. */
+  failRpc?: { fn: string; after: number }
+  /** Kill this process just before or just after its `nth` update of the queue: every transition of a queued message. */
+  dieOnQueueWrite?: { nth: number; when: 'before' | 'after' }
+  wamid?: string
+  redelivery?: boolean
 }
 
 const psql = (sql: string) => new Promise<string>((resolve, reject) => execFile('docker', ['exec', '-i', CONTAINER, 'psql', '-U', 'supabase_admin', '-h', '/var/run/postgresql', '-d', 'postgres', '-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-c', sql], { maxBuffer: 8 << 20 }, (e, out, err) => (e ? reject(new Error(err || String(e))) : resolve(out.trim()))))
@@ -44,6 +50,8 @@ vi.mock('./meta-send', () => ({
   engineSendInteractiveButtons: async () => record('buttons'),
   engineSendInteractiveList: async () => record('list'),
 }))
+vi.mock('@/lib/automations/engine', () => ({ runAutomationsForTrigger: async (a: { triggerType: string }) => { await record(`AUTO:${a.triggerType}`) } }))
+vi.mock('@/lib/ai/auto-reply', () => ({ dispatchInboundToAiReply: async () => { await record('AI') } }))
 vi.mock('./admin-client', () => {
   const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
   const head = b64({ alg: 'HS256', typ: 'JWT' }); const body = b64({ role: 'service_role', iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 3600 })
@@ -55,8 +63,20 @@ vi.mock('./admin-client', () => {
   // at import time before describe.skipIf() can skip the suite.
   const client = url && process.env.QA_PG_CONTAINER ? createClient(url, token, {
     auth: { persistSession: false, autoRefreshToken: false },
-    global: { fetch: (input, init) => { const u = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url; if (!u.startsWith(url)) throw new Error(`blocked: ${u}`); return fetch(u.replace('/rest/v1', ''), init) } },
+    global: { fetch: async (input, init) => {
+      const u = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url
+      if (!u.startsWith(url)) throw new Error(`blocked: ${u}`)
+      const job = JSON.parse(process.env.QA_WORKER ?? '{}') as Job
+      if (job.failRpc && u.includes(`/rpc/${job.failRpc.fn}`) && (rpcSeen += 1) > job.failRpc.after) return new Response(JSON.stringify({ code: 'XX000', message: 'qa failure' }), { status: 500, headers: { 'content-type': 'application/json' } })
+      const dies = job.dieOnQueueWrite && init?.method === 'PATCH' && u.includes('/flow_inbound_queue') && (queueWrites += 1) === job.dieOnQueueWrite.nth
+      if (dies && job.dieOnQueueWrite!.when === 'before') process.kill(process.pid, 'SIGKILL')
+      const response = await fetch(u.replace('/rest/v1', ''), init)
+      if (dies) process.kill(process.pid, 'SIGKILL')
+      return response
+    } },
   }) : null
+  let rpcSeen = 0
+  let queueWrites = 0
   return { supabaseAdmin: () => {
     if (!client) throw new Error('Disposable QA PostgREST/PostgreSQL not configured')
     return client
@@ -69,9 +89,11 @@ async function work(job: Job) {
   if (job.action === 'recover') return engine.recoverStrandedRuns({ accountIds: [job.account], mode: 'active' })
   if (job.action === 'resume') return engine.resumeDueFlowWaits({ accountIds: [job.account] })
   if (job.action === 'drain') return engine.drainDueFlowInbound()
+  const wamid = job.wamid ?? `wamid.in.${randomUUID()}`
   return engine.dispatchInboundToFlows({
     accountId: job.account, userId: job.user, contactId: job.contact, conversationId: job.conversation, isFirstInboundMessage: false,
-    message: job.reply ? { kind: 'interactive_reply', reply_id: job.reply, reply_title: job.reply, meta_message_id: `wamid.in.${randomUUID()}` } : { kind: 'text', text: job.text!, meta_message_id: `wamid.in.${randomUUID()}` },
+    redelivery: job.redelivery,
+    message: job.reply ? { kind: 'interactive_reply', reply_id: job.reply, reply_title: job.reply, meta_message_id: wamid } : { kind: 'text', text: job.text!, meta_message_id: wamid },
   })
 }
 
@@ -89,7 +111,7 @@ function start(job: Job, env: Record<string, string> = {}) {
   return new Promise<Record<string, unknown> | null>((resolve, reject) => child.on('close', (code) => {
     const line = out.split('\n').find((l) => l.includes('WORKER-RESULT '))
     if (line) resolve(JSON.parse(line.slice(line.indexOf('WORKER-RESULT ') + 14)))
-    else if (job.dieAt || job.dieAfterMs) resolve(null)
+    else if (job.dieAt || job.dieAfterMs || job.dieOnQueueWrite) resolve(null)
     else reject(new Error(`worker ${job.action} failed (${code}): ${out.slice(-2000)}`))
   }))
 }
@@ -227,7 +249,7 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, se
     const d = await scenario(destination) // its own contact is unused; only the keyword matters
     return { job: p.job, product: p.keyword, destination: d.keyword }
   }
-  const queued = (contact: string) => psql(`select count(*) from public.flow_inbound_queue where contact_id='${contact}'`)
+  const queued = (contact: string) => psql(`select count(*) from public.flow_inbound_queue where contact_id='${contact}' and state <> 'done'`)
 
   it('a destination asked for in another process while the product is sending goes out afterwards, once', async () => {
     const s = await twoFlows()
@@ -271,6 +293,72 @@ describe.skipIf(!REST || !CONTAINER || Boolean(WORKER))('two lanes, one turn, se
     expect(await start({ ...s.job, action: 'drain' })).toMatchObject({ handled: 1 })
     expect(await sends(s.job.contact)).toEqual(['P1', 'DEST'])
     expect(await queued(s.job.contact)).toBe('0')
+  })
+
+  // ---- a message that waited and that no flow uses goes on to automations and AI, once, whatever dies
+  async function seeded() {
+    const s = await scenario([start_('end'), end])
+    const wamid = `wamid.in.${randomUUID()}`
+    const input = { accountId: account, userId: UA, contactId: s.job.contact, conversationId: s.job.conversation, isFirstInboundMessage: false, message: { kind: 'text', text: 'nothing matches this', meta_message_id: wamid } }
+    const downstream = { conversationId: s.job.conversation, configOwnerUserId: UA, text: 'nothing matches this', interactiveReplyId: null, automations: true, ai: { suppressWhenAutomationsActive: true } }
+    await psql(`insert into public.flow_inbound_queue (account_id, contact_id, message_wamid, input, downstream) values ('${account}','${s.job.contact}',${q(wamid)},${q(JSON.stringify(input))},${q(JSON.stringify(downstream))})`)
+    return { job: s.job, wamid }
+  }
+  const row = async (contact: string) => (await rows<{ state: string; review_reason: string | null; input: Record<string, unknown> }>(`select state, review_reason, input from public.flow_inbound_queue where contact_id='${contact}'`))[0]
+  const EVERY_STAGE = ['AUTO:new_message_received', 'AUTO:keyword_match', 'AI']
+
+  it.each([
+    [1, 'before', 'done'], [1, 'after', 'done'], [2, 'before', 'done'], [2, 'after', 'done'], [3, 'before', 'done'], [3, 'after', 'done'], [4, 'before', 'done'],
+    [4, 'after', 'review'], [5, 'before', 'review'], [5, 'after', 'done'], [6, 'before', 'done'], [6, 'after', 'review'], [7, 'before', 'review'], [7, 'after', 'done'],
+  ] as const)('killed at queue write %i (%s): every stage runs at most once and the message ends %s', async (nth, when, expected) => {
+    const s = await seeded()
+    expect(await start({ ...s.job, action: 'drain', dieOnQueueWrite: { nth, when } })).toBeNull()
+    await expire(s.job.contact)
+    await start({ ...s.job, action: 'drain' })
+    const ran = await sends(s.job.contact)
+    for (const stage of EVERY_STAGE) expect(ran.filter((r) => r === stage).length).toBeLessThanOrEqual(1)
+    const after = await row(s.job.contact)
+    expect(after.state).toBe(expected)
+    if (expected === 'done') { expect(ran).toEqual(EVERY_STAGE); expect(after.input).toEqual({}) }
+    else expect(after.review_reason).toMatch(/_outcome_unknown$/)
+    expect(await start({ ...s.job, action: 'dispatch', text: 'nothing matches this', wamid: s.wamid, redelivery: true })).toMatchObject({ outcome: 'duplicate_inbound_ignored' })
+    expect(await sends(s.job.contact)).toEqual(ran)
+  })
+
+  // ---- the database cannot confirm the turn
+  const noTurn = { fn: 'flow_turn_acquire', after: 0 }
+  it('turn not confirmed: a lane account stores the message, sends nothing, and sends it once when the database is back', async () => {
+    const s = await twoFlows()
+    const wamid = `wamid.in.${randomUUID()}`
+    expect(await start({ ...s.job, action: 'dispatch', text: s.destination, wamid, failRpc: noTurn })).toMatchObject({ outcome: 'queued' })
+    expect(await start({ ...s.job, action: 'drain', failRpc: noTurn })).toMatchObject({ handled: 0 })
+    expect(await sends(s.job.contact)).toEqual([])
+    expect(await start({ ...s.job, action: 'drain' })).toMatchObject({ handled: 1 })
+    expect(await start({ ...s.job, action: 'dispatch', text: s.destination, wamid, redelivery: true })).toMatchObject({ outcome: 'duplicate_inbound_ignored' })
+    expect(await sends(s.job.contact)).toEqual(['DEST'])
+  })
+
+  it('turn lost to a database error mid-pass: nothing more is sent, and recovery continues from the next message only', async () => {
+    const s = await twoFlows()
+    await start({ ...s.job, action: 'dispatch', text: s.product, failRpc: { fn: 'flow_turn_renew', after: 1 } })
+    expect(await sends(s.job.contact)).toEqual(['P1'])
+    await age(s.job.contact)
+    await psql(`update public.flow_run_events set created_at = created_at - interval '20 minutes' where flow_run_id in (select id from public.flow_runs where contact_id='${s.job.contact}')`)
+    expect(await start({ ...s.job, action: 'recover', failRpc: noTurn })).toMatchObject({ skipped: 1, resumed: 0 })
+    expect(await start({ ...s.job, action: 'recover' })).toMatchObject({ resumed: 1 })
+    expect(await sends(s.job.contact)).toEqual(['P1', 'P2'])
+  })
+
+  it('an account without lanes keeps sending when the turn cannot be confirmed', async () => {
+    const s = await twoFlows()
+    await psql(`update public.account_flow_followup_settings set mode='off' where account_id='${account}'`)
+    try {
+      await start({ ...s.job, action: 'dispatch', text: s.product, failRpc: noTurn })
+      expect(await sends(s.job.contact)).toEqual(['P1', 'P2'])
+      expect(await queued(s.job.contact)).toBe('0')
+    } finally {
+      await psql(`update public.account_flow_followup_settings set mode='on' where account_id='${account}'`)
+    }
   })
 
   it('only the service role can read the queue', async () => {
