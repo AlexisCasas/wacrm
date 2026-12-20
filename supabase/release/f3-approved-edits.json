@@ -745,6 +745,7 @@
     "    );",
     "      return handleReplyForActiveRun(db, activeRun, input.message, nodes);",
     "    return startNewRun(db, flow, input, nodes);",
+    "    const raced = await loadActiveRunForContact(db, accountId, contactId);",
     "      const outcome = await recoverOneStrandedRun(db, run);"
   ],
   "src/lib/flows/types.ts": [],
@@ -794,5 +795,8 @@
     "          // throws — this is belt-and-braces so a future change there",
     "          // can't silently skip the AI fallback below."
   ],
-  "src/app/api/integrations/manychat/inbound/route.test.ts": []
+  "src/app/api/integrations/manychat/inbound/route.test.ts": [],
+  "src/app/api/flows/[id]/start/route.ts": [],
+  "src/components/flows/flow-editor-shell.tsx": [],
+  "src/components/inbox/flow-start-picker.tsx": []
 }
