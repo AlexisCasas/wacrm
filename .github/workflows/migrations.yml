@@ -148,6 +148,13 @@ jobs:
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270218000000_flow_reminder_after_confirm.sql
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/flow-reminder-confirm-test.sql
 
+      - name: Verify FLOW-REMINDER-02 races (separate sessions: the payment window, a worker behind a payment)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          bash supabase/ci/flow-reminder-race.sh "$url" 2>&1 | tee flow-reminder-race.log
+          grep -q 'FLOW_REMINDER_RACE: ALL PASS' flow-reminder-race.log
+
       - name: Verify the future retirement of the global run index (drop, lane behaviour, restore with a follow-up present)
         run: |
           set -euo pipefail
