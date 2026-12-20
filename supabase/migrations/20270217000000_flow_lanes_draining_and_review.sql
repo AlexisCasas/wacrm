@@ -17,6 +17,7 @@ BEGIN
   RETURN NEW;
 END $$;
 REVOKE ALL ON FUNCTION public.flow_run_drain_guard() FROM PUBLIC, anon, authenticated;
-DROP TRIGGER IF EXISTS flow_runs_drain_guard ON public.flow_runs;
-CREATE TRIGGER flow_runs_drain_guard BEFORE INSERT ON public.flow_runs FOR EACH ROW EXECUTE FUNCTION public.flow_run_drain_guard();
+-- Named to fire AFTER flow_runs_lane_guard (triggers run in name order): that one already refuses new follow-up lanes.
+DROP TRIGGER IF EXISTS flow_runs_lane_zdrain_guard ON public.flow_runs;
+CREATE TRIGGER flow_runs_lane_zdrain_guard BEFORE INSERT ON public.flow_runs FOR EACH ROW EXECUTE FUNCTION public.flow_run_drain_guard();
 RESET lock_timeout;

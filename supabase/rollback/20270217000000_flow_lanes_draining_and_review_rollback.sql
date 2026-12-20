@@ -5,7 +5,7 @@ DO $$ BEGIN
     RAISE EXCEPTION 'refused: reviewed messages exist';
   END IF;
 END $$;
-DROP TRIGGER IF EXISTS flow_runs_drain_guard ON public.flow_runs;
+DROP TRIGGER IF EXISTS flow_runs_lane_zdrain_guard ON public.flow_runs;
 DROP FUNCTION IF EXISTS public.flow_run_drain_guard();
 ALTER TABLE public.flow_inbound_queue DROP COLUMN IF EXISTS reviewed_at, DROP COLUMN IF EXISTS reviewed_by;
 COMMIT;
