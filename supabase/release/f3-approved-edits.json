@@ -791,6 +791,7 @@
     "    if ((agent as unknown[] | null)?.length) return \"human_takeover\";"
   ],
   "src/app/api/integrations/manychat/inbound/route.ts": [
+    "  if (flowEnabled || aiEligible) {",
     "          // dispatchInboundToFlows already catches internally and never",
     "          // throws — this is belt-and-braces so a future change there",
     "          // can't silently skip the AI fallback below."
@@ -798,5 +799,6 @@
   "src/app/api/integrations/manychat/inbound/route.test.ts": [],
   "src/app/api/flows/[id]/start/route.ts": [],
   "src/components/flows/flow-editor-shell.tsx": [],
-  "src/components/inbox/flow-start-picker.tsx": []
+  "src/components/inbox/flow-start-picker.tsx": [],
+  "src/lib/flows/test-support/memory-db.ts": []
 }
