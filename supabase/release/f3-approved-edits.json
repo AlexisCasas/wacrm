@@ -854,9 +854,14 @@
     "        return",
     "      if (await keywordAutomationsPausedFailClosed(db, input.accountId, input.contactId)) return",
     "      return",
-    "    if (!automations || automations.length === 0) return"
+    "    if (!automations || automations.length === 0) return",
+    "        await executeAutomation(automation, input)",
+    "async function executeAutomation(automation: Automation, input: DispatchInput) {",
+    "    return",
+    "  await executeStepsFrom({"
   ],
   "src/lib/automations/bsuid-hold.test.ts": [
     "    await expect(fire('phone-contact')).resolves.toBeUndefined()"
-  ]
+  ],
+  "src/lib/automations/engine.test.ts": []
 }
