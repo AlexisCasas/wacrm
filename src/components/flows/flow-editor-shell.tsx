@@ -32,6 +32,7 @@ import { FlowCanvas } from "./flow-canvas";
 import { FlowEditorProvider } from "./flow-editor-state";
 import { useSubflowAuthoringCapability } from "./use-subflow-authoring";
 import { EditorHeader } from "./header";
+import { FollowUpRole } from "./follow-up-role";
 import { ValidationPanel } from "./validation-panel";
 import { NODE_META, nodeColors, type NodeType } from "./shared";
 import { cn } from "@/lib/utils";
@@ -101,6 +102,7 @@ export function FlowEditorShell({ initialFlow, initialNodes }: Props) {
     <FlowEditorProvider initialFlow={initialFlow} initialNodes={initialNodes}>
       <div className="flex h-full min-h-0 flex-col">
         <EditorHeader />
+        <FollowUpRole flowId={initialFlow.id} />
 
         {/* ---- mode row: view toggle + node-type legend ----
             Omitted entirely on mobile (canvas is unavailable there and

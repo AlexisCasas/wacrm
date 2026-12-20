@@ -385,6 +385,7 @@
       "errorActiveFlow": "This contact already has an active Flow: {flowName}.",
       "errorServiceWindow": "A Flow can't be started outside the 24-hour service window.",
       "errorContactBlocked": "This contact is blocked. Unblock them first to start a Flow.",
+      "errorContactBusy": "Another flow is sending to this contact. Try again in a moment.",
       "errorBsuidFlowNotAuthorized": "This Flow is not authorized for contacts without a visible phone number (username). Check that the Flow and its subflows do not have a test name (Prueba/Test) or ask for its BSUID authorization to be reviewed.",
       "errorContactRecipientUnavailable": "This contact does not yet have a WhatsApp identity available to start the Flow.",
       "errorFailedImmediately": "The Flow couldn't be started. Check the contact's details or the Flow's configuration and try again.",
@@ -1480,6 +1481,14 @@
     }
   },
   "Flows": {
+    "followUpRole": {
+      "automatic": "Lanes: classified as {kind}",
+      "product": "product",
+      "destination": "destination",
+      "other": "other flow",
+      "paymentReminder": "Payment reminder: keeps going when the seller writes",
+      "failed": "Could not save"
+    },
     "list": {
       "title": "Flows",
       "beta": "Beta",

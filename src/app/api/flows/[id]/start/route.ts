@@ -146,6 +146,8 @@ export async function POST(
         { error: "This contact is blocked", code: "contact_blocked" },
         { status: 409 },
       )
+    case "contact_busy":
+      return NextResponse.json({ error: "Another flow is sending to this contact. Try again in a moment.", code: "contact_busy" }, { status: 409 })
     case "bsuid_flow_not_authorized":
       return NextResponse.json({ error: "This contact is not authorized to receive this Flow by WhatsApp user id", code: "bsuid_flow_not_authorized" }, { status: 409 })
     case "contact_recipient_unavailable":

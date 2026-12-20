@@ -21,6 +21,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { followUpConfig } from '@/lib/flows/lanes-behaviour';
+import { pauseRunsForSellerMessage } from '@/lib/flows/followup-roles';
 
 import {
   sendTextMessage,
@@ -723,7 +724,10 @@ export async function sendMessageToConversation(
       .eq('account_id', accountId)
       .eq('contact_id', contact.id)
       .eq('status', 'active');
-    const { error: pauseErr } = await (keepFollowUp ? pause.eq('lane', 'main') : pause);
+    // Lane accounts: the follow-up and a marked payment reminder keep going.
+    const pauseErr = keepFollowUp
+      ? await pauseRunsForSellerMessage(supabaseAdmin(), accountId, contact.id)
+      : (await pause).error;
     if (pauseErr) {
       console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
     }
@@ -860,7 +864,10 @@ async function sendViaManyChat(
       .eq('account_id', accountId)
       .eq('contact_id', contactId)
       .eq('status', 'active');
-    const { error: pauseErr } = await (keepFollowUp ? pause.eq('lane', 'main') : pause);
+    // Lane accounts: the follow-up and a marked payment reminder keep going.
+    const pauseErr = keepFollowUp
+      ? await pauseRunsForSellerMessage(supabaseAdmin(), accountId, contactId)
+      : (await pause).error;
     if (pauseErr) {
       console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
     }

@@ -15,7 +15,8 @@
  *   - A request is `completed` only when every audio is `sent`.
  */
 
-import { FOLLOW_UP_LANES } from "@/lib/flows/lanes-behaviour";
+import { FOLLOW_UP_LANES, usesLanes } from "@/lib/flows/lanes-behaviour";
+import { isMarked, paymentReminderFlows } from "@/lib/flows/followup-roles";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { ContactBlockedError, isExecutionStoppedByOrder } from "@/lib/contacts/blocking";
@@ -186,8 +187,12 @@ export async function runAudioSequence(args: {
 // ----------------------------------------------------------------------------------------------------------------- halt checks
 /** Any doubt (no column, read error) answers false, which keeps the previous behaviour: the sequence stops. */
 async function isFollowUpRun(db: SequencerDb, accountId: string, runId: string): Promise<boolean> {
-  const { data, error } = await db.from("flow_runs").select("lane").eq("id", runId).eq("account_id", accountId).maybeSingle();
-  return !error && FOLLOW_UP_LANES.includes((data as { lane?: string } | null)?.lane ?? "");
+  const { data, error } = await db.from("flow_runs").select("id, lane, flow_id, current_flow_id").eq("id", runId).eq("account_id", accountId).maybeSingle();
+  const run = data as { id: string; lane?: string; flow_id: string; current_flow_id?: string | null } | null;
+  if (error || !run) return false;
+  if (FOLLOW_UP_LANES.includes(run.lane ?? "")) return true;
+  // A payment reminder keeps going too, on lane accounts only.
+  return (await usesLanes(db as SupabaseClient, accountId)) && isMarked(run, await paymentReminderFlows(db as SupabaseClient, accountId));
 }
 
 /** Why a sequence must stop before the next audio, or null. Fails CLOSED: if it cannot tell, it stops. */

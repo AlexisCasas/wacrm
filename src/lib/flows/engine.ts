@@ -1967,16 +1967,25 @@ async function dispatchBesideFollowUp(
     return mainLane();
   }
   if (asking && cursor && input.message.kind === "interactive_reply" && matchReplyId(cursor, input.message.reply_id)) {
-    return handleReplyForActiveRun(db, followUp, input.message, nodes);
+    return answerFollowUp(db, followUp, input, nodes);
   }
   const result = await mainLane();
   if (result.consumed) {
     await recordFollowUpEvidence(db, followUp, input.message, false);
     return result;
   }
-  if (asking && !main) return handleReplyForActiveRun(db, followUp, input.message, nodes);
+  if (asking && !main) return answerFollowUp(db, followUp, input, nodes);
   await recordFollowUpEvidence(db, followUp, input.message, Boolean(followUp.wait_until));
   return result;
+}
+
+/** The follow-up's own question was answered; in a destination (sub)flow that answer is not a reply to the product. */
+async function answerFollowUp(db: AdminClient, followUp: FlowRunRow, input: DispatchInboundInput, nodes: Map<string, FlowNodeRow>): Promise<DispatchInboundResult> {
+  const lanes = await followUpConfig(db, input.accountId);
+  const destination = Boolean(lanes) && isDestinationFlow(nodes.values(), lanes!);
+  // Recorded before advancing: the same pass may judge "did they reply?" right after this answer.
+  if (destination) await recordDestinationUse(db, { accountId: input.accountId, contactId: input.contactId, wamid: input.message.meta_message_id, runId: followUp.id });
+  return handleReplyForActiveRun(db, followUp, input.message, nodes);
 }
 
 async function recordFollowUpEvidence(db: AdminClient, run: FlowRunRow, message: ParsedInbound, spontaneous: boolean): Promise<void> {
@@ -2157,7 +2166,7 @@ async function queueBehindTheTurn(
   const mainAnswered = main && !tapsFollowUp && (await questionOf(main)) ? main : null;
   const answers = tapsFollowUp ? followUp : mainAnswered ?? (!main ? (followUpQuestion ? followUp : null) : null);
   // Which flow will actually take it: the question it answers, or the one it starts when nothing else is active.
-  const taker = mainAnswered ? currentFlowIdOf(mainAnswered) : !main && entry ? entry.id : null;
+  const taker = mainAnswered ? currentFlowIdOf(mainAnswered) : answers && answers === followUp ? currentFlowIdOf(followUp) : !main && entry ? entry.id : null;
   const lanes = taker ? await followUpConfig(db, input.accountId) : null;
   const servesDestination = Boolean(taker && lanes && isDestinationFlow((await loadAllNodes(db, taker)).values(), lanes));
   const stored = await enqueueMessage(db, {
@@ -2714,6 +2723,8 @@ export type StartFlowManuallyResult =
   | { outcome: "conversation_not_found" }
   | { outcome: "contact_not_found" }
   | { outcome: "contact_blocked" }
+  /** Follow-up lanes: another flow is sending to this contact (or the turn cannot be confirmed). Nothing was started. */
+  | { outcome: "contact_busy" }
   | { outcome: "bsuid_flow_not_authorized" }
   | { outcome: "contact_recipient_unavailable" }
   | {
@@ -2804,6 +2815,24 @@ export async function startFlowManually(
     return { outcome: "error", message };
   }
 
+  if (!(await usesLanes(db, accountId))) return startManualRun(db, args, { ...flow, entry_node_id: flow.entry_node_id }, contactId);
+  // Lanes: a person is watching, so this does not queue; it starts only with the contact to itself.
+  const busyHere = isContactBusy(accountId, contactId);
+  const release = claimContact(accountId, contactId);
+  const turn = await takeContactTurn(db, accountId, contactId, busyHere);
+  let result: StartFlowManuallyResult;
+  try {
+    result = turn.busy || !turn.proven ? { outcome: "contact_busy" } : await startManualRun(db, args, { ...flow, entry_node_id: flow.entry_node_id }, contactId);
+  } finally {
+    release();
+    await turn.release();
+  }
+  if (result.outcome !== "contact_busy") await drainQueuedMessages(db, accountId, contactId);
+  return result;
+}
+
+async function startManualRun(db: AdminClient, args: StartFlowManuallyArgs, flow: FlowRow & { entry_node_id: string }, contactId: string): Promise<StartFlowManuallyResult> {
+  const { accountId, initiatedByUserId, conversationId } = args;
   // Never auto-replace an active run. Pre-check gives a clean,
   // informative conflict in the common case; the DB's partial unique
   // index (checked again below via 23505) is the last line of defense
@@ -2839,7 +2868,8 @@ export async function startFlowManually(
   if (result.kind === "duplicate_active_run") {
     // Lost the race despite the pre-check — recover conflict details
     // best-effort so the caller still gets a useful message.
-    const raced = await loadActiveRunForContact(db, accountId, contactId);
+    const active = await loadActiveRunsForContact(db, accountId, contactId);
+    const raced = active.main ?? active.followUp; // the follow-up: the same product is already being followed
     const racedFlow = raced ? await loadFlow(db, raced.flow_id) : null;
     return {
       outcome: "active_flow_exists",

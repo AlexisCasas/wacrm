@@ -275,3 +275,48 @@ describe("messages that arrive while another pass is sending", () => {
     expect(waiting()).toHaveLength(0);
   });
 });
+
+describe("manual start and the follow-up's own destination question", () => {
+  const start = async (flowId: string) => {
+    const { startFlowManually } = await import("./engine");
+    return startFlowManually({ accountId: ACCOUNT, initiatedByUserId: "agent", flowId, conversationId: CONV });
+  };
+  it("a manual start beside a follow-up adds a main flow and leaves the follow-up", async () => {
+    world([parkedProduct("taladro", "Taladro")]);
+    await say("taladro");
+    expect(await start("cusco")).toMatchObject({ outcome: "started" });
+    expect(runs("taladro")[0]).toMatchObject({ status: "active", lane: "follow_up" });
+  });
+  it("a manual start of another product replaces the follow-up once it has sent", async () => {
+    world([parkedProduct("taladro", "Taladro"), parkedProduct("sierra", "Sierra")]);
+    await say("taladro");
+    await start("sierra");
+    expect(runs("taladro")[0]).toMatchObject({ status: "paused_by_agent", end_reason: "followup_replaced" });
+    expect(runs("sierra")[0]).toMatchObject({ lane: "follow_up" });
+  });
+  it("a manual start of the same product reports the follow-up in place and starts nothing", async () => {
+    world([parkedProduct("taladro", "Taladro"), parkedProduct("oferta", "Taladro")]);
+    await say("taladro");
+    expect(await start("oferta")).toMatchObject({ outcome: "active_flow_exists", active_flow_id: "taladro" });
+    expect(runs("oferta")).toHaveLength(0);
+  });
+  it("a manual start while another flow is sending starts nothing", async () => {
+    world([product("taladro", "Taladro")]);
+    let during: unknown;
+    await productThen(async () => { during = await start("cusco"); });
+    expect(during).toEqual({ outcome: "contact_busy" });
+    expect(runs("cusco")).toHaveLength(0);
+  });
+  it("an answer to the follow-up's own destination question is not a reply to the product", async () => {
+    // The follow-up's cursor is a question inside a flow that records the destination and no product.
+    world([parkedProduct("taladro", "Taladro")]);
+    await say("taladro");
+    h.db.table("flow_nodes").push(
+      { id: "where:ask", flow_id: "where", node_key: "ask", node_type: "collect_input", config: { prompt_text: "?", var_key: "d", next_node_key: "mark" } },
+      set("where", "mark", DEST, "Cusco", "end"), node("where", "end", "end"),
+    );
+    Object.assign(runs("taladro")[0], { current_flow_id: "where", current_node_key: "ask" });
+    await say("cusco centro", "wamid.where");
+    expect(uses()).toContain("wamid.where");
+  });
+});

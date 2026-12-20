@@ -157,6 +157,8 @@ export function FlowStartPicker({
           // a contact that got blocked meanwhile. Never confirm as if
           // it started.
           toast.error(t("errorContactBlocked"), toastOpts);
+        } else if (data.code === "contact_busy") {
+          toast.error(t("errorContactBusy"), toastOpts);
         } else if (data.code === "bsuid_flow_not_authorized") {
           toast.error(t("errorBsuidFlowNotAuthorized"), toastOpts);
         } else if (data.code === "contact_recipient_unavailable") {
