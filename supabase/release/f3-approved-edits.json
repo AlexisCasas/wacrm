@@ -822,5 +822,38 @@
   "src/app/api/flows/[id]/start/route.ts": [],
   "src/components/flows/flow-editor-shell.tsx": [],
   "src/components/inbox/flow-start-picker.tsx": [],
-  "src/lib/flows/test-support/memory-db.ts": []
+  "src/lib/flows/test-support/memory-db.ts": [],
+  "src/lib/ai/auto-reply.test.ts": [
+    "    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()",
+    "    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()",
+    "    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()",
+    "    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()",
+    "    await expect(dispatchInboundToAiReply(ARGS)).resolves.toBeUndefined()"
+  ],
+  "src/lib/ai/auto-reply.ts": [
+    "): Promise<void> {",
+    "    if (!config || !config.autoReplyEnabled) return",
+    "    if (await stoppedByOrder()) return",
+    "      if (autoResponders && autoResponders.length > 0) return",
+    "    if (convErr || !conv) return",
+    "    if (conv.assigned_agent_id) return // a human owns this thread",
+    "    if (conv.ai_autoreply_disabled) return",
+    "    if (messages.length === 0) return",
+    "      return",
+    "      return",
+    "    if (await stoppedByOrder()) return",
+    "      return",
+    "      return",
+    "    if (claimed !== true) return // lost the per-conversation cap race"
+  ],
+  "src/lib/automations/engine.ts": [
+    "export async function runAutomationsForTrigger(input: DispatchInput): Promise<void> {",
+    "        return",
+    "        return",
+    "      if (owned.blocked) return",
+    "        return",
+    "      if (await keywordAutomationsPausedFailClosed(db, input.accountId, input.contactId)) return",
+    "      return",
+    "    if (!automations || automations.length === 0) return"
+  ]
 }
