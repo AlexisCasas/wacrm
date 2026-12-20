@@ -470,7 +470,7 @@ describe("a payment reminder next to other flows", () => {
 describe("draining", () => {
   it("a flow the database refuses for a contact with a run leaves the message to the later stages", async () => {
     world([parkedProduct("taladro", "Taladro")], "draining");
-    const client = h.db.client as { from: (table: string) => { insert: (row: unknown) => unknown } };
+    const client = h.db.client as unknown as { from: (table: string) => { insert: (row: unknown) => unknown } };
     const from = client.from.bind(client);
     client.from = (table) => {
       const q = from(table);
