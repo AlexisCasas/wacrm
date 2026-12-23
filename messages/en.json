@@ -110,6 +110,23 @@
     "genericPasswordReset": "Couldn't send the link. Please try again.",
     "generic": "Something went wrong. Please try again."
   },
+  "CampaignSellers": {
+    "title": "Campaign sellers",
+    "subtitle": "Chats arriving from an ad of the campaign are assigned to its seller. Applies to what arrives after saving.",
+    "search": "Search campaign",
+    "onlyMissing": "Without a seller only",
+    "empty": "No campaigns to show.",
+    "active": "Active",
+    "inactive": "Inactive",
+    "leads": "{count, plural, =1 {# new contact} other {# new contacts}} in 14 days",
+    "noSeller": "No seller",
+    "notEligible": "Seller not available",
+    "sellerFor": "Seller for {campaign}",
+    "saved": "Saved",
+    "saveFailed": "Could not save",
+    "forbidden": "Only an owner, admin or supervisor can set this up.",
+    "failed": "Could not load the campaigns."
+  },
   "Sidebar": {
     "title": "CRM Template for WhatsApp",
     "primaryAria": "Primary",
@@ -123,6 +140,7 @@
     "flows": "Flows",
     "aiAgents": "AI Agents",
     "adsResults": "Ad results",
+    "campaignSellers": "Campaign sellers",
     "settings": "Settings",
     "beta": "Beta",
     "unreadConversations": "{count} unread {count, plural, =1 {conversation} other {conversations}}",
@@ -282,6 +300,9 @@
       "whatsappNotConnected": "WhatsApp® is not connected. Go to Settings to connect your account."
     },
     "conversationList": {
+      "bySeller": "Assignee",
+      "allSellers": "All assignees",
+      "unassigned": "Unassigned",
       "searchPlaceholder": "Search conversations...",
       "filterAll": "All",
       "filterUnread": "Unread",

@@ -58,6 +58,7 @@ import { SHIPMENT_CHANGED_EVENT } from "@/components/orders/shalom/api";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
 import { isPaymentPendingActive } from "@/lib/inbox/payment-pending";
 import { isSystemTag } from "@/lib/tags/system";
+import { useInboxAssignees } from "@/hooks/use-inbox-assignees";
 
 interface ConversationListProps {
   accountId: string | null;
@@ -95,6 +96,9 @@ type InboxFilter = ConversationStatus | "all" | "unread" | "needs_human" | "paym
 // Wait for the user to pause typing before hitting the database: a 10-digit
 // phone number used to fire ten searches (SEARCH-01).
 const SEARCH_DEBOUNCE_MS = 300;
+// Assignee filter values besides a member id.
+const ALL_ASSIGNEES = "all";
+const UNASSIGNED = "unassigned";
 // Ids per `.in("id", ...)` request of the payment-pending filter: keeps the URL short.
 const PAYMENT_PENDING_ID_CHUNK = 100;
 
@@ -229,6 +233,16 @@ export function ConversationList({
   useEffect(() => {
     filtersActiveRef.current = filtersActive;
   });
+  // Who owns each chat. Logistics gets neither the filter nor the label.
+  const showAssignees = operationalRole !== "logistics";
+  const roster = useInboxAssignees(showAssignees ? accountId : null);
+  const assigneeNames = useMemo(() => new Map(roster.map((m) => [m.user_id, m.full_name ?? ""])), [roster]);
+  const [chosenAssignee, setChosenAssignee] = useState<string>(ALL_ASSIGNEES);
+  const assignee = showAssignees ? chosenAssignee : ALL_ASSIGNEES;
+  const unassignedOnly = assignee === UNASSIGNED;
+  const assigneeLabel = assignee === ALL_ASSIGNEES ? t("bySeller") : unassignedOnly ? t("unassigned") : assigneeNames.get(assignee) || t("bySeller");
+  // Chats that reached the list through realtime may be in the logistics stage, which "unassigned" leaves out.
+  const [logisticsIds, setLogisticsIds] = useState<ReadonlySet<string>>(new Set());
   // "Pago pendiente": the SAME markers and expiry rule as the row badge, nothing else.
   const paymentFilterActive = filter === "payment_pending" && canViewPaymentPending;
   // A string key so the 5 s clock and the 30 s poll only propagate when the set really changes.
@@ -255,7 +269,7 @@ export function ConversationList({
     ? selectedTagIds.filter((id) => tags.some((tag) => tag.id === id && isSystemTag(tag))).sort().join(",")
     : "";
   const hasOrdinaryTag = selectedTagIds.some((id) => !tags.some((tag) => tag.id === id && isSystemTag(tag)));
-  const queryKey = JSON.stringify([accountId, appliedSearch, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion, systemTagKey, systemTagKey !== "" && hasOrdinaryTag]);
+  const queryKey = JSON.stringify([accountId, appliedSearch, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion, systemTagKey, systemTagKey !== "" && hasOrdinaryTag, assignee]);
   // Only a marker for a chat we never asked for needs a new load; removed / expired ones are simply filtered out.
   useEffect(() => {
     const requested = requestedPaymentIdsRef.current;
@@ -306,11 +320,19 @@ export function ConversationList({
         // embed, the blocked filter, the ordering, the paging and every search branch below apply unchanged on top of it.
         const source = serverFilters
           ? supabase.rpc("inbox_conversations_by_order_state", orderFilterRpcArgs(accountId, stateFilter, financialFilter))
-          : supabase.from("conversations");
+          : unassignedOnly
+            ? supabase.rpc("inbox_unassigned_conversations", { p_account: accountId })
+            : supabase.from("conversations");
         const query = source
           .select(INBOX_CONVERSATION_SELECT)
           .eq("contact.blocked", false)
           .eq("account_id", accountId);
+        // The assignee narrows every branch below (list, search, document, tags) in the database, not the loaded page.
+        if (unassignedOnly) {
+          if (serverFilters) query.is("assigned_agent_id", null);
+        } else if (assignee !== ALL_ASSIGNEES) {
+          query.eq("assigned_agent_id", assignee);
+        }
         return query
           .order("last_message_at", { ascending: false })
           .order("id", { ascending: true })
@@ -613,7 +635,7 @@ export function ConversationList({
       setLastSuccessfulQuery(queryKey);
       setOrderOnlyIds(orderOnly);
       setOrderTruncated(truncated);
-      setServerMatchedIds(serverFilters ? new Set((data ?? []).map((row) => row.id)) : new Set());
+      setServerMatchedIds(serverFilters || unassignedOnly ? new Set((data ?? []).map((row) => row.id)) : new Set());
       // A completed server reload creates a fresh chip snapshot, including remote cron changes.
       // Keep the last same-account snapshot visible until the replacement succeeds.
       setOrderStateVersion((v) => v + 1);
@@ -630,7 +652,24 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion, systemTagKey, hasOrdinaryTag, queryKey]);
+  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion, systemTagKey, hasOrdinaryTag, queryKey, assignee, unassignedOnly]);
+
+  useEffect(() => {
+    if (!accountId || !unassignedOnly) return;
+    // The unassigned query already left the logistics stage out; only later arrivals need the check.
+    const ids = conversations
+      .filter((c) => !c.assigned_agent_id && (filtersActive || !serverMatchedIds.has(c.id)))
+      .map((c) => c.id)
+      .slice(0, PAYMENT_PENDING_ID_CHUNK);
+    if (ids.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const { data } = await createClient().from("conversation_routing")
+        .select("conversation_id").eq("account_id", accountId).eq("stage", "logistics").in("conversation_id", ids);
+      if (!cancelled && data) setLogisticsIds(new Set((data as { conversation_id: string }[]).map((r) => r.conversation_id)));
+    })();
+    return () => { cancelled = true; };
+  }, [accountId, unassignedOnly, filtersActive, conversations, serverMatchedIds]);
 
   // Does this user work the logistics stage? Decided by the database (order_logistics_access); anyone else never sees the filters or the chips.
   useEffect(() => {
@@ -773,6 +812,13 @@ export function ConversationList({
       result = result.filter((c) => c.status === filter);
     }
 
+    // A reassignment arriving through realtime moves the chat out of (or into) the chosen assignee.
+    if (unassignedOnly) {
+      result = result.filter((c) => !c.assigned_agent_id && !logisticsIds.has(c.id));
+    } else if (assignee !== ALL_ASSIGNEES) {
+      result = result.filter((c) => c.assigned_agent_id === assignee);
+    }
+
     // Contact-based filters (tags via OR logic, exact company match).
     if (selectedTagIds.length > 0 || selectedCompany !== null) {
       result = result.filter((c) =>
@@ -800,7 +846,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, appliedSearch, searchMode, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter, canViewPaymentPending, activePaymentIds]);
+  }, [conversations, filter, appliedSearch, searchMode, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter, canViewPaymentPending, activePaymentIds, assignee, unassignedOnly, logisticsIds]);
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -813,10 +859,11 @@ export function ConversationList({
     setSelectedCompany(null);
     setStateFilter("all");
     setFinancialFilter("all");
+    setChosenAssignee(ALL_ASSIGNEES);
   }, []);
 
   const hasContactFilters =
-    selectedTagIds.length > 0 || selectedCompany !== null || filtersActive;
+    selectedTagIds.length > 0 || selectedCompany !== null || filtersActive || assignee !== ALL_ASSIGNEES;
 
   const handleSearchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -961,6 +1008,36 @@ export function ConversationList({
                       <span className="truncate">{t.name}</span>
                     </span>
                   </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+
+          {showAssignees && roster.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                aria-label={t("bySeller")}
+                className={cn(
+                  "inline-flex max-w-32 items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                  assignee !== ALL_ASSIGNEES ? "text-primary" : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <span className="truncate">{assigneeLabel}</span>
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-64 w-52 border-border bg-popover">
+                {[
+                  { value: ALL_ASSIGNEES, label: t("allSellers") },
+                  { value: UNASSIGNED, label: t("unassigned") },
+                  ...roster.filter((m) => m.eligible).map((m) => ({ value: m.user_id, label: m.full_name || m.user_id })),
+                ].map((opt) => (
+                  <DropdownMenuItem
+                    key={opt.value}
+                    onClick={() => setChosenAssignee(opt.value)}
+                    className={cn("text-sm", assignee === opt.value ? "text-primary" : "text-popover-foreground")}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                  </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1118,6 +1195,15 @@ export function ConversationList({
                 <X className="h-3 w-3" />
               </button>
             )}
+            {assignee !== ALL_ASSIGNEES && (
+              <button
+                onClick={() => setChosenAssignee(ALL_ASSIGNEES)}
+                className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
+              >
+                <span className="max-w-24 truncate">{assigneeLabel}</span>
+                <X className="h-3 w-3" />
+              </button>
+            )}
             {selectedCompany && (
               <button
                 onClick={() => setSelectedCompany(null)}
@@ -1196,6 +1282,7 @@ export function ConversationList({
                 conversation={conv}
                 matchedByOrder={orderOnlyIds.has(conv.id)}
                 orderChip={chips.get(conv.id)}
+                assigneeName={conv.assigned_agent_id ? assigneeNames.get(conv.assigned_agent_id) : undefined}
                 paymentPending={canViewPaymentPending && isPaymentPendingActive(paymentPendingByConversation.get(conv.id), paymentClock)}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
@@ -1215,6 +1302,8 @@ interface ConversationItemProps {
   matchedByOrder?: boolean;
   /** State + Cobranza chips of the chat's confirmed order (absent for chats without one). */
   orderChip?: OrderChip;
+  /** Who owns the chat; absent when unassigned or not shown to this user. */
+  assigneeName?: string;
   paymentPending?: boolean;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
@@ -1225,6 +1314,7 @@ function ConversationItem({
   conversation,
   matchedByOrder = false,
   orderChip,
+  assigneeName,
   paymentPending = false,
   isActive,
   onSelect,
@@ -1312,8 +1402,13 @@ function ConversationItem({
             {t("matchedByOrder")}
           </span>
         )}
-        {(paymentPending || orderChip || visibleTags.length > 0) && (
+        {(assigneeName || paymentPending || orderChip || visibleTags.length > 0) && (
           <div className="mt-1 flex flex-wrap items-center gap-1">
+            {assigneeName && (
+              <span className="max-w-24 truncate rounded-full bg-primary/10 px-1.5 py-0.5 text-[9px] font-medium text-primary" title={assigneeName}>
+                {assigneeName.split(" ")[0]}
+              </span>
+            )}
             {paymentPending && (
               <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium text-amber-600 dark:text-amber-400"
                 title="Caduca 24 horas después de enviar los métodos de pago">◷ Pago pendiente</span>

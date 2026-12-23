@@ -83,11 +83,14 @@ export async function POST(request: Request, { params }: Params) {
       update.ai_handoff_summary = null
     }
 
-    const { error: upErr } = await supabase
-      .from('conversations')
-      .update(update)
-      .eq('id', conversationId)
-      .eq('account_id', accountId)
+    const save = () =>
+      supabase.from('conversations').update(update).eq('id', conversationId).eq('account_id', accountId)
+    let { error: upErr } = await save()
+    // Someone who cannot own a chat (logistics) can still pause the bot: the pause is saved without the assignment.
+    if (upErr?.message === 'assignee_not_eligible') {
+      delete update.assigned_agent_id
+      ;({ error: upErr } = await save())
+    }
     if (upErr) {
       console.error('[ai/autoreply] update error:', upErr)
       return NextResponse.json(

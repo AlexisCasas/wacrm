@@ -14,6 +14,23 @@
     "noAccount": "계정이 없으신가요?",
     "createAccount": "계정 만들기"
   },
+  "CampaignSellers": {
+    "title": "캠페인 담당자",
+    "subtitle": "해당 캠페인 광고로 들어온 대화는 담당 판매자에게 배정됩니다. 저장 이후에 들어오는 대화부터 적용됩니다.",
+    "search": "캠페인 검색",
+    "onlyMissing": "담당자 없는 캠페인만",
+    "empty": "표시할 캠페인이 없습니다.",
+    "active": "활성",
+    "inactive": "비활성",
+    "leads": "최근 14일 신규 연락처 {count, plural, other {#명}}",
+    "noSeller": "담당자 없음",
+    "notEligible": "선택할 수 없는 담당자",
+    "sellerFor": "{campaign} 담당자",
+    "saved": "저장됨",
+    "saveFailed": "저장하지 못했습니다",
+    "forbidden": "소유자, 관리자 또는 슈퍼바이저만 설정할 수 있습니다.",
+    "failed": "캠페인을 불러오지 못했습니다."
+  },
   "Sidebar": {
     "title": "WhatsApp용 CRM 템플릿",
     "dashboard": "대시보드",
@@ -26,6 +43,7 @@
     "flows": "플로우",
     "aiAgents": "AI 에이전트",
     "adsResults": "광고 성과",
+    "campaignSellers": "캠페인 담당자",
     "settings": "설정",
     "beta": "베타",
     "unreadConversations": "읽지 않은 대화 {count}건",
@@ -139,6 +157,9 @@
       "whatsappNotConnected": "WhatsApp®이 연결되어 있지 않습니다. 설정으로 이동해 계정을 연결하세요."
     },
     "conversationList": {
+      "bySeller": "담당자",
+      "allSellers": "모든 담당자",
+      "unassigned": "미배정",
       "searchPlaceholder": "대화 검색...",
       "filterAll": "전체",
       "filterUnread": "읽지 않음",

@@ -5,6 +5,7 @@ import { contactLabel } from "@/lib/contacts/display";
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
+import { useInboxAssignees } from "@/hooks/use-inbox-assignees";
 import { usePresence } from "@/hooks/use-presence";
 import { PresenceDot } from "@/components/presence/presence-dot";
 import { presenceLabel } from "@/lib/presence";
@@ -219,7 +220,10 @@ export function MessageThread({
   const tQuote = useTranslations("Inbox.replyQuote");
   const dateFnsLocale = useDateFnsLocale();
 
-  const { user } = useAuth();
+  const { user, profile: ownProfile } = useAuth();
+  // Logistics neither sees nor changes who owns a chat.
+  const showAssignment = ownProfile?.operational_role !== "logistics";
+  const roster = useInboxAssignees(showAssignment ? ownProfile?.account_id ?? null : null);
   const canStartFlow = useCan("send-messages");
   // Same underlying capability as Start Flow — blocking is a write
   // operation gated the same way sending a message is (viewers can't).
@@ -1158,6 +1162,8 @@ export function MessageThread({
   );
   const assignedAgentId = conversation.assigned_agent_id ?? null;
   const currentAssignee = profiles.find((p) => p.user_id === assignedAgentId);
+  const eligibleIds = new Set(roster.filter((m) => m.eligible).map((m) => m.user_id));
+  const assignable = roster.length > 0 ? profiles.filter((p) => eligibleIds.has(p.user_id)) : profiles;
   const assignLabel = assignedAgentId
     ? (currentAssignee?.full_name ?? t("assigned"))
     : t("assign");
@@ -1333,6 +1339,7 @@ export function MessageThread({
           </DropdownMenu>
 
           {/* Assign dropdown */}
+          {showAssignment && (
           <DropdownMenu>
             <DropdownMenuTrigger
               className={cn(
@@ -1348,12 +1355,12 @@ export function MessageThread({
               align="end"
               className="border-border bg-popover"
             >
-              {profiles.length === 0 ? (
+              {assignable.length === 0 ? (
                 <DropdownMenuItem disabled className="text-sm text-muted-foreground">
                   {t("noTeammates")}
                 </DropdownMenuItem>
               ) : (
-                profiles.map((p) => {
+                assignable.map((p) => {
                   const isSelected = p.user_id === assignedAgentId;
                   const presence = getPresence(p.user_id);
                   return (
@@ -1396,6 +1403,7 @@ export function MessageThread({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          )}
         </div>
       </div>
 

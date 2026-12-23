@@ -19,6 +19,7 @@ import {
   LayoutDashboard,
   LogOut,
   Megaphone,
+  UserCheck,
   MessageSquare,
   Mic,
   PackageCheck,
@@ -116,6 +117,9 @@ const audioGuideNavItem: NavItem = { href: "/audio-guide", labelKey: "audioGuide
 // Ad results (read-only report). Same visibility rule as its API: agent role or higher.
 const adsResultsNavItem: NavItem = { href: "/ads-results", labelKey: "adsResults", icon: Megaphone };
 
+// Seller per Meta campaign. Same rule as its API: owner, admin or operational supervisor.
+const campaignSellersNavItem: NavItem = { href: "/campaign-sellers", labelKey: "campaignSellers", icon: UserCheck };
+
 // Confirmed orders workspace (PR-02). Shown only when the server says so: logistics_mvp_enabled AND the user has an operational area.
 const confirmedOrdersNavItem: NavItem = { href: "/confirmed-orders", labelKey: "confirmedOrders", icon: PackageCheck };
 // F3-01C: additive menu entry, shown only when server authorises the session.
@@ -143,7 +147,10 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
   const unreadNotifications = useUnreadNotifications();
   const audioGuideEnabled = useAudioGuideEnabled();
   const canSeeAdsResults = accountRole === "owner" || accountRole === "admin" || accountRole === "agent";
-  const baseNavItems = canSeeAdsResults ? [...navItems, adsResultsNavItem] : navItems;
+  const withAds = canSeeAdsResults ? [...navItems, adsResultsNavItem] : navItems;
+  const canSetCampaignSellers =
+    accountRole === "owner" || accountRole === "admin" || (accountRole === "agent" && profile?.operational_role === "supervisor");
+  const baseNavItems = canSetCampaignSellers ? [...withAds, campaignSellersNavItem] : withAds;
   const confirmedOrdersAllowed = useConfirmedOrdersAccess();
   const withAudio = audioGuideEnabled ? [...baseNavItems, audioGuideNavItem] : baseNavItems;
   const incidentsInboxAllowed = useIncidentsInboxAccess();

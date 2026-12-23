@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
     conversation: { id: 'conv-1', unread_count: 0, account_id: 'acc-1' },
     upsertCalls: [] as { row: Record<string, unknown>; options: unknown }[],
     rpcCalls: [] as { name: string; args: Record<string, unknown> }[],
+    campaignCalls: [] as Record<string, unknown>[],
     afterCallbacks: [] as (() => Promise<void> | void)[],
     automationStarted: 0,
     automationCompleted: 0,
@@ -193,7 +194,9 @@ vi.mock('@supabase/supabase-js', () => ({
     rpc: (name: string, args: Record<string, unknown>) => {
       // The dispatch ledger (F3) answers "unavailable" here (data: null), which must reproduce the previous behaviour exactly; its own
       // calls are not part of what these tests assert about the business RPCs.
-      if (!name.startsWith('inbound_dispatch_')) h.state.rpcCalls.push({ name, args })
+      // Campaign seller assignment is recorded apart: the counts below are about message processing.
+      if (name === 'assign_conversation_from_campaign') h.state.campaignCalls.push(args)
+      else if (!name.startsWith('inbound_dispatch_')) h.state.rpcCalls.push({ name, args })
       return Promise.resolve({ data: null, error: null })
     },
     // Service-role Storage, used by the inbound-media mirror (#466).
@@ -347,6 +350,7 @@ beforeEach(() => {
   h.state.conversation = { id: 'conv-1', unread_count: 0, account_id: 'acc-1' }
   h.state.upsertCalls = []
   h.state.rpcCalls = []
+  h.state.campaignCalls = []
   h.state.afterCallbacks = []
   h.state.automationStarted = 0
   h.state.automationCompleted = 0
@@ -890,6 +894,14 @@ describe('inbound webhook: ad attribution ("Origen del cliente")', () => {
 
 describe('inbound webhook: ad click history (Meta conversions) does not affect message processing', () => {
   const AD = { source_type: 'ad', source_id: '120000000000001', headline: 'Taladro', ctwa_clid: 'clid-1' }
+
+  it('asks for the campaign seller with that account, conversation and ad, and only for an ad click', async () => {
+    await runWebhook()
+    await runWebhook({ ...TEXT_MESSAGE, id: 'wamid.POST', referral: { ...AD, source_type: 'post' } })
+    expect(h.state.campaignCalls).toHaveLength(0)
+    await runWebhook({ ...TEXT_MESSAGE, id: 'wamid.AD', referral: AD })
+    expect(h.state.campaignCalls).toEqual([{ p_account: 'acc-1', p_conversation: expect.any(String), p_ad_id: '120000000000001' }])
+  })
 
   it('records the click for that account/contact, idempotent per ctwa_clid, next to the unchanged first attribution', async () => {
     await runWebhook({ ...TEXT_MESSAGE, referral: AD })
