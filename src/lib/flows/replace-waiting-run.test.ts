@@ -206,6 +206,13 @@ describe("manual start", () => {
     expect(h.state.flowRuns).toHaveLength(1);
   });
 
+  it("an automatic start (order closed) never replaces a parked run", async () => {
+    seedFlow("flow-a"); seedFlow("flow-b"); seedRun("run-a", "flow-a");
+    const result = await startFlowManually({ accountId: ACCOUNT, initiatedByUserId: "agent", flowId: "flow-b", conversationId: CONVERSATION, automatic: { triggerSource: "order_admin_closed" } });
+    expect(result).toMatchObject({ outcome: "active_flow_exists" });
+    expect(run("run-a")).toMatchObject({ status: "active" });
+  });
+
   it("3. a parked Flow A is replaced by a valid Flow B: A paused with an audit reason, B active, one active run", async () => {
     seedFlow("flow-a"); seedFlow("flow-b"); seedRun("run-a", "flow-a");
     const result = await startManual("flow-b");

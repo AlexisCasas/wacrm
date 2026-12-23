@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { schedulerAccountIds } from '@/lib/flows/execution-gates'
+import { dispatchAdminCloseFollowups } from '@/lib/orders/admin-close-followup'
 import { drainDueFlowInbound, resumeDueFlowWaits, serveDueDeferredDestinations } from '@/lib/flows/engine'
 
 /**
@@ -39,6 +40,9 @@ export async function GET(request: Request) {
   } catch (err) {
     console.error('[flows-waits-cron] queued messages failed:', err instanceof Error ? err.message : err)
   }
+
+  // Offers queued by an administrative closure that could not be sent at once. Never throws; one indexed read when idle.
+  await dispatchAdminCloseFollowups()
 
   let accountIds: string[]
   try {

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "admin-close-followup-only",
+  "migrations": [
+    {
+      "version": "20270222000000",
+      "file": "20270222000000_admin_close_followup.sql",
+      "sha256": "7b1e0f287cc4118d529fef2a61bd7e968985a3bb2ab841bbec8a7846edfc6bde"
+    }
+  ]
+}
