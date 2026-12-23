@@ -100,6 +100,29 @@ describe('Finalizar pedido button', () => {
   })
 })
 
+describe('offers follow-up', () => {
+  it('announces the message in the confirmation, shows a failure and retries it', async () => {
+    let followup = { status: 'failed', reason: 'flow_not_found' }
+    vi.mocked(api).mockImplementation(((path: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && path.endsWith('/followup')) { followup = { status: 'sent', reason: '' }; return Promise.resolve({ ok: true, status: 200, body: {} }) }
+      return Promise.resolve(state({ closed: true, can_close: false, followup_enabled: true, followup }))
+    }) as never)
+    render(<FinalizeOrderButton orderId={ORDER} />)
+    expect(await screen.findByText(/no existe el flow/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar envío' }))
+    expect(await screen.findByText('Ofertas Herramientas: enviado.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reintentar envío' })).not.toBeInTheDocument()
+  })
+
+  it('says the flow will be sent only when the account uses it', async () => {
+    vi.mocked(api).mockResolvedValue(state({ followup_enabled: true }) as never)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<FinalizeOrderButton orderId={ORDER} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Finalizar pedido' }))
+    expect(String(confirm.mock.calls[0][0])).toMatch(/se enviará el flow “Ofertas Herramientas”/)
+  })
+})
+
 describe('placement', () => {
   const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8')
 

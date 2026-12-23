@@ -272,6 +272,15 @@ beforeEach(() => {
 });
 
 describe("startFlowManually", () => {
+  it("an automatic start (order closed) never replaces a run parked on a delay", async () => {
+    seedFlow(); seedConversationAndContact();
+    h.state.flowRuns.push({ id: "parked", flow_id: "flow-other", account_id: ACCOUNT, contact_id: CONTACT, status: "active", current_node_key: "wait", wait_node_key: "wait", wait_until: "2999-01-01T00:00:00Z", wait_claim_token: null, current_flow_id: null });
+    const result = await startFlowManually({ accountId: ACCOUNT, initiatedByUserId: AGENT_USER, flowId: "flow-1", conversationId: CONVERSATION, automatic: { triggerSource: "order_admin_closed" } });
+    expect(result).toMatchObject({ outcome: "active_flow_exists", active_flow_run_id: "parked" });
+    expect(h.state.flowRuns).toHaveLength(1);
+    expect(h.state.flowRuns[0].status).toBe("active");
+  });
+
   it("A. active keyword flow -> creates run and executes it", async () => {
     seedFlow({ trigger_type: "keyword" });
     seedConversationAndContact();

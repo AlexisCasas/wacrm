@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ resume: vi.fn(), recover: vi.fn(), rpc: vi.fn() }));
 vi.mock("@/lib/flows/engine", () => ({ resumeDueFlowWaits: mocks.resume, recoverStrandedRuns: mocks.recover }));
+// The administrative-close follow-up queue is independent of the execution scope, like the deferred destinations and message queues above.
+vi.mock("@/lib/orders/admin-close-followup", () => ({ dispatchAdminCloseFollowups: vi.fn() }));
 vi.mock("@/lib/flows/admin-client", () => ({ supabaseAdmin: () => ({ rpc: mocks.rpc }) }));
 import { GET as waits } from "./route";
 import { GET as recovery } from "../../recovery/cron/route";

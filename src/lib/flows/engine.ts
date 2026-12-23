@@ -469,6 +469,7 @@ async function findEntryFlow(
  * control flow is unchanged (the caller still sees the exception; nothing is retried here).
  */
 async function withInteractiveSendEvidence<T>(db: AdminClient, run: FlowRunRow, node: FlowNodeRow, send: () => Promise<T>): Promise<T> {
+  const sendStartedAt = Date.now();
   try {
     return await send();
   } catch (err) {
@@ -477,6 +478,7 @@ async function withInteractiveSendEvidence<T>(db: AdminClient, run: FlowRunRow, 
         reason: "send_interactive_failed",
         node_type: node.node_type,
         detail: err instanceof Error ? err.message : String(err),
+        diag: describeSendError(err, sendStartedAt),
       });
     }
     throw err;
@@ -2819,6 +2821,8 @@ export interface StartFlowManuallyArgs {
   initiatedByUserId: string;
   flowId: string;
   conversationId: string;
+  /** A start nobody is watching (order closed): it never replaces a running flow, and the run records where it came from. */
+  automatic?: { triggerSource: string };
 }
 
 export type StartFlowManuallyResult =
@@ -2972,13 +2976,13 @@ async function startManualRun(db: AdminClient, args: StartFlowManuallyArgs, flow
     };
   };
   // Only a run parked on a durable delay, and only for a DIFFERENT flow, may be replaced; every other active run keeps the conflict.
-  const replacing = existingActive && existingActive.flow_id !== flow.id && isReplaceableWaitingRun(existingActive) && !(await isProtectedReminder(db, existingActive)) ? existingActive : null;
+  const replacing = !args.automatic && existingActive && existingActive.flow_id !== flow.id && isReplaceableWaitingRun(existingActive) && !(await isProtectedReminder(db, existingActive)) ? existingActive : null;
   if (existingActive && !replacing) return activeConflict(existingActive);
 
   const nodes = await loadAllNodes(db, flow.id);
   // The new flow is validated BEFORE the parked run is touched: an unusable flow leaves the contact exactly as it was.
   if (replacing && !nodes.has(flow.entry_node_id)) return { outcome: "flow_not_active" };
-  const startedExtra = { trigger_source: "manual", initiated_by_user_id: initiatedByUserId };
+  const startedExtra = { trigger_source: args.automatic?.triggerSource ?? "manual", initiated_by_user_id: initiatedByUserId };
   const created = replacing
     ? await replaceWaitingRunAndStart(db, replacing, "replaced_by_manual_flow", flow, contactId, conversationId, nodes, startedExtra)
     : await createAndStartFlowRun(db, flow, contactId, conversationId, nodes, startedExtra);

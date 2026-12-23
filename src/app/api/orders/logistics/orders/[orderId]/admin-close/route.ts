@@ -5,6 +5,7 @@ import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { authorize } from '@/lib/orders/logistics/http'
 import { denyUnlessLogisticsInDatabase } from '@/lib/orders/logistics/access'
 import { isUuid } from '@/lib/orders/logistics/files'
+import { dispatchAdminCloseFollowups, readAdminCloseFollowup } from '@/lib/orders/admin-close-followup'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
 // Administrative closure, not physical delivery or payment. GET and POST share the SQL eligibility contract.
@@ -28,7 +29,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     if (error || !data || typeof data.can_close !== 'boolean') {
       return NextResponse.json({ error: 'admin_close_unavailable' }, { status: 503 })
     }
-    return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
+    const followup = await readAdminCloseFollowup(accountId, orderId)
+    return NextResponse.json(followup === undefined ? data : { ...data, followup_enabled: true, followup }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
     return toErrorResponse(error)
   }
@@ -56,6 +58,8 @@ export async function POST(_request: Request, { params }: { params: Promise<{ or
     }
     const out = (data ?? {}) as { ok?: boolean; changed?: boolean; routing?: string; reason?: string }
     if (out.ok !== true) return NextResponse.json({ error: out.reason ?? 'rejected' }, { status: 409 })
+    // Only the request that actually closed the order sends; a repeated or concurrent one gets changed=false.
+    if (out.changed === true) await dispatchAdminCloseFollowups({ orderId })
     return NextResponse.json({ closed: true, changed: out.changed === true, ...(out.routing ? { routing: out.routing } : {}) },
       { headers: { 'Cache-Control': 'no-store' } })
   } catch (error) {
