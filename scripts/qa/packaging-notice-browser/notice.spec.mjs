@@ -84,6 +84,10 @@ test('voucher pending review: upload, replace, rejected send, retry, delivery co
   const message = JSON.parse(sql(`select row_to_json(m) from public.messages m where message_id = '${calls().at(-1).id}'`))
   expect(message).toMatchObject({ content_type: 'image', content_text: null, template_name: null })
   expect(message.media_url).toMatch(/^\/api\/orders\/packaging-photos\/[0-9a-f-]{36}$/)
+  // This stack has no live updates: reload the chat to read the message back.
+  await page.reload()
+  await page.getByRole('button').filter({ hasText: orders.revision.customer }).first().click()
+  await expect(latest(page)).toContainText('Aceptado · entrega pendiente', { timeout: 30_000 })
   const bubble = page.getByRole('button', { name: 'Ver imagen', exact: true }).last()
   await expect.poll(() => bubble.locator('img').evaluate((el) => el.naturalWidth).catch(() => 0), { timeout: 30_000 }).toBe(320)
   await page.screenshot({ path: `${SHOTS}/06b-foto-en-el-chat.png` })
