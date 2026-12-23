@@ -446,14 +446,15 @@ DO $$
 DECLARE f TEXT;
 BEGIN
   FOREACH f IN ARRAY ARRAY[
-    'packaging_notice_scope(uuid,uuid)', 'packaging_notice_refusal(uuid,uuid)', 'packaging_notice_live(uuid,uuid)', 'packaging_notice_blocker(text)'
+    'packaging_notice_scope(uuid,uuid)', 'packaging_notice_refusal(uuid,uuid)', 'packaging_notice_live(uuid,uuid)', 'packaging_notice_blocker(text)',
+    'packaging_notice_window_open(uuid,uuid)'
   ] LOOP
     EXECUTE format('ALTER FUNCTION public.%s OWNER TO postgres', f);
     EXECUTE format('REVOKE ALL ON FUNCTION public.%s FROM PUBLIC, anon, authenticated, service_role', f);
   END LOOP;
   FOREACH f IN ARRAY ARRAY[
     'packaging_notice_state(uuid,uuid,uuid)', 'register_packaging_photo(uuid,uuid,uuid,uuid,text,text,text,bigint,text)',
-    'begin_packaging_notice(uuid,uuid,uuid,text,text,text)', 'mark_packaging_notice_sending(uuid,uuid,uuid)',
+    'begin_packaging_notice(uuid,uuid,uuid,text)', 'mark_packaging_notice_sending(uuid,uuid,uuid)',
     'finish_packaging_notice(uuid,uuid,uuid,text,uuid,text,text)', 'resolve_packaging_notice(uuid,uuid,uuid,uuid,text)'
   ] LOOP
     EXECUTE format('ALTER FUNCTION public.%s OWNER TO postgres', f);
