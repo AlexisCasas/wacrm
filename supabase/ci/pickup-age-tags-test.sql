@@ -30,11 +30,14 @@ BEGIN
   INSERT INTO order_shipment_settings (account_id, shalom_tracking_enabled) SELECT v, TRUE FROM ids WHERE k IN ('acc','accb');
 END $$;
 
-CREATE FUNCTION pg_temp.mk_order(p_key text, p_acc text DEFAULT 'acc', p_user text DEFAULT 'sup') RETURNS void LANGUAGE plpgsql AS $$
+CREATE FUNCTION pg_temp.mk_order(p_key text, p_acc text DEFAULT 'acc', p_user text DEFAULT 'sup', p_same_chat_as text DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE v_order uuid := gen_random_uuid(); v_contact uuid := gen_random_uuid(); v_conv uuid := gen_random_uuid();
 BEGIN
   INSERT INTO contacts (id, user_id, account_id, phone, name) VALUES (v_contact, pg_temp.uid(p_user), pg_temp.uid(p_acc), '5190' || floor(random() * 1e8)::bigint, 'NP ' || p_key);
   INSERT INTO conversations (id, user_id, account_id, contact_id) VALUES (v_conv, pg_temp.uid(p_user), pg_temp.uid(p_acc), v_contact);
+  IF p_same_chat_as IS NOT NULL THEN
+    SELECT conversation_id INTO v_conv FROM order_confirmations WHERE id = pg_temp.uid(p_same_chat_as);
+  END IF;
   INSERT INTO order_confirmations (id, account_id, conversation_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status, confirmed_at)
     VALUES (v_order, pg_temp.uid(p_acc), v_conv, 'NP ' || p_key, '900000000', 'Prod', 1, 10, 'Lima', 'Seller', 'Seller', 'NP-' || p_key, 'held', '2026-06-01T00:00:00Z');
   INSERT INTO ids VALUES (p_key, v_order);
@@ -122,11 +125,8 @@ END $$;
 DO $$
 DECLARE k text; v_all text[] := ARRAY['o_main','o_two','o_cancel','o_manual','o_close','o_case','o_stale','o_guide','o_baddate','o_del'];
 BEGIN
-  FOREACH k IN ARRAY v_all LOOP PERFORM pg_temp.mk_order(k); END LOOP;
+  FOREACH k IN ARRAY v_all LOOP PERFORM pg_temp.mk_order(k, p_same_chat_as => CASE WHEN k = 'o_two' THEN 'o_main' END); END LOOP;
   PERFORM pg_temp.mk_order('o_b', 'accb', 'foreign');
-  -- o_two belongs to the same contact as o_main
-  UPDATE order_confirmations SET conversation_id = (SELECT conversation_id FROM order_confirmations WHERE id = pg_temp.uid('o_main')),
-                                 contact_id = pg_temp.contact_of('o_main') WHERE id = pg_temp.uid('o_two');
 
   -- first arrival: 2 July (Lima). o_two arrives ten days later.
   FOREACH k IN ARRAY v_all LOOP

@@ -2917,7 +2917,8 @@
     "offerFilter": "Ofertar",
     "offerFilterHint": "Mostrar solo pedidos para ofertar (20 a 29 días desde la llegada a destino)",
     "abandonedFilter": "En abandono",
-    "abandonedFilterHint": "Mostrar solo pedidos en abandono (30+ días en destino)",
+    "abandonedFilterHint": "Mostrar solo pedidos en abandono (20+ días en destino)",
+    "abandonedSinceDay30Hint": "Mostrar solo pedidos en abandono (30+ días en destino)",
     "financialFilter": "Filtrar por cobranza",
     "financialAll": "Todos",
     "financial": {

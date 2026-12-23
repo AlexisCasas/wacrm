@@ -564,7 +564,7 @@ export function ConfirmedOrdersWorkspace() {
               variant={ageFilter === "abandoned" ? "default" : "outline"}
               size="sm"
               aria-pressed={ageFilter === "abandoned"}
-              title={t("abandonedFilterHint")}
+              title={t("abandonedSinceDay30Hint")}
               onClick={() => toggleAgeFilter("abandoned")}
               className="h-10"
             >
