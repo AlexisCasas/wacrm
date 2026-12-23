@@ -1,0 +1,86 @@
+name: ORDER-SCHEDULED-MSG-01 browser QA
+
+# Disposable loopback Supabase + synthetic data on a GitHub-hosted runner. Meta is simulated; no production secret, no deploy.
+on:
+  push:
+    branches: ['qa/order-scheduled-messages-**']
+
+permissions:
+  contents: read
+
+jobs:
+  qa:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NODE_OPTIONS: --experimental-websocket
+      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+      META_APP_SECRET: synthetic-only
+      AUTOMATION_CRON_SECRET: synthetic-cron-secret
+      NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - name: The application under test is exactly the branch of PR 389
+        run: git diff --exit-code bf6db1e08eff3be3d93c04522ec7ee9319bdbc78 HEAD -- src supabase public messages package.json package-lock.json next.config.ts
+      - run: npm ci
+      - name: Disposable Supabase with all migrations
+        run: |
+          set -euo pipefail
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          for i in 1 2 3; do supabase start -x studio,imgproxy,logflare,vector,edge-runtime,postgres-meta,mailpit && break; supabase stop --no-backup || true; sleep 60; [ $i != 3 ]; done
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+          } >> "$GITHUB_ENV"
+      - name: Build
+        run: npm run build
+      - name: Chromium, ffmpeg and synthetic audio
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+          d="$RUNNER_TEMP/audio"; mkdir -p "$d"
+          tone() { ffmpeg -v error -y -f lavfi -i "sine=frequency=440:duration=$1" "${@:2}"; }
+          tone 20 -ac 1 -ar 48000 "$d/mic.wav"
+          tone 2 -ac 1 -c:a libmp3lame "$d/ok.mp3"
+          tone 2 -ac 1 -c:a aac "$d/ok.m4a"
+          tone 2 -ac 1 -ar 48000 -c:a libopus "$d/ok.ogg"
+          tone 2 -ac 2 -ar 48000 -c:a libopus "$d/estereo.ogg"
+          echo "QA_AUDIO_DIR=$d" >> "$GITHUB_ENV"
+          echo "FAKE_MIC=$d/mic.wav" >> "$GITHUB_ENV"
+      - name: Seed, start the app with simulated Meta and run the browser QA
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/meta-mode.json
+        run: |
+          set -euo pipefail
+          node scripts/qa/scheduled-messages/seed.mjs
+          echo '{"mode":"ok"}' > "$META_MOCK_CONTROL"
+          NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/scheduled-messages/meta-mock.cjs" nohup npx next start -p 3100 > app.log 2>&1 &
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
+          status=0
+          npx playwright test -c scripts/qa/scheduled-messages/playwright.config.mjs || status=$?
+          mkdir -p scripts/qa/scheduled-messages/results
+          cp "$META_MOCK_LOG" scripts/qa/scheduled-messages/results/meta.jsonl || true
+          cp app.log scripts/qa/scheduled-messages/results/app.log
+          exit $status
+      - name: Stop server
+        if: always()
+        run: bash scripts/qa/scheduled-messages/stop-server.sh
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scheduled-messages-qa
+          path: scripts/qa/scheduled-messages/results
+          if-no-files-found: error
