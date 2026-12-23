@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Real races between INDEPENDENT sessions for the packaging notice. Disposable local Supabase ONLY (GitHub Actions). Synthetic data only.
 set -euo pipefail
+shopt -s inherit_errexit # a failed fixture inside $(make_order) must stop the run
 
 fail() { echo "SHALOM_PACKAGING_NOTICE_CONCURRENCY=FAIL ($1)" >&2; exit 1; }
 status_env="$(supabase status -o env)"
@@ -27,8 +28,8 @@ make_order() { # -> order id, with voucher and photo
      INSERT INTO public.conversations (id, user_id, account_id, contact_id) VALUES ('$c','$sup','$account','$contact');
      INSERT INTO public.order_confirmations (id, account_id, conversation_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
        VALUES ('$o','$account','$c','race','900000000','Prod',1,10,'Lima','S','S','race-$o','held');
-     INSERT INTO public.order_documents (id, account_id, order_id, kind, status, association, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source)
-       VALUES ('$v','$account','$o','voucher','pending_review','direct','v-$o','account-$account/orders/$o/vouchers/$v/v.pdf','v.pdf','application/pdf',10,encode(sha256(convert_to('$o','UTF8')),'hex'),'upload')" >/dev/null
+     INSERT INTO public.order_documents (id, account_id, order_id, kind, status, association, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source, uploaded_by)
+       VALUES ('$v','$account','$o','voucher','pending_review','direct','v-$o','account-$account/orders/$o/vouchers/$v/v.pdf','v.pdf','application/pdf',10,encode(sha256(convert_to('$o','UTF8')),'hex'),'upload','$sup')" >/dev/null
   q "SELECT public.register_packaging_photo('$account','$sup','$o','$d','ph-$o','account-$account/orders/$o/evidence/$d/p.jpg','image/jpeg',10,repeat('a',64))" >/dev/null
   echo "$o"
 }
