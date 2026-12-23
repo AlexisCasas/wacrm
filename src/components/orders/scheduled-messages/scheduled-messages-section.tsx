@@ -36,6 +36,17 @@ interface Draft {
 
 const emptyDraft = (): Draft => ({ editing: null, kind: "text", body: "", audio: null, when: "", requestKey: crypto.randomUUID() });
 
+/** Lets the person hear what they recorded or chose before scheduling it. The local URL lives only while this is on screen. */
+function AudioPreview({ file }: { file: File }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    if (ref.current) ref.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return <audio ref={ref} controls className="w-full" aria-label="Escuchar antes de guardar" />;
+}
+
 export function ScheduledMessagesSection({ orderId }: { orderId: string }) {
   const [data, setData] = useState<ScheduledMessagesPayload | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -68,7 +79,10 @@ export function ScheduledMessagesSection({ orderId }: { orderId: string }) {
     return () => clearInterval(id);
   }, [pending, load]);
 
-  const onRecorded = useCallback((audio: File) => setDraft((d) => (d ? { ...d, audio } : d)), []);
+  const onRecorded = useCallback((audio: File) => {
+    setError(null);
+    setDraft((d) => (d ? { ...d, audio } : d));
+  }, []);
   const recorder = useAudioRecorder(onRecorded);
 
   if (!data || (!data.enabled && data.messages.length === 0)) return null;
@@ -177,6 +191,7 @@ export function ScheduledMessagesSection({ orderId }: { orderId: string }) {
                   onChange={(e) => {
                     const audio = e.target.files?.[0] ?? null;
                     if (audio && audio.size > MAX_AUDIO_BYTES) { setError(ERRORS.audio_too_large); e.target.value = ""; return; }
+                    setError(null);
                     setDraft({ ...draft, audio });
                   }}
                 />
@@ -184,6 +199,7 @@ export function ScheduledMessagesSection({ orderId }: { orderId: string }) {
               <p className="text-muted-foreground">
                 {draft.audio ? `Audio listo: ${draft.audio.name}` : draft.editing ? "Se conserva el audio actual si no agregas otro." : "Graba o elige un audio."}
               </p>
+              {draft.audio && !recorder.recording && <AudioPreview file={draft.audio} />}
             </div>
           )}
           <label className="block text-xs">
