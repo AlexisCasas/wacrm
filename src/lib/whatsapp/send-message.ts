@@ -135,6 +135,11 @@ export interface SendMessageParams {
    * running flows stay as they were. The last message of the conversation is still updated. Never read from a request body.
    */
   preserveConversationState?: boolean;
+  /**
+   * What the chat history stores as the media of a Meta media message when `mediaUrl` is only a short-lived link for Meta to fetch.
+   * Set by server code only, never from a request body.
+   */
+  historyMediaUrl?: string;
 }
 
 export interface SendMessageResult {
@@ -316,6 +321,7 @@ export async function sendMessageToConversation(
     logisticsNotice,
     senderId,
     preserveConversationState = false,
+    historyMediaUrl,
     markConversationRead = origin === 'manual_reply' && !preserveConversationState,
   } = params;
 
@@ -662,7 +668,7 @@ export async function sendMessageToConversation(
     requireTemplateImageHeader &&
     templateRow?.header_type === 'image'
       ? templateImageHistoryUrl({ messageParams: templateMessageParams, accountId })
-      : mediaUrl || null;
+      : historyMediaUrl || mediaUrl || null;
 
   const { data: messageRecord, error: msgError } = await db
     .from('messages')

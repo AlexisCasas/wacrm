@@ -15,11 +15,10 @@ globalThis.fetch = async (input, init) => {
     throw new Error('unexpected Graph request blocked')
   }
   const body = JSON.parse(init.body)
-  const parts = body.template?.components ?? []
-  const link = parts.find((c) => c.type === 'header')?.parameters?.[0]?.image?.link
-  const params = parts.find((c) => c.type === 'body')?.parameters?.map((p) => p.text) ?? []
-  if (body.template?.name !== 'pedido_embalaje_foto' || params.length !== 3) throw new Error('unexpected template')
-  if (!link?.startsWith('https://127.0.0.1:54329/storage/v1/object/sign/order-docs/account-')) throw new Error('wrong synthetic image link')
+  // Only the photo: a plain image with no caption and no template.
+  if (body.type !== 'image' || body.template || Object.keys(body.image ?? {}).join() !== 'link') throw new Error('unexpected message: ' + JSON.stringify(Object.keys(body)))
+  const link = body.image.link
+  if (!link.startsWith('https://127.0.0.1:54329/storage/v1/object/sign/order-docs/account-')) throw new Error('wrong synthetic image link')
   const image = await realFetch(link)
   if (!image.ok || !image.headers.get('content-type')?.startsWith('image/')) throw new Error('synthetic image is not accessible')
   await image.arrayBuffer()
@@ -28,8 +27,9 @@ globalThis.fetch = async (input, init) => {
   const mode = existsSync(file) ? readFileSync(file, 'utf8').trim() : 'ok'
   rmSync(file, { force: true })
   const id = 'wamid.qa.' + randomUUID()
-  const log = (extra = {}) => appendFileSync(process.env.PKN_QA_LOG, JSON.stringify({ id, mode, params, ...extra }) + '\n')
+  const log = (extra = {}) => appendFileSync(process.env.PKN_QA_LOG, JSON.stringify({ id, mode, type: body.type, ...extra }) + '\n')
   if (mode === 'reject') { log(); return Response.json({ error: { message: 'QA synthetic rejection', code: 100 } }, { status: 400 }) }
+  if (mode === 'window') { log(); return Response.json({ error: { message: '(#131047) Re-engagement message', code: 131047 } }, { status: 400 }) }
   if (mode === 'network') { log(); throw new TypeError('fetch failed') }
   if (mode === 'early_fail') {
     // Meta's `failed` is received AND processed before this answer exists, so before the app can save the message.

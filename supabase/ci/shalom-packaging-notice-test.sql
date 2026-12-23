@@ -49,6 +49,7 @@ DECLARE o uuid := gen_random_uuid(); c uuid := gen_random_uuid(); conv uuid := g
 BEGIN
   INSERT INTO contacts (id, user_id, account_id, phone, name) VALUES (c, owner, acc, '5197' || lpad(floor(random()*1e7)::int::text, 7, '0'), 'PKN ' || p_key);
   INSERT INTO conversations (id, user_id, account_id, contact_id) VALUES (conv, owner, acc, c);
+  INSERT INTO messages (conversation_id, sender_type, content_type, content_text) VALUES (conv, 'customer', 'text', 'hola'); -- the 24 h window is open
   INSERT INTO order_confirmations (id, account_id, conversation_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status, agency, created_at)
     VALUES (o, acc, conv, 'PKN ' || p_key, '900000000', 'Prod', 1, 10, 'Lima', 'Seller', 'Seller', 'PKN-' || p_key, 'held', p_agency, p_created);
   IF p_voucher IS NOT NULL THEN
@@ -72,7 +73,7 @@ BEGIN
 END $$;
 CREATE FUNCTION pg_temp.begin_(p_order text, p_key text, p_actor text DEFAULT 'logi') RETURNS text LANGUAGE plpgsql AS $$
 BEGIN
-  RETURN pg_temp.rpc(format('select public.begin_packaging_notice(%L,%L,%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid(p_actor), pg_temp.uid(p_order), p_key, 'pedido_embalaje_foto', 'es'));
+  RETURN pg_temp.rpc(format('select public.begin_packaging_notice(%L,%L,%L,%L)', pg_temp.uid('acc'), pg_temp.uid(p_actor), pg_temp.uid(p_order), p_key));
 END $$;
 CREATE FUNCTION pg_temp.notice(p_order text, p_key text) RETURNS uuid LANGUAGE sql AS $$
   SELECT id FROM public.order_packaging_notices WHERE order_id = pg_temp.uid(p_order) AND request_key = p_key $$;
@@ -263,7 +264,24 @@ SELECT pg_temp.expect('late record', (public.record_packaging_delivery_failure(p
 SELECT pg_temp.expect('next action reconciles it', pg_temp.begin_('meta_early', 'fourth'), 'ok');
 SELECT pg_temp.expect('never activated: nothing stored', (public.record_packaging_delivery_failure(pg_temp.uid('acc_f'), 'wamid-x')->>'stored'), 'false');
 
--- 13. The browser has no access.
+-- 13. WhatsApp only takes the image within 24 h of the customer's last message.
+SELECT pg_temp.ready('w_mark');
+SELECT pg_temp.mkorder('w_begin', 'acc', (SELECT v FROM t) + interval '1 second');
+SELECT pg_temp.expect('upload does not need the window', pg_temp.photo('w_begin', 'ph-w'), 'ok');
+UPDATE messages SET created_at = now() - interval '24 hours' WHERE sender_type = 'customer' AND conversation_id IN (pg_temp.uid('w_begin_conv'), pg_temp.uid('w_mark_conv'));
+SELECT pg_temp.expect('closed: nothing is claimed', pg_temp.begin_('w_begin', 'w1'), 'window_closed');
+SELECT pg_temp.expect('closed: no attempt', (SELECT count(*)::text FROM order_packaging_notices WHERE order_id = pg_temp.uid('w_begin')), '0');
+SELECT pg_temp.expect('closed between claim and send', pg_temp.mark('w_mark', 'go-w_mark'), 'window_closed');
+SELECT pg_temp.expect('recorded as failed, not sent', pg_temp.status('w_mark', 'go-w_mark'), 'failed');
+INSERT INTO messages (conversation_id, sender_type, content_type, content_text) VALUES (pg_temp.uid('w_begin_conv'), 'customer', 'text', 'ya volví');
+SELECT pg_temp.expect('the customer writes again: allowed', pg_temp.begin_('w_begin', 'w2'), 'ok');
+SELECT pg_temp.expect('mark w2', pg_temp.mark('w_begin', 'w2'), 'ok');
+SELECT pg_temp.expect('accept w2', pg_temp.finish('w_begin', 'w2', 'accepted'), 'ok');
+SELECT pg_temp.expect('Meta refuses for the window afterwards', (public.record_packaging_delivery_failure(pg_temp.uid('acc'), 'wamid-w2', 131047)->>'stored'), 'true');
+SELECT pg_temp.expect('and it can be retried', pg_temp.begin_('w_begin', 'w3'), 'ok');
+SELECT pg_temp.expect('the reason is kept', (SELECT error_code FROM order_packaging_notices WHERE id = pg_temp.notice('w_begin', 'w2')), 'window_closed');
+
+-- 14. The browser has no access.
 SELECT pg_temp.expect('no table access ' || r, (has_table_privilege(r, 'public.order_packaging_notices', 'SELECT') OR has_table_privilege(r, 'public.order_packaging_photos', 'SELECT') OR has_table_privilege(r, 'public.order_packaging_delivery_failures', 'SELECT'))::text, 'false')
   FROM unnest(ARRAY['anon','authenticated']) r;
 SELECT pg_temp.expect('service_role cannot write the ledger directly', has_table_privilege('service_role', 'public.order_packaging_notices', 'INSERT,UPDATE,DELETE')::text, 'false');

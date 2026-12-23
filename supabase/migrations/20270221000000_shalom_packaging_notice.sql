@@ -1,7 +1,7 @@
 -- ============================================================
 -- 20270221000000_shalom_packaging_notice
 --
--- "Embalaje": an OPTIONAL photo of the parcel, sent to the customer by WhatsApp, for NEW Shalom orders. It is a side record of the order:
+-- "Embalaje": an OPTIONAL photo of the parcel, sent to the customer by WhatsApp as a plain image (no template, no text), for NEW Shalom orders. It is a side record of the order:
 --   * it never writes order_logistics, order_documents, order_template_dispatches or order_logistics_events, so it cannot move a status or a bar;
 --   * OFF for every account (packaging_notice_enabled = FALSE). Applying this migration changes no order and no screen;
 --   * forward only: an order is in scope only when order_confirmations.created_at >= packaging_notice_from, the instant of the FIRST activation,
@@ -12,12 +12,9 @@
 -- ONE row per attempt. At most one row per order is claimed / sending / uncertain / accepted (partial unique index).
 -- ============================================================
 
--- 1. Switch, cut-off and template of the account ------------------------------------------------------------------------------------------------
+-- 1. Switch and cut-off of the account ------------------------------------------------------------------------------------------------
 ALTER TABLE public.order_logistics_settings ADD COLUMN IF NOT EXISTS packaging_notice_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.order_logistics_settings ADD COLUMN IF NOT EXISTS packaging_notice_from TIMESTAMPTZ;
-ALTER TABLE public.order_logistics_settings ADD COLUMN IF NOT EXISTS packaging_notice_template_name TEXT NOT NULL DEFAULT 'pedido_embalaje_foto';
-ALTER TABLE public.order_logistics_settings ADD COLUMN IF NOT EXISTS packaging_notice_template_language TEXT NOT NULL DEFAULT 'es';
-ALTER TABLE public.order_logistics_settings ADD COLUMN IF NOT EXISTS packaging_notice_template_params JSONB NOT NULL DEFAULT '["customer_name","product","destination"]'::jsonb;
 
 COMMENT ON COLUMN public.order_logistics_settings.packaging_notice_from IS
   'Cut-off of the optional packaging photo: stamped by the database at the first activation, never changed. Orders created before it are never in scope.';
@@ -74,8 +71,6 @@ CREATE TABLE IF NOT EXISTS public.order_packaging_notices (
   status            TEXT NOT NULL CHECK (status IN ('claimed', 'sending', 'accepted', 'failed', 'uncertain', 'undelivered')),
   photo_id          UUID NOT NULL REFERENCES public.order_packaging_photos(id) ON DELETE CASCADE,
   conversation_id   UUID NOT NULL,
-  template_name     TEXT NOT NULL,
-  template_language TEXT NOT NULL,
   error_code        TEXT CHECK (error_code IS NULL OR error_code ~ '^[a-z0-9_]{1,40}$'),
   message_row_id    UUID,
   wamid             TEXT,
@@ -106,6 +101,7 @@ GRANT SELECT ON public.order_packaging_photos, public.order_packaging_notices TO
 CREATE TABLE IF NOT EXISTS public.order_packaging_delivery_failures (
   account_id  UUID NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
   wamid       TEXT NOT NULL CHECK (btrim(wamid) <> '' AND char_length(wamid) <= 300),
+  meta_code   INTEGER,
   reported_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (account_id, wamid)
 );
@@ -114,7 +110,7 @@ REVOKE ALL ON public.order_packaging_delivery_failures FROM PUBLIC, anon, authen
 GRANT SELECT ON public.order_packaging_delivery_failures TO service_role;
 
 -- Called by the webhook for every `failed` status. Stores nothing for an account that never activated the feature.
-CREATE OR REPLACE FUNCTION public.record_packaging_delivery_failure(p_account UUID, p_wamid TEXT)
+CREATE OR REPLACE FUNCTION public.record_packaging_delivery_failure(p_account UUID, p_wamid TEXT, p_code INTEGER DEFAULT NULL)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -125,13 +121,14 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM public.order_logistics_settings s WHERE s.account_id = p_account AND s.packaging_notice_from IS NOT NULL) THEN
     RETURN jsonb_build_object('ok', TRUE, 'stored', FALSE);
   END IF;
-  INSERT INTO public.order_packaging_delivery_failures (account_id, wamid) VALUES (p_account, p_wamid) ON CONFLICT DO NOTHING;
+  INSERT INTO public.order_packaging_delivery_failures AS f (account_id, wamid, meta_code) VALUES (p_account, p_wamid, p_code)
+    ON CONFLICT (account_id, wamid) DO UPDATE SET meta_code = COALESCE(f.meta_code, EXCLUDED.meta_code);
   RETURN jsonb_build_object('ok', TRUE, 'stored', TRUE);
 END;
 $$;
-ALTER FUNCTION public.record_packaging_delivery_failure(UUID, TEXT) OWNER TO postgres;
-REVOKE ALL ON FUNCTION public.record_packaging_delivery_failure(UUID, TEXT) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.record_packaging_delivery_failure(UUID, TEXT) TO service_role;
+ALTER FUNCTION public.record_packaging_delivery_failure(UUID, TEXT, INTEGER) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.record_packaging_delivery_failure(UUID, TEXT, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_packaging_delivery_failure(UUID, TEXT, INTEGER) TO service_role;
 
 -- 3. Rules ---------------------------------------------------------------------------------------------------------------------------------------
 -- NULL = the order belongs to the feature (forward of the cut-off, Shalom, simplified flow). Independent of the pause switch, cancellation and voucher.
@@ -191,6 +188,23 @@ END;
 $$;
 
 -- What the screen needs to know. The actor is validated exactly like every other logistics operation.
+-- WhatsApp only takes a free image while the customer wrote in the last 24 hours. Five minutes of margin, as the manual receipt already does.
+CREATE OR REPLACE FUNCTION public.packaging_notice_window_open(p_account UUID, p_order UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+VOLATILE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.order_confirmations o
+      JOIN public.conversations c ON c.id = o.conversation_id AND c.account_id = o.account_id
+      JOIN public.messages m ON m.conversation_id = c.id
+     WHERE o.id = p_order AND o.account_id = p_account AND m.sender_type = 'customer'
+       AND m.created_at > clock_timestamp() - interval '23 hours 55 minutes'
+  )
+$$;
+
 CREATE OR REPLACE FUNCTION public.packaging_notice_state(p_account UUID, p_actor UUID, p_order UUID)
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -200,7 +214,8 @@ AS $$
 BEGIN
   PERFORM public.order_logistics_actor(p_account, p_actor);
   PERFORM public.order_logistics_require_order(p_account, p_order);
-  RETURN jsonb_build_object('scope', public.packaging_notice_scope(p_account, p_order), 'refusal', public.packaging_notice_refusal(p_account, p_order));
+  RETURN jsonb_build_object('scope', public.packaging_notice_scope(p_account, p_order), 'refusal', public.packaging_notice_refusal(p_account, p_order),
+    'window_open', public.packaging_notice_window_open(p_account, p_order));
 END;
 $$;
 
@@ -228,7 +243,9 @@ BEGIN
      AND f.account_id = p_account AND f.wamid = x.wamid
      AND msg.id = x.message_row_id AND msg.message_id = x.wamid AND c.id = msg.conversation_id AND c.account_id = p_account
      AND public.whatsapp_status_can_advance(msg.status, 'failed');
-  UPDATE public.order_packaging_notices x SET status = 'undelivered', error_code = 'meta_delivery_failed'
+  UPDATE public.order_packaging_notices x SET status = 'undelivered', error_code = CASE WHEN EXISTS (
+       SELECT 1 FROM public.order_packaging_delivery_failures w WHERE w.account_id = p_account AND w.wamid = x.wamid AND w.meta_code = 131047
+     ) THEN 'window_closed' ELSE 'meta_delivery_failed' END
    WHERE x.order_id = p_order AND x.account_id = p_account AND x.status = 'accepted'
      AND (EXISTS (SELECT 1 FROM public.messages m JOIN public.conversations c ON c.id = m.conversation_id
                    WHERE m.id = x.message_row_id AND c.account_id = p_account AND m.status = 'failed')
@@ -285,7 +302,7 @@ END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.begin_packaging_notice(
-  p_account UUID, p_actor UUID, p_order UUID, p_request_key TEXT, p_template_name TEXT, p_template_language TEXT
+  p_account UUID, p_actor UUID, p_order UUID, p_request_key TEXT
 ) RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -323,13 +340,15 @@ BEGIN
   SELECT c.conversation_id INTO v_conversation FROM public.order_confirmations c WHERE c.id = p_order AND c.account_id = p_account;
   IF v_conversation IS NULL THEN RETURN jsonb_build_object('ok', FALSE, 'reason', 'order_without_conversation'); END IF;
 
+  IF NOT public.packaging_notice_window_open(p_account, p_order) THEN RETURN jsonb_build_object('ok', FALSE, 'reason', 'window_closed'); END IF;
+
   INSERT INTO public.order_packaging_notices
-    (account_id, order_id, request_key, attempt, status, photo_id, conversation_id, template_name, template_language, actor_user_id, actor_name)
+    (account_id, order_id, request_key, attempt, status, photo_id, conversation_id, actor_user_id, actor_name)
   VALUES
     (p_account, p_order, p_request_key, 1 + COALESCE((SELECT max(x.attempt) FROM public.order_packaging_notices x WHERE x.order_id = p_order), 0),
-     'claimed', f.id, v_conversation, p_template_name, p_template_language, p_actor, v_name)
+     'claimed', f.id, v_conversation, p_actor, v_name)
   RETURNING * INTO d;
-  RETURN jsonb_build_object('ok', TRUE, 'replay', FALSE, 'notice_id', d.id, 'conversation_id', v_conversation, 'storage_path', f.storage_path);
+  RETURN jsonb_build_object('ok', TRUE, 'replay', FALSE, 'notice_id', d.id, 'conversation_id', v_conversation, 'storage_path', f.storage_path, 'photo_id', f.id);
 END;
 $$;
 
@@ -352,6 +371,7 @@ BEGIN
   SELECT * INTO n FROM public.order_packaging_notices x WHERE x.id = p_notice FOR UPDATE;
   IF n.status <> 'claimed' THEN RETURN jsonb_build_object('ok', FALSE, 'reason', 'in_progress'); END IF;
   v_refusal := public.packaging_notice_refusal(p_account, n.order_id);
+  IF v_refusal IS NULL AND NOT public.packaging_notice_window_open(p_account, n.order_id) THEN v_refusal := 'window_closed'; END IF;
   IF v_refusal IS NOT NULL THEN
     UPDATE public.order_packaging_notices SET status = 'failed', error_code = v_refusal, finished_at = clock_timestamp() WHERE id = p_notice;
     RETURN jsonb_build_object('ok', FALSE, 'reason', v_refusal);

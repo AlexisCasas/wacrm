@@ -9,7 +9,7 @@ import { PackagingNoticeSection } from './packaging-notice-section'
 const view = {
   visible: true,
   refusal: null,
-  template_problem: null,
+  send_problem: null,
   can_upload: true,
   can_send: true,
   photo: { url: 'https://signed', uploaded_by_name: 'Luz', created_at: '2026-12-23T12:00:00Z' },
@@ -56,12 +56,12 @@ describe('PackagingNoticeSection', () => {
     expect(screen.queryByRole('button', { name: /Enviar|Reintentar/ })).toBeNull()
   })
 
-  it('asks a person to settle an uncertain send and says why the template blocks', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json({ ...view, can_send: false, template_problem: 'template_not_approved', attempts: [
+  it('asks a person to settle an uncertain send and says why it cannot send', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ ...view, can_send: false, send_problem: 'window_closed', attempts: [
       { id: 'n1', attempt: 1, state: 'uncertain', error_code: 'send_interrupted', actor_name: 'Luz', resolved_by_name: null, created_at: '2026-12-23T12:00:00Z' },
     ] })))
     mount()
     expect(await screen.findByRole('button', { name: 'No llegó' })).toBeTruthy()
-    expect(screen.getByText('La plantilla de embalaje aún no está aprobada.')).toBeTruthy()
+    expect(screen.getByText(/no ha escrito en las últimas 24 horas/)).toBeTruthy()
   })
 })

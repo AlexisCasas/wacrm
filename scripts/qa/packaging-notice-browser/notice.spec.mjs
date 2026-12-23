@@ -80,6 +80,13 @@ test('voucher pending review: upload, replace, rejected send, retry, delivery co
   await expect(latest(page)).toContainText('Aceptado · entrega pendiente', { timeout: 30_000 })
   await expect(section(page).getByRole('button', { name: /Enviar al cliente|Reintentar envío|Reemplazar foto/ })).toHaveCount(0)
   await shot(page, '06-aceptado-pendiente')
+  // Only the photo reached the chat: an image bubble, no text, served by the app from the private file.
+  const message = JSON.parse(sql(`select row_to_json(m) from public.messages m where message_id = '${calls().at(-1).id}'`))
+  expect(message).toMatchObject({ content_type: 'image', content_text: null, template_name: null })
+  expect(message.media_url).toMatch(/^\/api\/orders\/packaging-photos\/[0-9a-f-]{36}$/)
+  const bubble = page.getByRole('button', { name: 'Ver imagen', exact: true }).last()
+  await expect.poll(() => bubble.locator('img').evaluate((el) => el.naturalWidth).catch(() => 0), { timeout: 30_000 }).toBe(320)
+  await page.screenshot({ path: `${SHOTS}/06b-foto-en-el-chat.png` })
   await metaStatus(calls().at(-1).id, 'delivered')
   await section(page).getByRole('button', { name: 'Actualizar estado' }).click()
   await expect(latest(page)).toContainText('Entregado')
@@ -126,4 +133,31 @@ test('voucher validated: failure before the message is saved, later failure, unc
   expect(sql(`select string_agg(status, ',' order by attempt) from public.order_packaging_notices where order_id = '${order.orderId}'`)).toBe('undelivered,undelivered,failed,accepted')
   expect(await bars(page).innerHTML()).toBe(barsBefore)
   expect(logistics()).toBe(before)
+})
+
+test('outside the 24 h window: clear message, nothing marked as sent, retry when it opens again', async ({ page }) => {
+  const order = orders.ventana
+  await open(page, order)
+  await upload(page, 'image/png', '#b45309')
+  const sent = calls().length
+  // Meta itself refuses (the window closed on its side).
+  next('window')
+  await send(page)
+  await expect(latest(page)).toContainText('Falló · no se envió', { timeout: 30_000 })
+  await expect(latest(page)).toContainText('no ha escrito en las últimas 24 horas')
+  await shot(page, '12-meta-rechaza-por-24h')
+  // The app already knows it is closed: no send button, no call to Meta.
+  sql(`update public.messages set created_at = now() - interval '25 hours' where conversation_id = '${order.conversation}' and sender_type = 'customer'`)
+  await section(page).getByRole('button', { name: 'Actualizar estado' }).click()
+  await expect(section(page).getByRole('status')).toContainText('no ha escrito en las últimas 24 horas')
+  await expect(section(page).getByRole('button', { name: /Enviar al cliente|Reintentar envío/ })).toHaveCount(0)
+  await shot(page, '13-ventana-cerrada')
+  expect(calls()).toHaveLength(sent + 1)
+  // The customer writes again.
+  sql(`insert into public.messages (conversation_id, sender_type, content_type, content_text) values ('${order.conversation}', 'customer', 'text', 'ya volví')`)
+  await section(page).getByRole('button', { name: 'Actualizar estado' }).click()
+  await send(page, 'Reintentar envío')
+  await expect(latest(page)).toContainText('Aceptado · entrega pendiente', { timeout: 30_000 })
+  await shot(page, '14-reintento-con-ventana-abierta')
+  expect(calls()).toHaveLength(sent + 2)
 })

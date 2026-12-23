@@ -7,22 +7,10 @@ import { SendMessageError } from '@/lib/whatsapp/send-message'
 
 const access = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/conversations/operational-access', () => ({ assertConversationOperationalAccess: access }))
-const template = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/whatsapp/template-body', async (original) => ({ ...(await original<object>()), resolveTemplateRow: template }))
-vi.mock('@/lib/orders/confirmed-orders', () => ({
-  CONFIRMED_ORDER_COLUMNS: 'id',
-  CONFIRMED_ITEM_COLUMNS: 'id',
-  toOrder: () => ({ customer_name: 'Ana', product_summary: 'Zapatos', quantity: 1, total: 10, destination: 'Piura', seller_name: 'S' }),
-}))
 
 const ORDER = '11111111-1111-4111-8111-111111111111'
 const ACC = '22222222-2222-4222-8222-222222222222'
 const ctx = { supabase: {} as never, userId: 'u1', accountId: ACC }
-const APPROVED = {
-  row: { body_text: 'Hola {{1}}, tu pedido de {{2}} a {{3}}.', header_type: 'image', status: 'APPROVED', category: 'Utility' },
-  language: 'es',
-  malformed: false,
-}
 
 const png = (color = 2, depth = 8) => {
   const b = new Uint8Array(64)
@@ -36,21 +24,15 @@ const jpeg = (components = 3) => new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 17, 
 function fakeAdmin(rpc: Record<string, unknown> = {}) {
   const calls: Array<[string, Record<string, unknown>]> = []
   const answers: Record<string, unknown> = {
-    packaging_notice_state: { scope: null, refusal: null },
+    packaging_notice_state: { scope: null, refusal: null, window_open: true },
     register_packaging_photo: { ok: true, created: true, photo_id: 'p1' },
-    begin_packaging_notice: { ok: true, replay: false, notice_id: 'n1', conversation_id: 'c1', storage_path: 'account-x/p.jpg' },
+    begin_packaging_notice: { ok: true, replay: false, notice_id: 'n1', conversation_id: 'c1', storage_path: 'account-x/p.jpg', photo_id: 'p1' },
     mark_packaging_notice_sending: { ok: true },
     finish_packaging_notice: { ok: true },
     ...rpc,
   }
   const rows: Record<string, unknown> = {
     order_confirmations: { conversation_id: 'c1', dni: null },
-    order_logistics_settings: {
-      packaging_notice_template_name: 'pedido_embalaje_foto',
-      packaging_notice_template_language: 'es',
-      packaging_notice_template_params: ['customer_name', 'product', 'destination'],
-    },
-    order_confirmation_items: [],
     order_packaging_photos: null,
     order_packaging_notices: [],
     order_packaging_delivery_failures: [],
@@ -79,7 +61,6 @@ const sendOk = () => vi.fn(async () => ({ messageId: 'm1', whatsappMessageId: 'w
 
 beforeEach(() => {
   access.mockReset().mockResolvedValue(undefined)
-  template.mockReset().mockResolvedValue(APPROVED)
 })
 
 describe('the photo is validated from its bytes', () => {
@@ -115,36 +96,37 @@ describe('the photo is validated from its bytes', () => {
 })
 
 describe('sending', () => {
-  it('sends the new template with the photo, preserving the chat state, and records it as accepted', async () => {
+  it('sends only the photo, as an image with no text and no template, preserving the chat state', async () => {
     const f = fakeAdmin()
     const send = sendOk()
     expect(await sendPackagingNotice(ctx, f.admin, ORDER, 'k', { sendMessage: send })).toMatchObject({ ok: true, body: { status: 'accepted' } })
-    expect(send).toHaveBeenCalledWith(ctx.supabase, ACC, expect.objectContaining({
-      templateName: 'pedido_embalaje_foto',
-      templateLanguage: 'es',
-      templateParams: ['Ana', 'Zapatos', 'Piura'],
-      templateMessageParams: { body: ['Ana', 'Zapatos', 'Piura'], headerMediaUrl: 'https://signed' },
+    expect(send.mock.calls[0]).toEqual([ctx.supabase, ACC, {
+      conversationId: 'c1',
+      messageType: 'image',
+      mediaUrl: 'https://signed',
+      historyMediaUrl: '/api/orders/packaging-photos/p1',
+      origin: 'manual_reply',
+      actor: { userId: 'u1' },
+      senderId: 'u1',
       preserveConversationState: true,
-    }))
+    }])
     expect(f.finished()).toEqual([expect.objectContaining({ p_outcome: 'accepted', p_message_row_id: 'm1', p_wamid: 'wamid.1' })])
   })
   it.each([
-    ['not synced', { row: null, language: 'es', malformed: false }, 'template_not_found'],
-    ['pending', { ...APPROVED, row: { ...APPROVED.row, status: 'PENDING' } }, 'template_not_approved'],
-    ['marketing', { ...APPROVED, row: { ...APPROVED.row, category: 'Marketing' } }, 'template_category'],
-    ['no image header', { ...APPROVED, row: { ...APPROVED.row, header_type: null } }, 'template_header_unsupported'],
-  ])('never sends with a template that is %s', async (_name, resolved, code) => {
-    template.mockResolvedValue(resolved)
+    ['the 24 h window is closed', new SendMessageError('meta_error', 'Meta API error: (#131047) Re-engagement message', 502), 'window_closed', 'window_closed'],
+    ['the account sends through ManyChat', new SendMessageError('manychat_unsupported_type', 'no images', 409), 'manychat_unsupported_type', 'manychat_unsupported_type'],
+    ['Meta rejected the file', new SendMessageError('meta_error', 'Meta API error: invalid', 502), 'meta_rejected', 'send_failed'],
+  ])('when %s it is recorded as failed and says why', async (_name, error, code, shown) => {
     const f = fakeAdmin()
-    const send = sendOk()
-    expect(await sendPackagingNotice(ctx, f.admin, ORDER, 'k', { sendMessage: send })).toMatchObject({ error: code })
-    expect(send).not.toHaveBeenCalled()
-    expect(f.calls.some(([n]) => n === 'begin_packaging_notice')).toBe(false)
+    const out = await sendPackagingNotice(ctx, f.admin, ORDER, 'k', { sendMessage: vi.fn(async () => { throw error }) })
+    expect(out).toMatchObject({ ok: false, error: shown })
+    expect(f.finished()).toEqual([expect.objectContaining({ p_outcome: 'failed', p_error_code: code })])
   })
   it('does not send on a replay, a refusal or a failed last check', async () => {
     for (const rpc of [
       { begin_packaging_notice: { ok: true, replay: true, notice_id: 'n1' } },
       { begin_packaging_notice: { ok: false, reason: 'uncertain' } },
+      { begin_packaging_notice: { ok: false, reason: 'window_closed' } },
       { mark_packaging_notice_sending: { ok: false, reason: 'order_cancelled' } },
     ]) {
       const send = sendOk()
@@ -197,6 +179,11 @@ describe('what the screen shows', () => {
     f.rows.order_packaging_delivery_failures = [{ wamid: 'wamid.early' }]
     f.rows.order_packaging_photos = { id: 'p1', storage_path: 'x', uploaded_by_name: 'L', created_at: new Date().toISOString() }
     expect(await getPackagingNotice(ctx, f.admin, ORDER)).toMatchObject({ body: { can_send: true, attempts: [{ state: 'not_delivered' }] } })
+  })
+  it('offers no send while the window is closed, and says so', async () => {
+    const f = fakeAdmin({ packaging_notice_state: { scope: null, refusal: null, window_open: false } })
+    f.rows.order_packaging_photos = { id: 'p1', storage_path: 'x', uploaded_by_name: 'L', created_at: new Date().toISOString() }
+    expect(await getPackagingNotice(ctx, f.admin, ORDER)).toMatchObject({ body: { can_send: false, can_upload: true, send_problem: 'window_closed' } })
   })
   it('shows an interrupted send as uncertain', () => {
     const row = { status: 'sending', claimed_at: new Date(0).toISOString(), sending_at: new Date(0).toISOString() } as never

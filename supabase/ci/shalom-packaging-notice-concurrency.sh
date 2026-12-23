@@ -26,6 +26,7 @@ make_order() { # -> order id, with voucher and photo
   local contact; contact="$(new_id)"
   q "INSERT INTO public.contacts (id, user_id, account_id, phone, name) VALUES ('$contact','$sup','$account','5196$((RANDOM * 1000 + RANDOM))','race');
      INSERT INTO public.conversations (id, user_id, account_id, contact_id) VALUES ('$c','$sup','$account','$contact');
+     INSERT INTO public.messages (conversation_id, sender_type, content_type, content_text) VALUES ('$c','customer','text','hola');
      INSERT INTO public.order_confirmations (id, account_id, conversation_id, customer_name, phone, product, quantity, price, destination, seller_name, confirmed_by_name, request_key, delivery_status)
        VALUES ('$o','$account','$c','race','900000000','Prod',1,10,'Lima','S','S','race-$o','held');
      INSERT INTO public.order_documents (id, account_id, order_id, kind, status, association, request_key, storage_path, original_filename, mime_type, size_bytes, content_hash, source, uploaded_by)
@@ -33,7 +34,7 @@ make_order() { # -> order id, with voucher and photo
   q "SELECT public.register_packaging_photo('$account','$sup','$o','$d','ph-$o','account-$account/orders/$o/evidence/$d/p.jpg','image/jpeg',10,repeat('a',64))" >/dev/null
   echo "$o"
 }
-begin_sql() { echo "SELECT public.begin_packaging_notice('$account','$sup','$1','$2','pedido_embalaje_foto','es')"; }
+begin_sql() { echo "SELECT public.begin_packaging_notice('$account','$sup','$1','$2')"; }
 wait_for_lock() {
   for _ in $(seq 1 100); do
     [[ "$(q "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%packaging_notice%' AND pid <> pg_backend_pid()")" -gt 0 ]] && return 0

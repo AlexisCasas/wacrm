@@ -1,23 +1,19 @@
 # Embalaje opcional en pedidos Shalom nuevos
 
-Una foto del paquete que Logística o Supervisor suben desde el detalle del pedido y envían al cliente. No cambia el estado del pedido ni las barras.
+Una foto del paquete que Logística o Supervisor suben desde el detalle del pedido y envían al cliente como imagen de WhatsApp, sin plantilla ni texto. No cambia el estado del pedido ni las barras.
 
 ## Quién la ve
 Cuenta activada, pedido creado desde `packaging_notice_from`, agencia Shalom (sin modalidad manual), flujo simplificado de tres barras.
 Cargar y enviar exige además: no cancelado y voucher `pending_review` o `validated`.
 
-## Plantilla (antes de activar; coordinarlo, no se crea desde el código)
-1. Administrador de WhatsApp → Plantillas → Crear. Categoría **Utilidad**, nombre `pedido_embalaje_foto`, idioma **Español (es)**.
-2. Cabecera **Imagen**, con una foto de ejemplo sin datos de clientes.
-3. Cuerpo:
+## Cómo se envía
+El mismo envío de imagen del chat (`sendMessageToConversation`, tipo `image`), sin leyenda. No usa plantillas.
 
-       Hola {{1}}, te compartimos una foto del embalaje de tu pedido de {{2}} con destino a {{3}}. Es solo para tu referencia; si tienes alguna consulta, respóndenos por este mismo chat.
-
-   Ejemplos: `Ana`, `Zapatillas`, `Piura`.
-4. Enviar a revisión (Meta indica hasta 24 horas).
-5. Con la plantilla aprobada: WACRM → Ajustes → Plantillas → Sincronizar. Confirmar que sigue en Utilidad; si Meta la pasó a Marketing, no activar.
-
-WACRM no permite enviarla a revisión mientras producción no tenga `META_APP_ID` (lo exige la cabecera de imagen).
+- WhatsApp solo admite la imagen si el cliente escribió en las últimas 24 horas. Se usa un margen de 5 minutos (23 h 55 min).
+  Fuera de la ventana no hay botón de envío, se explica el motivo y nada queda como enviado. Se puede reintentar cuando el cliente vuelva a escribir.
+- Si Meta responde 131047 (ventana cerrada), al enviar o después por webhook, el intento queda como fallido con ese motivo.
+- El archivo sigue privado. El historial del chat guarda `/api/orders/packaging-photos/<id>`, que solo lo sirve a quien puede ver esa conversación.
+- Cuentas que envían por ManyChat: no admite imágenes; el intento falla con un mensaje claro.
 
 ## Despliegue y activación (cada paso con autorización)
 1. Aplicar `supabase/migrations/20270221000000_shalom_packaging_notice.sql`. Todo queda apagado.
@@ -42,7 +38,7 @@ En envío → Aceptado (entrega pendiente) → Entregado; Falló (no aceptado); 
 Solo se permite otro envío tras un fallo, una no entrega informada por Meta o «No llegó».
 
 ## Límites
-- La foto se ve en la sección Embalaje; el historial del chat muestra solo el texto.
+- La lista de conversaciones muestra `[image]` como último mensaje, igual que otras imágenes sin texto.
 - Si Meta no informa la entrega, el intento sigue «pendiente» y no se puede reenviar.
-- Un estado `failed` que llegue antes de guardarse el mensaje no se refleja aquí.
+- Si Meta aceptó el envío pero no se pudo guardar el mensaje, el intento queda incierto y lo resuelve una persona.
 - El estado de entrega se actualiza al abrir el pedido o con «Actualizar estado».

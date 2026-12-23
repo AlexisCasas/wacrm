@@ -8,7 +8,7 @@ describe('recordPackagingDeliveryFailure', () => {
   it('stores by account and wamid', async () => {
     const d = db({ error: null })
     expect(await recordPackagingDeliveryFailure(d as never, 'a', 'wamid.1')).toBe(true)
-    expect(d.rpc).toHaveBeenCalledWith('record_packaging_delivery_failure', { p_account: 'a', p_wamid: 'wamid.1' })
+    expect(d.rpc).toHaveBeenCalledWith('record_packaging_delivery_failure', { p_account: 'a', p_wamid: 'wamid.1', p_code: null })
   })
   it('asks for a retry when the database fails, not when the function does not exist yet', async () => {
     expect(await recordPackagingDeliveryFailure(db({ error: { code: '57014' } }) as never, 'a', 'w')).toBe(false)

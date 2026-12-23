@@ -6,7 +6,8 @@ on:
     paths:
       - 'src/components/orders/**'
       - 'src/lib/orders/logistics/packaging-*'
-      - 'src/lib/whatsapp/webhook-processor.ts'
+      - 'src/lib/whatsapp/**'
+      - 'src/app/api/orders/**'
       - 'supabase/migrations/20270221000000_shalom_packaging_notice.sql'
       - 'scripts/qa/packaging-notice-browser/**'
       - '.github/workflows/shalom-packaging-notice-browser-qa.yml'

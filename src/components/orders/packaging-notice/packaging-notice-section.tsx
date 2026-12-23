@@ -123,8 +123,8 @@ export function PackagingNoticeSection({ orderId, revision }: { orderId: string;
       </div>
 
       {view.refusal ? <p className="text-xs text-muted-foreground">{errorText(view.refusal)}</p> : null}
-      {!view.refusal && view.template_problem ? (
-        <p className="text-xs text-amber-300" role="status">{errorText(view.template_problem)}</p>
+      {!view.refusal && view.send_problem ? (
+        <p className="text-xs text-amber-300" role="status">{errorText(view.send_problem)}</p>
       ) : null}
 
       {view.photo ? (
@@ -166,7 +166,7 @@ export function PackagingNoticeSection({ orderId, revision }: { orderId: string;
             {retrying ? t("retry") : t("send")}
           </Button>
         ) : null}
-        {view.attempts.length > 0 ? (
+        {view.attempts.length > 0 || view.send_problem ? (
           <Button type="button" size="sm" variant="ghost" className="h-7 gap-1 text-[11px] text-muted-foreground" disabled={busy !== null} onClick={() => void load()}>
             <RefreshCw className="size-3" aria-hidden />
             {t("refreshButton")}
@@ -194,6 +194,7 @@ export function PackagingNoticeSection({ orderId, revision }: { orderId: string;
           {view.attempts.map((a) => (
             <li key={a.id} className="text-[11px] leading-snug">
               <p className={`font-medium ${TONE[a.state]}`}>{t(`state.${a.state}`)}</p>
+              {a.error_code === "window_closed" ? <p className="text-destructive">{errorText("window_closed")}</p> : null}
               <p className="text-muted-foreground">
                 {t("attempt", { n: a.attempt, name: a.actor_name, date: limaDateTime(a.created_at, locale) })}
                 {a.resolved_by_name ? ` · ${t("resolvedBy", { name: a.resolved_by_name })}` : ""}

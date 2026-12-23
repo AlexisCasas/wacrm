@@ -7,7 +7,7 @@ import { resolveInboundContact } from '@/lib/contacts/resolve-identity'
 import { pairContact } from '@/lib/whatsapp/pair-contact'
 import { messageRef } from '@/lib/whatsapp/message-ref'
 import { normalizeMetaStatus, parseMetaTimestamp } from '@/lib/whatsapp/message-status'
-import { recordMetaDeliveryFailure } from '@/lib/whatsapp/delivery-failure'
+import { normalizeMetaDeliveryFailure, recordMetaDeliveryFailure } from '@/lib/whatsapp/delivery-failure'
 import { recordPackagingDeliveryFailure } from '@/lib/orders/logistics/packaging-delivery'
 import { auditExternalEventHeld, externalEventsHeldForContact } from '@/lib/webhooks/pilot-hold'
 import { isBsuidPilotEnabledWithScopes } from '@/lib/whatsapp/bsuid-pilot'
@@ -354,7 +354,7 @@ async function handleStatusUpdate(status: WhatsAppWebhookStatus, accountId: stri
 
   // Last on purpose: a retry of the delivery must not be able to skip anything above. The fact is stored whether or not a message matched, so it
   // does not matter whether the message is saved before or after this event.
-  if (normalized === 'failed' && !(await recordPackagingDeliveryFailure(supabaseAdmin(), accountId, status.id))) {
+  if (normalized === 'failed' && !(await recordPackagingDeliveryFailure(supabaseAdmin(), accountId, status.id, normalizeMetaDeliveryFailure(status.errors)?.code ?? null))) {
     throw new Error('packaging_failure_record_failed')
   }
 }

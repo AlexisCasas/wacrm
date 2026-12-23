@@ -29,8 +29,8 @@ export type PackagingNoticeView =
       visible: true
       /** Why nothing new may be uploaded or sent (voucher_required, order_cancelled, feature_paused), or null. */
       refusal: string | null
-      /** Why the template cannot be used yet, or null. */
-      template_problem: string | null
+      /** Why it cannot be sent right now (window_closed: the customer has not written for 24 hours), or null. */
+      send_problem: string | null
       can_upload: boolean
       can_send: boolean
       photo: { url: string | null; uploaded_by_name: string; created_at: string } | null

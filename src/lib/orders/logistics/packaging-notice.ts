@@ -4,7 +4,6 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 import { ForbiddenError } from '@/lib/auth/account'
 import { assertConversationOperationalAccess } from '@/lib/conversations/operational-access'
-import { CONFIRMED_ITEM_COLUMNS, CONFIRMED_ORDER_COLUMNS, toOrder } from '@/lib/orders/confirmed-orders'
 import type { LogisticsCaller } from '@/lib/orders/logistics/access'
 import { ORDER_DOCS_BUCKET, REQUEST_KEY_PATTERN, SIGNED_URL_TTL_SECONDS } from '@/lib/orders/logistics/constants'
 import { fail, mapRpcError, type ServiceResult } from '@/lib/orders/logistics/documents'
@@ -16,24 +15,25 @@ import {
   type PackagingNoticeAttemptState,
   type PackagingNoticeView,
 } from '@/lib/orders/logistics/packaging-notice-shared'
-import { buildTemplateBodyParams } from '@/lib/orders/logistics/template-params'
-import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
-import { extractVariableIndices } from '@/lib/whatsapp/template-validators'
 import { sendMessageToConversation, type SendMessageResult } from '@/lib/whatsapp/send-message'
 
 // "Embalaje": the OPTIONAL photo of the parcel of a new Shalom order, sent to the customer. The rules (switch, cut-off, Shalom, voucher,
-// cancellation, one live send per order) live in the database (20270221000000_shalom_packaging_notice); this file validates the file, the template
-// and the caller's access to the conversation, and runs the send. Nothing here touches the order's logistics status, and the send leaves the chat's
-// unread counter, its attention note and its running flows as they were.
+// cancellation, one live send per order) live in the database (20270221000000_shalom_packaging_notice); this file validates the file and the
+// caller's access to the conversation, and runs the send: a plain WhatsApp image, the way the chat already sends one, with no template and no text.
+// Nothing here touches the order's logistics status, and the send leaves the chat's unread counter, its attention note and its running flows as they were.
 
-const HEADER_URL_TTL_SECONDS = 600
+const MEDIA_URL_TTL_SECONDS = 600
 const PHOTO_FOLDER = 'evidence'
 const STALE_MS = 5 * 60 * 1000
+/** What the chat history stores: a same-origin route that serves the private file to whoever can see that chat. */
+export const packagingPhotoUrl = (photoId: string) => `/api/orders/packaging-photos/${photoId}`
+// Meta 131047: more than 24 hours since the customer's last message.
+const WINDOW_ERROR = /131047|re-?engagement/i
 
 type Ctx = Pick<LogisticsCaller, 'supabase' | 'userId' | 'accountId'>
 
 /**
- * JPG or PNG as WhatsApp accepts them in an image header (8 bit, RGB / RGBA), read from the bytes: the declared type and the name are never trusted.
+ * JPG or PNG as WhatsApp accepts them as an image (8 bit, RGB / RGBA), read from the bytes: the declared type and the name are never trusted.
  * A file that only starts like an image (no frame header / no IHDR) is refused.
  */
 export function inspectPhoto(bytes: Uint8Array): 'image/jpeg' | 'image/png' | null {
@@ -65,39 +65,6 @@ export function inspectPhoto(bytes: Uint8Array): 'image/jpeg' | 'image/png' | nu
     }
   }
   return null
-}
-
-interface Settings {
-  packaging_notice_template_name: string
-  packaging_notice_template_language: string
-  packaging_notice_template_params: unknown[]
-}
-
-interface TemplateRow {
-  body_text: string
-  header_type?: string | null
-  status?: string | null
-  category?: string | null
-}
-
-/** The new template of the account, or why it cannot be used yet. It is never the packaging template of the previous flow. */
-async function readTemplate(admin: SupabaseClient, accountId: string) {
-  const { data, error } = await admin
-    .from('order_logistics_settings')
-    .select('packaging_notice_template_name, packaging_notice_template_language, packaging_notice_template_params')
-    .eq('account_id', accountId)
-    .maybeSingle()
-  if (error || !data) return { problem: 'template_not_configured' } as const
-  const cfg = data as Settings
-  const resolved = await resolveTemplateRow(admin, accountId, cfg.packaging_notice_template_name, cfg.packaging_notice_template_language)
-  if (resolved.malformed) return { problem: 'template_malformed' } as const
-  const row = resolved.row as TemplateRow | null
-  if (!row || resolved.language !== cfg.packaging_notice_template_language) return { problem: 'template_not_found' } as const
-  if (String(row.status ?? '').toUpperCase() !== 'APPROVED') return { problem: 'template_not_approved' } as const
-  if (String(row.category ?? '').toLowerCase() !== 'utility') return { problem: 'template_category' } as const
-  if (row.header_type !== 'image') return { problem: 'template_header_unsupported' } as const
-  if (extractVariableIndices(row.body_text).length !== cfg.packaging_notice_template_params.length) return { problem: 'template_params_mismatch' } as const
-  return { problem: null, cfg, language: resolved.language }
 }
 
 interface NoticeRow {
@@ -164,7 +131,7 @@ export async function getPackagingNotice(ctx: Ctx, admin: SupabaseClient, orderI
 
   const { data: state, error: stateError } = await admin.rpc('packaging_notice_state', { p_account: ctx.accountId, p_actor: ctx.userId, p_order: orderId })
   if (stateError) return mapRpcError(stateError)
-  const { scope, refusal } = (state ?? {}) as { scope?: string | null; refusal?: string | null }
+  const { scope, refusal, window_open: windowOpen } = (state ?? {}) as { scope?: string | null; refusal?: string | null; window_open?: boolean }
   // Out of scope (old order, other agency, not activated): the screen stays exactly as it was. History of an order moved away is kept in the database.
   if (scope !== null) return { ok: true, status: 200, body: { visible: false } }
 
@@ -183,17 +150,17 @@ export async function getPackagingNotice(ctx: Ctx, admin: SupabaseClient, orderI
   }
   // Failures Meta reported before the message was saved: the message still says `sent`.
   const wamids = rows.map((r) => r.wamid).filter((id): id is string => Boolean(id))
-  const failedWamids = new Set<string>()
+  const failedWamids = new Map<string, number | null>()
   if (wamids.length > 0) {
-    const { data, error } = await admin.from('order_packaging_delivery_failures').select('wamid').eq('account_id', ctx.accountId).in('wamid', wamids)
+    const { data, error } = await admin.from('order_packaging_delivery_failures').select('wamid, meta_code').eq('account_id', ctx.accountId).in('wamid', wamids)
     if (error) return fail(500, 'internal_error')
-    for (const f of (data ?? []) as Array<{ wamid: string }>) failedWamids.add(f.wamid)
+    for (const f of (data ?? []) as Array<{ wamid: string; meta_code?: number | null }>) failedWamids.set(f.wamid, f.meta_code ?? null)
   }
   const attempts: PackagingNoticeAttempt[] = rows.map((r) => ({
     id: r.id,
     attempt: r.attempt,
     state: attemptState(r, r.wamid && failedWamids.has(r.wamid) ? 'failed' : r.message_row_id ? (statuses.get(r.message_row_id) ?? null) : null),
-    error_code: r.error_code,
+    error_code: r.wamid && failedWamids.get(r.wamid) === 131047 ? 'window_closed' : r.error_code,
     actor_name: r.actor_name,
     resolved_by_name: r.resolved_by_name,
     created_at: r.claimed_at,
@@ -207,7 +174,7 @@ export async function getPackagingNotice(ctx: Ctx, admin: SupabaseClient, orderI
     const { data: signed } = await admin.storage.from(ORDER_DOCS_BUCKET).createSignedUrl(photo.storage_path, SIGNED_URL_TTL_SECONDS)
     photoView = { url: signed?.signedUrl ?? null, uploaded_by_name: photo.uploaded_by_name, created_at: photo.created_at }
   }
-  const template = await readTemplate(admin, ctx.accountId)
+  const sendProblem = windowOpen === true ? null : 'window_closed'
   const blocked = attempts.some((a) => a.state === 'sending' || a.state === 'uncertain' || a.state === 'accepted' || a.state === 'delivered' || a.state === 'confirmed_by_person')
   return {
     ok: true,
@@ -215,9 +182,9 @@ export async function getPackagingNotice(ctx: Ctx, admin: SupabaseClient, orderI
     body: {
       visible: true,
       refusal: refusal ?? null,
-      template_problem: template.problem,
+      send_problem: sendProblem,
       can_upload: !refusal && !blocked,
-      can_send: !refusal && !blocked && !template.problem && photo !== null,
+      can_send: !refusal && !blocked && !sendProblem && photo !== null,
       photo: photoView,
       attempts,
     },
@@ -299,32 +266,14 @@ export async function sendPackagingNotice(
   if (denied) return fail(denied.status, denied.error)
   const sendMessage = deps.sendMessage ?? sendMessageToConversation
 
-  // ---- nothing is claimed while the template or the order data are not usable ----
-  const template = await readTemplate(admin, ctx.accountId)
-  if (template.problem !== null) return fail(409, template.problem)
-  const { data: orderRow, error: orderError } = await admin.from('order_confirmations').select(`${CONFIRMED_ORDER_COLUMNS}, dni`).eq('account_id', ctx.accountId).eq('id', orderId).maybeSingle()
-  if (orderError) return fail(500, 'internal_error')
-  if (!orderRow) return fail(404, 'not_found')
-  const { data: itemRows, error: itemsError } = await admin.from('order_confirmation_items').select(CONFIRMED_ITEM_COLUMNS).eq('account_id', ctx.accountId).eq('order_id', orderId).order('line_number', { ascending: true })
-  if (itemsError) return fail(500, 'internal_error')
-  const order = toOrder(orderRow as unknown as Parameters<typeof toOrder>[0], (itemRows ?? []) as unknown as Parameters<typeof toOrder>[1])
-  const built = buildTemplateBodyParams(
-    { customer_name: order.customer_name, product_summary: order.product_summary, quantity: order.quantity, total: order.total, destination: order.destination, seller_name: order.seller_name, dni: (orderRow as unknown as { dni: string | null }).dni },
-    template.cfg.packaging_notice_template_params,
-  )
-  if (!built.ok) return fail(409, built.error)
-
-  const templateName = template.cfg.packaging_notice_template_name
   const { data: claim, error: claimError } = await admin.rpc('begin_packaging_notice', {
     p_account: ctx.accountId,
     p_actor: ctx.userId,
     p_order: orderId,
     p_request_key: requestKey,
-    p_template_name: templateName,
-    p_template_language: template.language,
   })
   if (claimError) return mapRpcError(claimError)
-  const began = (claim ?? {}) as { ok?: boolean; replay?: boolean; notice_id?: string; conversation_id?: string; storage_path?: string; reason?: string }
+  const began = (claim ?? {}) as { ok?: boolean; replay?: boolean; notice_id?: string; conversation_id?: string; storage_path?: string; photo_id?: string; reason?: string }
   if (began.ok !== true) return fail(409, began.reason ?? 'rejected')
   if (began.replay) return { ok: true, status: 200, body: { status: 'accepted', replay: true } }
   const noticeId = began.notice_id as string
@@ -349,7 +298,7 @@ export async function sendPackagingNotice(
     return fail(status, code)
   }
 
-  const { data: signed, error: signError } = await admin.storage.from(ORDER_DOCS_BUCKET).createSignedUrl(began.storage_path as string, HEADER_URL_TTL_SECONDS)
+  const { data: signed, error: signError } = await admin.storage.from(ORDER_DOCS_BUCKET).createSignedUrl(began.storage_path as string, MEDIA_URL_TTL_SECONDS)
   if (signError || !signed?.signedUrl) return failedBeforeMeta(502, 'storage_failed')
 
   const { data: marked, error: markError } = await admin.rpc('mark_packaging_notice_sending', { p_account: ctx.accountId, p_actor: ctx.userId, p_notice: noticeId })
@@ -361,21 +310,21 @@ export async function sendPackagingNotice(
   try {
     sent = await sendMessage(ctx.supabase, ctx.accountId, {
       conversationId: began.conversation_id as string,
-      messageType: 'template',
-      templateName,
-      templateLanguage: template.language,
-      templateParams: built.params,
-      templateMessageParams: { body: built.params, headerMediaUrl: signed.signedUrl },
+      messageType: 'image',
+      mediaUrl: signed.signedUrl,
+      historyMediaUrl: packagingPhotoUrl(began.photo_id as string),
       origin: 'manual_reply',
       actor: { userId: ctx.userId },
       senderId: ctx.userId,
       preserveConversationState: true,
     })
   } catch (error) {
-    const verdict = classifySendError(error)
+    let verdict = classifySendError(error)
+    if (verdict.code === 'meta_rejected' && WINDOW_ERROR.test((error as Error).message)) verdict = { outcome: 'failed', code: 'window_closed' }
     const { error: finishError } = await finish(verdict.outcome, { code: verdict.code })
     if (finishError) console.error('[packaging-notice] could not record the send outcome:', finishError.code)
-    return fail(verdict.outcome === 'failed' ? 502 : 409, verdict.outcome === 'failed' ? 'send_failed' : 'send_uncertain')
+    const reason = verdict.outcome === 'uncertain' ? 'send_uncertain' : verdict.code === 'window_closed' || verdict.code === 'manychat_unsupported_type' ? verdict.code : 'send_failed'
+    return fail(verdict.outcome === 'failed' ? 502 : 409, reason)
   }
 
   const { data: done, error: doneError } = await finish('accepted', { messageRowId: sent.messageId, wamid: sent.whatsappMessageId })

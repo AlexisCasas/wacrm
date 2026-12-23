@@ -15,10 +15,7 @@ const iv = randomBytes(12)
 const cipher = createCipheriv('aes-256-gcm', Buffer.alloc(32), iv)
 const ct = cipher.update('qa-packaging-token', 'utf8', 'hex') + cipher.final('hex')
 sql(`insert into public.whatsapp_config (user_id, account_id, phone_number_id, access_token, status)
-  values ('${sup}', '${acc}', '990000000001', '${[iv.toString('hex'), ct, cipher.getAuthTag().toString('hex')].join(':')}', 'connected');
-insert into public.message_templates (user_id, account_id, name, category, language, header_type, body_text, status)
-  values ('${sup}', '${acc}', 'pedido_embalaje_foto', 'Utility', 'es', 'image',
-  'Hola {{1}}, te compartimos una foto del embalaje de tu pedido de {{2}} con destino a {{3}}. Es solo para tu referencia; si tienes alguna consulta, respóndenos por este mismo chat.', 'APPROVED');`)
+  values ('${sup}', '${acc}', '990000000001', '${[iv.toString('hex'), ct, cipher.getAuthTag().toString('hex')].join(':')}', 'connected');`)
 
 // The inbox lists the orders of a chat only with payments on; before the orders, so each one gets its financial row.
 sql(`insert into public.order_payment_settings (account_id, order_payments_enabled) values ('${acc}', true)
@@ -59,6 +56,9 @@ sql(`insert into public.order_logistics (order_id, account_id, status) values ('
 const valid = order('validado', 'Cliente Voucher Validado', 'validated')
 sql(`insert into public.order_logistics (order_id, account_id, status, voucher_document_id, validated_at, validated_by)
   values ('${valid.orderId}', '${acc}', 'voucher_validated', '${valid.doc}', now(), '${sup}')`)
+
+const window24 = order('ventana', 'Cliente Ventana Cerrada', 'pending_review')
+sql(`insert into public.order_logistics (order_id, account_id, status) values ('${window24.orderId}', '${acc}', 'pending_voucher')`)
 
 fs.writeFileSync('scripts/qa/packaging-notice-browser/seed.json', JSON.stringify({ orders }))
 console.log('PKN_QA_SEED=PASS', Object.keys(orders))
