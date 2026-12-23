@@ -135,10 +135,10 @@ INSERT INTO order_tracking_modes (account_id, order_id, tracking_mode, manual_ag
 SELECT pg_temp.expect('manual agency', pg_temp.refusal('manual'), 'not_shalom');
 SELECT pg_temp.mkorder('standard', 'acc', (SELECT v FROM t) + interval '1 second');
 UPDATE order_logistics_settings SET shalom_voucher_direct_from = NULL WHERE account_id = pg_temp.uid('acc');
-INSERT INTO order_logistics (order_id, account_id) VALUES (pg_temp.uid('standard'), pg_temp.uid('acc'));
+INSERT INTO order_logistics (order_id, account_id, status) VALUES (pg_temp.uid('standard'), pg_temp.uid('acc'), 'pending_voucher');
 UPDATE order_logistics_settings SET shalom_voucher_direct_from = now() - interval '30 days' WHERE account_id = pg_temp.uid('acc');
 SELECT pg_temp.expect('an order of the previous flow', pg_temp.refusal('standard'), 'not_simplified');
-INSERT INTO order_logistics (order_id, account_id) VALUES (pg_temp.uid('new'), pg_temp.uid('acc'));
+INSERT INTO order_logistics (order_id, account_id, status) VALUES (pg_temp.uid('new'), pg_temp.uid('acc'), 'pending_voucher');
 SELECT pg_temp.expect('a simplified logistics row stays eligible', pg_temp.refusal('new'), 'ok');
 SELECT pg_temp.mkorder('cancelled', 'acc', (SELECT v FROM t) + interval '1 second');
 INSERT INTO order_cancellations (account_id, order_id, reason, actor_user_id, actor_name) VALUES (pg_temp.uid('acc'), pg_temp.uid('cancelled'), 'x', pg_temp.uid('sup'), 's');
@@ -151,7 +151,7 @@ SELECT pg_temp.expect('supervisor uploads', pg_temp.photo('valid', 'sup-photo', 
 
 -- Everything the logistics flow owns, before any send.
 CREATE TEMP TABLE snap AS
-  SELECT 'l' AS t, to_jsonb(x)::text AS row FROM order_logistics x
+  SELECT 'l' AS t, to_jsonb(x)::text AS doc FROM order_logistics x
   UNION ALL SELECT 'd', to_jsonb(x)::text FROM order_documents x
   UNION ALL SELECT 'e', to_jsonb(x)::text FROM order_logistics_events x
   UNION ALL SELECT 't', to_jsonb(x)::text FROM order_template_dispatches x;
@@ -231,7 +231,7 @@ SELECT pg_temp.expect('older order still out', pg_temp.refusal('before'), 'befor
 -- 11. The logistics flow is byte for byte what it was (the only document change is the test's own rejection).
 SELECT pg_temp.expect('no logistics row, event or old dispatch changed by the feature', (
   SELECT count(*)::text FROM (
-    SELECT t, row FROM snap WHERE t <> 'd'
+    SELECT t, doc FROM snap WHERE t <> 'd'
     EXCEPT
     (SELECT 'l', to_jsonb(x)::text FROM order_logistics x UNION ALL SELECT 'e', to_jsonb(x)::text FROM order_logistics_events x UNION ALL SELECT 't', to_jsonb(x)::text FROM order_template_dispatches x)
   ) z), '0');
