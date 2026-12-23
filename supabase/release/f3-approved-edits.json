@@ -801,6 +801,7 @@
     "    return startNewRun(db, flow, input, nodes);",
     "  const existingActive = await loadActiveRunForContact(db, accountId, contactId);",
     "  const replacing = existingActive && existingActive.flow_id !== flow.id && isReplaceableWaitingRun(existingActive) ? existingActive : null;",
+    "  const startedExtra = { trigger_source: \"manual\", initiated_by_user_id: initiatedByUserId };",
     "  if (result.kind === \"duplicate_active_run\") {",
     "    const raced = await loadActiveRunForContact(db, accountId, contactId);",
     "      const outcome = await recoverOneStrandedRun(db, run);"
@@ -943,5 +944,9 @@
   "src/app/api/meta-ads/cron/route.ts": [
     "    return NextResponse.json(await runMetaAdsSync(createSupabaseSyncStore(supabaseAdmin())))"
   ],
-  "src/components/orders/logistics/logistics-panel.tsx": []
+  "src/components/orders/logistics/logistics-panel.tsx": [],
+  "src/app/api/flows/waits/cron/global.test.ts": [],
+  "src/app/api/flows/waits/cron/route.test.ts": [
+    "const mocks = vi.hoisted(() => ({ resume: vi.fn() }));"
+  ]
 }
