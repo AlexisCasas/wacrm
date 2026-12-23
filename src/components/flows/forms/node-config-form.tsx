@@ -50,6 +50,7 @@ import { useCustomerReplyConditionCapability, useDurableWaitAuthoringCapability,
 import { WAIT_UNITS, isDurableWaitConfig, maxAmountFor, type WaitUnit } from "@/lib/flows/durable-wait";
 import { NextNodeRow, NodeKeySelect, TextRow } from "./fields";
 import { FlowPicker } from "./flow-picker";
+import { assignableTags } from "@/lib/tags/system";
 
 interface NodeConfigFormProps {
   node: BuilderNode;
@@ -654,6 +655,7 @@ interface ConditionCfg {
 }
 
 interface UserTag {
+  system_key?: string | null;
   id: string;
   name: string;
   color?: string;
@@ -671,7 +673,7 @@ export function useAccountTags(): TagCatalog {
     setCatalog({ tags: [], state: "loading" });
     (async () => {
       try {
-        const { data, error } = await createClient().from("tags").select("id, name, color").order("name");
+        const { data, error } = await createClient().from("tags").select("*").order("name");
         if (error) throw error;
         const tags = (data as UserTag[] | null) ?? [];
         if (!cancelled) setCatalog({ tags, state: tags.length ? "ready" : "empty" });
@@ -1055,7 +1057,7 @@ function SetTagForm({
         </div>
         <div>
           <label className="mb-1 block text-xs text-muted-foreground">{t("tagLabel")}</label>
-          <TagSelect value={cfg.tag_id ?? ""} catalog={tagCatalog} onChange={(v) => onUpdateConfig({ tag_id: v })} t={t} />
+          <TagSelect value={cfg.tag_id ?? ""} catalog={{ ...tagCatalog, tags: assignableTags(tagCatalog.tags) }} onChange={(v) => onUpdateConfig({ tag_id: v })} t={t} />
         </div>
       </div>
       <NextNodeRow

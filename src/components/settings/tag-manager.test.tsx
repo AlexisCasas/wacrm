@@ -109,3 +109,13 @@ describe("TagManager — account-scoped catalog (P3 adversarial review)", () => 
     });
   });
 });
+
+describe("TagManager — system tags", () => {
+  it("offers no delete button for a tag WACRM manages by itself", async () => {
+    h.tagsByAccount["acct-1"].push({ id: "t3", name: "Ofertar", color: "#f59e0b", system_key: "pickup_offer" } as never);
+    render(<TagManager />);
+    await waitFor(() => expect(screen.getByText("Ofertar")).toBeTruthy());
+    expect(screen.getAllByRole("button", { name: "deleteAria" })).toHaveLength(2);
+    expect(screen.getByRole("img", { name: "systemTag" })).toBeTruthy();
+  });
+});

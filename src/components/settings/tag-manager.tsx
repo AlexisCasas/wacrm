@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Loader2, Plus, Tag as TagIcon, X } from 'lucide-react';
+import { Loader2, Plus, Tag as TagIcon, X, Lock } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
@@ -27,6 +27,7 @@ import { useTranslations } from 'next-intl';
 import type { Tag } from '@/types';
 import { PRESET_TAG_COLORS } from '@/lib/contacts/tag-colors';
 import { createTag, TagApiError } from '@/lib/contacts/tag-api';
+import { isSystemTag } from "@/lib/tags/system";
 
 /**
  * Tags card — colour-coded contact labels. Creation is an inline row
@@ -185,14 +186,20 @@ export function TagManager() {
                       style={{ backgroundColor: tag.color }}
                     />
                     {tag.name}
-                    <button
-                      type="button"
-                      onClick={() => confirmDelete(tag)}
-                      aria-label={t('deleteAria', { name: tag.name })}
-                      className="ml-0.5 rounded-full p-0.5 opacity-60 transition-opacity hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10"
-                    >
-                      <X className="size-3" />
-                    </button>
+                    {isSystemTag(tag) ? (
+                      <span role="img" aria-label={t('systemTag')} title={t('systemTag')} className="ml-0.5 p-0.5 opacity-60">
+                        <Lock className="size-3" />
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => confirmDelete(tag)}
+                        aria-label={t('deleteAria', { name: tag.name })}
+                        className="ml-0.5 rounded-full p-0.5 opacity-60 transition-opacity hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    )}
                   </span>
                 ))}
               </div>

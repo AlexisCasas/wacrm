@@ -19,7 +19,7 @@ interface ContactTagWriteInput {
 async function assertContactAndTagOwnership(
   db: SupabaseClient,
   input: ContactTagWriteInput
-): Promise<void> {
+): Promise<{ system: boolean }> {
   const [contactResult, tagResult] = await Promise.all([
     db
       .from('contacts')
@@ -29,7 +29,7 @@ async function assertContactAndTagOwnership(
       .maybeSingle(),
     db
       .from('tags')
-      .select('id')
+      .select('*')
       .eq('id', input.tagId)
       .eq('account_id', input.accountId)
       .maybeSingle(),
@@ -44,6 +44,9 @@ async function assertContactAndTagOwnership(
   if (!tagResult.data) {
     throw new ContactTagWriteError('Tag not found', 404);
   }
+  return {
+    system: Boolean((tagResult.data as { system_key?: string | null }).system_key),
+  };
 }
 
 /**
@@ -55,7 +58,9 @@ export async function addContactTagIfAbsent(
   db: SupabaseClient,
   input: ContactTagWriteInput
 ): Promise<boolean> {
-  await assertContactAndTagOwnership(db, input);
+  // The database skips any manual write of a system tag: report "not added" so
+  // no tag_added event is emitted for a link that does not exist.
+  if ((await assertContactAndTagOwnership(db, input)).system) return false;
 
   const { error } = await db
     .from('contact_tags')

@@ -74,6 +74,7 @@ import {
   type StepPath,
 } from "@/lib/automations/builder-tree"
 import { cn } from "@/lib/utils"
+import { assignableTags } from "@/lib/tags/system";
 
 // ------------------------------------------------------------
 // Types (builder-local — mirror the flattened rows we POST)
@@ -285,7 +286,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
             .order("position"),
         ])
       if (cancelled) return
-      setTags((tagsRes.data as TagRecord[] | null) ?? [])
+      setTags(assignableTags((tagsRes.data as TagRecord[] | null) ?? []))
       setTemplates((templatesRes.data as MessageTemplate[] | null) ?? [])
       setCustomFields((customFieldsRes.data as CustomField[] | null) ?? [])
       setPipelines((pipelinesRes.data as PipelineOption[] | null) ?? [])

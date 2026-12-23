@@ -5,7 +5,7 @@ import { addContactTagIfAbsent } from './tag-write';
 
 interface FakeOptions {
   contact?: { id: string } | null;
-  tag?: { id: string } | null;
+  tag?: { id: string; system_key?: string } | null;
   insertData?: { id: string } | null;
   insertError?: { code?: string; message: string } | null;
 }
@@ -66,6 +66,11 @@ describe('addContactTagIfAbsent', () => {
     await expect(
       addContactTagIfAbsent(fakeDb({ insertData: null }), input)
     ).resolves.toBe(true);
+  });
+
+  it('reports a system tag as not added, so no tag_added event follows', async () => {
+    const db = fakeDb({ tag: { id: 'tag-1', system_key: 'pickup_offer' } });
+    await expect(addContactTagIfAbsent(db, input)).resolves.toBe(false);
   });
 
   it('treats a unique violation as an idempotent duplicate', async () => {

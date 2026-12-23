@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "pickup-age-tags-only",
+  "migrations": [
+    {
+      "version": "20270219000000",
+      "file": "20270219000000_pickup_age_tags.sql",
+      "sha256": "54f22a903f82b2122c11cbd7749d1baf165b6f454fb1ccd1b928125c29a99c54"
+    }
+  ]
+}

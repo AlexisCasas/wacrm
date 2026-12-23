@@ -2168,6 +2168,7 @@
     "tagsAndFields": {
       "title": "Fields & tags",
       "description": "Two ways to organize contacts: colour-coded tags for quick grouping, and custom fields for structured data.",
+      "systemTag": "System tag: WACRM adds and removes it",
       "tagsTitle": "Tags",
       "tagsDesc": "Colour-coded labels for grouping and filtering contacts.",
       "fieldsTitle": "Custom fields",
@@ -2913,8 +2914,10 @@
       "dead": "Retries exhausted",
       "unknown": "Unknown status"
     },
+    "offerFilter": "To offer",
+    "offerFilterHint": "Show only orders to offer (20 to 29 days since arrival at destination)",
     "abandonedFilter": "Abandoned",
-    "abandonedFilterHint": "Show only abandoned orders (20+ days at destination)",
+    "abandonedFilterHint": "Show only abandoned orders (30+ days at destination)",
     "financialFilter": "Filter by collections",
     "financialAll": "All",
     "financial": {

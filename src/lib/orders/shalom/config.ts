@@ -49,7 +49,7 @@ export const SHALOM_DEFAULTS: ShalomConfig = {
   refreshMinIntervalSeconds: 300,
   alertDays: 15,
   customerMessageDays: 15,
-  abandonDays: 20,
+  abandonDays: 30,
   messageMaxAttempts: 3,
   messageBackoffMinutes: [5, 15, 60],
   pollRetentionDays: 30,

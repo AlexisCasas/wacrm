@@ -23,6 +23,7 @@ import {
 } from "@/lib/contacts/tag-api";
 import { PRESET_TAG_COLORS } from "@/lib/contacts/tag-colors";
 import { toast } from "sonner";
+import { assignableTags, isSystemTag } from "@/lib/tags/system";
 
 /**
  * Tag section of the Inbox side panel (assign / remove existing tags,
@@ -92,8 +93,9 @@ export function ContactTagsSection({
 
   const filteredTags = useMemo(() => {
     const q = tagSearch.trim().toLowerCase();
-    if (!q) return allTags;
-    return allTags.filter((t) => t.name.toLowerCase().includes(q));
+    const assignable = assignableTags(allTags);
+    if (!q) return assignable;
+    return assignable.filter((t) => t.name.toLowerCase().includes(q));
   }, [allTags, tagSearch]);
 
   const canAssignTags = canSendMessages; // agent+, per the audited permission matrix
@@ -328,7 +330,7 @@ export function ContactTagsSection({
             }}
           >
             {tag.name}
-            {canAssignTags && (
+            {canAssignTags && !isSystemTag(tag) && (
               <button
                 type="button"
                 onClick={() => handleToggleTag(tag)}
