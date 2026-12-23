@@ -626,7 +626,8 @@ export async function sendMessageToConversation(
     const message =
       err instanceof Error ? err.message : 'Unknown Meta API error';
     console.error('[send-message] Meta send failed for all variants:', message);
-    throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
+    // `cause` keeps Meta's own error (code, HTTP status) for callers that must tell a rejection from an unknown outcome.
+    throw Object.assign(new SendMessageError('meta_error', `Meta API error: ${message}`, 502), { cause: err });
   }
 
   if (target.kind === 'phone' && workingPhone !== sanitizedPhone) {

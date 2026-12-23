@@ -601,6 +601,17 @@ jobs:
           psql "$DB" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270222000000_admin_close_followup.sql
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/admin-close-followup-test.sql
 
+      - name: Verify ORDER-SCHEDULED-MSG-01 (off by default, access, claim, race, retention) and its rollback script
+        run: |
+          set -euo pipefail
+          DB="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/order-scheduled-messages-test.sql 2>&1 | tee /tmp/scheduled-messages.log
+          grep -q 'ORDER_SCHEDULED_MESSAGES_SQL: ALL PASS' /tmp/scheduled-messages.log
+          bash supabase/ci/order-scheduled-messages-concurrency.sh "$DB"
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/release/order-scheduled-messages-rollback.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270223000000_order_scheduled_messages.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/order-scheduled-messages-test.sql
+
       - name: Race validations, cancellation and reconciliation runs; reconciliation dry run and apply on synthetic data
         run: EVIDENCE_DIR=shalom-h1-evidence bash scripts/qa/shalom-h1/verify-concurrency.sh
 

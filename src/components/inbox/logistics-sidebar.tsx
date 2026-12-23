@@ -11,6 +11,7 @@ import {
 import { Loader2, PackageCheck } from "lucide-react";
 import { LogisticsOrderEditor } from "@/components/inbox/logistics-order-editor";
 import { DeriveToCommercial } from "@/components/inbox/derive-to-commercial";
+import { ScheduledMessagesSection } from "@/components/orders/scheduled-messages/scheduled-messages-section";
 import { useAuth } from "@/hooks/use-auth";
 import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
 import { InboxCarrierShipping } from "@/components/inbox/inbox-carrier-shipping";
@@ -247,6 +248,8 @@ export function LogisticsSidebar({
                 </section>
 
                 <InboxCarrierShipping key={selectedOrder.order_id} orderId={selectedOrder.order_id} />
+
+                <ScheduledMessagesSection key={`scheduled-${selectedOrder.order_id}`} orderId={selectedOrder.order_id} />
 
                 <FinalizeOrderButton
                   key={`finalize-${selectedOrder.order_id}`}

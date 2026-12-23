@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "order-scheduled-messages-only",
+  "migrations": [
+    {
+      "version": "20270223000000",
+      "file": "20270223000000_order_scheduled_messages.sql",
+      "sha256": "ed0412cb27a34de47019222a3c3dfa97a2ee6ad489b302ee8d98d1f0bd85eeef"
+    }
+  ]
+}

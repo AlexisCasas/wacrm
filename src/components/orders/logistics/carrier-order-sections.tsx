@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 
+import { ScheduledMessagesSection } from "@/components/orders/scheduled-messages/scheduled-messages-section";
 import { LogisticsPanel } from "@/components/orders/logistics/logistics-panel";
 import { ManualCarrierDocumentsPreview } from "@/components/orders/logistics/manual-carrier-documents-preview";
 import { ManualPackagingQa } from "@/components/orders/logistics/manual-packaging-qa";
@@ -52,6 +53,7 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
       <LogisticsPanel key={orderId} orderId={orderId} />
       <ShalomSection key={`shalom-${orderId}`} orderId={orderId} />
       <PaymentsSection key={`payments-${orderId}`} orderId={orderId} />
+      <ScheduledMessagesSection key={`scheduled-${orderId}`} orderId={orderId} />
     </>
   );
 
@@ -61,6 +63,7 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
         <Loader2 className="size-3.5 animate-spin" /> Comprobando tipo de seguimiento…
       </p>
       <PaymentsSection key={`payments-${orderId}`} orderId={orderId} />
+      <ScheduledMessagesSection key={`scheduled-${orderId}`} orderId={orderId} />
     </>
   );
 
@@ -70,6 +73,7 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
         No se pudo verificar la modalidad de seguimiento. Acciones logísticas bloqueadas.
       </p>
       <PaymentsSection key={`payments-${orderId}`} orderId={orderId} />
+      <ScheduledMessagesSection key={`scheduled-${orderId}`} orderId={orderId} />
     </>
   );
 
@@ -81,6 +85,7 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
         <ManualStatusQa orderId={orderId} />
       </section>
       <PaymentsSection key={`payments-${orderId}`} orderId={orderId} />
+      <ScheduledMessagesSection key={`scheduled-${orderId}`} orderId={orderId} />
     </>
   );
 
@@ -91,6 +96,7 @@ export function CarrierOrderSections({ orderId }: { orderId: string }) {
       <LogisticsPanel key={orderId} orderId={orderId} />
       <ShalomSection key={`shalom-${orderId}`} orderId={orderId} />
       <PaymentsSection key={`payments-${orderId}`} orderId={orderId} />
+      <ScheduledMessagesSection key={`scheduled-${orderId}`} orderId={orderId} />
     </>
   );
 }

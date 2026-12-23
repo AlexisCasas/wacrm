@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { schedulerAccountIds } from '@/lib/flows/execution-gates'
 import { dispatchAdminCloseFollowups } from '@/lib/orders/admin-close-followup'
+import { dispatchScheduledMessages } from '@/lib/orders/scheduled-messages/dispatcher'
 import { drainDueFlowInbound, resumeDueFlowWaits, serveDueDeferredDestinations } from '@/lib/flows/engine'
 
 /**
@@ -43,6 +44,9 @@ export async function GET(request: Request) {
 
   // Offers queued by an administrative closure that could not be sent at once. Never throws; one indexed read when idle.
   await dispatchAdminCloseFollowups()
+
+  // Follow-up messages a person scheduled from an order, and the cleanup of their audio. Never throws.
+  await dispatchScheduledMessages()
 
   let accountIds: string[]
   try {
