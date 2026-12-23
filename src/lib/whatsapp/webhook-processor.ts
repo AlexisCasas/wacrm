@@ -21,6 +21,7 @@ import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import { ledgerBegin, ledgerClaim, ledgerRun, ledgerSkipLegacy, type LedgerRun, type LedgerStep } from '@/lib/whatsapp/dispatch-ledger'
 import { captureAdAttribution } from '@/lib/whatsapp/ad-attribution'
+import { assignCampaignSeller } from '@/lib/meta-ads/campaign-seller'
 import { recordAdClick } from '@/lib/whatsapp/ad-click-history'
 import { captureMessagePricing } from '@/lib/whatsapp/message-pricing'
 import type { AdReferral } from '@/lib/whatsapp/ad-referral'
@@ -811,6 +812,8 @@ async function processMessage(
     await captureAdAttribution(supabaseAdmin(), { accountId, contactId: contactRecord.id, referral: message.referral })
     // Additive click history for Meta conversions (best effort, never throws).
     await recordAdClick(supabaseAdmin(), { accountId, contactId: contactRecord.id, referral: message.referral })
+    // Seller of the ad's campaign (best effort, never throws).
+    await assignCampaignSeller(supabaseAdmin(), { accountId, conversationId: conversation.id, referral: message.referral })
   }
 
   // Update conversation. The unread bump is done DB-side (migration 037's

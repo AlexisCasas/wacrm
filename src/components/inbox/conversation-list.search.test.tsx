@@ -35,6 +35,8 @@ const h = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({
     rpc: (name: string, args: { p_account: string; p_phones: string[]; p_after?: string | null; p_before?: string | null; p_limit: number }) => {
+      // Assignee roster: empty here, so no assignee filter or labels.
+      if (name === "inbox_assignees") return Promise.resolve({ data: [], error: null });
       // Logistics access probe of the Estado / Cobranza filters: this user does not work the logistics stage, so no filters and no chips.
       if (name === "order_logistics_access") return { abortSignal: () => Promise.resolve({ data: false, error: null }) };
       if (name === "search_contact_ids_by_phone") {
