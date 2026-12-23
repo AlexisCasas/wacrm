@@ -33,7 +33,11 @@ async function open(page, order) {
   await page.getByRole('button').filter({ hasText: order.customer }).first().click()
   await expect(bars(page)).toBeVisible({ timeout: 30_000 })
 }
-const shot = (page, name) => panel(page).screenshot({ path: `${SHOTS}/${name}.png` })
+// The panel scrolls, so the section is also captured on its own: nothing of it is left out of the evidence.
+async function shot(page, name) {
+  await panel(page).screenshot({ path: `${SHOTS}/${name}.png` })
+  if (await section(page).count()) await section(page).screenshot({ path: `${SHOTS}/${name}-seccion.png` })
+}
 const image = async (page, type, color) =>
   Buffer.from(await page.evaluate(([mime, fill]) => {
     const c = document.createElement('canvas')
@@ -45,7 +49,10 @@ const image = async (page, type, color) =>
   }, [type, color]), 'base64')
 async function upload(page, type, color) {
   const name = type === 'image/png' ? 'paquete.png' : 'paquete.jpg'
+  const saved = page.waitForResponse((r) => r.url().endsWith('/packaging-notice/photo') && r.request().method() === 'POST')
   await section(page).locator('input[type=file]').setInputFiles({ name, mimeType: type, buffer: await image(page, type, color) })
+  await saved
+  await expect(section(page).getByRole('button', { name: 'Reemplazar foto' })).toBeEnabled({ timeout: 30_000 })
   const photo = section(page).getByAltText('Foto del embalaje')
   await expect.poll(() => photo.evaluate((el) => el.naturalWidth).catch(() => 0), { timeout: 30_000 }).toBe(320)
 }
