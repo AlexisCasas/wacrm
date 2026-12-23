@@ -193,7 +193,7 @@ export async function getPackagingNotice(ctx: Ctx, admin: SupabaseClient, orderI
   const photo = photos.data as { id: string; storage_path: string; uploaded_by_name: string; created_at: string } | null
   if (refusal === 'feature_paused' && !photo && attempts.length === 0) return { ok: true, status: 200, body: { visible: false } }
 
-  let photoView: PackagingNoticeView['photo'] = null
+  let photoView: Extract<PackagingNoticeView, { visible: true }>['photo'] = null
   if (photo) {
     const { data: signed } = await admin.storage.from(ORDER_DOCS_BUCKET).createSignedUrl(photo.storage_path, SIGNED_URL_TTL_SECONDS)
     photoView = { url: signed?.signedUrl ?? null, uploaded_by_name: photo.uploaded_by_name, created_at: photo.created_at }

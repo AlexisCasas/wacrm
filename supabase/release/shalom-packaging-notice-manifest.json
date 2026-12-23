@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "shalom-packaging-notice-only",
+  "migrations": [
+    {
+      "version": "20270221000000",
+      "file": "20270221000000_shalom_packaging_notice.sql",
+      "sha256": "ce0e8325e3b91d395bde9442c32afa029d5272ba5afc95d2daf9373ad83366d6"
+    }
+  ]
+}

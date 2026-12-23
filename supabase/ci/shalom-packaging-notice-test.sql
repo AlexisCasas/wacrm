@@ -131,7 +131,7 @@ SELECT pg_temp.expect('an order of another account is not reachable', pg_temp.ph
 SELECT pg_temp.mkorder('olva_col', 'acc', (SELECT v FROM t) + interval '1 second', 'pending_review', 'Olva');
 SELECT pg_temp.expect('agency other than Shalom', pg_temp.refusal('olva_col'), 'not_shalom');
 SELECT pg_temp.mkorder('manual', 'acc', (SELECT v FROM t) + interval '1 second');
-INSERT INTO order_tracking_modes (account_id, order_id, tracking_mode, manual_agency_name) VALUES (pg_temp.uid('acc'), pg_temp.uid('manual'), 'manual', 'Olva');
+INSERT INTO order_tracking_modes (account_id, order_id, tracking_mode, manual_agency_name, configured_by) VALUES (pg_temp.uid('acc'), pg_temp.uid('manual'), 'manual', 'Olva', pg_temp.uid('sup'));
 SELECT pg_temp.expect('manual agency', pg_temp.refusal('manual'), 'not_shalom');
 SELECT pg_temp.mkorder('standard', 'acc', (SELECT v FROM t) + interval '1 second');
 UPDATE order_logistics_settings SET shalom_voucher_direct_from = NULL WHERE account_id = pg_temp.uid('acc');
@@ -215,7 +215,7 @@ UPDATE order_documents SET status = 'rejected' WHERE order_id = pg_temp.uid('r_v
 SELECT pg_temp.expect('voucher rejected meanwhile', pg_temp.mark('r_voucher', 'go-r_voucher'), 'voucher_required');
 INSERT INTO order_cancellations (account_id, order_id, reason, actor_user_id, actor_name) VALUES (pg_temp.uid('acc'), pg_temp.uid('r_cancel'), 'x', pg_temp.uid('sup'), 's');
 SELECT pg_temp.expect('cancelled meanwhile', pg_temp.mark('r_cancel', 'go-r_cancel'), 'order_cancelled');
-INSERT INTO order_tracking_modes (account_id, order_id, tracking_mode, manual_agency_name) VALUES (pg_temp.uid('acc'), pg_temp.uid('r_agency'), 'manual', 'Olva');
+INSERT INTO order_tracking_modes (account_id, order_id, tracking_mode, manual_agency_name, configured_by) VALUES (pg_temp.uid('acc'), pg_temp.uid('r_agency'), 'manual', 'Olva', pg_temp.uid('sup'));
 SELECT pg_temp.expect('agency changed meanwhile', pg_temp.mark('r_agency', 'go-r_agency'), 'not_shalom');
 
 -- 10. Pause and resume.
