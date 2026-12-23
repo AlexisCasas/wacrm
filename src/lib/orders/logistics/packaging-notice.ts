@@ -169,7 +169,7 @@ export async function getPackagingNotice(ctx: Ctx, admin: SupabaseClient, orderI
 
   const [photos, notices] = await Promise.all([
     admin.from('order_packaging_photos').select('id, storage_path, uploaded_by_name, created_at').eq('account_id', ctx.accountId).eq('order_id', orderId).eq('status', 'active').maybeSingle(),
-    admin.from('order_packaging_notices').select('id, attempt, status, error_code, message_row_id, resolution, actor_name, resolved_by_name, claimed_at, sending_at').eq('account_id', ctx.accountId).eq('order_id', orderId).order('attempt', { ascending: false }).limit(20),
+    admin.from('order_packaging_notices').select('id, attempt, status, error_code, message_row_id, wamid, resolution, actor_name, resolved_by_name, claimed_at, sending_at').eq('account_id', ctx.accountId).eq('order_id', orderId).order('attempt', { ascending: false }).limit(20),
   ])
   if (photos.error || notices.error) return fail(500, 'internal_error')
   const rows = (notices.data ?? []) as NoticeRow[]
@@ -180,10 +180,18 @@ export async function getPackagingNotice(ctx: Ctx, admin: SupabaseClient, orderI
     if (error) return fail(500, 'internal_error')
     for (const m of (data ?? []) as Array<{ id: string; status: string }>) statuses.set(m.id, m.status)
   }
+  // Failures Meta reported before the message was saved: the message still says `sent`.
+  const wamids = rows.map((r) => r.wamid).filter((id): id is string => Boolean(id))
+  const failedWamids = new Set<string>()
+  if (wamids.length > 0) {
+    const { data, error } = await admin.from('order_packaging_delivery_failures').select('wamid').eq('account_id', ctx.accountId).in('wamid', wamids)
+    if (error) return fail(500, 'internal_error')
+    for (const f of (data ?? []) as Array<{ wamid: string }>) failedWamids.add(f.wamid)
+  }
   const attempts: PackagingNoticeAttempt[] = rows.map((r) => ({
     id: r.id,
     attempt: r.attempt,
-    state: attemptState(r, r.message_row_id ? (statuses.get(r.message_row_id) ?? null) : null),
+    state: attemptState(r, r.wamid && failedWamids.has(r.wamid) ? 'failed' : r.message_row_id ? (statuses.get(r.message_row_id) ?? null) : null),
     error_code: r.error_code,
     actor_name: r.actor_name,
     resolved_by_name: r.resolved_by_name,

@@ -53,6 +53,7 @@ function fakeAdmin(rpc: Record<string, unknown> = {}) {
     order_confirmation_items: [],
     order_packaging_photos: null,
     order_packaging_notices: [],
+    order_packaging_delivery_failures: [],
     messages: [],
   }
   const upload = vi.fn(async () => ({ error: null }))
@@ -188,6 +189,14 @@ describe('what the screen shows', () => {
     f.rows.order_packaging_notices = [{ id: 'n1', attempt: 1, status: 'accepted', message_row_id: 'm1', resolution: null, actor_name: 'L', claimed_at: new Date().toISOString(), sending_at: null }]
     f.rows.messages = [{ id: 'm1', status: messageStatus }]
     expect(await getPackagingNotice(ctx, f.admin, ORDER)).toMatchObject({ body: { can_send: canSend, attempts: [{ state }] } })
+  })
+  it('a failure Meta reported before the message was saved is not shown as pending', async () => {
+    const f = fakeAdmin()
+    f.rows.order_packaging_notices = [{ id: 'n1', attempt: 1, status: 'accepted', message_row_id: 'm1', wamid: 'wamid.early', resolution: null, actor_name: 'L', claimed_at: new Date().toISOString(), sending_at: null }]
+    f.rows.messages = [{ id: 'm1', status: 'sent' }]
+    f.rows.order_packaging_delivery_failures = [{ wamid: 'wamid.early' }]
+    f.rows.order_packaging_photos = { id: 'p1', storage_path: 'x', uploaded_by_name: 'L', created_at: new Date().toISOString() }
+    expect(await getPackagingNotice(ctx, f.admin, ORDER)).toMatchObject({ body: { can_send: true, attempts: [{ state: 'not_delivered' }] } })
   })
   it('shows an interrupted send as uncertain', () => {
     const row = { status: 'sending', claimed_at: new Date(0).toISOString(), sending_at: new Date(0).toISOString() } as never

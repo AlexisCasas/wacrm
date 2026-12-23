@@ -101,6 +101,38 @@ ALTER TABLE public.order_packaging_notices ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.order_packaging_photos, public.order_packaging_notices FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.order_packaging_photos, public.order_packaging_notices TO service_role;
 
+-- Meta can report `failed` BEFORE the sent message is saved. The status update then matches no row and the webhook event is done, so the fact is
+-- kept here by wamid and reconciled whenever the attempt is read, in whatever order the two writes happened.
+CREATE TABLE IF NOT EXISTS public.order_packaging_delivery_failures (
+  account_id  UUID NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
+  wamid       TEXT NOT NULL CHECK (btrim(wamid) <> '' AND char_length(wamid) <= 300),
+  reported_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (account_id, wamid)
+);
+ALTER TABLE public.order_packaging_delivery_failures ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.order_packaging_delivery_failures FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON public.order_packaging_delivery_failures TO service_role;
+
+-- Called by the webhook for every `failed` status. Stores nothing for an account that never activated the feature.
+CREATE OR REPLACE FUNCTION public.record_packaging_delivery_failure(p_account UUID, p_wamid TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF p_wamid IS NULL OR btrim(p_wamid) = '' OR char_length(p_wamid) > 300
+     OR NOT EXISTS (SELECT 1 FROM public.order_logistics_settings s WHERE s.account_id = p_account AND s.packaging_notice_from IS NOT NULL) THEN
+    RETURN jsonb_build_object('ok', TRUE, 'stored', FALSE);
+  END IF;
+  INSERT INTO public.order_packaging_delivery_failures (account_id, wamid) VALUES (p_account, p_wamid) ON CONFLICT DO NOTHING;
+  RETURN jsonb_build_object('ok', TRUE, 'stored', TRUE);
+END;
+$$;
+ALTER FUNCTION public.record_packaging_delivery_failure(UUID, TEXT) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.record_packaging_delivery_failure(UUID, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.record_packaging_delivery_failure(UUID, TEXT) TO service_role;
+
 -- 3. Rules ---------------------------------------------------------------------------------------------------------------------------------------
 -- NULL = the order belongs to the feature (forward of the cut-off, Shalom, simplified flow). Independent of the pause switch, cancellation and voucher.
 CREATE OR REPLACE FUNCTION public.packaging_notice_scope(p_account UUID, p_order UUID)
@@ -189,10 +221,18 @@ BEGIN
   UPDATE public.order_packaging_notices SET status = 'uncertain', error_code = 'send_interrupted', finished_at = clock_timestamp()
    WHERE order_id = p_order AND account_id = p_account AND status = 'sending' AND sending_at < clock_timestamp() - interval '5 minutes';
   -- accepted by Meta and later reported as failed: it was not delivered, a new attempt is allowed. `sent` (pending) keeps blocking.
+  -- A failure that arrived before the message was saved: give the chat message the status the webhook could not apply.
+  UPDATE public.messages msg SET status = 'failed'
+    FROM public.order_packaging_notices x, public.order_packaging_delivery_failures f, public.conversations c
+   WHERE x.order_id = p_order AND x.account_id = p_account AND x.status = 'accepted'
+     AND f.account_id = p_account AND f.wamid = x.wamid
+     AND msg.id = x.message_row_id AND msg.message_id = x.wamid AND c.id = msg.conversation_id AND c.account_id = p_account
+     AND public.whatsapp_status_can_advance(msg.status, 'failed');
   UPDATE public.order_packaging_notices x SET status = 'undelivered', error_code = 'meta_delivery_failed'
    WHERE x.order_id = p_order AND x.account_id = p_account AND x.status = 'accepted'
-     AND EXISTS (SELECT 1 FROM public.messages m JOIN public.conversations c ON c.id = m.conversation_id
-                  WHERE m.id = x.message_row_id AND c.account_id = p_account AND m.status = 'failed');
+     AND (EXISTS (SELECT 1 FROM public.messages m JOIN public.conversations c ON c.id = m.conversation_id
+                   WHERE m.id = x.message_row_id AND c.account_id = p_account AND m.status = 'failed')
+          OR EXISTS (SELECT 1 FROM public.order_packaging_delivery_failures f WHERE f.account_id = p_account AND f.wamid = x.wamid));
   SELECT * INTO n FROM public.order_packaging_notices x
    WHERE x.order_id = p_order AND x.account_id = p_account AND x.status IN ('claimed', 'sending', 'uncertain', 'accepted');
   RETURN n;
@@ -347,6 +387,8 @@ BEGIN
      SET status = p_outcome, finished_at = clock_timestamp(), message_row_id = p_message_row_id, wamid = p_wamid,
          error_code = CASE WHEN p_outcome = 'accepted' THEN NULL ELSE p_error_code END
    WHERE id = p_notice;
+  -- Meta may already have reported this wamid as failed: settle it now.
+  IF p_outcome = 'accepted' THEN PERFORM public.packaging_notice_live(p_account, n.order_id); END IF;
   RETURN jsonb_build_object('ok', TRUE, 'changed', TRUE);
 END;
 $$;
