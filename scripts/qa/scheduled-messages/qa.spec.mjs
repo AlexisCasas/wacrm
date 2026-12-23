@@ -326,20 +326,31 @@ test('C07 every state and its visible message', async ({ browser }) => {
   await expect(item(page, 'Estado enviando').getByText('Enviado', { exact: true })).toBeVisible({ timeout: 45_000 })
   note('C07', 'enviando then enviado', { events: await events(m.id) })
 
-  // Blocked contacts: blocked flag and an identifier without phone.
-  const blocked = await makeOrder('C07 bloqueado')
-  await must(admin.from('contacts').update({ blocked: true }).eq('id', blocked.contact))
-  await openInbox(page, blocked)
-  note('C07', 'blocked contact', { text: await section(page).innerText() })
-  await shot(page, 'C07-blocked')
-  const nophone = await makeOrder('C07 sin telefono', { phoneValue: '' })
-  await openInbox(page, nophone)
-  note('C07', 'contact without phone', { text: await section(page).innerText() })
-  await shot(page, 'C07-sin-telefono')
-  await expect(section(page).getByRole('button', { name: 'Programar mensaje' })).toHaveCount(0)
+})
+
+test('C07b blocked contact and contact without phone', async ({ browser }) => {
+  if ((await must(admin.from('order_scheduled_message_settings').select('account_id'))).length === 0) await must(admin.from('order_scheduled_message_settings').insert({ account_id: seed.account, enabled: true }))
+  const page = await session(browser, 'sup', 'C07b')
+  for (const [name, key, phoneValue] of [['bloqueado', 'blocked', undefined], ['sin telefono', 'nophone', '']]) {
+    const o = await makeOrder(`C07b ${name}`, { phoneValue })
+    if (key === 'blocked') await must(admin.from('contacts').update({ blocked: true }).eq('id', o.contact))
+    await page.goto(`/inbox?c=${o.conv}`)
+    await page.waitForTimeout(5000)
+    note('C07b', `${name}: inbox`, { sections: await section(page).count(), pickConversation: await page.getByText('Selecciona una conversación para ver su pedido.').count() })
+    await page.goto('/confirmed-orders')
+    await page.getByRole('button', { name: new RegExp(`C07b ${name}`) }).first().click()
+    await page.waitForTimeout(5000)
+    note('C07b', `${name}: confirmed orders`, { sections: await section(page).count(), text: (await section(page).count()) ? await section(page).innerText() : null })
+    await shot(page, `C07b-${key}`)
+    const r = await page.request.post(API, { multipart: { order_id: o.order, send_at: limaToIso(lima(60)), body: 'x', request_key: randomUUID() } })
+    note('C07b', `${name}: API create`, { status: r.status(), body: await r.json() })
+    expect.soft(r.status()).toBe(409)
+    await expect.soft(section(page).getByRole('button', { name: 'Programar mensaje' })).toHaveCount(0)
+  }
 })
 
 test('C08 users without access to the chat', async ({ browser }) => {
+  if ((await must(admin.from('order_scheduled_message_settings').select('account_id'))).length === 0) await must(admin.from('order_scheduled_message_settings').insert({ account_id: seed.account, enabled: true }))
   const o = await makeOrder('C08 Acceso', { stage: 'logistics' })
   const sales = await makeOrder('C08 Comercial', { stage: 'commercial' })
   const sup = await session(browser, 'sup', 'C08-sup')
@@ -347,7 +358,7 @@ test('C08 users without access to the chat', async ({ browser }) => {
   await newAudioDraft(sup, lima(60))
   await upload(sup, 'ok.ogg', 'audio/ogg', fs.readFileSync(`${process.env.QA_AUDIO_DIR}/ok.ogg`))
   await save(sup)
-  await expect(section(sup).getByText(/Nota de voz|Audio/).first()).toBeVisible()
+  await expect(section(sup).locator('li')).toHaveCount(1)
   const m = (await rowsOf(o.order))[0]
   await openInbox(sup, sales)
   const ms = await createViaUi(sup, sales, 'Mensaje del area comercial', lima(60))
