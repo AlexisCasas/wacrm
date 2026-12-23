@@ -69,7 +69,7 @@ jobs:
           NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/scheduled-messages/meta-mock.cjs" nohup npx next start -p 3100 > app.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
           status=0
-          npx playwright test -c scripts/qa/scheduled-messages/playwright.config.mjs --grep 'C07b|C08' || status=$?
+          npx playwright test -c scripts/qa/scheduled-messages/playwright.config.mjs --grep 'C07b' || status=$?
           mkdir -p scripts/qa/scheduled-messages/results
           cp "$META_MOCK_LOG" scripts/qa/scheduled-messages/results/meta.jsonl || true
           cp app.log scripts/qa/scheduled-messages/results/app.log

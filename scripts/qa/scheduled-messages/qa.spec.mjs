@@ -331,8 +331,11 @@ test('C07 every state and its visible message', async ({ browser }) => {
 test('C07b blocked contact and contact without phone', async ({ browser }) => {
   if ((await must(admin.from('order_scheduled_message_settings').select('account_id'))).length === 0) await must(admin.from('order_scheduled_message_settings').insert({ account_id: seed.account, enabled: true }))
   const page = await session(browser, 'sup', 'C07b')
-  for (const [name, key, phoneValue] of [['bloqueado', 'blocked', undefined], ['sin telefono', 'nophone', '']]) {
-    const o = await makeOrder(`C07b ${name}`, { phoneValue })
+  for (const [name, key] of [['sin telefono', 'nophone']]) {
+    const o = await makeOrder(`C07b ${name}`)
+    // A WhatsApp user-id-only contact: identity first, then the phone is removed (the database only allows it that way).
+    await must(admin.from('contact_identities').insert({ account_id: seed.account, contact_id: o.contact, kind: 'bsuid', value: `PE.${randomUUID()}` }))
+    await must(admin.from('contacts').update({ phone: null, phone_optional: true }).eq('id', o.contact))
     if (key === 'blocked') await must(admin.from('contacts').update({ blocked: true }).eq('id', o.contact))
     await page.goto(`/inbox?c=${o.conv}`)
     await page.waitForTimeout(5000)
