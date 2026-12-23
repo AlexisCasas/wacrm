@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "campaign-seller-only",
+  "migrations": [
+    {
+      "version": "20270220000000",
+      "file": "20270220000000_campaign_seller_assignment.sql",
+      "sha256": "b1d3179c40550f961e1630265907d45762f76c897823cdf83a07ff245e9032df"
+    }
+  ]
+}
