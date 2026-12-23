@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ resume: vi.fn(), followups: vi.fn() }));
 vi.mock("@/lib/orders/admin-close-followup", () => ({ dispatchAdminCloseFollowups: mocks.followups }));
+vi.mock("@/lib/orders/scheduled-messages/dispatcher", () => ({ dispatchScheduledMessages: vi.fn() }));
 vi.mock("@/lib/flows/engine", () => ({ resumeDueFlowWaits: mocks.resume }));
 import { GET } from "./route";
 

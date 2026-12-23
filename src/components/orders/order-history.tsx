@@ -13,6 +13,7 @@ import {
   type OrderHistoryItem,
   type StatusTone,
 } from "@/lib/orders/history";
+import { ScheduledMessagesSection } from "@/components/orders/scheduled-messages/scheduled-messages-section";
 
 /** Fired by the confirmation dialog after an order is created, so the panel refreshes at once instead of waiting for the next poll. */
 export const ORDERS_CHANGED_EVENT = "wacrm:orders-changed";
@@ -188,7 +189,7 @@ function OrderDetail({ order, locale, onClose }: { order: OrderHistoryItem | nul
 
   return (
     <Dialog open={order !== null} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         {order && info && (
           <>
             <DialogHeader>
@@ -226,6 +227,7 @@ function OrderDetail({ order, locale, onClose }: { order: OrderHistoryItem | nul
                 </Button>
               </dd>
             </dl>
+            <ScheduledMessagesSection orderId={order.id} />
           </>
         )}
       </DialogContent>
