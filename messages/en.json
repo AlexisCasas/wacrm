@@ -2960,6 +2960,58 @@
       "finalized": "Completed"
     }
   },
+  "PackagingNotice": {
+    "title": "Packaging",
+    "hint": "Optional. Sends the customer only the photo of the parcel, with no text; it does not change the order status.",
+    "upload": "Upload photo",
+    "replace": "Replace photo",
+    "fileHint": "JPG or PNG, up to 5 MB.",
+    "photoAlt": "Packaging photo",
+    "uploadedBy": "Uploaded by {name} · {date}",
+    "send": "Send to customer",
+    "retry": "Retry send",
+    "uploadedToast": "Packaging photo saved.",
+    "acceptedToast": "Meta accepted the message. Delivery is not confirmed yet.",
+    "uncertainToast": "It is unknown whether the message left. Check the chat before resolving it.",
+    "chatNote": "Only the photo is sent, and it also appears in the chat history.",
+    "history": "Send attempts",
+    "attempt": "Attempt {n} · {name} · {date}",
+    "resolvedBy": "Resolved by {name}",
+    "refreshButton": "Refresh status",
+    "confirmedSent": "It arrived",
+    "confirmedNotSent": "It did not arrive",
+    "confirmSentAsk": "Did you check the chat and the message DID reach the customer? No other one can be sent.",
+    "confirmNotSentAsk": "Did you check the chat and the message did NOT arrive? It can be sent again.",
+    "uncertainBody": "It is never re-sent automatically. Check the customer's chat and choose what happened.",
+    "state": {
+      "sending": "Sending…",
+      "accepted": "Accepted · delivery pending",
+      "delivered": "Delivered",
+      "confirmed_by_person": "Confirmed by a person",
+      "failed": "Failed · not sent",
+      "not_delivered": "Failed · Meta did not deliver it",
+      "uncertain": "Uncertain"
+    },
+    "err": {
+      "voucher_required": "Upload the voucher (for review or validated) to enable packaging.",
+      "order_cancelled": "The order is cancelled.",
+      "feature_paused": "Packaging notices are paused.",
+      "window_closed": "The customer has not written in the last 24 hours, so WhatsApp does not allow sending the photo now. You can send it once they write again.",
+      "manychat_unsupported_type": "This account sends through ManyChat, which does not support images yet.",
+      "photo_required": "Upload the photo first.",
+      "photo_too_large": "The photo is larger than 5 MB.",
+      "unsupported_photo": "Use a valid JPG or PNG photo (colour, 8 bit).",
+      "already_sent": "The packaging of this order was already sent.",
+      "in_progress": "A send is already in progress.",
+      "uncertain": "There is an uncertain send to resolve.",
+      "attempt_closed": "That attempt is closed. Send again.",
+      "send_failed": "The message could not be sent. You can retry.",
+      "send_uncertain": "The result of the send is uncertain.",
+      "conversation_forbidden": "You have no access to this conversation.",
+      "dispatch_record_failed": "The message left but could not be recorded. It will turn uncertain; check the chat.",
+      "generic": "The action could not be completed."
+    }
+  },
   "OrderLogistics": {
     "voucherReplacement": {
         "title": "Shalom voucher correction",

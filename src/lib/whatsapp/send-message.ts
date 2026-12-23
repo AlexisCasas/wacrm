@@ -130,6 +130,16 @@ export interface SendMessageParams {
    * sends can keep manual_reply permissions while preserving unread state.
    */
   markConversationRead?: boolean;
+  /**
+   * An optional notice that must not count as "someone attended this chat": the unread counter, the «needs attention» note and the
+   * running flows stay as they were. The last message of the conversation is still updated. Never read from a request body.
+   */
+  preserveConversationState?: boolean;
+  /**
+   * What the chat history stores as the media of a Meta media message when `mediaUrl` is only a short-lived link for Meta to fetch.
+   * Set by server code only, never from a request body.
+   */
+  historyMediaUrl?: string;
 }
 
 export interface SendMessageResult {
@@ -310,7 +320,9 @@ export async function sendMessageToConversation(
     actor,
     logisticsNotice,
     senderId,
-    markConversationRead = origin === 'manual_reply',
+    preserveConversationState = false,
+    historyMediaUrl,
+    markConversationRead = origin === 'manual_reply' && !preserveConversationState,
   } = params;
 
   if (!conversationId) {
@@ -375,6 +387,7 @@ export async function sendMessageToConversation(
       senderId,
       origin,
       markConversationRead,
+      preserveConversationState,
     });
   }
 
@@ -655,7 +668,7 @@ export async function sendMessageToConversation(
     requireTemplateImageHeader &&
     templateRow?.header_type === 'image'
       ? templateImageHistoryUrl({ messageParams: templateMessageParams, accountId })
-      : mediaUrl || null;
+      : historyMediaUrl || mediaUrl || null;
 
   const { data: messageRecord, error: msgError } = await db
     .from('messages')
@@ -703,7 +716,7 @@ export async function sendMessageToConversation(
       // `ai_autoreply_disabled`: the human keeps ownership of the thread
       // until they explicitly hit "Resume AI" — this send alone must not
       // hand it back to the bot.
-      ai_handoff_summary: null,
+      ...(preserveConversationState ? {} : { ai_handoff_summary: null }),
       ...(origin === 'manual_reply' && markConversationRead ? { unread_count: 0 } : {}),
     })
     .eq('id', conversationId);
@@ -712,7 +725,9 @@ export async function sendMessageToConversation(
   // is the strongest "yield, human is here" signal. Best-effort.
   try {
     // Lane accounts keep the product follow-up and a payment reminder going («Detener …» buttons stop them).
-    const pauseErr = await pauseRunsForSellerMessage(supabaseAdmin(), accountId, contact.id);
+    const pauseErr = preserveConversationState
+      ? null
+      : await pauseRunsForSellerMessage(supabaseAdmin(), accountId, contact.id);
     if (pauseErr) {
       console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
     }
@@ -749,6 +764,7 @@ interface ManyChatSendArgs {
   senderId?: string | null;
   origin: SendOrigin;
   markConversationRead: boolean;
+  preserveConversationState: boolean;
 }
 
 async function sendViaManyChat(
@@ -756,7 +772,7 @@ async function sendViaManyChat(
   accountId: string,
   args: ManyChatSendArgs,
 ): Promise<SendMessageResult> {
-  const { conversationId, contactId, messageType, contentText, replyToMessageId, origin, markConversationRead } = args;
+  const { conversationId, contactId, messageType, contentText, replyToMessageId, origin, markConversationRead, preserveConversationState } = args;
 
   // No silent fallback to Meta for anything ManyChat can't carry yet —
   // a clear, typed rejection instead.
@@ -829,7 +845,7 @@ async function sendViaManyChat(
       updated_at: new Date().toISOString(),
       // See the matching comment on the Meta path above: clear the
       // "needs human attention" marker only, never re-enable the bot.
-      ai_handoff_summary: null,
+      ...(preserveConversationState ? {} : { ai_handoff_summary: null }),
       ...(origin === 'manual_reply' && markConversationRead ? { unread_count: 0 } : {}),
     })
     .eq('id', conversationId);
@@ -838,7 +854,9 @@ async function sendViaManyChat(
   // Meta path. Best-effort.
   try {
     // Lane accounts keep the product follow-up and a payment reminder going («Detener …» buttons stop them).
-    const pauseErr = await pauseRunsForSellerMessage(supabaseAdmin(), accountId, contactId);
+    const pauseErr = preserveConversationState
+      ? null
+      : await pauseRunsForSellerMessage(supabaseAdmin(), accountId, contactId);
     if (pauseErr) {
       console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
     }
