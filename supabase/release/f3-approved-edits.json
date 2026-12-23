@@ -164,8 +164,10 @@
   "src/lib/whatsapp/send-message.test.ts": [],
   "src/lib/whatsapp/send-message.ts": [
     "import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';",
+    "    markConversationRead = origin === 'manual_reply',",
     "    target = await resolveContactTarget(db, accountId, contact, { origin, actor });",
     "      media_url: mediaUrl || null,",
+    "      ai_handoff_summary: null,",
     "    const { error: pauseErr } = await supabaseAdmin()",
     "      .from('flow_runs')",
     "      .update({",
@@ -176,6 +178,8 @@
     "      .eq('account_id', accountId)",
     "      .eq('contact_id', contact.id)",
     "      .eq('status', 'active');",
+    "  const { conversationId, contactId, messageType, contentText, replyToMessageId, origin, markConversationRead } = args;",
+    "      ai_handoff_summary: null,",
     "    const { error: pauseErr } = await supabaseAdmin()",
     "      .from('flow_runs')",
     "      .update({",
@@ -938,5 +942,6 @@
   ],
   "src/app/api/meta-ads/cron/route.ts": [
     "    return NextResponse.json(await runMetaAdsSync(createSupabaseSyncStore(supabaseAdmin())))"
-  ]
+  ],
+  "src/components/orders/logistics/logistics-panel.tsx": []
 }
