@@ -595,6 +595,17 @@ jobs:
           path: shalom-h1-evidence
           if-no-files-found: ignore
 
+      - name: Prove the "Ofertar" / "Abandono" order age tags, their rollback and reapply
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/pickup-age-tags-test.sql 2>&1 | tee pickup-age-tags.log
+          grep -q 'PICKUP_AGE_TAGS_SQL: ALL PASS' pickup-age-tags.log
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/rollback/20270219000000_pickup_age_tags_rollback.sql
+          [ "$(psql "$url" -X -At -c "select count(*) from information_schema.columns where table_schema='public' and table_name='tags' and column_name='system_key'")" = "0" ]
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270219000000_pickup_age_tags.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/pickup-age-tags-test.sql
+
       - name: Prove the H1 rollback script applies and the migration can be applied again
         run: |
           set -euo pipefail

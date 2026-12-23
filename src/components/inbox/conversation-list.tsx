@@ -57,6 +57,7 @@ import { LOGISTICS_CHANGED_EVENT } from "@/components/orders/logistics/api";
 import { SHIPMENT_CHANGED_EVENT } from "@/components/orders/shalom/api";
 import { PAYMENTS_CHANGED_EVENT } from "@/components/orders/payments/api";
 import { isPaymentPendingActive } from "@/lib/inbox/payment-pending";
+import { isSystemTag } from "@/lib/tags/system";
 
 interface ConversationListProps {
   accountId: string | null;
@@ -249,7 +250,12 @@ export function ConversationList({
   const requestedPaymentIdsRef = useRef<ReadonlySet<string> | null>(null);
   const [paymentListVersion, setPaymentListVersion] = useState(0);
   // A previous result is only safe to display on failure of the identical server query.
-  const queryKey = JSON.stringify([accountId, appliedSearch, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion]);
+  // "Ofertar" / "Abandono" can sit on chats far older than the first page: ask for their chats instead of filtering what happens to be loaded.
+  const systemTagKey = searchMode === "conversations" && !appliedSearch.trim()
+    ? selectedTagIds.filter((id) => tags.some((tag) => tag.id === id && isSystemTag(tag))).sort().join(",")
+    : "";
+  const hasOrdinaryTag = selectedTagIds.some((id) => !tags.some((tag) => tag.id === id && isSystemTag(tag)));
+  const queryKey = JSON.stringify([accountId, appliedSearch, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion, systemTagKey, systemTagKey !== "" && hasOrdinaryTag]);
   // Only a marker for a chat we never asked for needs a new load; removed / expired ones are simply filtered out.
   useEffect(() => {
     const requested = requestedPaymentIdsRef.current;
@@ -416,6 +422,32 @@ export function ConversationList({
         // Estado / Cobranza without a search: the matching set (at most one chat per confirmed order) is read completely, not just the first page.
         try {
           data = await fetchAll(baseQuery());
+        } catch (filterError) {
+          error = toQueryError(filterError);
+        }
+      } else if (!term && systemTagKey) {
+        try {
+          const contactIds = new Set<string>();
+          for (let from = 0; ; from += 1000) {
+            ensureActive();
+            const page = await supabase.from("contact_tags").select("contact_id").in("tag_id", systemTagKey.split(","))
+              .order("contact_id").range(from, from + 999).abortSignal(controller.signal);
+            if (page.error) throw page.error;
+            for (const row of (page.data ?? []) as Array<{ contact_id: string }>) contactIds.add(row.contact_id);
+            if ((page.data?.length ?? 0) < 1000) break;
+          }
+          const unique = new Map<string, InboxRows[number]>();
+          // An ordinary tag selected next to it keeps behaving as before: it filters the first page of the Inbox.
+          if (hasOrdinaryTag) {
+            const first = await baseQuery();
+            if (first.error) throw first.error;
+            for (const row of (first.data ?? []) as InboxRows) unique.set(row.id, row);
+          }
+          const ids = Array.from(contactIds);
+          for (let i = 0; i < ids.length; i += PAYMENT_PENDING_ID_CHUNK) {
+            for (const row of await fetchAll(baseQuery().in("contact_id", ids.slice(i, i + PAYMENT_PENDING_ID_CHUNK)))) unique.set(row.id, row);
+          }
+          data = Array.from(unique.values()).sort((a, b) => (b.last_message_at ?? "").localeCompare(a.last_message_at ?? ""));
         } catch (filterError) {
           error = toQueryError(filterError);
         }
@@ -598,7 +630,7 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion, queryKey]);
+  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion, systemTagKey, hasOrdinaryTag, queryKey]);
 
   // Does this user work the logistics stage? Decided by the database (order_logistics_access); anyone else never sees the filters or the chips.
   useEffect(() => {

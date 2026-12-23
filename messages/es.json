@@ -2168,6 +2168,7 @@
     "tagsAndFields": {
       "title": "Campos y etiquetas",
       "description": "Dos formas de organizar contactos: etiquetas con color para agrupar rápido, y campos personalizados para datos estructurados.",
+      "systemTag": "Etiqueta del sistema: WACRM la pone y la quita",
       "tagsTitle": "Etiquetas",
       "tagsDesc": "Etiquetas con color para agrupar y filtrar contactos.",
       "fieldsTitle": "Campos personalizados",
@@ -2913,8 +2914,11 @@
       "dead": "Reintentos agotados",
       "unknown": "Estado desconocido"
     },
+    "offerFilter": "Ofertar",
+    "offerFilterHint": "Mostrar solo pedidos para ofertar (20 a 29 días desde la llegada a destino)",
     "abandonedFilter": "En abandono",
     "abandonedFilterHint": "Mostrar solo pedidos en abandono (20+ días en destino)",
+    "abandonedSinceDay30Hint": "Mostrar solo pedidos en abandono (30+ días en destino)",
     "financialFilter": "Filtrar por cobranza",
     "financialAll": "Todos",
     "financial": {

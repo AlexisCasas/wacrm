@@ -139,6 +139,8 @@ export interface Tag {
   name: string;
   color: string;
   created_at: string;
+  /** Set on tags WACRM manages by itself ("Ofertar" / "Abandono"). */
+  system_key?: 'pickup_offer' | 'pickup_abandon' | null;
 }
 
 export interface ContactTag {

@@ -182,7 +182,9 @@ export function ConfirmedOrdersWorkspace() {
   // PR-05B filter "En abandono": the ids come from /api/orders/shalom/abandoned (Logística / Supervisor only; anyone else never sees the chip). The server
   // list is untouched: the chip narrows the loaded orders and keeps loading pages until every abandoned order is found or the list ends.
   const [abandonedIds, setAbandonedIds] = useState<string[] | null>(null);
-  const [abandonedOnly, setAbandonedOnly] = useState(false);
+  const [ageFilter, setAgeFilter] = useState<"abandoned" | "offer" | null>(null);
+  // "Ofertar" (day 20-29): same mechanics as "En abandono"; the chip only shows while there is something in it.
+  const [offerIds, setOfferIds] = useState<string[] | null>(null);
   // Cobranza is filtered server-side from order_financials so keyset
   // pagination remains correct even when matches are on later pages.
   const [financialFilter, setFinancialFilter] = useState<FinancialFilter>(ALL);
@@ -222,8 +224,23 @@ export function ConfirmedOrdersWorkspace() {
         if (alive) setAbandonedIds(null);
       }
     };
+    const loadOffer = async () => {
+      try {
+        const res = await fetch("/api/orders/shalom/offer", { cache: "no-store" });
+        if (!alive) return;
+        if (!res.ok) return setOfferIds(null);
+        const body = (await res.json().catch(() => null)) as { order_ids?: string[] } | null;
+        setOfferIds(Array.isArray(body?.order_ids) ? body.order_ids : null);
+      } catch {
+        if (alive) setOfferIds(null);
+      }
+    };
     void loadAbandoned();
-    const onChange = () => void loadAbandoned();
+    void loadOffer();
+    const onChange = () => {
+      void loadAbandoned();
+      void loadOffer();
+    };
     window.addEventListener(SHIPMENT_CHANGED_EVENT, onChange);
     return () => {
       alive = false;
@@ -367,8 +384,8 @@ export function ConfirmedOrdersWorkspace() {
     setState("ready");
   }, [fetchPage]);
 
-  const toggleAbandoned = () => {
-    const on = !abandonedOnly;
+  const toggleAgeFilter = (which: "abandoned" | "offer") => {
+    const on = ageFilter !== which;
     // Abandoned orders are not "confirmed": the default view would hide all of them. A state the user chose is left alone.
     // When the view changes, drop the old page cursor at once: the "keep paging" effect must not continue the previous view's pages.
     const switchView = (next: typeof ALL | OrderUiStatus) => {
@@ -383,7 +400,7 @@ export function ConfirmedOrdersWorkspace() {
       stateBeforeAbandoned.current = false;
       if (stateFilter === ALL) switchView(DEFAULT_STATE);
     }
-    setAbandonedOnly(on);
+    setAgeFilter(on ? which : null);
   };
 
   const open = (order: ConfirmedOrder, trigger: HTMLElement | null) => {
@@ -438,7 +455,8 @@ export function ConfirmedOrdersWorkspace() {
   };
 
   const listed = removedIds.size > 0 ? orders.filter((o) => !removedIds.has(o.id)) : orders;
-  const shown = abandonedOnly && abandonedIds ? listed.filter((o) => abandonedIds.includes(o.id)) : listed;
+  const ageIds = ageFilter === "offer" ? offerIds : ageFilter === "abandoned" ? abandonedIds : null;
+  const shown = ageIds ? listed.filter((o) => ageIds.includes(o.id)) : listed;
   // The drawer always shows the order the operator is looking at: the selected order as it is in the CURRENT list. When a search / filter /
   // reload takes it out of the list the selection is dropped, so the drawer (and the voucher upload inside it) can never keep another order's data.
   const current = selected ? shown.find((o) => o.id === selected.id) ?? (detached?.id === selected.id ? detached : null) : null;
@@ -447,11 +465,11 @@ export function ConfirmedOrdersWorkspace() {
   }, [selected, state, current]);
   // keep paging while the chip is on and an abandoned order is still not in the loaded list
   useEffect(() => {
-    if (!abandonedOnly || !abandonedIds || state !== "ready" || !cursor || loadingMore) return;
+    if (!ageIds || state !== "ready" || !cursor || loadingMore) return;
     const loaded = new Set(orders.map((o) => o.id));
-    if (abandonedIds.some((id) => !loaded.has(id))) void loadMore();
+    if (ageIds.some((id) => !loaded.has(id))) void loadMore();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [abandonedOnly, abandonedIds, orders, cursor, state, loadingMore]);
+  }, [ageFilter, abandonedIds, offerIds, orders, cursor, state, loadingMore]);
 
   useEffect(() => {
     const onPaymentsChanged = () => {
@@ -469,9 +487,9 @@ export function ConfirmedOrdersWorkspace() {
     };
   }, [financialFilter, refreshInPlace]);
 
-  const filtering = financialFilter !== ALL || stateFilter !== DEFAULT_STATE || search !== "" || searchInput !== "" || abandonedOnly;
+  const filtering = financialFilter !== ALL || stateFilter !== DEFAULT_STATE || search !== "" || searchInput !== "" || ageFilter !== null;
   const clearFilters = () => {
-    setAbandonedOnly(false);
+    setAgeFilter(null);
     setFinancialFilter(ALL);
     stateBeforeAbandoned.current = false;
     setStateFilter(DEFAULT_STATE);
@@ -527,14 +545,27 @@ export function ConfirmedOrdersWorkspace() {
             />
           </div>
           <NonPickupTrayLink />
+          {offerIds !== null && (offerIds.length > 0 || ageFilter === "offer") ? (
+            <Button
+              type="button"
+              variant={ageFilter === "offer" ? "default" : "outline"}
+              size="sm"
+              aria-pressed={ageFilter === "offer"}
+              title={t("offerFilterHint")}
+              onClick={() => toggleAgeFilter("offer")}
+              className="h-10"
+            >
+              {t("offerFilter")} ({offerIds.length})
+            </Button>
+          ) : null}
           {abandonedIds !== null ? (
             <Button
               type="button"
-              variant={abandonedOnly ? "default" : "outline"}
+              variant={ageFilter === "abandoned" ? "default" : "outline"}
               size="sm"
-              aria-pressed={abandonedOnly}
-              title={t("abandonedFilterHint")}
-              onClick={toggleAbandoned}
+              aria-pressed={ageFilter === "abandoned"}
+              title={t("abandonedSinceDay30Hint")}
+              onClick={() => toggleAgeFilter("abandoned")}
               className="h-10"
             >
               {t("abandonedFilter")} ({abandonedIds.length})
@@ -595,7 +626,7 @@ export function ConfirmedOrdersWorkspace() {
         </Card>
       )}
 
-      {state === "ready" && shown.length === 0 && !(abandonedOnly && cursor) && <Notice text={filtering ? t("emptyFiltered") : t("empty")} />}
+      {state === "ready" && shown.length === 0 && !(ageFilter && cursor) && <Notice text={filtering ? t("emptyFiltered") : t("empty")} />}
 
       {state === "ready" && shown.length > 0 && (
         <Card className="gap-0 overflow-hidden rounded-xl py-0">

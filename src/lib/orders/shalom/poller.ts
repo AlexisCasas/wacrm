@@ -156,6 +156,8 @@ export interface TickSummary {
   alertsNotified: number
   /** PR-05A/B: pickup condition + customer message (counters only). */
   pickup: { alerted: number; messagesDue: number; abandoned: number }
+  /** "Ofertar" / "Abandono" contact tags placed and retired on this tick. */
+  ageTags: { applied: number; removed: number }
   messages: MessageTickResult
   purgedPolls: number
   errors: number
@@ -262,7 +264,7 @@ async function protectedPolls(admin: SupabaseClient, deps: PollDeps, summary: Ti
 
 class SkipQueries extends Error {}
 
-export const emptyTick = (enabled: boolean): TickSummary => ({ enabled, claimed: 0, applied: 0, ignored: 0, byOutcome: {}, paused: null, alertsCreated: 0, alertsNotified: 0, pickup: { alerted: 0, messagesDue: 0, abandoned: 0 }, messages: emptyMessageTick(), purgedPolls: 0, errors: 0, durationMs: 0 })
+export const emptyTick = (enabled: boolean): TickSummary => ({ enabled, claimed: 0, applied: 0, ignored: 0, byOutcome: {}, paused: null, alertsCreated: 0, alertsNotified: 0, pickup: { alerted: 0, messagesDue: 0, abandoned: 0 }, ageTags: { applied: 0, removed: 0 }, messages: emptyMessageTick(), purgedPolls: 0, errors: 0, durationMs: 0 })
 
 /**
  * One cron tick: claim a batch (FOR UPDATE SKIP LOCKED) → query sequentially → apply each answer; a 429 or a credentials failure PAUSES the rest of the
@@ -343,7 +345,7 @@ export async function runShalomTick(admin: SupabaseClient, deps: PollDeps): Prom
     console.error('[shalom] pickup day-15 evaluation failed:', e instanceof Error ? e.message : 'unknown')
   }
 
-  // ... day 20 -> "En abandono" (WACRM operational condition; independent of the WhatsApp switch, of the alert and of every external call) ...
+  // ... day 30 -> "En abandono" (WACRM operational condition; independent of the WhatsApp switch, of the alert and of every external call) ...
   try {
     const { data, error } = await admin.rpc('evaluate_pickup_abandonment', { p_now: clock(deps).toISOString(), p_days: deps.cfg.abandonDays })
     if (error) throw new Error(error.code ?? 'rpc')
@@ -353,13 +355,24 @@ export async function runShalomTick(admin: SupabaseClient, deps: PollDeps): Prom
     console.error('[shalom] pickup abandonment evaluation failed:', e instanceof Error ? e.message : 'unknown')
   }
 
+  // ... the "Ofertar" (day 20) / "Abandono" (day 30) contact tags. Off unless the account switches them on; no message, no external call ...
+  try {
+    const { data, error } = await admin.rpc('reconcile_all_pickup_age_tags', { p_now: clock(deps).toISOString() })
+    if (error) throw new Error(error.code ?? 'rpc')
+    const out = (data ?? {}) as { applied?: number; removed?: number }
+    summary.ageTags = { applied: out.applied ?? 0, removed: out.removed ?? 0 }
+  } catch (e) {
+    summary.errors += 1
+    console.error('[shalom] pickup age tags failed:', e instanceof Error ? e.message : 'unknown')
+  }
+
   // ... and the customer message itself: an external action (WhatsApp), so it also honours the global kill switch; a failure here never touches the tracking.
   if (!deps.skipQueries && process.env.SHALOM_CUSTOMER_MESSAGES_ENABLED === 'true') {
     summary.messages = await processCustomerMessages(admin, { cfg: deps.cfg, now: deps.now, sendMessage: deps.sendMessage })
     summary.errors += summary.messages.errors
   }
   summary.durationMs = Date.now() - t0
-  console.info('[shalom] tick', JSON.stringify({ claimed: summary.claimed, applied: summary.applied, ignored: summary.ignored, byOutcome: summary.byOutcome, paused: summary.paused, circuitDenial: summary.circuitDenial, circuitMode: summary.circuitMode, alerts: summary.alertsCreated, pickup: summary.pickup, messages: summary.messages, errors: summary.errors, ms: summary.durationMs }))
+  console.info('[shalom] tick', JSON.stringify({ claimed: summary.claimed, applied: summary.applied, ignored: summary.ignored, byOutcome: summary.byOutcome, paused: summary.paused, circuitDenial: summary.circuitDenial, circuitMode: summary.circuitMode, alerts: summary.alertsCreated, pickup: summary.pickup, ageTags: summary.ageTags, messages: summary.messages, errors: summary.errors, ms: summary.durationMs }))
   return summary
 }
 

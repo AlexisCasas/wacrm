@@ -47,6 +47,7 @@ import {
 import { useTranslations } from 'next-intl';
 import { manualNameChange } from '@/lib/contacts/name-lock';
 import { useIntlLocaleTag } from '@/lib/date-locale';
+import { isSystemTag } from "@/lib/tags/system";
 
 interface ContactDetailViewProps {
   open: boolean;
@@ -578,7 +579,7 @@ export function ContactDetailView({
                           <button
                             key={tag.id}
                             onClick={() => toggleTag(tag.id)}
-                            disabled={savingTags}
+                            disabled={savingTags || isSystemTag(tag)}
                             className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium transition-all cursor-pointer ${
                               selected
                                 ? 'ring-2 ring-primary ring-offset-1 ring-offset-border'

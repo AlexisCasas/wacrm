@@ -27,6 +27,7 @@ import { Badge } from '@/components/ui/badge';
 import { Loader2, AlertTriangle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { manualNameChange } from '@/lib/contacts/name-lock';
+import { isSystemTag } from "@/lib/tags/system";
 
 interface ContactFormProps {
   open: boolean;
@@ -351,6 +352,7 @@ export function ContactForm({
                       key={tag.id}
                       type="button"
                       onClick={() => toggleTag(tag.id)}
+                      disabled={isSystemTag(tag)}
                       className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors cursor-pointer ${
                         selected
                           ? 'ring-2 ring-primary ring-offset-1 ring-offset-border'

@@ -200,6 +200,26 @@ describe('ConfirmedOrdersWorkspace: list', () => {
     expect(chip.getAttribute('aria-pressed')).toBe('false')
   })
 
+  it('the "Ofertar" chip appears only while there are orders to offer, and replaces the "En abandono" filter when picked', async () => {
+    const first = order()
+    const second = order({ id: 'o-offer', customer_name: 'Cliente Ofertar' })
+    const f = vi.fn(async (url: string) =>
+      String(url).includes('/api/orders/payments/') ? new Response('{}', { status: 403 })
+        : String(url).includes('/api/orders/shalom/offer') ? new Response(JSON.stringify({ order_ids: [second.id] }))
+          : String(url).includes('/api/orders/shalom/abandoned') ? new Response(JSON.stringify({ order_ids: [] }))
+            : new Response(JSON.stringify({ orders: [first, second], next_cursor: null })))
+    vi.stubGlobal('fetch', f)
+    render(<ConfirmedOrdersWorkspace />)
+    const offer = await screen.findByRole('button', { name: /offerFilter/ })
+    const abandoned = await screen.findByRole('button', { name: /abandonedFilter/ })
+    fireEvent.click(abandoned)
+    fireEvent.click(offer)
+    await waitFor(() => expect(offer.getAttribute('aria-pressed')).toBe('true'))
+    expect(abandoned.getAttribute('aria-pressed')).toBe('false')
+    await waitFor(() => expect(screen.queryByText(first.customer_name)).toBeNull())
+    expect(screen.getAllByText('Cliente Ofertar').length).toBeGreaterThan(0)
+  })
+
   it('PR-05B: without access to the abandoned list (Commercial, flag OFF…) there is NO chip and the list is untouched', async () => {
     const f = vi.fn(async (url: string) => (String(url).includes('/api/orders/shalom/abandoned') ? new Response('{}', { status: 403 }) : new Response(JSON.stringify({ orders: [order()], next_cursor: null }))))
     vi.stubGlobal('fetch', f)

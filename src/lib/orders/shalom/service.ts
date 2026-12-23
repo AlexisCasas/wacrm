@@ -323,6 +323,15 @@ export async function getShipmentSummary(ctx: LogisticsCaller, ids: string[]): P
 
 export const MAX_ABANDONED_IDS = 500
 
+/** The orders currently tagged "Ofertar" (day 20-29 En destino) in this account. Read with the caller's own client (RLS). */
+export async function listOfferOrders(ctx: LogisticsCaller): Promise<ServiceResult<{ order_ids: string[] }>> {
+  const denied = await denyUnlessShipments(ctx)
+  if (denied) return denied
+  const { data, error } = await ctx.supabase.from('order_pickup_age_tags').select('order_id').eq('account_id', ctx.accountId).eq('system_key', 'pickup_offer').is('removed_at', null).order('applied_at', { ascending: false }).limit(MAX_ABANDONED_IDS)
+  if (error) return fail(500, 'internal_error')
+  return { ok: true, status: 200, body: { order_ids: ((data ?? []) as Array<{ order_id: string }>).map((r) => r.order_id) } }
+}
+
 /** The orders CURRENTLY "En abandono" in this account (the list filter). Read with the caller's own client (RLS). */
 export async function listAbandonedOrders(ctx: LogisticsCaller): Promise<ServiceResult<{ order_ids: string[] }>> {
   const denied = await denyUnlessShipments(ctx)
