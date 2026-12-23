@@ -58,6 +58,31 @@ describe('ScheduledMessagesSection', () => {
     expect(screen.queryByText('Programar mensaje')).toBeNull()
   })
 
+  it('plays the chosen audio before saving and drops the size error once a valid file is chosen', async () => {
+    const revoke = vi.fn()
+    let created = 0
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: () => `blob:qa/${++created}`, revokeObjectURL: revoke }))
+    stub(payload({ messages: [] }))
+    const view = mount()
+    fireEvent.click(await screen.findByText('Programar mensaje'))
+    fireEvent.click(screen.getByLabelText('Audio'))
+    const choose = (file: File) => fireEvent.change(screen.getByLabelText('Archivo de audio'), { target: { files: [file] } })
+    const big = new File(['x'], 'grande.mp3')
+    Object.defineProperty(big, 'size', { value: 8 * 1024 * 1024 + 1 })
+    choose(big)
+    expect(screen.getByText('El audio supera los 8 MB.')).toBeTruthy()
+    expect(screen.queryByLabelText('Escuchar antes de guardar')).toBeNull()
+
+    choose(new File(['a'], 'uno.mp3'))
+    expect(screen.queryByText('El audio supera los 8 MB.')).toBeNull()
+    expect(screen.getByLabelText('Escuchar antes de guardar').getAttribute('src')).toBe('blob:qa/1')
+    choose(new File(['b'], 'dos.mp3'))
+    expect(screen.getByLabelText('Escuchar antes de guardar').getAttribute('src')).toBe('blob:qa/2')
+    expect(revoke).toHaveBeenCalledWith('blob:qa/1')
+    view.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:qa/2')
+  })
+
   it.each([[{ error: 'forbidden' }, 403], [payload({ enabled: false, messages: [] }), 200], [{}, 200]])('shows nothing without access or while off', async (body, status) => {
     const fetchMock = stub(body, status)
     const { container } = mount()
