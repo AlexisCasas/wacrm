@@ -14,8 +14,8 @@
 -- Support:   SELECT order_id, status, reason, attempts, updated_at FROM order_admin_close_followups WHERE status <> 'sent';
 -- ROLLBACK:  supabase/release/admin-close-followup-rollback.sql
 -- ============================================================
-begin;
-set local lock_timeout = '5s';
+-- Apply in one transaction (psql -1).
+set lock_timeout = '5s';
 
 create table if not exists public.order_admin_close_followup_settings (
   account_id uuid primary key references public.accounts(id) on delete cascade,
@@ -194,5 +194,4 @@ alter function public.claim_admin_close_followups(uuid, boolean, integer) owner 
 revoke all on function public.resume_contact_after_admin_close(uuid, uuid, uuid, uuid), public.order_admin_closure_queue_followup(),
   public.claim_admin_close_followups(uuid, boolean, integer) from public, anon, authenticated, service_role;
 grant execute on function public.claim_admin_close_followups(uuid, boolean, integer) to service_role;
-
-commit;
+reset lock_timeout;

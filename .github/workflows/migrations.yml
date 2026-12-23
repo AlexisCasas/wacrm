@@ -592,11 +592,13 @@ jobs:
         run: |
           set -euo pipefail
           DB="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          # an earlier rollback step left the confirmation functions expecting a column it dropped
+          psql "$DB" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270218000000_flow_reminder_after_confirm.sql
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/admin-close-followup-test.sql 2>&1 | tee /tmp/close-followup.log
           grep -q 'CLOSE_FOLLOWUP_SQL: ALL PASS' /tmp/close-followup.log
           bash supabase/ci/admin-close-followup-concurrency.sh "$DB"
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/release/admin-close-followup-rollback.sql
-          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270222000000_admin_close_followup.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270222000000_admin_close_followup.sql
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/admin-close-followup-test.sql
 
       - name: Race validations, cancellation and reconciliation runs; reconciliation dry run and apply on synthetic data
