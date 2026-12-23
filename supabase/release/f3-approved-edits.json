@@ -166,6 +166,7 @@
     "import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';",
     "    markConversationRead = origin === 'manual_reply',",
     "    target = await resolveContactTarget(db, accountId, contact, { origin, actor });",
+    "    throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);",
     "      media_url: mediaUrl || null,",
     "      ai_handoff_summary: null,",
     "    const { error: pauseErr } = await supabaseAdmin()",
@@ -948,5 +949,9 @@
   "src/app/api/flows/waits/cron/global.test.ts": [],
   "src/app/api/flows/waits/cron/route.test.ts": [
     "const mocks = vi.hoisted(() => ({ resume: vi.fn() }));"
+  ],
+  "src/components/orders/logistics/carrier-order-sections.tsx": [],
+  "src/components/orders/order-history.tsx": [
+    "      <DialogContent className=\"sm:max-w-md\">"
   ]
 }
