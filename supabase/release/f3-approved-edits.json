@@ -60,6 +60,7 @@
   ],
   "src/components/layout/header.tsx": [],
   "src/components/layout/sidebar.tsx": [
+    "  const baseNavItems = canSeeAdsResults ? [...navItems, adsResultsNavItem] : navItems;",
     "  const visibleNavItems = confirmedOrdersAllowed === true ? [...withAudio, confirmedOrdersNavItem] : withAudio;"
   ],
   "src/components/orders/confirmed-orders-workspace.test.tsx": [
@@ -149,7 +150,11 @@
     "    if (!contactId) return;",
     "                            disabled={savingTags}"
   ],
-  "src/components/inbox/message-thread.tsx": [],
+  "src/components/inbox/message-thread.tsx": [
+    "  const { user } = useAuth();",
+    "              {profiles.length === 0 ? (",
+    "                profiles.map((p) => {"
+  ],
   "src/components/inbox/template-picker.tsx": [
     "import { useEffect, useMemo, useState } from \"react\";",
     "  return { bodyVars, headerVarCount, urlButtonSlots };",
@@ -579,6 +584,7 @@
     "  // Confirmed-order DNI access currently belongs to logistics / supervisor only.",
     "  const canSearchConfirmedDni = operationalRole === \"logistics\" || operationalRole === \"supervisor\";",
     "  const [chips, setChips] = useState<ReadonlyMap<string, OrderChip>>(new Map());",
+    "          : supabase.from(\"conversations\");",
     "        // Never scan all messages for an 8-digit identifier, or query on every keystroke.",
     "        if (!canSearchConfirmedDni || !/^\\d{8}$/.test(submittedDni)) {",
     "              orders_found: number; truncated: boolean;",
@@ -590,6 +596,7 @@
     "                : (filterError as { message?: string })?.message ?? \"Failed to load conversations\",",
     "          };",
     "                baseQuery().or(plan.contactOrFilter, {",
+    "      setServerMatchedIds(serverFilters ? new Set((data ?? []).map((row) => row.id)) : new Set());",
     "      // Clear old chips and re-read the loaded IDs in one batch (without polling).",
     "      setChips((prev) => (prev.size === 0 ? prev : new Map()));",
     "  }, [accountId, resyncToken, appliedSearch, retryToken, filtersActive, stateFilter, financialFilter, searchMode, submittedDni, canSearchConfirmedDni, paymentListMode, paymentListVersion]);",
@@ -611,6 +618,8 @@
     "      controller.abort();",
     "    };",
     "  }, [accountId, orderFiltersEnabled, conversations, orderStateVersion]);",
+    "  }, [conversations, filter, appliedSearch, searchMode, selectedTagIds, selectedCompany, orderOnlyIds, filtersActive, chips, serverMatchedIds, stateFilter, financialFilter, canViewPaymentPending, activePaymentIds]);",
+    "    selectedTagIds.length > 0 || selectedCompany !== null || filtersActive;",
     "                  DNI de pedido",
     "          <form className=\"flex gap-2\" onSubmit={(event) => { event.preventDefault(); setSubmittedDni(dniInput); }}>",
     "              maxLength={8}",
@@ -621,7 +630,8 @@
     "            {dniOrdersFound === 0 ? \"No se encontraron pedidos confirmados.\" :",
     "              filtered.length === 0 ? \"Pedido encontrado sin conversación accesible.\" :",
     "              `${filtered.length} conversación(es) vinculada(s)${dniTruncated ? \" (más pedidos disponibles)\" : \"\"}.`}",
-    "        ) : loadError || paymentListError ? ("
+    "        ) : loadError || paymentListError ? (",
+    "        {(paymentPending || orderChip || visibleTags.length > 0) && ("
   ],
   "src/components/inbox/logistics-order-editor.test.tsx": [
     "    fireEvent.change(screen.getByText('DNI').parentElement!.querySelector('input')!, { target: { value: '00000000' } })",
@@ -813,7 +823,8 @@
     "                        Promise.resolve({",
     "                          count: h.state.priorCustomerMsgCount,",
     "                          error: null,",
-    "                        }),"
+    "                        }),",
+    "      if (!name.startsWith('inbound_dispatch_')) h.state.rpcCalls.push({ name, args })"
   ],
   "src/lib/whatsapp/webhook-processor.ledger-503.test.ts": [
     "    from: (name: string) => mem.client.from(name),"
@@ -917,5 +928,15 @@
     "  abandonDays: 20,"
   ],
   "src/lib/orders/shalom/service.ts": [],
-  "src/types/index.ts": []
+  "src/types/index.ts": [],
+  "src/app/api/ai/autoreply/[conversationId]/route.ts": [
+    "    const { error: upErr } = await supabase",
+    "      .from('conversations')",
+    "      .update(update)",
+    "      .eq('id', conversationId)",
+    "      .eq('account_id', accountId)"
+  ],
+  "src/app/api/meta-ads/cron/route.ts": [
+    "    return NextResponse.json(await runMetaAdsSync(createSupabaseSyncStore(supabaseAdmin())))"
+  ]
 }
