@@ -1,0 +1,41 @@
+name: Shalom packaging notice QA
+
+# Disposable local Supabase on the runner: no secrets, no cloud project, no WhatsApp.
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'src/**'
+      - '.github/workflows/shalom-packaging-notice-qa.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: shalom-packaging-notice-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sql:
+    name: SQL rules and races
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+      - name: Start Postgres and replay every migration
+        run: |
+          supabase db start
+          supabase db reset --local --no-seed
+      - name: Rules, cut-off, roles, states, duplicates
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/shalom-packaging-notice-test.sql 2>&1 | tee packaging-notice-sql.log
+          grep -q 'SHALOM_PACKAGING_NOTICE_SQL: ALL PASS' packaging-notice-sql.log
+      - name: The migration can be applied again
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -q -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270221000000_shalom_packaging_notice.sql
+      - name: Races between independent sessions
+        run: bash supabase/ci/shalom-packaging-notice-concurrency.sh

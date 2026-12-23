@@ -6,6 +6,7 @@ import { History, Loader2, Truck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { api, type OrderEventView, type PanelData } from "@/components/orders/logistics/api";
+import { PackagingNoticeSection } from "@/components/orders/packaging-notice/packaging-notice-section";
 import { PackagingSection } from "@/components/orders/logistics/packaging-section";
 import { StatusStepper, limaDateTime } from "@/components/orders/logistics/shared";
 import { VoucherSection } from "@/components/orders/logistics/voucher-section";
@@ -87,6 +88,10 @@ export function LogisticsPanel({ orderId }: { orderId: string }) {
               dispatches={data.customer_dispatches}
               onChanged={() => void load()}
             />
+            {simplified ? (
+              // The optional packaging photo exists only for new orders of the simplified flow; the server answers "not visible" otherwise.
+              <PackagingNoticeSection orderId={orderId} revision={data.vouchers.map((v) => `${v.id}:${v.status}`).join(",")} />
+            ) : null}
             {simplified ? null : (
               <PackagingSection orderId={orderId} status={data.logistics.status} evidence={data.evidence} dispatches={data.dispatches} onChanged={() => void load()} />
             )}
