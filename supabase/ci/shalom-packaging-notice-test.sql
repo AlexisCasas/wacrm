@@ -239,28 +239,28 @@ SELECT pg_temp.expect('no new logistics row', (SELECT count(*)::text FROM order_
 SELECT pg_temp.expect('no new logistics event', (SELECT count(*)::text FROM order_logistics_events), (SELECT count(*)::text FROM snap WHERE t = 'e'));
 
 -- 12. Meta reports `failed` BEFORE the sent message is saved.
-SELECT pg_temp.ready('early');
-SELECT pg_temp.expect('mark early', pg_temp.mark('early', 'go-early'), 'ok');
+SELECT pg_temp.ready('meta_early');
+SELECT pg_temp.expect('mark early', pg_temp.mark('meta_early', 'go-meta_early'), 'ok');
 CREATE FUNCTION pg_temp.meta_failed(p_wamid text, p_acc text DEFAULT 'acc') RETURNS text LANGUAGE plpgsql AS $$
 DECLARE matched int;
 BEGIN
   SELECT count(*) INTO matched FROM public.apply_whatsapp_message_status(pg_temp.uid(p_acc), p_wamid, 'failed', now());
   RETURN matched || ' ' || (public.record_packaging_delivery_failure(pg_temp.uid(p_acc), p_wamid)->>'stored');
 END $$;
-SELECT pg_temp.expect('the webhook finds no message, the fact is kept', pg_temp.meta_failed('wamid-go-early'), '0 true');
-SELECT pg_temp.expect('the same event again', pg_temp.meta_failed('wamid-go-early'), '0 true');
-INSERT INTO messages (id, conversation_id, sender_type, content_type, message_id, status) VALUES ('00000000-0000-4000-8000-0000000000e1', pg_temp.uid('early_conv'), 'agent', 'template', 'wamid-go-early', 'sent');
-SELECT pg_temp.expect('accept after the failure', pg_temp.finish('early', 'go-early', 'accepted', '00000000-0000-4000-8000-0000000000e1'), 'ok');
-SELECT pg_temp.expect('not left pending', pg_temp.status('early', 'go-early'), 'undelivered');
+SELECT pg_temp.expect('the webhook finds no message, the fact is kept', pg_temp.meta_failed('wamid-go-meta_early'), '0 true');
+SELECT pg_temp.expect('the same event again', pg_temp.meta_failed('wamid-go-meta_early'), '0 true');
+INSERT INTO messages (id, conversation_id, sender_type, content_type, message_id, status) VALUES ('00000000-0000-4000-8000-0000000000e1', pg_temp.uid('meta_early_conv'), 'agent', 'template', 'wamid-go-meta_early', 'sent');
+SELECT pg_temp.expect('accept after the failure', pg_temp.finish('meta_early', 'go-meta_early', 'accepted', '00000000-0000-4000-8000-0000000000e1'), 'ok');
+SELECT pg_temp.expect('not left pending', pg_temp.status('meta_early', 'go-meta_early'), 'undelivered');
 SELECT pg_temp.expect('the chat message says failed too', (SELECT status FROM messages WHERE id = '00000000-0000-4000-8000-0000000000e1'), 'failed');
-SELECT pg_temp.expect('retry allowed', pg_temp.begin_('early', 'again'), 'ok');
-SELECT pg_temp.expect('only once', pg_temp.begin_('early', 'twice'), 'in_progress');
-SELECT pg_temp.expect('mark retry', pg_temp.mark('early', 'again'), 'ok');
-SELECT pg_temp.expect('accept retry', pg_temp.finish('early', 'again', 'accepted'), 'ok');
-SELECT pg_temp.expect('the old failure does not touch the new attempt', pg_temp.begin_('early', 'third'), 'already_sent');
+SELECT pg_temp.expect('retry allowed', pg_temp.begin_('meta_early', 'again'), 'ok');
+SELECT pg_temp.expect('only once', pg_temp.begin_('meta_early', 'twice'), 'in_progress');
+SELECT pg_temp.expect('mark retry', pg_temp.mark('meta_early', 'again'), 'ok');
+SELECT pg_temp.expect('accept retry', pg_temp.finish('meta_early', 'again', 'accepted'), 'ok');
+SELECT pg_temp.expect('the old failure does not touch the new attempt', pg_temp.begin_('meta_early', 'third'), 'already_sent');
 -- the failure recorded after the attempt was already closed as accepted
 SELECT pg_temp.expect('late record', (public.record_packaging_delivery_failure(pg_temp.uid('acc'), 'wamid-again')->>'stored'), 'true');
-SELECT pg_temp.expect('next action reconciles it', pg_temp.begin_('early', 'fourth'), 'ok');
+SELECT pg_temp.expect('next action reconciles it', pg_temp.begin_('meta_early', 'fourth'), 'ok');
 SELECT pg_temp.expect('never activated: nothing stored', (public.record_packaging_delivery_failure(pg_temp.uid('acc_f'), 'wamid-x')->>'stored'), 'false');
 
 -- 13. The browser has no access.

@@ -106,6 +106,7 @@ interface NoticeRow {
   status: 'claimed' | 'sending' | 'accepted' | 'failed' | 'uncertain' | 'undelivered'
   error_code: string | null
   message_row_id: string | null
+  wamid?: string | null
   resolution: string | null
   actor_name: string
   resolved_by_name: string | null
