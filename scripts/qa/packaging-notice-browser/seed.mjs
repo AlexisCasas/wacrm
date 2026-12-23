@@ -20,6 +20,10 @@ insert into public.message_templates (user_id, account_id, name, category, langu
   values ('${sup}', '${acc}', 'pedido_embalaje_foto', 'Utility', 'es', 'image',
   'Hola {{1}}, te compartimos una foto del embalaje de tu pedido de {{2}} con destino a {{3}}. Es solo para tu referencia; si tienes alguna consulta, respóndenos por este mismo chat.', 'APPROVED');`)
 
+// The inbox lists the orders of a chat only with payments on; before the orders, so each one gets its financial row.
+sql(`insert into public.order_payment_settings (account_id, order_payments_enabled) values ('${acc}', true)
+  on conflict (account_id) do update set order_payments_enabled = true`)
+
 let n = 0
 const orders = {}
 function order(key, customer, voucher) {
