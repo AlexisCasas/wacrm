@@ -88,7 +88,7 @@ const save = (page, name = 'Programar') => section(page).getByRole('button', { n
 async function createViaUi(page, o, text, when) {
   await fillText(page, text, when)
   await save(page)
-  await expect(section(page).getByText(text)).toBeVisible()
+  await expect(item(page, text)).toBeVisible()
   return (await rowsOf(o.order)).at(-1)
 }
 const item = (page, text) => section(page).locator('li', { hasText: text })
@@ -129,7 +129,7 @@ test('C02-C04 create, edit and cancel a text', async ({ browser }) => {
   await fillText(page, 'Recordatorio QA original', when)
   await shot(page, 'C02-draft')
   await save(page)
-  await expect(item(page, 'Recordatorio QA original').getByText('Programado')).toBeVisible()
+  await expect(item(page, 'Recordatorio QA original').getByText('Programado', { exact: true })).toBeVisible()
   await shot(page, 'C02-scheduled')
   let m = (await rowsOf(o.order))[0]
   note('C02', 'stored', { entered_lima: when, send_at: m.send_at, status: m.status, created_by_name: m.created_by_name })
@@ -157,7 +157,7 @@ test('C02-C04 create, edit and cancel a text', async ({ browser }) => {
   expect((await row(m.id)).status).toBe('scheduled')
   page.once('dialog', (d) => d.accept())
   await item(page, 'Recordatorio QA editado').getByRole('button', { name: 'Cancelar mensaje' }).click()
-  await expect(item(page, 'Recordatorio QA editado').getByText('Cancelado')).toBeVisible()
+  await expect(item(page, 'Recordatorio QA editado').getByText('Cancelado', { exact: true })).toBeVisible()
   await expect(item(page, 'Recordatorio QA editado').getByRole('button')).toHaveCount(0)
   await shot(page, 'C04-cancelled')
   await dueNow(m.id)
@@ -429,7 +429,7 @@ test('C10 payment, confirmation and customer reply do not cancel', async ({ brow
   await cron()
   await page.reload()
   await openInbox(page, o)
-  await expect(item(page, 'Sigue programado QA').getByText('Programado')).toBeVisible()
+  await expect(item(page, 'Sigue programado QA').getByText('Programado', { exact: true })).toBeVisible()
   await shot(page, 'C10-still-scheduled')
   const r = await row(m.id)
   note('C10', 'after payment, confirmation and reply', { webhook: hook.status, status: r.status, events: await events(m.id) })
