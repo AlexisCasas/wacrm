@@ -27,7 +27,7 @@ jobs:
       - uses: supabase/setup-cli@v1
         with: { version: 2.113.0 }
       - name: The application under test is exactly the branch of PR 389
-        run: git diff --exit-code bf6db1e08eff3be3d93c04522ec7ee9319bdbc78 HEAD -- src supabase public messages package.json package-lock.json next.config.ts
+        run: git diff --exit-code 196ebd819e616c4ce8a3096664c9d0a7b97c7606 HEAD -- src supabase public messages package.json package-lock.json next.config.ts
       - run: npm ci
       - name: Disposable Supabase with all migrations
         run: |
@@ -69,7 +69,7 @@ jobs:
           NODE_OPTIONS="--experimental-websocket --require $PWD/scripts/qa/scheduled-messages/meta-mock.cjs" nohup npx next start -p 3100 > app.log 2>&1 &
           for i in $(seq 1 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/login && break; sleep 2; done
           status=0
-          npx playwright test -c scripts/qa/scheduled-messages/playwright.config.mjs --grep 'C07b' || status=$?
+          npx playwright test -c scripts/qa/scheduled-messages/playwright.config.mjs --grep 'C05|C06' || status=$?
           mkdir -p scripts/qa/scheduled-messages/results
           cp "$META_MOCK_LOG" scripts/qa/scheduled-messages/results/meta.jsonl || true
           cp app.log scripts/qa/scheduled-messages/results/app.log

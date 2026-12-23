@@ -100,6 +100,9 @@ async function newAudioDraft(page, when) {
 }
 
 test.beforeEach(() => setMode('ok'))
+test.beforeAll(async () => {
+  await must(admin.from('order_scheduled_message_settings').upsert({ account_id: seed.account, enabled: true }, { onConflict: 'account_id' }))
+})
 
 test('C01 switch off by default, then enabled only for the test account', async ({ browser }) => {
   const o = await makeOrder('C01 Interruptor')
@@ -184,6 +187,15 @@ test('C05 record a voice note, listen before saving, schedule and listen', async
   await shot(page, 'C05-before-save')
   const previewPlayers = await section(page).locator('audio').count()
   note('C05', 'audio players available in the draft, before saving', { previewPlayers })
+  const preview = await section(page).getByLabel('Escuchar antes de guardar').evaluate(async (el) => {
+    el.muted = true
+    try { await el.play() } catch (e) { return { error: String(e) } }
+    await new Promise((r) => setTimeout(r, 1500))
+    return { currentTime: el.currentTime, duration: String(el.duration), source: el.src.slice(0, 5), error: el.error?.code ?? null }
+  })
+  note('C05', 'playback before saving', preview)
+  expect(preview.currentTime).toBeGreaterThan(0.5)
+  expect((await rowsOf(o.order))).toHaveLength(0)
   await save(page)
   await expect(section(page).getByText('Nota de voz')).toBeVisible()
   const m = (await rowsOf(o.order))[0]
@@ -254,6 +266,7 @@ test('C06 upload audio files and the size limit', async ({ browser }) => {
   await upload(page, 'ok.mp3', 'audio/mpeg', fs.readFileSync(`${process.env.QA_AUDIO_DIR}/ok.mp3`))
   const stale = await section(page).getByText('El audio supera los 8 MB.').count()
   note('C06', 'error still shown after choosing a valid file', { stale })
+  await expect(section(page).getByLabel('Escuchar antes de guardar')).toBeVisible()
   await shot(page, 'C06-after-valid')
   await section(page).getByRole('button', { name: 'Descartar' }).click()
 
