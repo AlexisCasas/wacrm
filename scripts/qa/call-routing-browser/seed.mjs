@@ -29,6 +29,9 @@ for (const [u, role, area] of [[users.sup, 'owner', 'supervisor'], [users.logi, 
 }
 sql(`insert into public.order_integration_settings (account_id, confirm_enabled, logistics_mvp_enabled) values ('${account}', true, true)
      on conflict (account_id) do update set confirm_enabled = true, logistics_mvp_enabled = true;`)
+// Before any order: only orders confirmed after payments are on are tracked, and the Logistics panel reads through this switch.
+sql(`insert into public.order_payment_settings (account_id, order_payments_enabled) values ('${account}', true)
+     on conflict (account_id) do update set order_payments_enabled = true;`)
 // The pilot number the server gate accepts. The token is not a real one and no test reaches Meta.
 sql(`insert into public.whatsapp_config (user_id, account_id, phone_number_id, access_token, status)
      values ('${users.sup.id}', '${account}', '740434745820831', 'synthetic-not-a-token', 'connected')`)

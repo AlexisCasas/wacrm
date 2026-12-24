@@ -91,6 +91,11 @@ test('an active order rings Logistics, which gets the chat only during the call'
   await expectRingingOnlyFor(logi, comm, chats.activeOrder)
   await logi.screenshot({ path: `${SHOTS}/04-logistics-banner.png` })
   await expectAnswerableChat(logi, chats.activeOrder)
+  // the order panel next to the chat must load too, not only the messages
+  await expect(logi.getByText('Producto sintetico').first()).toBeVisible({ timeout: 30_000 })
+  await expect(logi.getByText('Preparación y voucher')).toBeVisible()
+  await logi.waitForLoadState('networkidle')
+  await expect(logi.getByText(/No se pudo|No se pudieron|Error al cargar/)).toHaveCount(0)
   await logi.screenshot({ path: `${SHOTS}/05-logistics-can-answer.png` })
   await expectClaimRules(logi, comm, 'wacid.qa-2')
   hangUp()
