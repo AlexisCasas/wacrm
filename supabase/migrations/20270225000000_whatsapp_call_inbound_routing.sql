@@ -92,4 +92,45 @@ CREATE TRIGGER whatsapp_call_sessions_route_inbound
   BEFORE INSERT OR UPDATE ON public.whatsapp_call_sessions
   FOR EACH ROW EXECUTE FUNCTION public.whatsapp_call_route_inbound();
 
+-- Temporary READ access to the chat of a live incoming call, for the profile that call was routed to. The routing follows the orders while chat
+-- visibility follows conversation_routing.stage, so the two can disagree; without this the recipient could not open the chat to answer.
+-- Added as NEW permissive SELECT policies: no existing policy or function is changed (production runs a different conversations_select than
+-- this tree, and these are OR-ed with whichever is installed). Nothing here grants insert, update, delete or assignment.
+CREATE OR REPLACE FUNCTION public.live_call_conversation_ids()
+RETURNS SETOF uuid
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT s.conversation_id
+    FROM public.profiles p
+    JOIN public.whatsapp_call_sessions s ON s.account_id = p.account_id AND s.inbound_route = p.operational_role::text
+   WHERE p.user_id = auth.uid()
+     AND p.account_role::text IN ('owner', 'admin', 'agent')
+     AND s.direction = 'USER_INITIATED'
+     AND s.conversation_id IS NOT NULL
+     -- the age limits close the access even if Meta's terminate event is lost
+     AND ((s.state IN ('offered', 'ringing', 'connecting') AND s.created_at > now() - interval '5 minutes')
+       OR (s.state = 'connected' AND s.created_at > now() - interval '4 hours'))
+$$;
+
+REVOKE ALL ON FUNCTION public.live_call_conversation_ids() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.live_call_conversation_ids() TO authenticated, service_role;
+
+-- ARRAY(SELECT ...) is uncorrelated: evaluated once per statement, not once per row.
+DROP POLICY IF EXISTS conversations_select_live_call ON public.conversations;
+CREATE POLICY conversations_select_live_call ON public.conversations FOR SELECT TO authenticated
+  USING (id = ANY (ARRAY(SELECT public.live_call_conversation_ids())));
+
+DROP POLICY IF EXISTS messages_select_live_call ON public.messages;
+CREATE POLICY messages_select_live_call ON public.messages FOR SELECT TO authenticated
+  USING (conversation_id = ANY (ARRAY(SELECT public.live_call_conversation_ids())));
+
+DROP POLICY IF EXISTS message_reactions_select_live_call ON public.message_reactions;
+CREATE POLICY message_reactions_select_live_call ON public.message_reactions FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.messages m
+                  WHERE m.id = message_reactions.message_id
+                    AND m.conversation_id = ANY (ARRAY(SELECT public.live_call_conversation_ids()))));
+
 COMMIT;

@@ -113,6 +113,67 @@ BEGIN
   PERFORM pg_temp.expect('browser roles cannot run the lookup',
     (has_function_privilege('authenticated', 'public.contact_has_active_order(uuid,uuid)', 'EXECUTE')
       OR has_function_privilege('anon', 'public.contact_has_active_order(uuid,uuid)', 'EXECUTE'))::text, 'false');
+END $$;
+
+-- Temporary read access of the routed profile. Each probe runs as that signed-in user, under row security.
+CREATE FUNCTION pg_temp.sees(u uuid, q text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE n bigint;
+BEGIN
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', u, 'role', 'authenticated')::text, TRUE);
+  PERFORM set_config('request.jwt.claim.sub', u::text, TRUE);
+  SET LOCAL ROLE authenticated;
+  EXECUTE q INTO n;
+  RESET ROLE;
+  RETURN n::text;
+END $$;
+
+DO $$
+DECLARE com uuid := gen_random_uuid(); logi uuid := gen_random_uuid(); own uuid := gen_random_uuid(); acc uuid;
+        contact uuid := gen_random_uuid(); conv uuid := gen_random_uuid(); msg uuid := gen_random_uuid();
+        chats text; msgs text; edits text;
+BEGIN
+  INSERT INTO auth.users (id, email) VALUES (own, 'view-o@example.invalid'), (com, 'view-c@example.invalid'), (logi, 'view-l@example.invalid');
+  SELECT account_id INTO acc FROM profiles WHERE user_id = own;
+  UPDATE profiles SET account_id = acc, account_role = 'agent' WHERE user_id IN (com, logi);
+  UPDATE profiles SET operational_role = 'commercial' WHERE user_id = com;
+  UPDATE profiles SET operational_role = 'logistics' WHERE user_id = logi;
+  INSERT INTO order_integration_settings (account_id, confirm_enabled, logistics_mvp_enabled) VALUES (acc, true, true)
+    ON CONFLICT (account_id) DO UPDATE SET confirm_enabled = true, logistics_mvp_enabled = true;
+  INSERT INTO contacts (id, user_id, account_id, phone, name) VALUES (contact, own, acc, '51900000201', 'V');
+  INSERT INTO conversations (id, user_id, account_id, contact_id) VALUES (conv, own, acc, contact);
+  INSERT INTO messages (id, conversation_id, sender_type, content_type, content_text) VALUES (msg, conv, 'customer', 'text', 'synthetic');
+  chats := format('SELECT count(*) FROM public.conversations WHERE id = %L', conv);
+  msgs := format('SELECT count(*) FROM public.messages WHERE conversation_id = %L', conv);
+  edits := format('WITH x AS (UPDATE public.conversations SET updated_at = now() WHERE id = %L RETURNING 1) SELECT count(*) FROM x', conv);
+
+  -- no routing row = commercial stage, so Logistics cannot open this chat on its own
+  PERFORM pg_temp.expect('before the call', pg_temp.sees(logi, chats) || pg_temp.sees(logi, msgs), '00');
+
+  -- a live call routed to Logistics (the association that fills conversation_id is covered elsewhere)
+  INSERT INTO whatsapp_call_sessions (account_id, phone_number_id, call_id, direction, contact_id, conversation_id, state)
+    VALUES (acc, '740434745820831', 'wacid.view', 'USER_INITIATED', contact, conv, 'offered');
+  PERFORM pg_temp.expect('no order routes to commercial', (SELECT inbound_route FROM whatsapp_call_sessions WHERE call_id = 'wacid.view'), 'commercial');
+  DELETE FROM whatsapp_call_sessions WHERE call_id = 'wacid.view';
+  PERFORM pg_temp.order_(acc, contact);
+  INSERT INTO whatsapp_call_sessions (account_id, phone_number_id, call_id, direction, contact_id, conversation_id, state)
+    VALUES (acc, '740434745820831', 'wacid.view', 'USER_INITIATED', contact, conv, 'offered');
+  PERFORM pg_temp.expect('recipient reads the chat', pg_temp.sees(logi, chats) || pg_temp.sees(logi, msgs), '11');
+  PERFORM pg_temp.expect('recipient cannot write it', pg_temp.sees(logi, edits), '0');
+  PERFORM pg_temp.expect('the access function is unchanged',
+    pg_temp.sees(logi, format('SELECT public.conversation_operational_access(%L, %L)::int', acc, conv)), '0');
+
+  -- the other profile gets nothing extra: once the chat is in the logistics stage, Commercial stays out
+  INSERT INTO conversation_routing (conversation_id, account_id, stage, updated_by, version) VALUES (conv, acc, 'logistics', own, 1)
+    ON CONFLICT (conversation_id) DO UPDATE SET stage = 'logistics';
+  PERFORM pg_temp.expect('other profile', pg_temp.sees(com, chats) || pg_temp.sees(com, msgs), '00');
+  DELETE FROM conversation_routing WHERE conversation_id = conv;
+
+  UPDATE whatsapp_call_sessions SET state = 'connected', created_at = now() - interval '1 hour' WHERE call_id = 'wacid.view';
+  PERFORM pg_temp.expect('long connected call', pg_temp.sees(logi, chats), '1');
+  UPDATE whatsapp_call_sessions SET state = 'terminated' WHERE call_id = 'wacid.view';
+  PERFORM pg_temp.expect('after hang up', pg_temp.sees(logi, chats) || pg_temp.sees(logi, msgs), '00');
+  UPDATE whatsapp_call_sessions SET state = 'offered', created_at = now() - interval '6 minutes' WHERE call_id = 'wacid.view';
+  PERFORM pg_temp.expect('stale offer', pg_temp.sees(logi, chats), '0');
   RAISE NOTICE 'CALL_ROUTE_01_SQL: ALL PASS';
 END $$;
 ROLLBACK;

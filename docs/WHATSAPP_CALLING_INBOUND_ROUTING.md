@@ -38,3 +38,15 @@ Rollback: application first, then `supabase/rollback/20270225000000_whatsapp_cal
 
 - `supabase/ci/whatsapp-call-routing-test.sql` (Migrations workflow)
 - `src/app/api/whatsapp/calls/route.inbound-routing.test.ts`
+
+## Acceso temporal al chat (solo lectura)
+
+El destino sigue a los pedidos, pero la visibilidad del chat sigue a `conversation_routing.stage`; pueden no coincidir. Mientras la llamada entrante sigue viva, el perfil destinatario puede **leer** ese chat (conversación, mensajes y reacciones).
+
+- Políticas nuevas `*_select_live_call` y función `live_call_conversation_ids()`. No se modifica ninguna política ni función existente.
+- No permite escribir, editar, borrar, reasignar, enviar, iniciar flujos, pedir borradores de IA, pausar la IA ni cambiar etiquetas de Logística.
+- Se cierra al terminar o rechazarse la llamada. Si el aviso de fin se pierde: 5 minutos sin contestar, 4 horas conectada.
+- El chat ya abierto puede seguir en la lista del navegador hasta recargar; la base deja de entregar datos.
+
+Límites sin comprobar: no se probó en navegador y no se midió el coste de las políticas nuevas con datos reales.
+

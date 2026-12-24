@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { differenceInHours } from "date-fns"
 import { requireRole, toErrorResponse } from "@/lib/auth/account"
+import { assertConversationOperationalAccess } from "@/lib/conversations/operational-access"
 import { startFlowManually } from "@/lib/flows/engine"
 
 /**
@@ -66,6 +67,13 @@ export async function POST(
       { error: "Conversation not found", code: "conversation_not_found" },
       { status: 404 },
     )
+  }
+
+  // Seeing the chat is not enough to act on it: a live incoming call gives read-only access.
+  try {
+    await assertConversationOperationalAccess(supabase, accountId, conversationId)
+  } catch (err) {
+    return toErrorResponse(err)
   }
 
   // 24-hour WhatsApp service window — server-side, never trust the

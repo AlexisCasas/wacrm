@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
+import { assertConversationOperationalAccess } from '@/lib/conversations/operational-access'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 
 type Params = { params: Promise<{ conversationId: string }> }
@@ -61,6 +62,7 @@ export async function POST(request: Request, { params }: Params) {
     if (!conv) {
       return NextResponse.json({ error: 'Conversation not found' }, { status: 404 })
     }
+    await assertConversationOperationalAccess(supabase, accountId, conversationId)
 
     const update: Record<string, unknown> = { ai_autoreply_disabled: paused }
 

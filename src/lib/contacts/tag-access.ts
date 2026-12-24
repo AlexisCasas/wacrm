@@ -47,4 +47,16 @@ export async function assertLogisticsCanManageContactTags(
   if (!conversation.data) {
     throw new ContactTagWriteError('Contact not found', 404);
   }
+
+  // A live incoming call makes a chat readable without making it this area's to work.
+  const access = await db.rpc('conversation_operational_access', {
+    p_account_id: input.accountId,
+    p_conversation_id: conversation.data.id,
+  });
+  if (access.error) {
+    throw new ContactTagWriteError('Could not verify conversation access', 500);
+  }
+  if (access.data !== true) {
+    throw new ContactTagWriteError('Contact not found', 404);
+  }
 }
