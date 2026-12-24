@@ -132,3 +132,50 @@ test('no active order on a chat left in the logistics stage rings Commercial, wh
   await expect(inList(comm, chats.noOrder).first()).toBeVisible({ timeout: 30_000 })
   await expect(inList(comm, chats.finished)).toHaveCount(0)
 })
+
+// Header on narrower screens and phones. Each size is measured twice: as shipped, and with the two header classes of this change
+// removed in the page, so a problem that was already there can be told apart from one introduced here.
+const SIZES = [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 844], [360, 740]]
+const measure = (page, customer) => page.evaluate((name) => {
+  const title = [...document.querySelectorAll('h2')].find((el) => el.textContent.trim() === name)
+  const whole = (label) => {
+    const el = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === label)
+    if (!el) return false
+    const r = el.getBoundingClientRect()
+    return r.width > 0 && [r.left + 3, r.right - 3].every((x) => el.contains(document.elementFromPoint(x, r.top + r.height / 2)))
+  }
+  const header = title?.closest('.border-b')
+  return {
+    nameShownPct: title && title.scrollWidth ? Math.min(100, Math.round((title.clientWidth / title.scrollWidth) * 100)) : 0,
+    accept: whole('Aceptar'),
+    reject: whole('Rechazar'),
+    headerHeight: header ? Math.round(header.getBoundingClientRect().height) : 0,
+    threadWidth: header ? Math.round(header.getBoundingClientRect().width) : 0,
+  }
+}, customer)
+const undoChange = (page) => page.evaluate(() => {
+  for (const el of document.querySelectorAll('.shrink-0')) if (el.className.includes('max-w-[55%]')) el.classList.remove('max-w-[55%]', 'shrink-0')
+  for (const el of document.querySelectorAll('[role=alert].flex-wrap')) if (el.querySelector('button')) el.classList.remove('flex-wrap', 'min-w-0')
+})
+
+for (const [who, key] of [['comm', 'noOrder'], ['logi', 'activeOrder']]) {
+  test(`header widths for ${who}`, async ({ browser }) => {
+    const chat = chats[key]
+    const callId = `wacid.qa-w-${who}`
+    expect(ring(chat, callId)).toContain(chat.conversation)
+    for (const [width, height] of SIZES) {
+      const page = await as(browser, who)
+      await page.setViewportSize({ width, height })
+      await openFromBanner(page, chat)
+      await expect(page.locator('button', { hasText: 'Aceptar' })).toHaveCount(1, { timeout: 30_000 })
+      await page.waitForTimeout(1_000)
+      const after = await measure(page, chat.customer)
+      await page.screenshot({ path: `${SHOTS}/w-${who}-${width}.png` })
+      await undoChange(page)
+      const before = await measure(page, chat.customer)
+      await page.screenshot({ path: `${SHOTS}/w-${who}-${width}-before.png` })
+      console.log(`WIDTH ${who} ${width}x${height} now=${JSON.stringify(after)} before=${JSON.stringify(before)}`)
+      await page.context().close()
+    }
+  })
+}
