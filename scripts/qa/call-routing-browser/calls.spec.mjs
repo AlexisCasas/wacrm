@@ -154,7 +154,7 @@ const measure = (page, customer) => page.evaluate((name) => {
   }
 }, customer)
 const undoChange = (page) => page.evaluate(() => {
-  for (const el of document.querySelectorAll('.shrink-0')) if (el.className.includes('max-w-[55%]')) el.classList.remove('max-w-[55%]', 'shrink-0')
+  for (const el of document.querySelectorAll('.shrink-0')) if (el.classList.contains('max-w-[55%]')) el.classList.remove('max-w-[55%]', 'shrink-0')
   for (const el of document.querySelectorAll('[role=alert].flex-wrap')) if (el.querySelector('button')) el.classList.remove('flex-wrap', 'min-w-0')
 })
 
