@@ -765,7 +765,12 @@
     "    setResyncToken((n) => n + 1);",
     "  }, []);",
     "    [deepLinkConvId, activeConversation?.id, markConversationRead]",
-    "            resyncToken={resyncToken}"
+    "      <div className=\"flex flex-1 overflow-hidden\">",
+    "            resyncToken={resyncToken}",
+    "            contactPanelOpen={contactPanelOpen}",
+    "            onToggleContactPanel={handleToggleContactPanel}",
+    "        {contactPanelOpen && (",
+    "          <div className=\"hidden lg:block\">"
   ],
   "src/components/inbox/conversation-list.search.test.tsx": [
     "function Harness({ initial }: { initial?: Conversation[] }) {"
