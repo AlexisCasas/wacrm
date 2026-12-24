@@ -152,6 +152,7 @@
   ],
   "src/components/inbox/message-thread.tsx": [
     "  const { user } = useAuth();",
+    "        <div className=\"flex min-w-0 items-center gap-2 sm:gap-3\">",
     "              {profiles.length === 0 ? (",
     "                profiles.map((p) => {"
   ],
