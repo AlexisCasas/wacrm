@@ -953,5 +953,77 @@
   "src/components/orders/logistics/carrier-order-sections.tsx": [],
   "src/components/orders/order-history.tsx": [
     "      <DialogContent className=\"sm:max-w-md\">"
+  ],
+  "src/app/api/whatsapp/calls/route.inbox-alerts.test.ts": [
+    "  assertCallingOperator: vi.fn(async () => undefined),"
+  ],
+  "src/app/api/whatsapp/calls/route.pilot.test.ts": [
+    "  assertCallingOperator: vi.fn(async () => undefined),"
+  ],
+  "src/app/api/whatsapp/calls/route.signaling.test.ts": [
+    "  assertCallingOperator: vi.fn(async () => undefined),"
+  ],
+  "src/app/api/whatsapp/calls/route.test.ts": [
+    "  assertCallingOperator: vi.fn(async () => undefined),"
+  ],
+  "src/app/api/whatsapp/calls/route.ts": [
+    "import { assertCallingOperator } from '@/lib/whatsapp/calling-operator-access'",
+    "    await assertCallingOperator(actor)",
+    "        .select('phone_number_id,customer_phone,customer_bsuid,customer_parent_bsuid,conversation_id,customer_name,created_at,direction,state,terminal_status,signal_status,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,session_sdp_expires_at,claimed_by_user_id,claim_expires_at')",
+    "        .filter((call) => Boolean(call.conversation_id) && incomingClaimAvailable(call, userId, now))",
+    "        .select('id,phone_number_id,call_id,contact_id,conversation_id,initiated_by_user_id,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,direction,customer_key,customer_phone,customer_bsuid,customer_parent_bsuid,customer_name,state,claimed_by_user_id,claimed_at,claim_expires_at,started_at,ended_at,duration_seconds,created_at,updated_at,session_sdp_encrypted,session_sdp_type,session_sdp_expires_at,terminal_status,signal_status')",
+    "      if (!call) return NextResponse.json({ error: 'Call not found' }, { status: 404 })",
+    "    const { data, error } = await db",
+    "      .select('id,phone_number_id,call_id,contact_id,conversation_id,initiated_by_user_id,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,direction,customer_key,customer_phone,customer_bsuid,customer_parent_bsuid,customer_name,state,claimed_by_user_id,claimed_at,claim_expires_at,started_at,ended_at,duration_seconds,created_at,updated_at,session_sdp_type,session_sdp_expires_at,terminal_status,signal_status')",
+    "        claim_available: incomingClaimAvailable(call, userId, now),"
+  ],
+  "src/components/inbox/calling-panel.test.tsx": [
+    "const callingCapability = vi.hoisted(() => ({ allowed: true }));",
+    "  useCan: () => callingCapability.allowed,"
+  ],
+  "src/components/inbox/calling-panel.tsx": [
+    "    if (pilotEligibleForTests !== undefined || !canUseCalling || !pilotContactId) return;",
+    "  }, [runtime, canUseCalling, pilotContactId, pilotEligibleForTests]);",
+    "    if (!canUseCalling || !conversation?.id || pollBusyRef.current || activeCallRef.current || uiState !== \"idle\") return;",
+    "  }, [runtime, canUseCalling, conversation?.id, uiState]);",
+    "      {canUseCalling && isPilotContact && incomingCall && uiState === \"idle\" ? (",
+    "      {(canUseCalling || isPilotActiveCall) && (isPilotContact || isPilotActiveCall) && [\"connected\", \"failed\"].includes(uiState) && activeCall ? (",
+    "      {canUseCalling && recentCalls.length > 0 && uiState === \"idle\" ? (",
+    "      {canUseCalling && errorMessage && uiState === \"idle\" ? ("
+  ],
+  "src/components/inbox/global-incoming-call-alert.tsx": [
+    "  const canUseCalling = useCan(\"use-calling\");",
+    "    if (!canUseCalling) return;",
+    "  }, [canUseCalling, fetchCalls]);",
+    "  if (!canUseCalling) return null;"
+  ],
+  "src/hooks/use-can.ts": [
+    "import { canOperateWhatsAppCalling } from \"@/lib/auth/operational-role\";"
+  ],
+  "src/lib/auth/operational-role.calling.test.ts": [
+    "import { canOperateWhatsAppCalling } from '@/lib/auth/operational-role'"
+  ],
+  "src/lib/auth/operational-role.ts": [],
+  "src/lib/whatsapp/calling-operator-access.test.ts": [
+    "    await expect(assertCallingOperator(actor, { action: 'connect' })).resolves.toBeUndefined()",
+    "  it.each(['commercial', null, 'UNASSIGNED'])('fails closed for area %s', async (area) => {",
+    "    await expect(assertCallingOperator(actor, { action: 'release', callId: id })).resolves.toBeUndefined()",
+    "    await expect(assertCallingOperator(actor, { action: 'terminate', callId: id })).resolves.toBeUndefined()",
+    "    await expect(assertCallingOperator(actor, { action: 'terminate', callId: id })).resolves.toBeUndefined()"
+  ],
+  "src/lib/whatsapp/calling-operator-access.ts": [
+    "import { canOperateWhatsAppCalling, isOperationalRole } from '@/lib/auth/operational-role'",
+    "): Promise<void> {",
+    "  if (canOperateWhatsAppCalling(profile.account_role, area)) return",
+    "  if (!['release', 'terminate'].includes(operation.action ?? '')",
+    "    || !operation.callId || !/^wacid\\.[A-Za-z0-9._~+/=-]{1,512}$/.test(operation.callId)) {",
+    "    throw new ForbiddenError('Only Logistics and Supervisor can operate WhatsApp Calling')",
+    "    .select('direction,state,claimed_by_user_id,accepted_by_user_id,initiated_by_user_id')",
+    "    .eq('call_id', operation.callId)",
+    "  if (callError || !call",
+    "    || ['terminated', 'failed', 'rejected'].includes(call.state)) {",
+    "    throw new ForbiddenError('No active call is available for cleanup')",
+    "  if (operation.action === 'release' && ownsClaim) return",
+    "  if (operation.action === 'terminate' && (ownsClaim || ownsAnsweredCall || ownsOutboundCall)) return"
   ]
 }
