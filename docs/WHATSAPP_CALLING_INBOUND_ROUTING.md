@@ -29,7 +29,7 @@ SELECT inbound_route, inbound_route_reason, count(*)
 
 ## Release order
 
-1. Apply `20270225000000_whatsapp_call_inbound_routing.sql` (additive; the current application ignores it).
+1. Apply `20270225000000_whatsapp_call_inbound_routing.sql` as `supabase_admin` (owner of the calls table; the current application ignores it). It changes `conversations_select`: time the inbox list before and after.
 2. Deploy the application. It reads the new columns, so it must not go first.
 
 Rollback: application first, then `supabase/rollback/20270225000000_whatsapp_call_inbound_routing_rollback.sql`.
@@ -43,10 +43,10 @@ Rollback: application first, then `supabase/rollback/20270225000000_whatsapp_cal
 
 El destino sigue a los pedidos, pero la visibilidad del chat sigue a `conversation_routing.stage`; pueden no coincidir. Mientras la llamada entrante sigue viva, el perfil destinatario puede **leer** ese chat (conversación, mensajes y reacciones).
 
-- Políticas nuevas `*_select_live_call` y función `live_call_conversation_ids()`. No se modifica ninguna política ni función existente.
+- Función `live_call_conversation_ids()`, políticas nuevas `*_select_live_call` en mensajes y reacciones, y la comprobación dentro de `conversations_select` (acepta la definición del repositorio y la de producción, CPU-02). Como política aparte, la lista de conversaciones pasaba de 3 ms a 1,7 s.
 - No permite escribir, editar, borrar, reasignar, enviar, iniciar flujos, pedir borradores de IA, pausar la IA ni cambiar etiquetas de Logística.
 - Se cierra al terminar o rechazarse la llamada. Si el aviso de fin se pierde: 5 minutos sin contestar, 4 horas conectada.
 - El chat ya abierto puede seguir en la lista del navegador hasta recargar; la base deja de entregar datos.
 
-Límites sin comprobar: no se probó en navegador y no se midió el coste de las políticas nuevas con datos reales.
+Límites sin comprobar: el coste de la versión corregida no se ha medido con datos reales; el CI comprueba que la lista sigue usando el índice de la cuenta.
 

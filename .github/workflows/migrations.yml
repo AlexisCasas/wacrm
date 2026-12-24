@@ -106,6 +106,29 @@ jobs:
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270225000000_whatsapp_call_inbound_routing.sql
           psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/whatsapp-call-routing-test.sql
 
+      - name: Verify CALL-ROUTE-01 against the conversations_select installed in production (same plan, same rows, exact rollback)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          run() { psql "$url" -X -v ON_ERROR_STOP=1 -f "$1"; }
+          qual() { psql "$url" -X -At -c "select pg_get_expr(polqual, polrelid) from pg_policy where polrelid = 'public.conversations'::regclass and polname = 'conversations_select'"; }
+          rb=supabase/rollback/20270225000000_whatsapp_call_inbound_routing_rollback.sql
+          mig=supabase/migrations/20270225000000_whatsapp_call_inbound_routing.sql
+          run $rb
+          tree="$(qual)"
+          run supabase/ci/fixtures/production-conversations-select.sql
+          before="$(qual)"
+          run $mig
+          run supabase/ci/whatsapp-call-routing-test.sql
+          run supabase/ci/whatsapp-call-routing-plan-test.sql 2>&1 | tee call-routing-plan.log
+          grep -q 'CALL_ROUTE_01_PLAN: ALL PASS' call-routing-plan.log
+          run $rb
+          [ "$(qual)" = "$before" ]
+          # leave the database as this tree defines it for the steps that follow
+          psql "$url" -X -v ON_ERROR_STOP=1 -c "alter policy conversations_select on public.conversations using (is_account_member(account_id) and conversation_operational_access(account_id, id)); drop schema wacrm_rls_ctx cascade"
+          [ "$(qual)" = "$tree" ]
+          run $mig
+
       - name: Prove what the webhook leases do when a Flow pass outlives them
         run: |
           set -euo pipefail
