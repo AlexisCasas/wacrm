@@ -33,7 +33,7 @@ const h = vi.hoisted(() => ({
 // This suite exercises Calling signaling and pilot behaviour. Operator role
 // checks have separate policy/route regression suites.
 vi.mock("@/lib/whatsapp/calling-operator-access", () => ({
-  assertCallingOperator: vi.fn(async () => undefined),
+  assertCallingOperator: vi.fn(async () => ({ accountRole: 'agent', area: 'logistics' })),
 }));
 
 vi.mock('@/lib/auth/account', () => ({

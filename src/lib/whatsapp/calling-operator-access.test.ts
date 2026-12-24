@@ -53,18 +53,31 @@ beforeEach(() => {
 describe('CALL-RBAC-01 authoritative server guard', () => {
   it.each(['logistics', 'supervisor'])('allows %s on fresh tenant-scoped profile', async (area) => {
     state.profile = { account_role: 'agent', operational_role: area }
-    await expect(assertCallingOperator(actor, { action: 'connect' })).resolves.toBeUndefined()
+    await expect(assertCallingOperator(actor, { action: 'connect' })).resolves.toEqual({ accountRole: 'agent', area })
     expect(state.reads).toEqual([{
       table: 'profiles',
       filters: { account_id: actor.accountId, user_id: actor.userId },
     }])
   })
 
-  it.each(['commercial', null, 'UNASSIGNED'])('fails closed for area %s', async (area) => {
+  it.each([null, 'UNASSIGNED'])('fails closed for area %s', async (area) => {
     state.profile = { account_role: 'agent', operational_role: area }
     await expect(assertCallingOperator(actor, { action: 'claim', callId: id }))
       .rejects.toMatchObject({ status: 403 })
     expect(state.reads).toHaveLength(1)
+  })
+
+  it('does not let Commercial claim an unrouted or Logistics call, nor dial', async () => {
+    state.profile = { account_role: 'agent', operational_role: 'commercial' }
+    for (const route of [null, 'logistics']) {
+      state.call = { ...state.call, inbound_route: route }
+      await expect(assertCallingOperator(actor, { action: 'claim', callId: id }))
+        .rejects.toMatchObject({ status: 403 })
+    }
+    for (const action of ['connect', 'check_permission', 'request_permission']) {
+      await expect(assertCallingOperator(actor, { action, callId: id }))
+        .rejects.toMatchObject({ status: 403 })
+    }
   })
 
   it('does not allow the owner/account-admin to bypass Commercial', async () => {
@@ -85,12 +98,12 @@ describe('CALL-RBAC-01 authoritative server guard', () => {
 
   it('allows only original actor to release its previously held claim after demotion', async () => {
     state.profile = { account_role: 'agent', operational_role: 'commercial' }
-    await expect(assertCallingOperator(actor, { action: 'release', callId: id })).resolves.toBeUndefined()
+    await expect(assertCallingOperator(actor, { action: 'release', callId: id })).resolves.toMatchObject({ area: 'commercial' })
     expect(state.reads[1]).toEqual({
       table: 'whatsapp_call_sessions',
       filters: { account_id: actor.accountId, call_id: id },
     })
-    await expect(assertCallingOperator(actor, { action: 'terminate', callId: id })).resolves.toBeUndefined()
+    await expect(assertCallingOperator(actor, { action: 'terminate', callId: id })).resolves.toMatchObject({ area: 'commercial' })
     state.call = { ...state.call, claimed_by_user_id: 'another-agent', accepted_by_user_id: null }
     await expect(assertCallingOperator(actor, { action: 'release', callId: id }))
       .rejects.toMatchObject({ status: 403 })
@@ -103,7 +116,7 @@ describe('CALL-RBAC-01 authoritative server guard', () => {
       claimed_by_user_id: null, accepted_by_user_id: null,
       initiated_by_user_id: actor.userId,
     }
-    await expect(assertCallingOperator(actor, { action: 'terminate', callId: id })).resolves.toBeUndefined()
+    await expect(assertCallingOperator(actor, { action: 'terminate', callId: id })).resolves.toMatchObject({ area: 'commercial' })
     state.call = { ...state.call, initiated_by_user_id: 'another-agent' }
     await expect(assertCallingOperator(actor, { action: 'terminate', callId: id }))
       .rejects.toMatchObject({ status: 403 })

@@ -5,10 +5,11 @@ import { CallingPanel } from "./calling-panel";
 import type { Contact, Conversation } from "@/types";
 
 const translate = vi.hoisted(() => (key: string) => key);
-const callingCapability = vi.hoisted(() => ({ allowed: true }));
+const callingCapability = vi.hoisted(() => ({ allowed: true, answerOnly: false }));
 
 vi.mock("@/hooks/use-can", () => ({
-  useCan: () => callingCapability.allowed,
+  useCan: (action: string) => callingCapability.allowed
+    && !(callingCapability.answerOnly && action === "use-calling"),
 }));
 
 vi.mock("next-intl", () => ({
@@ -93,6 +94,7 @@ describe("CallingPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     callingCapability.allowed = true;
+    callingCapability.answerOnly = false;
     FakePeerConnection.instances = [];
     mediaTrack.enabled = false;
     vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
@@ -139,6 +141,27 @@ describe("CallingPanel", () => {
     });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("lets Commercial answer a routed call without dialing or asking Meta permission", async () => {
+    callingCapability.answerOnly = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("pilot_contact_id=")) return jsonResponse({ pilot_allowed: true });
+      if (init?.method === "POST") throw new Error("no POST is expected before a click");
+      return jsonResponse({ calls: [{
+        call_id: "wacid.qa-commercial", conversation_id: conversation.id, direction: "USER_INITIATED",
+        state: "ringing", customer_name: "Cliente", claim_available: true,
+      }] });
+    });
+    global.fetch = fetchMock;
+
+    render(<CallingPanel conversation={conversation} contact={contact} />);
+
+    expect(await screen.findByRole("button", { name: "accept" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "reject" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "call" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "requestPermission" })).toBeNull();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
   });
 
   it("shows the button only after the server approves this real pilot contact", async () => {

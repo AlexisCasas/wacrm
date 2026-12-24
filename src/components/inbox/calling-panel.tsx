@@ -344,6 +344,8 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
   const [runtime] = useState(() => resolveRuntime(runtimeOverride));
   const { profile } = useAuth();
   const canUseCalling = useCan("use-calling");
+  // Commercial answers incoming calls; dialing and permissions stay with `use-calling`.
+  const canAnswerCalls = useCan("answer-calls");
   const [uiState, setUiState] = useState<UiState>("idle");
   const [incomingCall, setIncomingCall] = useState<CallSummary | null>(null);
   const [activeCall, setActiveCall] = useState<CallSummary | null>(null);
@@ -383,7 +385,7 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
   useEffect(() => {
     let live = true;
     setPilotEligibility(null);
-    if (pilotEligibleForTests !== undefined || !canUseCalling || !pilotContactId) return;
+    if (pilotEligibleForTests !== undefined || !canAnswerCalls || !pilotContactId) return;
     void runtime.fetch(`/api/whatsapp/calls?pilot_contact_id=${encodeURIComponent(pilotContactId)}`, {
       cache: "no-store",
       credentials: "same-origin",
@@ -396,7 +398,7 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
         if (live) setPilotEligibility({ contactId: pilotContactId, allowed: false });
       });
     return () => { live = false; };
-  }, [runtime, canUseCalling, pilotContactId, pilotEligibleForTests]);
+  }, [runtime, canAnswerCalls, pilotContactId, pilotEligibleForTests]);
 
   const refreshPermission = useCallback(async () => {
     if (!canUseCalling || !contact?.id || !isPilotContact) {
@@ -768,7 +770,7 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
   }, [setCall, stopMedia]);
 
   const pollIncoming = useCallback(async () => {
-    if (!canUseCalling || !conversation?.id || pollBusyRef.current || activeCallRef.current || uiState !== "idle") return;
+    if (!canAnswerCalls || !conversation?.id || pollBusyRef.current || activeCallRef.current || uiState !== "idle") return;
     pollBusyRef.current = true;
     try {
       const response = await runtime.fetch("/api/whatsapp/calls", {
@@ -792,7 +794,7 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
     } finally {
       pollBusyRef.current = false;
     }
-  }, [runtime, canUseCalling, conversation?.id, uiState]);
+  }, [runtime, canAnswerCalls, conversation?.id, uiState]);
 
   useEffect(() => {
     void refreshPermission();
@@ -1239,7 +1241,7 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <audio ref={audioRef} autoPlay playsInline muted className="hidden" />
-      {canUseCalling && isPilotContact && incomingCall && uiState === "idle" ? (
+      {canAnswerCalls && isPilotContact && incomingCall && uiState === "idle" ? (
         <div role="alert" className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5">
           <PhoneIncoming className="h-4 w-4 text-emerald-500" />
           <span className="max-w-32 truncate text-xs font-medium">
@@ -1261,7 +1263,7 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
           </button>
         </div>
       ) : null}
-      {(canUseCalling || isPilotActiveCall) && (isPilotContact || isPilotActiveCall) && ["connected", "failed"].includes(uiState) && activeCall ? (
+      {(canAnswerCalls || isPilotActiveCall) && (isPilotContact || isPilotActiveCall) && ["connected", "failed"].includes(uiState) && activeCall ? (
         <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2 py-1.5">
           <span className={cn("text-xs font-medium", uiState === "connected" ? "text-emerald-500" : "text-red-500")}>
             {uiState === "connected" ? formatDuration(elapsedSeconds) : t("endCallFailed")}
@@ -1331,7 +1333,7 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
       {canUseCalling && permissionError && uiState === "idle" && isPilotContact ? (
         <span role="status" className="max-w-40 truncate text-[11px] text-red-500">{permissionError}</span>
       ) : null}
-      {canUseCalling && recentCalls.length > 0 && uiState === "idle" ? (
+      {canAnswerCalls && recentCalls.length > 0 && uiState === "idle" ? (
         <details className="max-w-64 text-xs">
           <summary className="cursor-pointer text-muted-foreground">{t("history")} ({recentCalls.length})</summary>
           <ul className="mt-1 max-h-48 space-y-2 overflow-y-auto rounded-md border border-border bg-card p-2">
@@ -1364,7 +1366,7 @@ export function CallingPanel({ conversation, contact, runtime: runtimeOverride, 
           </ul>
         </details>
       ) : null}
-      {canUseCalling && errorMessage && uiState === "idle" ? (
+      {canAnswerCalls && errorMessage && uiState === "idle" ? (
         <span role="status" className="max-w-40 truncate text-[11px] text-red-500">{errorMessage}</span>
       ) : null}
     </div>

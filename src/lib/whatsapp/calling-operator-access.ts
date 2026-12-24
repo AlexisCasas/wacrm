@@ -1,5 +1,11 @@
 import { ForbiddenError } from '@/lib/auth/account'
-import { canOperateWhatsAppCalling, isOperationalRole } from '@/lib/auth/operational-role'
+import {
+  canAnswerWhatsAppCalls,
+  canOperateWhatsAppCalling,
+  canReceiveIncomingCall,
+  isOperationalRole,
+  type OperationalRole,
+} from '@/lib/auth/operational-role'
 import { isAccountRole, type AccountRole } from '@/lib/auth/roles'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 
@@ -12,7 +18,17 @@ type CallingActor = {
 type CallingOperation = {
   action?: string
   callId?: string
+  /** GET only. The route then filters every call it returns by profile. */
+  read?: boolean
 }
+
+export type CallingAccess = {
+  accountRole: AccountRole
+  area: OperationalRole | null
+}
+
+/** Actions on one existing call, authorized against that call's profile. */
+const CALL_ACTIONS = ['claim', 'renew_claim', 'release', 'pre_accept', 'accept', 'reject', 'terminate']
 
 /**
  * Authoritative, fresh per-request authorization. The client never supplies
@@ -22,11 +38,15 @@ type CallingOperation = {
  * a previous claimant may release its lease, or the actual initiator/acceptor
  * may terminate the same call. No new calls, claims, signaling, SDP or Meta
  * permission checks are permitted after loss of operational privileges.
+ *
+ * Incoming calls belong to the profile stored on the call when it started:
+ * Commercial or Logistics (Supervisor: both). Outgoing calls, connect and Meta
+ * permission checks remain Logistics/Supervisor only.
  */
 export async function assertCallingOperator(
   actor: CallingActor,
   operation: CallingOperation = {},
-): Promise<void> {
+): Promise<CallingAccess> {
   const db = supabaseAdmin()
 
   const { data: profile, error } = await db
@@ -44,24 +64,44 @@ export async function assertCallingOperator(
   const area = isOperationalRole(profile.operational_role)
     ? profile.operational_role
     : null
+  const access: CallingAccess = { accountRole: profile.account_role, area }
+  const fullOperator = canOperateWhatsAppCalling(profile.account_role, area)
+  const canAnswer = canAnswerWhatsAppCalls(profile.account_role, area)
+  const denied = 'Your operational area cannot operate this WhatsApp call'
 
-  if (canOperateWhatsAppCalling(profile.account_role, area)) return
+  if (operation.read && canAnswer) return access
 
-  if (!['release', 'terminate'].includes(operation.action ?? '')
-    || !operation.callId || !/^wacid\.[A-Za-z0-9._~+/=-]{1,512}$/.test(operation.callId)) {
-    throw new ForbiddenError('Only Logistics and Supervisor can operate WhatsApp Calling')
+  const callId = operation.callId ?? ''
+  const action = operation.action ?? ''
+  const onOneCall = CALL_ACTIONS.includes(action) && /^wacid\.[A-Za-z0-9._~+/=-]{1,512}$/.test(callId)
+  const cleanup = onOneCall && (action === 'release' || action === 'terminate')
+
+  if (!onOneCall || (!canAnswer && !cleanup)) {
+    if (fullOperator) return access
+    throw new ForbiddenError(denied)
   }
 
   const { data: call, error: callError } = await db
     .from('whatsapp_call_sessions')
-    .select('direction,state,claimed_by_user_id,accepted_by_user_id,initiated_by_user_id')
+    .select('direction,state,claimed_by_user_id,accepted_by_user_id,initiated_by_user_id,inbound_route')
     .eq('account_id', actor.accountId)
-    .eq('call_id', operation.callId)
+    .eq('call_id', callId)
     .maybeSingle()
 
-  if (callError || !call
-    || ['terminated', 'failed', 'rejected'].includes(call.state)) {
-    throw new ForbiddenError('No active call is available for cleanup')
+  if (callError) throw new ForbiddenError('Calling access could not be verified')
+  if (!call) {
+    // The route answers 404 for an unknown call, as before.
+    if (fullOperator) return access
+    throw new ForbiddenError(denied)
+  }
+
+  const allowed = call.direction === 'USER_INITIATED'
+    ? canReceiveIncomingCall(profile.account_role, area, call.inbound_route)
+    : fullOperator
+  if (allowed) return access
+
+  if (!cleanup || ['terminated', 'failed', 'rejected'].includes(call.state)) {
+    throw new ForbiddenError(denied)
   }
 
   const ownsClaim = call.claimed_by_user_id === actor.userId
@@ -69,8 +109,8 @@ export async function assertCallingOperator(
   const ownsOutboundCall = call.initiated_by_user_id === actor.userId
     && call.direction === 'BUSINESS_INITIATED'
 
-  if (operation.action === 'release' && ownsClaim) return
-  if (operation.action === 'terminate' && (ownsClaim || ownsAnsweredCall || ownsOutboundCall)) return
+  if (action === 'release' && ownsClaim) return access
+  if (action === 'terminate' && (ownsClaim || ownsAnsweredCall || ownsOutboundCall)) return access
 
   throw new ForbiddenError('Only the original call operator may finish this call')
 }
