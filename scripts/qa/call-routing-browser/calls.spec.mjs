@@ -183,7 +183,7 @@ for (const [who, key] of [['comm', 'noOrder'], ['logi', 'activeOrder']]) {
   })
 }
 
-for (const [who, key, panelText] of [['logi', 'activeOrder', 'Producto sintetico'], ['comm', 'noOrder', 'Confirmar pedido']]) {
+for (const [who, key, panelText] of [['logi', 'activeOrder', 'Producto sintetico'], ['comm', 'noOrder', 'Confirmar pedido'], ['sup', 'activeOrder', 'Confirmar pedido']]) {
   test(`at 1024 px ${who} keeps a usable chat and opens the side panel on top of it`, async ({ browser }) => {
     const chat = chats[key]
     expect(ring(chat, `wacid.qa-1024-${who}`)).toContain(chat.conversation)
@@ -199,6 +199,12 @@ for (const [who, key, panelText] of [['logi', 'activeOrder', 'Producto sintetico
     await page.getByRole('button', { name: 'Mostrar panel de contacto' }).click()
     await expect(page.getByText(panelText).first()).toBeVisible({ timeout: 30_000 })
     await page.screenshot({ path: `${SHOTS}/09-${who}-1024-panel.png` })
+    if (who === 'sup') {
+      await page.getByRole('tab', { name: 'Logística' }).click()
+      await expect(page.getByText('Preparación y voucher')).toBeVisible({ timeout: 30_000 })
+      await expect(page.getByText('Producto sintetico').first()).toBeVisible()
+      await page.screenshot({ path: `${SHOTS}/10-sup-1024-logistics-tab.png` })
+    }
     await page.getByRole('button', { name: 'Ocultar panel de contacto' }).last().click() // the floating panel's own button
     await expect(page.getByText(panelText)).toHaveCount(0)
   })

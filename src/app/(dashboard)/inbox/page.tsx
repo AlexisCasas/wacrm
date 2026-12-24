@@ -184,9 +184,9 @@ function InboxPageInner() {
 
   // Between the desktop breakpoint and 1280px the side panel would leave the chat too narrow next to the app menu and the list
   // (under 100px with Logistics, under 200px with Commercial). There it opens on top of the chat, on demand, and only for the
-  // conversation it was opened on. Supervisor keeps the docked panel.
+  // conversation it was opened on.
   const narrowDesktop = useMediaQuery("(min-width: 1024px) and (max-width: 1279px)");
-  const panelFloats = narrowDesktop && !!profile && profile.operational_role !== "supervisor";
+  const panelFloats = narrowDesktop && !!profile;
   const [floatingPanelFor, setFloatingPanelFor] = useState<string | null>(null);
   const floatingPanelOpen = !!activeConversation && floatingPanelFor === activeConversation.id;
   const panelOpen = panelFloats ? floatingPanelOpen : contactPanelOpen;
