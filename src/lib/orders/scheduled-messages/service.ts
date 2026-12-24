@@ -19,7 +19,7 @@ type Caller = Pick<AccountContext, 'supabase' | 'accountId' | 'userId'>
 
 interface Row {
   id: string
-  order_id: string
+  order_id: string | null
   conversation_id: string
   kind: 'text' | 'audio'
   body: string | null
@@ -47,6 +47,15 @@ interface OrderChat {
   contact: { id: string; phone: string | null; blocked: boolean | null }
 }
 
+/** An order id (the message belongs to that order), or a chat for a message without one. */
+export type ScheduleTarget = string | { conversationId: string }
+
+async function resolveTarget(ctx: Caller, target: ScheduleTarget): Promise<ServiceResult<OrderChat>> {
+  if (typeof target === 'string') return resolveOrderChat(ctx, target)
+  if (!isUuid(target.conversationId)) return fail(400, 'invalid_conversation_id')
+  return openChat(ctx, target.conversationId)
+}
+
 async function resolveOrderChat(ctx: Caller, orderId: string): Promise<ServiceResult<OrderChat>> {
   if (!isUuid(orderId)) return fail(400, 'invalid_order_id')
   const order = await ctx.supabase.from('order_confirmations').select('conversation_id, contact_id').eq('account_id', ctx.accountId).eq('id', orderId).maybeSingle()
@@ -59,6 +68,10 @@ async function resolveOrderChat(ctx: Caller, orderId: string): Promise<ServiceRe
     conversationId = (latest.data?.[0]?.id as string | undefined) ?? null
   }
   if (!conversationId) return fail(409, 'order_without_conversation')
+  return openChat(ctx, conversationId)
+}
+
+async function openChat(ctx: Caller, conversationId: string): Promise<ServiceResult<OrderChat>> {
   // Throws 403 for an area that may not work this chat; the select below is also filtered by row-level security.
   await assertConversationOperationalAccess(ctx.supabase, ctx.accountId, conversationId)
   const chat = await ctx.supabase.from('conversations').select('contact:contacts(id, phone, blocked)').eq('account_id', ctx.accountId).eq('id', conversationId).maybeSingle()
@@ -79,13 +92,14 @@ async function isEnabled(admin: SupabaseClient, accountId: string): Promise<bool
   return !error && data?.enabled === true
 }
 
-export async function listScheduledMessages(ctx: Caller, admin: SupabaseClient, orderId: string): Promise<ServiceResult<ScheduledMessagesPayload>> {
-  const chat = await resolveOrderChat(ctx, orderId)
+export async function listScheduledMessages(ctx: Caller, admin: SupabaseClient, target: ScheduleTarget): Promise<ServiceResult<ScheduledMessagesPayload>> {
+  const chat = await resolveTarget(ctx, target)
   if (!chat.ok) return chat
   const { conversationId, contact } = chat.body
   const enabled = await isEnabled(admin, ctx.accountId)
-  const rows = await admin.from(TABLE).select(COLUMNS).eq('account_id', ctx.accountId).eq('order_id', orderId).eq('conversation_id', conversationId)
-    .order('send_at', { ascending: false }).limit(50)
+  // A chat shows everything pending for it, including what was prepared from its orders.
+  const query = admin.from(TABLE).select(COLUMNS).eq('account_id', ctx.accountId).eq('conversation_id', conversationId)
+  const rows = await (typeof target === 'string' ? query.eq('order_id', target) : query).order('send_at', { ascending: false }).limit(50)
   // Switched off and nothing to show (or the migration is not applied yet): the section stays hidden.
   if (rows.error) return enabled ? fail(500, 'internal_error') : { ok: true, status: 200, body: { enabled: false, messages: [], blocked: null, window_closes_at: null, order_cancelled: false } }
   const list = (rows.data ?? []) as Row[]
@@ -97,7 +111,8 @@ export async function listScheduledMessages(ctx: Caller, admin: SupabaseClient, 
     const delivery = await admin.from('messages').select('id, status, delivery_error_code').in('id', sentIds).eq('status', 'failed')
     for (const m of (delivery.data ?? []) as { id: string; delivery_error_code: number | null }[]) failures.set(m.id, m.delivery_error_code)
   }
-  const cancelled = await admin.from('order_cancellations').select('order_id').eq('order_id', orderId).limit(1)
+  const orderIds = typeof target === 'string' ? [target] : list.flatMap((r) => (r.order_id && r.status === 'scheduled' ? [r.order_id] : []))
+  const cancelled = orderIds.length ? await admin.from('order_cancellations').select('order_id').in('order_id', orderIds).limit(1) : { data: [] }
   let windowClosesAt: string | null = null
   try {
     const last = await readLastInbound(admin, ctx.accountId, contact.id)
@@ -149,18 +164,19 @@ async function storeAudio(admin: SupabaseClient, accountId: string, input: Uint8
 const discard = (admin: SupabaseClient, path: string) => admin.storage.from(SCHEDULED_AUDIO_BUCKET).remove([path])
 
 export async function createScheduledMessage(
-  ctx: Caller, admin: SupabaseClient, orderId: string, input: ScheduleInput & { requestKey: string },
+  ctx: Caller, admin: SupabaseClient, target: ScheduleTarget, input: ScheduleInput & { requestKey: string },
 ): Promise<ServiceResult<{ id: string }>> {
-  const chat = await resolveOrderChat(ctx, orderId)
+  const chat = await resolveTarget(ctx, target)
   if (!chat.ok) return chat
+  const orderId = typeof target === 'string' ? target : null
   if (!(await isEnabled(admin, ctx.accountId))) return fail(403, 'feature_disabled')
   const blocked = blockedReason(chat.body.contact)
   if (blocked) return fail(409, blocked)
   if (!isUuid(input.requestKey)) return fail(400, 'invalid_request_key')
 
   const repeated = async () => {
-    const found = await admin.from(TABLE).select('id, order_id').eq('account_id', ctx.accountId).eq('request_key', input.requestKey).maybeSingle()
-    return found.data && found.data.order_id === orderId ? { ok: true as const, status: 200, body: { id: found.data.id as string } } : null
+    const found = await admin.from(TABLE).select('id, order_id, conversation_id').eq('account_id', ctx.accountId).eq('request_key', input.requestKey).maybeSingle()
+    return found.data && found.data.order_id === orderId && found.data.conversation_id === chat.body.conversationId ? { ok: true as const, status: 200, body: { id: found.data.id as string } } : null
   }
   // The same submission again (double click, retried request) answers with what it already created.
   const existing = await repeated()

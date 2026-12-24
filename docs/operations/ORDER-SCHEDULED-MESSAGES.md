@@ -1,6 +1,10 @@
-# Mensajes programados desde un pedido (ORDER-SCHEDULED-MSG-01)
+# Mensajes programados desde un pedido o un chat (ORDER-SCHEDULED-MSG-01, CHAT-SCHEDULED-MSG-01)
 
 Texto o audio que se envía a una hora elegida (hora de Lima). Apagado por defecto en todas las cuentas.
+
+## Desde un chat sin pedido
+Pestaña **Comercial** del chat → Mensajes programados. Lista todo lo pendiente del chat, incluido lo creado desde sus pedidos. Mismo interruptor por cuenta.
+Instalar: aplicar `20270224000000_chat_scheduled_messages.sql` antes de la imagen. Rollback: `supabase/release/chat-scheduled-messages-rollback.sql` (borra los creados desde un chat); con la imagen anterior, lo programado desde un chat se sigue enviando pero no se ve ni se puede cancelar en pantalla.
 
 ## Reglas
 - Programa, ve, edita y cancela quien tenga hoy acceso al chat del pedido.

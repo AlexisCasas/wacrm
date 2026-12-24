@@ -51,6 +51,20 @@ describe('ScheduledMessagesSection', () => {
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => init?.method === 'DELETE' && url.endsWith('/m1'))).toBe(true))
   })
 
+  it('schedules from a chat that has no order', async () => {
+    const fetchMock = stub(payload({ messages: [] }))
+    render(<ScheduledMessagesSection conversationId="c1" />)
+    fireEvent.click(await screen.findByText('Programar mensaje'))
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\?conversation_id=c1$/)
+    fireEvent.change(screen.getByLabelText('Mensaje'), { target: { value: 'Te escribo' } })
+    fireEvent.change(screen.getByLabelText('Fecha y hora (Lima)'), { target: { value: '2027-01-11T09:30' } })
+    fireEvent.click(screen.getByText('Programar'))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true))
+    const form = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')![1]!.body as FormData
+    expect(form.get('conversation_id')).toBe('c1')
+    expect(form.get('order_id')).toBeNull()
+  })
+
   it('explains why a contact cannot be scheduled', async () => {
     stub(payload({ messages: [], blocked: 'recipient_without_phone' }))
     mount()

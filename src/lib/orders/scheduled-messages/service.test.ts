@@ -6,6 +6,7 @@ import { cancelScheduledMessage, createScheduledMessage, listScheduledMessages, 
 import { fakeDb, type Row } from './test-support/fake-db'
 
 const ORDER = '11111111-1111-4111-8111-111111111111'
+const CHAT = '44444444-4444-4444-8444-444444444444'
 const KEY = '22222222-2222-4222-8222-222222222222'
 const later = () => new Date(Date.now() + 3600_000).toISOString()
 
@@ -117,5 +118,39 @@ describe('edit and cancel', () => {
     Object.assign(t.rows()[0], { status: 'sent', message_id: 'msg' })
     t.admin.tables.messages = [{ id: 'msg', status: 'failed', delivery_error_code: 131047 }]
     expect(await listScheduledMessages(t.ctx, t.admin.db, ORDER)).toMatchObject({ body: { messages: [{ status: 'not_sent', reason: 'window_closed' }] } })
+  })
+})
+
+describe('a chat without an order', () => {
+  const chat = () => {
+    t.user.tables.conversations = [{ id: CHAT, account_id: 'acc', contact: { id: 'ct', phone: '51987654321', blocked: false } }]
+    return { conversationId: CHAT }
+  }
+  const input = () => ({ sendAt: later(), body: 'Hola', requestKey: KEY })
+
+  it('creates once without an order, lists it in the chat and cancels it', async () => {
+    const target = chat()
+    expect(await createScheduledMessage(t.ctx, t.admin.db, target, input())).toMatchObject({ status: 201 })
+    expect(await createScheduledMessage(t.ctx, t.admin.db, target, input())).toMatchObject({ status: 200 })
+    expect(t.rows()).toHaveLength(1)
+    expect(t.rows()[0]).toMatchObject({ order_id: null, conversation_id: CHAT, contact_id: 'ct' })
+    expect(await listScheduledMessages(t.ctx, t.admin.db, target)).toMatchObject({ body: { enabled: true, messages: [{ body: 'Hola' }] } })
+    expect(await cancelScheduledMessage(t.ctx, t.admin.db, t.id(), 1)).toMatchObject({ ok: true })
+  })
+
+  it('also lists what an order of that chat has pending, and warns when that order is cancelled', async () => {
+    const target = chat()
+    t.admin.tables.order_scheduled_messages = [{ id: 'm', account_id: 'acc', order_id: ORDER, conversation_id: CHAT, kind: 'text', body: 'Pedido', status: 'scheduled', version: 1, send_at: later() }]
+    t.admin.tables.order_cancellations = [{ order_id: ORDER }]
+    expect(await listScheduledMessages(t.ctx, t.admin.db, target)).toMatchObject({ body: { order_cancelled: true, messages: [{ body: 'Pedido' }] } })
+  })
+
+  it('refuses an area without access to the chat, and another account', async () => {
+    const target = chat()
+    t.access.mockReturnValue({ data: false, error: null })
+    await expect(createScheduledMessage(t.ctx, t.admin.db, target, input())).rejects.toBeInstanceOf(ForbiddenError)
+    t.access.mockReturnValue({ data: true, error: null })
+    expect(await createScheduledMessage({ ...t.ctx, accountId: 'other' }, t.admin.db, target, input())).toMatchObject({ status: 404 })
+    expect(t.rows()).toHaveLength(0)
   })
 })

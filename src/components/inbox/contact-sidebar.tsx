@@ -28,6 +28,7 @@ import { format } from "date-fns";
 import { useTranslations } from "next-intl";
 import { useDateFnsLocale } from "@/lib/date-locale";
 import { ConfirmOrderButton } from "@/components/orders/confirm-order-button";
+import { ScheduledMessagesSection } from "@/components/orders/scheduled-messages/scheduled-messages-section";
 import { ContactTagsSection } from "./contact-tags-section";
 import { OrderHistory } from "@/components/orders/order-history";
 import { ConversationFinancials } from "@/components/orders/payments/conversation-financials";
@@ -180,6 +181,11 @@ export function ContactSidebar({ contact, onTagsChanged, onTagCreated, onContact
                 <OrderHistory key={conversationId ?? "none"} conversationId={conversationId} />
                 <ConversationFinancials key={`fin-${conversationId ?? "none"}`} conversationId={conversationId} />
                 <DeriveToCommercial key={`routing-${conversationId ?? "none"}`} conversationId={conversationId} />
+                {conversationId && (
+                  <div className="mt-2">
+                    <ScheduledMessagesSection key={`scheduled-${conversationId}`} conversationId={conversationId} />
+                  </div>
+                )}
               </div>
             )}
           </div>
