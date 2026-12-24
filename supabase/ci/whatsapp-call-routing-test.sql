@@ -116,6 +116,8 @@ BEGIN
 END $$;
 
 -- Temporary read access of the routed profile. Each probe runs as that signed-in user, under row security.
+-- A clean CI database has no table grants for these; give them inside this rolled-back transaction so that row security is what decides.
+GRANT SELECT, UPDATE ON public.conversations, public.messages TO authenticated;
 CREATE FUNCTION pg_temp.sees(u uuid, q text) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE n bigint;
 BEGIN
