@@ -155,6 +155,7 @@ const measure = (page, customer) => page.evaluate((name) => {
 }, customer)
 const undoChange = (page) => page.evaluate(() => {
   for (const el of document.querySelectorAll('.shrink-0')) if (el.classList.contains('max-w-[55%]')) el.classList.remove('max-w-[55%]', 'shrink-0')
+  for (const el of document.querySelectorAll('.border-b')) for (const c of [...el.classList]) if (c.startsWith('has-[[role=alert]]')) el.classList.remove(c)
   for (const el of document.querySelectorAll('[role=alert].flex-wrap')) if (el.querySelector('button')) el.classList.remove('flex-wrap', 'min-w-0')
 })
 
@@ -175,6 +176,9 @@ for (const [who, key] of [['comm', 'noOrder'], ['logi', 'activeOrder']]) {
       const before = await measure(page, chat.customer)
       await page.screenshot({ path: `${SHOTS}/w-${who}-${width}-before.png` })
       console.log(`WIDTH ${who} ${width}x${height} now=${JSON.stringify(after)} before=${JSON.stringify(before)}`)
+      // 1024 px is left out: the fixed sidebars leave the chat column too narrow there, with or without a call
+      if (width !== 1024) expect.soft([after.accept, after.reject], `${who} ${width}: call buttons`).toEqual([true, true])
+      if (width <= 768) expect.soft(after.nameShownPct, `${who} ${width}: name`).toBe(100)
       await page.context().close()
     }
   })

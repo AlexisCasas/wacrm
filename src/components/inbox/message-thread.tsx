@@ -1180,7 +1180,8 @@ export function MessageThread({
     <div className={cn("flex min-w-0 flex-1 flex-col", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-3 sm:px-4">
+      {/* While the incoming call box shows (role="alert"), the actions take their own row and the name gets the full width. */}
+      <div className="flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-3 sm:px-4 has-[[role=alert]]:flex-wrap has-[[role=alert]]:[&>div:first-child]:max-w-full has-[[role=alert]]:[&>div:last-child]:basis-full">
         {/* Keeps its own width (up to 55%): the actions on the right wrap instead of squeezing the customer's name, e.g. while a call rings. */}
         <div className="flex max-w-[55%] min-w-0 shrink-0 items-center gap-2 sm:gap-3">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
