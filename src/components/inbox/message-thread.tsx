@@ -1181,7 +1181,8 @@ export function MessageThread({
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
       <div className="flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        {/* Keeps its own width (up to 55%): the actions on the right wrap instead of squeezing the customer's name, e.g. while a call rings. */}
+        <div className="flex max-w-[55%] min-w-0 shrink-0 items-center gap-2 sm:gap-3">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
           {onBack && (

@@ -57,6 +57,10 @@ async function expectAnswerableChat(page, chat) {
   await expect(page.getByText(`mensaje de ${chat.customer}`).first()).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('button', { name: 'Aceptar', exact: true })).toBeVisible({ timeout: 30_000 })
   await expect(page.getByRole('button', { name: 'Rechazar', exact: true })).toBeVisible()
+  // the customer's name stays readable in the chat header while the call rings
+  const title = page.getByRole('heading', { level: 2, name: chat.customer })
+  await expect(title).toBeVisible()
+  expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth), 'customer name is cut in the header').toBe(true)
 }
 async function expectClaimRules(recipient, other, callId) {
   expect((await post(other, { action: 'claim', call_id: callId })).status()).toBe(403)
