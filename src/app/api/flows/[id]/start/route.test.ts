@@ -52,10 +52,12 @@ function makeSupabaseMock() {
       })),
     },
     from: vi.fn((table: string) => builder(table)),
+    rpc: vi.fn(async (): Promise<{ data: boolean; error: null }> => ({ data: conversationAccess, error: null })),
   }
 }
 
 let supabaseMock = makeSupabaseMock()
+let conversationAccess = true
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => supabaseMock),
@@ -84,6 +86,7 @@ beforeEach(() => {
   conversationRow = { id: "conv-1", account_id: ACCOUNT }
   lastCustomerMessage = { created_at: new Date().toISOString() }
   supabaseMock = makeSupabaseMock()
+  conversationAccess = true
   startFlowManually.mockReset()
   startFlowManually.mockResolvedValue({
     outcome: "started",
@@ -115,6 +118,15 @@ describe("POST /api/flows/[id]/start — auth", () => {
   it("allows an agent through", async () => {
     const res = await post()
     expect(res.status).toBe(201)
+  })
+})
+
+describe("POST /api/flows/[id]/start — read-only access", () => {
+  it("403s and starts nothing when the chat is visible but not the caller's area to work", async () => {
+    conversationAccess = false
+    const res = await post()
+    expect(res.status).toBe(403)
+    expect(startFlowManually).not.toHaveBeenCalled()
   })
 })
 

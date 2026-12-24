@@ -42,3 +42,32 @@ export function canOperateWhatsAppCalling(
   return (accountRole === 'owner' || accountRole === 'admin' || accountRole === 'agent')
     && (operationalRole === 'logistics' || operationalRole === 'supervisor');
 }
+
+/**
+ * Whether this member can receive incoming calls at all (which calls is
+ * decided per call by `canReceiveIncomingCall`). Commercial answers incoming
+ * calls only: it never dials, asks permission or sees Logistics calls.
+ */
+export function canAnswerWhatsAppCalls(
+  accountRole: import('./roles').AccountRole | null | undefined,
+  operationalRole: OperationalRole | null | undefined,
+): boolean {
+  return (accountRole === 'owner' || accountRole === 'admin' || accountRole === 'agent')
+    && isOperationalRole(operationalRole);
+}
+
+/**
+ * Per-call rule for an INCOMING call. `route` is the value stored on the call
+ * when it started (whatsapp_call_sessions.inbound_route). Supervisor keeps
+ * every call. An unrouted call (null/unknown) stays with Logistics, the
+ * behaviour before routing existed.
+ */
+export function canReceiveIncomingCall(
+  accountRole: import('./roles').AccountRole | null | undefined,
+  operationalRole: OperationalRole | null | undefined,
+  route: unknown,
+): boolean {
+  if (!canAnswerWhatsAppCalls(accountRole, operationalRole)) return false;
+  if (operationalRole === 'supervisor') return true;
+  return operationalRole === (route === 'commercial' ? 'commercial' : 'logistics');
+}

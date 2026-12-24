@@ -31,12 +31,12 @@ export function GlobalIncomingCallAlert({
   fetchCalls,
 }: GlobalIncomingCallAlertProps) {
   const t = useTranslations("Inbox.calling");
-  const canUseCalling = useCan("use-calling");
+  const canAnswerCalls = useCan("answer-calls");
   const [calls, setCalls] = useState<IncomingAlert[]>([]);
   const [checkedAt, setCheckedAt] = useState(0);
 
   useEffect(() => {
-    if (!canUseCalling) return;
+    if (!canAnswerCalls) return;
     let mounted = true;
     let busy = false;
 
@@ -79,9 +79,9 @@ export function GlobalIncomingCallAlert({
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [canUseCalling, fetchCalls]);
+  }, [canAnswerCalls, fetchCalls]);
 
-  if (!canUseCalling) return null;
+  if (!canAnswerCalls) return null;
 
   const next = calls.find((call) =>
     typeof call?.conversation_id === "string" &&

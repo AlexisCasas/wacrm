@@ -5,9 +5,10 @@ import { assertLogisticsCanManageContactTags } from './tag-access';
 
 type R = { data: unknown; error: unknown };
 
-function fakeDb(profile: R, conversation: R = { data: null, error: null }) {
+function fakeDb(profile: R, conversation: R = { data: null, error: null }, access: R = { data: true, error: null }) {
   const calls: string[] = [];
   const db = {
+    rpc: vi.fn(() => Promise.resolve(access)),
     from: vi.fn((table: string) => {
       calls.push(table);
       const result = table === 'profiles' ? profile : conversation;
@@ -46,6 +47,15 @@ describe('assertLogisticsCanManageContactTags', () => {
     await expect(assertLogisticsCanManageContactTags(db, input)).rejects.toMatchObject({
       status: 404,
     });
+  });
+
+  it('rejects logistics (404) when the chat is only readable because of a live call', async () => {
+    const { db } = fakeDb(
+      { data: { operational_role: 'logistics' }, error: null },
+      { data: { id: 'conv-1' }, error: null },
+      { data: false, error: null }
+    );
+    await expect(assertLogisticsCanManageContactTags(db, input)).rejects.toMatchObject({ status: 404 });
   });
 
   it('fails closed (500) if the profile or conversation read errors', async () => {

@@ -94,6 +94,18 @@ jobs:
       - name: Verify the resulting schema
         run: supabase db query --local --file supabase/ci/verify-schema.sql
 
+      - name: Verify CALL-ROUTE-01 (incoming call profile by active order; retries, isolation, fallback; rollback, reapply)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/whatsapp-call-routing-test.sql 2>&1 | tee call-routing-sql.log
+          grep -q 'CALL_ROUTE_01_SQL: ALL PASS' call-routing-sql.log
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/rollback/20270225000000_whatsapp_call_inbound_routing_rollback.sql
+          psql "$url" -X -At -c "select to_regprocedure('public.contact_has_active_order(uuid,uuid)') is null" | grep -qx t
+          psql "$url" -X -At -c "select count(*) from pg_policies where policyname like '%\_select\_live\_call'" | grep -qx 0
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/migrations/20270225000000_whatsapp_call_inbound_routing.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -f supabase/ci/whatsapp-call-routing-test.sql
+
       - name: Prove what the webhook leases do when a Flow pass outlives them
         run: |
           set -euo pipefail

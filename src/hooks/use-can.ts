@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@/hooks/use-auth";
-import { canOperateWhatsAppCalling } from "@/lib/auth/operational-role";
+import { canAnswerWhatsAppCalls, canOperateWhatsAppCalling } from "@/lib/auth/operational-role";
 import {
   canDeleteAccount,
   canEditSettings,
@@ -22,6 +22,7 @@ export type CanAction =
   | "edit-settings"
   | "send-messages"
   | "use-calling"
+  | "answer-calls"
   | "view-only"
   | "delete-account"
   | "transfer-ownership";
@@ -52,6 +53,8 @@ export function useCan(action: CanAction): boolean {
       return canSendMessages(accountRole);
     case "use-calling":
       return canOperateWhatsAppCalling(accountRole, profile?.operational_role);
+    case "answer-calls":
+      return canAnswerWhatsAppCalls(accountRole, profile?.operational_role);
     case "view-only":
       return canViewOnly(accountRole);
     case "delete-account":

@@ -4,6 +4,7 @@ import { Suspense, useState, useCallback, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { createClient } from "@/lib/supabase/client";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { useHandoffConversationGuard } from "@/hooks/use-handoff-conversation-guard";
 import { useAuth } from "@/hooks/use-auth";
 import { useRoutingStageEvents } from "@/hooks/use-conversation-routing";
@@ -31,6 +32,7 @@ import { GlobalIncomingCallAlert } from "@/components/inbox/global-incoming-call
 import { OperationalSidebar } from "@/components/inbox/operational-sidebar";
 import { toast } from "sonner";
 import { WifiOff } from "lucide-react";
+import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // Remembers the agent's show/hide choice for the desktop contact panel
@@ -51,6 +53,7 @@ export default function InboxPage() {
 function InboxPageInner() {
   const t = useTranslations("Inbox.page");
   const tCalling = useTranslations("Inbox.calling");
+  const tThread = useTranslations("Inbox.messageThread");
   const router = useRouter();
   const searchParams = useSearchParams();
   const { accountId, profileLoading, profile } = useAuth();
@@ -178,6 +181,18 @@ function InboxPageInner() {
       return next;
     });
   }, []);
+
+  // Between the desktop breakpoint and 1280px the side panel would leave the chat too narrow next to the app menu and the list
+  // (under 100px with Logistics, under 200px with Commercial). There it opens on top of the chat, on demand, and only for the
+  // conversation it was opened on.
+  const narrowDesktop = useMediaQuery("(min-width: 1024px) and (max-width: 1279px)");
+  const panelFloats = narrowDesktop && !!profile;
+  const [floatingPanelFor, setFloatingPanelFor] = useState<string | null>(null);
+  const floatingPanelOpen = !!activeConversation && floatingPanelFor === activeConversation.id;
+  const panelOpen = panelFloats ? floatingPanelOpen : contactPanelOpen;
+  const handleTogglePanel = panelFloats
+    ? () => setFloatingPanelFor(floatingPanelOpen ? null : (activeConversation?.id ?? null))
+    : handleToggleContactPanel;
 
   // Fire the deep-link auto-select exactly once per URL — subsequent
   // list refreshes (realtime, manual refetch) must not snap the user
@@ -863,7 +878,7 @@ function InboxPageInner() {
         onOpenConversation={handleOpenIncomingConversation}
       />
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="relative flex flex-1 overflow-hidden">
         {/* Left panel: Conversation list.
             Hidden on mobile when a conversation is selected so the
             thread can occupy the full width. Always visible on lg+. */}
@@ -917,8 +932,8 @@ function InboxPageInner() {
             onBack={handleCloseConversation}
             resyncToken={resyncToken}
             onRefresh={handleManualRefresh}
-            contactPanelOpen={contactPanelOpen}
-            onToggleContactPanel={handleToggleContactPanel}
+            contactPanelOpen={panelOpen}
+            onToggleContactPanel={handleTogglePanel}
           />
         </div>
 
@@ -926,8 +941,22 @@ function InboxPageInner() {
             agent hasn't collapsed it via the thread-header toggle (#258).
             On mobile it's always hidden (the `lg:block` below), so the
             toggle — which is itself desktop-only — never affects it. */}
-        {contactPanelOpen && (
-          <div className="hidden lg:block">
+        {panelOpen && (
+          <div className={panelFloats ? "absolute inset-y-0 right-0 z-30 flex flex-col bg-background shadow-2xl" : "hidden lg:block"}>
+            {/* The floating panel covers the header button that opened it, so it carries its own way out. */}
+            {panelFloats ? (
+              <button
+                type="button"
+                onClick={handleTogglePanel}
+                aria-label={tThread("hideContactPanel")}
+                title={tThread("hideContactPanel")}
+                className="flex h-9 shrink-0 items-center justify-end gap-1 border-b border-l border-border px-4 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                {tThread("hideContactPanel")}
+                <X className="h-4 w-4" />
+              </button>
+            ) : null}
+            <div className={panelFloats ? "min-h-0 flex-1" : "contents"}>
             <OperationalSidebar
               contact={activeContact}
               conversationId={activeConversation?.id ?? null}
@@ -935,6 +964,7 @@ function InboxPageInner() {
               onTagCreated={handleTagCreated}
               onContactUpdated={handleContactUpdated}
             />
+            </div>
           </div>
         )}
       </div>

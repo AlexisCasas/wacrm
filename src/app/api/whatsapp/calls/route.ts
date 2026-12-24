@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
-import { assertCallingOperator } from '@/lib/whatsapp/calling-operator-access'
+import { canOperateWhatsAppCalling, canReceiveIncomingCall } from '@/lib/auth/operational-role'
+import { assertCallingOperator, type CallingAccess } from '@/lib/whatsapp/calling-operator-access'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { decrypt, encrypt } from '@/lib/whatsapp/encryption'
@@ -37,6 +38,12 @@ type IncomingClaimRow = {
   session_sdp_expires_at: string | null
   claimed_by_user_id: string | null
   claim_expires_at: string | null
+  inbound_route: string | null
+}
+
+/** Whether this profile is the recipient of an incoming call. */
+function isCallRecipient(access: CallingAccess, call: { inbound_route?: string | null }): boolean {
+  return canReceiveIncomingCall(access.accountRole, access.area, call.inbound_route)
 }
 
 /** The same server-side gate is used by the thread controls and global alert.
@@ -238,7 +245,9 @@ export async function GET(request: Request) {
   try {
     const actor = await requireRole('agent')
     const { accountId, userId } = actor
-    await assertCallingOperator(actor)
+    const access = await assertCallingOperator(actor, { read: true })
+    // Commercial only ever sees the incoming calls routed to it.
+    const fullOperator = canOperateWhatsAppCalling(access.accountRole, access.area)
     const url = new URL(request.url)
     const pilotContactId = url.searchParams.get('pilot_contact_id')
     if (pilotContactId !== null) {
@@ -271,7 +280,7 @@ export async function GET(request: Request) {
       }
       const { data, error } = await supabaseAdmin()
         .from('whatsapp_call_sessions')
-        .select('phone_number_id,customer_phone,customer_bsuid,customer_parent_bsuid,conversation_id,customer_name,created_at,direction,state,terminal_status,signal_status,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,session_sdp_expires_at,claimed_by_user_id,claim_expires_at')
+        .select('phone_number_id,customer_phone,customer_bsuid,customer_parent_bsuid,conversation_id,customer_name,created_at,direction,state,terminal_status,signal_status,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,session_sdp_expires_at,claimed_by_user_id,claim_expires_at,inbound_route')
         .eq('account_id', accountId)
         .eq('phone_number_id', config.phone_number_id)
         .eq('direction', 'USER_INITIATED')
@@ -284,7 +293,8 @@ export async function GET(request: Request) {
       }
       const now = Date.now()
       const calls = (data ?? [])
-        .filter((call) => Boolean(call.conversation_id) && incomingClaimAvailable(call, userId, now))
+        .filter((call) => Boolean(call.conversation_id) && isCallRecipient(access, call)
+          && incomingClaimAvailable(call, userId, now))
         .map((call) => ({
           conversation_id: call.conversation_id,
           customer_name: call.customer_name,
@@ -306,7 +316,7 @@ export async function GET(request: Request) {
       }
       const { data: call, error } = await db
         .from('whatsapp_call_sessions')
-        .select('id,phone_number_id,call_id,contact_id,conversation_id,initiated_by_user_id,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,direction,customer_key,customer_phone,customer_bsuid,customer_parent_bsuid,customer_name,state,claimed_by_user_id,claimed_at,claim_expires_at,started_at,ended_at,duration_seconds,created_at,updated_at,session_sdp_encrypted,session_sdp_type,session_sdp_expires_at,terminal_status,signal_status')
+        .select('id,phone_number_id,call_id,contact_id,conversation_id,initiated_by_user_id,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,direction,customer_key,customer_phone,customer_bsuid,customer_parent_bsuid,customer_name,state,claimed_by_user_id,claimed_at,claim_expires_at,started_at,ended_at,duration_seconds,created_at,updated_at,session_sdp_encrypted,session_sdp_type,session_sdp_expires_at,terminal_status,signal_status,inbound_route,inbound_route_reason,inbound_routed_at')
         .eq('account_id', accountId)
         .eq('call_id', callId)
         .maybeSingle()
@@ -314,7 +324,10 @@ export async function GET(request: Request) {
         console.error('[calling/api] call detail lookup failed', { code: error.code ?? 'unknown' })
         return NextResponse.json({ error: 'Failed to load call' }, { status: 500 })
       }
-      if (!call) return NextResponse.json({ error: 'Call not found' }, { status: 404 })
+      if (!call || (!fullOperator
+        && !(call.direction === 'USER_INITIATED' && isCallRecipient(access, call)))) {
+        return NextResponse.json({ error: 'Call not found' }, { status: 404 })
+      }
 
       const now = Date.now()
       const ownsClaim = call.claimed_by_user_id === userId
@@ -351,10 +364,14 @@ export async function GET(request: Request) {
       })
     }
 
-    const { data, error } = await db
+    let listQuery = db
       .from('whatsapp_call_sessions')
-      .select('id,phone_number_id,call_id,contact_id,conversation_id,initiated_by_user_id,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,direction,customer_key,customer_phone,customer_bsuid,customer_parent_bsuid,customer_name,state,claimed_by_user_id,claimed_at,claim_expires_at,started_at,ended_at,duration_seconds,created_at,updated_at,session_sdp_type,session_sdp_expires_at,terminal_status,signal_status')
+      .select('id,phone_number_id,call_id,contact_id,conversation_id,initiated_by_user_id,accepted_by_user_id,rejected_by_user_id,ended_by_user_id,direction,customer_key,customer_phone,customer_bsuid,customer_parent_bsuid,customer_name,state,claimed_by_user_id,claimed_at,claim_expires_at,started_at,ended_at,duration_seconds,created_at,updated_at,session_sdp_type,session_sdp_expires_at,terminal_status,signal_status,inbound_route,inbound_route_reason,inbound_routed_at')
       .eq('account_id', accountId)
+    if (!fullOperator) {
+      listQuery = listQuery.eq('direction', 'USER_INITIATED').eq('inbound_route', 'commercial')
+    }
+    const { data, error } = await listQuery
       .order('created_at', { ascending: false })
       .limit(50)
     if (error) {
@@ -415,7 +432,7 @@ export async function GET(request: Request) {
           : null,
         claim_owned_by_me: ownsClaim,
         initiated_by_me: ownsOutboundCall,
-        claim_available: incomingClaimAvailable(call, userId, now),
+        claim_available: isCallRecipient(access, call) && incomingClaimAvailable(call, userId, now),
         session_available: Boolean(
           callIsActive && !call.terminal_status && call.signal_status !== 'unknown' && pilotAllowed && (ownsClaim || ownsOutboundCall)
           && call.session_sdp_type
