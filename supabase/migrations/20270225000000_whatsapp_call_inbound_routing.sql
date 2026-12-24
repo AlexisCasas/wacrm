@@ -94,8 +94,7 @@ CREATE TRIGGER whatsapp_call_sessions_route_inbound
 
 -- Temporary READ access to the chat of a live incoming call, for the profile that call was routed to. The routing follows the orders while chat
 -- visibility follows conversation_routing.stage, so the two can disagree; without this the recipient could not open the chat to answer.
--- Added as NEW permissive SELECT policies: no existing policy or function is changed (production runs a different conversations_select than
--- this tree, and these are OR-ed with whichever is installed). Nothing here grants insert, update, delete or assignment.
+-- Nothing here grants insert, update, delete or assignment.
 CREATE OR REPLACE FUNCTION public.live_call_conversation_ids()
 RETURNS SETOF uuid
 LANGUAGE sql
@@ -119,10 +118,36 @@ REVOKE ALL ON FUNCTION public.live_call_conversation_ids() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.live_call_conversation_ids() TO authenticated, service_role;
 
 -- ARRAY(SELECT ...) is uncorrelated: evaluated once per statement, not once per row.
+-- conversations: the check goes INSIDE conversations_select, after its account condition. As a separate permissive policy it is OR-ed
+-- with the whole expression, the account index is lost and the inbox list went from 3 ms to 1.7 s in production (2026-12-24).
+-- Production runs a different conversations_select (CPU-02) than this tree; only those two exact definitions are accepted.
 DROP POLICY IF EXISTS conversations_select_live_call ON public.conversations;
-CREATE POLICY conversations_select_live_call ON public.conversations FOR SELECT TO authenticated
-  USING (id = ANY (ARRAY(SELECT public.live_call_conversation_ids())));
+DO $policy$
+DECLARE q text;
+BEGIN
+  SELECT regexp_replace(pg_get_expr(polqual, polrelid), '\s+', ' ', 'g') INTO q
+    FROM pg_policy WHERE polrelid = 'public.conversations'::regclass AND polname = 'conversations_select';
+  IF q LIKE '%live_call_conversation_ids%' THEN
+    RETURN;
+  ELSIF q = '(is_account_member(account_id) AND conversation_operational_access(account_id, id))' THEN
+    ALTER POLICY conversations_select ON public.conversations USING (
+      is_account_member(account_id)
+      AND (conversation_operational_access(account_id, id) OR id = ANY (ARRAY(SELECT public.live_call_conversation_ids()))));
+  ELSIF q = '((account_id = ( SELECT wacrm_rls_ctx.caller_account() AS caller_account)) AND CASE ( SELECT wacrm_rls_ctx.caller_mode() AS caller_mode) WHEN ''all''::text THEN true WHEN ''stage''::text THEN wacrm_rls_ctx.stage_visible(account_id, id) ELSE false END)' THEN
+    ALTER POLICY conversations_select ON public.conversations USING (
+      account_id = (SELECT wacrm_rls_ctx.caller_account())
+      AND (CASE (SELECT wacrm_rls_ctx.caller_mode())
+             WHEN 'all' THEN true
+             WHEN 'stage' THEN wacrm_rls_ctx.stage_visible(account_id, id)
+             ELSE false
+           END
+           OR id = ANY (ARRAY(SELECT public.live_call_conversation_ids()))));
+  ELSE
+    RAISE EXCEPTION 'CALL-ROUTE-01: unexpected conversations_select, nothing applied: %', q;
+  END IF;
+END $policy$;
 
+-- messages and reactions already combine two permissive policies (select + modify); adding a third term does not change their plan.
 DROP POLICY IF EXISTS messages_select_live_call ON public.messages;
 CREATE POLICY messages_select_live_call ON public.messages FOR SELECT TO authenticated
   USING (conversation_id = ANY (ARRAY(SELECT public.live_call_conversation_ids())));
