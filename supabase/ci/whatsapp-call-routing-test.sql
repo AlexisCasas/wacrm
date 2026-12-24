@@ -152,13 +152,13 @@ BEGIN
   PERFORM pg_temp.expect('before the call', pg_temp.sees(logi, chats) || pg_temp.sees(logi, msgs), '00');
 
   -- a live call routed to Logistics (the association that fills conversation_id is covered elsewhere)
-  INSERT INTO whatsapp_call_sessions (account_id, phone_number_id, call_id, direction, contact_id, conversation_id, state)
-    VALUES (acc, '740434745820831', 'wacid.view', 'USER_INITIATED', contact, conv, 'offered');
+  INSERT INTO whatsapp_call_sessions (account_id, phone_number_id, call_id, direction, contact_id, customer_phone, conversation_id, state)
+    VALUES (acc, '740434745820831', 'wacid.view', 'USER_INITIATED', contact, '51900000201', conv, 'offered');
   PERFORM pg_temp.expect('no order routes to commercial', (SELECT inbound_route FROM whatsapp_call_sessions WHERE call_id = 'wacid.view'), 'commercial');
   DELETE FROM whatsapp_call_sessions WHERE call_id = 'wacid.view';
   PERFORM pg_temp.order_(acc, contact);
-  INSERT INTO whatsapp_call_sessions (account_id, phone_number_id, call_id, direction, contact_id, conversation_id, state)
-    VALUES (acc, '740434745820831', 'wacid.view', 'USER_INITIATED', contact, conv, 'offered');
+  INSERT INTO whatsapp_call_sessions (account_id, phone_number_id, call_id, direction, contact_id, customer_phone, conversation_id, state)
+    VALUES (acc, '740434745820831', 'wacid.view', 'USER_INITIATED', contact, '51900000201', conv, 'offered');
   PERFORM pg_temp.expect('recipient reads the chat', pg_temp.sees(logi, chats) || pg_temp.sees(logi, msgs), '11');
   PERFORM pg_temp.expect('recipient cannot write it', pg_temp.sees(logi, edits), '0');
   PERFORM pg_temp.expect('the access function is unchanged',
