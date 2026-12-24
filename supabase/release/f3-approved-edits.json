@@ -1025,5 +1025,7 @@
     "    throw new ForbiddenError('No active call is available for cleanup')",
     "  if (operation.action === 'release' && ownsClaim) return",
     "  if (operation.action === 'terminate' && (ownsClaim || ownsAnsweredCall || ownsOutboundCall)) return"
-  ]
+  ],
+  "src/app/api/ai/draft/route.ts": [],
+  "src/app/api/flows/[id]/start/route.test.ts": []
 }
