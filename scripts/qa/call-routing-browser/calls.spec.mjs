@@ -176,28 +176,30 @@ for (const [who, key] of [['comm', 'noOrder'], ['logi', 'activeOrder']]) {
       const before = await measure(page, chat.customer)
       await page.screenshot({ path: `${SHOTS}/w-${who}-${width}-before.png` })
       console.log(`WIDTH ${who} ${width}x${height} now=${JSON.stringify(after)} before=${JSON.stringify(before)}`)
-      // Commercial at 1024 px is left out of the name check only: its contact panel still leaves a narrow chat column there
-      if (width !== 1024 || who === 'logi') expect.soft([after.accept, after.reject], `${who} ${width}: call buttons`).toEqual([true, true])
-      if (width <= 768 || (width === 1024 && who === 'logi')) expect.soft(after.nameShownPct, `${who} ${width}: name`).toBe(100)
+      expect.soft([after.accept, after.reject], `${who} ${width}: call buttons`).toEqual([true, true])
+      if (width <= 1024) expect.soft(after.nameShownPct, `${who} ${width}: name`).toBe(100)
       await page.context().close()
     }
   })
 }
 
-test('at 1024 px Logistics keeps a usable chat and opens the order panel on top of it', async ({ browser }) => {
-  const chat = chats.activeOrder
-  expect(ring(chat, 'wacid.qa-1024')).toContain(chat.conversation)
-  const page = await as(browser, 'logi')
-  await page.setViewportSize({ width: 1024, height: 768 })
-  await openFromBanner(page, chat)
-  await expect(page.getByRole('button', { name: 'Aceptar', exact: true })).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText('Producto sintetico')).toHaveCount(0)
-  const header = await measure(page, chat.customer)
-  expect(header.threadWidth).toBeGreaterThan(400)
-  await page.screenshot({ path: `${SHOTS}/08-logistics-1024.png` })
-  await page.getByRole('button', { name: 'Mostrar panel de contacto' }).click()
-  await expect(page.getByText('Producto sintetico').first()).toBeVisible({ timeout: 30_000 })
-  await page.screenshot({ path: `${SHOTS}/09-logistics-1024-panel.png` })
-  await page.getByRole('button', { name: 'Ocultar panel de contacto' }).last().click()  // the floating panel's own button
-  await expect(page.getByText('Producto sintetico')).toHaveCount(0)
-})
+for (const [who, key, panelText] of [['logi', 'activeOrder', 'Producto sintetico'], ['comm', 'noOrder', 'Confirmar pedido']]) {
+  test(`at 1024 px ${who} keeps a usable chat and opens the side panel on top of it`, async ({ browser }) => {
+    const chat = chats[key]
+    expect(ring(chat, `wacid.qa-1024-${who}`)).toContain(chat.conversation)
+    const page = await as(browser, who)
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await openFromBanner(page, chat)
+    await expect(page.getByRole('button', { name: 'Aceptar', exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(panelText)).toHaveCount(0)
+    const header = await measure(page, chat.customer)
+    expect(header.threadWidth).toBeGreaterThan(400)
+    expect(header.nameShownPct).toBe(100)
+    await page.screenshot({ path: `${SHOTS}/08-${who}-1024.png` })
+    await page.getByRole('button', { name: 'Mostrar panel de contacto' }).click()
+    await expect(page.getByText(panelText).first()).toBeVisible({ timeout: 30_000 })
+    await page.screenshot({ path: `${SHOTS}/09-${who}-1024-panel.png` })
+    await page.getByRole('button', { name: 'Ocultar panel de contacto' }).last().click() // the floating panel's own button
+    await expect(page.getByText(panelText)).toHaveCount(0)
+  })
+}
