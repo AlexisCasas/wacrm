@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "chat-scheduled-messages-only",
+  "migrations": [
+    {
+      "version": "20270224000000",
+      "file": "20270224000000_chat_scheduled_messages.sql",
+      "sha256": "001bcebc80a65370e4abd0bd72898978d9c3f95417081ae439fbc176b235e3fb"
+    }
+  ]
+}

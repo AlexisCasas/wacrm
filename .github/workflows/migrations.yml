@@ -612,6 +612,18 @@ jobs:
           psql "$DB" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270223000000_order_scheduled_messages.sql
           psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/order-scheduled-messages-test.sql
 
+      - name: Verify CHAT-SCHEDULED-MSG-01 (message without an order) and its rollback script
+        run: |
+          set -euo pipefail
+          DB="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          # The step above rebuilt the table without this migration.
+          psql "$DB" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270224000000_chat_scheduled_messages.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/chat-scheduled-messages-test.sql 2>&1 | tee /tmp/chat-scheduled.log
+          grep -q 'CHAT_SCHEDULED_MESSAGES_SQL: ALL PASS' /tmp/chat-scheduled.log
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/release/chat-scheduled-messages-rollback.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -1 -f supabase/migrations/20270224000000_chat_scheduled_messages.sql
+          psql "$DB" -X -v ON_ERROR_STOP=1 -f supabase/ci/chat-scheduled-messages-test.sql
+
       - name: Race validations, cancellation and reconciliation runs; reconciliation dry run and apply on synthetic data
         run: EVIDENCE_DIR=shalom-h1-evidence bash scripts/qa/shalom-h1/verify-concurrency.sh
 

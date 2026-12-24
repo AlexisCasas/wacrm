@@ -47,7 +47,12 @@ function AudioPreview({ file }: { file: File }) {
   return <audio ref={ref} controls className="w-full" aria-label="Escuchar antes de guardar" />;
 }
 
-export function ScheduledMessagesSection({ orderId }: { orderId: string }) {
+type Target = { orderId: string; conversationId?: undefined } | { conversationId: string; orderId?: undefined };
+
+/** For an order, or for a chat without one (which also lists what its orders have pending). */
+export function ScheduledMessagesSection({ orderId, conversationId }: Target) {
+  const targetField = orderId ? "order_id" : "conversation_id";
+  const targetId = orderId ?? conversationId ?? "";
   const [data, setData] = useState<ScheduledMessagesPayload | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -57,14 +62,14 @@ export function ScheduledMessagesSection({ orderId }: { orderId: string }) {
   const load = useCallback(async () => {
     const current = ++sequence.current;
     try {
-      const res = await fetch(`${URL_BASE}?order_id=${encodeURIComponent(orderId)}`);
+      const res = await fetch(`${URL_BASE}?${targetField}=${encodeURIComponent(targetId)}`);
       const body = res.ok ? ((await res.json()) as ScheduledMessagesPayload) : null;
       // No access, switched off or an unexpected answer: nothing is shown.
       if (current === sequence.current) setData(body && Array.isArray(body.messages) ? body : null);
     } catch {
       // keep what is on screen; the next poll tries again
     }
-  }, [orderId]);
+  }, [targetField, targetId]);
 
   useEffect(() => {
     void load();
@@ -107,7 +112,7 @@ export function ScheduledMessagesSection({ orderId }: { orderId: string }) {
     if (draft.kind === "text") form.set("body", draft.body.trim());
     else if (draft.audio) form.set("audio", draft.audio);
     if (draft.editing) form.set("version", String(draft.editing.version));
-    else { form.set("order_id", orderId); form.set("request_key", draft.requestKey); }
+    else { form.set(targetField, targetId); form.set("request_key", draft.requestKey); }
     try {
       const res = await fetch(draft.editing ? `${URL_BASE}/${draft.editing.id}` : URL_BASE, { method: draft.editing ? "PATCH" : "POST", body: form });
       if (!res.ok) await fail(res);
@@ -152,7 +157,7 @@ export function ScheduledMessagesSection({ orderId }: { orderId: string }) {
 
       {data.enabled && data.blocked && <p className="text-xs text-amber-600">{ERRORS[data.blocked]}</p>}
       {data.order_cancelled && data.messages.some((m) => m.status === "scheduled") && (
-        <p role="alert" className="text-xs text-amber-600">Este pedido está anulado y tiene mensajes programados: cancélalos si ya no corresponden.</p>
+        <p role="alert" className="text-xs text-amber-600">{orderId ? "Este pedido está anulado" : "Hay un pedido anulado"} y tiene mensajes programados: cancélalos si ya no corresponden.</p>
       )}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 

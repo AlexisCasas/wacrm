@@ -7,13 +7,15 @@ import { readScheduleForm } from '@/lib/orders/scheduled-messages/http'
 import { createScheduledMessage, listScheduledMessages } from '@/lib/orders/scheduled-messages/service'
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit'
 
-// Scheduled follow-up messages of one order. Access = whoever may work the order's chat today (checked in the service);
+// Scheduled follow-up messages of one order, or of one chat. Access = whoever may work the order's chat today (checked in the service);
 // the account and the author come from the session, never from the request.
 export async function GET(request: Request) {
   try {
     const ctx = await requireRole('agent')
-    const orderId = new URL(request.url).searchParams.get('order_id') ?? ''
-    return respond(await listScheduledMessages(ctx, supabaseAdmin(), orderId))
+    const params = new URL(request.url).searchParams
+    const conversationId = params.get('conversation_id')
+    const target = conversationId ? { conversationId } : (params.get('order_id') ?? '')
+    return respond(await listScheduledMessages(ctx, supabaseAdmin(), target))
   } catch (error) {
     return toErrorResponse(error)
   }
@@ -26,7 +28,9 @@ export async function POST(request: Request) {
     if (!limit.success) return rateLimitResponse(limit) as NextResponse
     const body = await readScheduleForm(request)
     if (!body.ok) return body.response
-    return respond(await createScheduledMessage(ctx, supabaseAdmin(), body.text('order_id'), {
+    const conversationId = body.text('conversation_id')
+    const target = conversationId ? { conversationId } : body.text('order_id')
+    return respond(await createScheduledMessage(ctx, supabaseAdmin(), target, {
       sendAt: body.text('send_at'), body: body.text('body'), audio: body.audio, requestKey: body.text('request_key'),
     }))
   } catch (error) {
