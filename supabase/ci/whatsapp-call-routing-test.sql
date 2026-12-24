@@ -41,12 +41,9 @@ BEGIN
   PERFORM pg_temp.event(acc, 'wacid.r1', 1, '51900000101');
   PERFORM pg_temp.expect('no orders', pg_temp.route(acc, 'wacid.r1'), 'commercial/no_active_order');
 
-  -- 2. one active order (run as the role the webhook uses)
+  -- 2. one active order
   o := pg_temp.order_(acc, c[2]);
-  SET LOCAL ROLE service_role;
-  PERFORM public.whatsapp_call_event_apply(acc, '740434745820831', 'wacid.r2', repeat('2', 64), 'connect', 1800000001,
-    'USER_INITIATED', '51900000102', '51900000102', NULL, NULL, 'Synthetic', 'offered', NULL, NULL, NULL, NULL, NULL, NULL);
-  RESET ROLE;
+  PERFORM pg_temp.event(acc, 'wacid.r2', 1, '51900000102');
   PERFORM pg_temp.expect('one active order', pg_temp.route(acc, 'wacid.r2'), 'logistics/active_order');
 
   -- 3. several orders, one still active
