@@ -988,6 +988,7 @@
     "    if (!canUseCalling || !conversation?.id || pollBusyRef.current || activeCallRef.current || uiState !== \"idle\") return;",
     "  }, [runtime, canUseCalling, conversation?.id, uiState]);",
     "      {canUseCalling && isPilotContact && incomingCall && uiState === \"idle\" ? (",
+    "        <div role=\"alert\" className=\"flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5\">",
     "      {(canUseCalling || isPilotActiveCall) && (isPilotContact || isPilotActiveCall) && [\"connected\", \"failed\"].includes(uiState) && activeCall ? (",
     "      {canUseCalling && recentCalls.length > 0 && uiState === \"idle\" ? (",
     "      {canUseCalling && errorMessage && uiState === \"idle\" ? ("

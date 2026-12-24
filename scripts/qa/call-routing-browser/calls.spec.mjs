@@ -61,6 +61,14 @@ async function expectAnswerableChat(page, chat) {
   const title = page.getByRole('heading', { level: 2, name: chat.customer })
   await expect(title).toBeVisible()
   expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth), 'customer name is cut in the header').toBe(true)
+  // and neither call button is clipped or covered by the side panel: both edges of each button hit the button itself
+  for (const name of ['Aceptar', 'Rechazar']) {
+    const whole = await page.getByRole('button', { name, exact: true }).evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return [r.left + 3, r.right - 3].every((x) => el.contains(document.elementFromPoint(x, r.top + r.height / 2)))
+    })
+    expect(whole, `${name} is cut`).toBe(true)
+  }
 }
 async function expectClaimRules(recipient, other, callId) {
   expect((await post(other, { action: 'claim', call_id: callId })).status()).toBe(403)
