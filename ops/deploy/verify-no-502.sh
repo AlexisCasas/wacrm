@@ -8,7 +8,7 @@
 set -euo pipefail
 SINCE="30m"; UNTIL=""
 while [ $# -gt 0 ]; do case "$1" in --since) SINCE="$2"; shift 2 ;; --until) UNTIL="$2"; shift 2 ;; *) echo "unknown arg $1" >&2; exit 2 ;; esac; done
-PROXY="${PROXY_CONTAINER:-dentalpin-caddy-1}"      # the shared Caddy: only its LOG is read
+PROXY="${PROXY_CONTAINER:-edge-proxy-proxy-1}"      # the shared Caddy: only its LOG is read
 LIVE="${LIVE_NAME:-wacrm-app-1}"
 ARGS=(--since "$SINCE"); [ -n "$UNTIL" ] && ARGS+=(--until "$UNTIL")
 # Missing Caddy logs must never be interpreted as zero webhook failures.

@@ -189,7 +189,7 @@ fi
 
 # Before stopping the previous image, prove the shared Caddy can reach the new instance directly over its private
 # candidate alias (a request by the public alias can still be answered by the old image during dual-serve).
-PROXY_CONTAINER="${PROXY_CONTAINER:-dentalpin-caddy-1}"
+PROXY_CONTAINER="${PROXY_CONTAINER:-edge-proxy-proxy-1}"
 if ! docker exec "$PROXY_CONTAINER" wget -q -T 8 -O /dev/null "http://$CAND:${CADDY_UPSTREAM##*:}/login"; then
   log "CRITICAL: Caddy cannot reach the candidate before the old one is stopped; reversing the name handoff"
   REVERSE_RESULT=0

@@ -15,7 +15,7 @@
 set -euo pipefail
 
 NET="${EDGE_NETWORK:-edge_proxy}"
-PROXY="${PROXY_CONTAINER:-dentalpin-caddy-1}"
+PROXY="${PROXY_CONTAINER:-edge-proxy-proxy-1}"
 PUBLIC_HOST="${WACRM_PUBLIC_HOST:-crm.globaltechup.com}"
 CADDYFILE_IN_PROXY="${CADDYFILE_IN_PROXY:-/etc/caddy/Caddyfile}"
 
