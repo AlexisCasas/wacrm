@@ -30,7 +30,7 @@ export interface ScheduledMessagesPayload {
   enabled: boolean
   messages: ScheduledMessageView[]
   /** Why nothing can be scheduled for this contact, or null. */
-  blocked: 'recipient_without_phone' | 'contact_blocked' | null
+  blocked: 'recipient_without_phone' | 'recipient_hidden_not_authorized' | 'contact_blocked' | null
   /** Until when a free-form message can be sent if the customer does not write again. Null: already closed. */
   window_closes_at: string | null
   order_cancelled: boolean
@@ -74,7 +74,7 @@ const REASON_LABEL: Record<string, string> = {
   feature_disabled: 'La función estaba desactivada a la hora programada',
   author_not_member: 'Quien lo programó ya no pertenece a la cuenta',
   contact_blocked: 'El contacto está bloqueado',
-  bsuid_send_blocked: 'El contacto no tiene un teléfono que admita envíos automáticos',
+  bsuid_send_blocked: 'El contacto tiene el número oculto y este envío no estaba autorizado',
   meta_rejected: 'WhatsApp rechazó el mensaje',
   meta_rate_limited: 'WhatsApp limitó los envíos; no se pudo reintentar a tiempo',
   delivery_failed: 'WhatsApp no lo entregó',

@@ -37,8 +37,9 @@ import {
 } from '@/lib/whatsapp/interactive';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
-import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type LogisticsNoticeContext, type ManualSendActor, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';
+import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type LogisticsNoticeContext, type ManualSendActor, type ScheduledMessageContext, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';
 import { isRecipientNotAllowedError } from '@/lib/whatsapp/phone-utils';
+import { isValidE164, sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import type { MessageTemplate } from '@/types';
 import { checkTemplateImageHeader, templateImageHistoryUrl } from '@/lib/whatsapp/template-image-header';
 import {
@@ -117,6 +118,8 @@ export interface SendMessageParams {
   origin?: SendOrigin;
   /** Only for `origin: 'logistics_notice'`: the ledger row being sent. Set by the order sender, never from a request body. */
   logisticsNotice?: LogisticsNoticeContext;
+  /** Only for `origin: 'scheduled_message'`: the claimed row being sent. Set by its dispatcher, never from a request body. */
+  scheduledMessage?: ScheduledMessageContext;
   /**
    * The signed-in person behind a `manual_reply`, set ONLY by the dashboard route from its `requireRole('agent')` context. Required for
    * a BSUID-only contact; ignored otherwise. Never read from a request body.
@@ -319,6 +322,7 @@ export async function sendMessageToConversation(
     origin = 'automated',
     actor,
     logisticsNotice,
+    scheduledMessage,
     senderId,
     preserveConversationState = false,
     historyMediaUrl,
@@ -378,6 +382,11 @@ export async function sendMessageToConversation(
   // function, when this branch is NOT taken, is byte-for-byte the
   // pre-existing Meta send path.
   if (resolveOutboundTransport(accountId) === 'manychat') {
+    // The bridge does not go through the BSUID rules, so a scheduled message never uses it to reach a hidden number.
+    const scheduledPhone = sanitizePhoneForMeta(conversation.contact?.phone ?? '');
+    if (origin === 'scheduled_message' && !(scheduledPhone && isValidE164(scheduledPhone))) {
+      throw new SendMessageError('bsuid_send_blocked', 'A scheduled message cannot reach a hidden number through this channel (bsuid_scheduled_not_authorized).', 403);
+    }
     return sendViaManyChat(db, accountId, {
       conversationId,
       contactId: conversation.contact_id as string,
@@ -408,10 +417,19 @@ export async function sendMessageToConversation(
       throw new SendMessageError('bsuid_send_blocked', 'A logistics notice must be the template of its own ledger row (bsuid_logistics_not_authorized).', 403);
     }
   }
+  // A scheduled message is exactly the content of its own row: the origin cannot be used to send anything else.
+  if (origin === 'scheduled_message') {
+    const ctx = scheduledMessage;
+    const sameContent = ctx && messageType === ctx.kind && ctx.conversationId === conversationId
+      && (ctx.kind === 'text' ? contentText === ctx.body : !contentText && !!mediaUrl?.includes(`/scheduled-${ctx.messageId}.`));
+    if (!sameContent) {
+      throw new SendMessageError('bsuid_send_blocked', 'A scheduled message must be the content of its own row (bsuid_scheduled_not_authorized).', 403);
+    }
+  }
   // A valid phone as before; otherwise the contact's BSUID (WhatsApp users who hide their number).
   let target: ResolvedTarget;
   try {
-    target = await resolveContactTarget(db, accountId, contact, { origin, actor, logisticsNotice, manualTemplate: origin === 'manual_reply' && messageType === 'template' });
+    target = await resolveContactTarget(db, accountId, contact, { origin, actor, logisticsNotice, scheduledMessage, manualTemplate: origin === 'manual_reply' && messageType === 'template' });
   } catch (err) {
     if (err instanceof BsuidSendBlockedError) {
       throw new SendMessageError('bsuid_send_blocked', `This contact can only be reached by a WhatsApp user id and sending to it is restricted (${err.code}).`, 403);

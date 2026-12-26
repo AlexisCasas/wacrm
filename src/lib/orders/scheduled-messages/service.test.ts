@@ -154,3 +154,86 @@ describe('a chat without an order', () => {
     expect(t.rows()).toHaveLength(0)
   })
 })
+
+// The database rules are proven in supabase/ci/bsuid-scheduled-messages-test.sql; here the answers are simulated.
+describe('contact with a hidden number', () => {
+  function hidden(eligible = 'ok', grant = 'ok') {
+    const s = setup({ phone: '' })
+    const eligibility = vi.fn(() => ({ data: eligible, error: null }))
+    const authorize = vi.fn(() => ({ data: grant, error: null }))
+    s.admin.rpcResults.bsuid_scheduled_eligible = eligibility
+    s.admin.rpcResults.bsuid_scheduled_authorize = authorize
+    return { ...s, eligibility, authorize }
+  }
+
+  it('schedules and grants this person, row and version', async () => {
+    const h = hidden()
+    expect(await h.create()).toMatchObject({ ok: true, status: 201 })
+    expect(h.eligibility).toHaveBeenCalledWith({ p_account_id: 'acc', p_contact_id: 'ct' })
+    expect(h.authorize).toHaveBeenCalledWith({ p_account_id: 'acc', p_message_id: h.id(), p_user_id: 'seller', p_version: 1 })
+    expect(await listScheduledMessages(h.ctx, h.admin.db, ORDER)).toMatchObject({ body: { blocked: null } })
+  })
+
+  it('a contact with a phone never asks for a grant', async () => {
+    const authorize = vi.fn(() => ({ data: 'ok', error: null }))
+    t.admin.rpcResults.bsuid_scheduled_authorize = authorize
+    t.admin.rpcResults.bsuid_scheduled_eligible = authorize
+    await t.create()
+    await updateScheduledMessage(t.ctx, t.admin.db, t.id(), { version: 1, sendAt: later(), body: 'Otro' })
+    expect(authorize).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['no_active_bsuid', 'recipient_without_phone'],
+    ['switch_off', 'recipient_hidden_not_authorized'],
+    ['contact_not_found', 'recipient_hidden_not_authorized'],
+  ])('%s: nothing is scheduled', async (verdict, error) => {
+    const h = hidden(verdict)
+    expect(await h.create()).toMatchObject({ ok: false, status: 409, error })
+    expect(await listScheduledMessages(h.ctx, h.admin.db, ORDER)).toMatchObject({ body: { blocked: error } })
+    expect(h.rows()).toHaveLength(0)
+  })
+
+  it('without the migration it stays blocked', async () => {
+    expect(await setup({ phone: '' }).create()).toMatchObject({ error: 'recipient_without_phone' })
+  })
+
+  it('a refused grant leaves no row behind', async () => {
+    const h = hidden('ok', 'author_not_member')
+    expect(await h.create({ body: null, audio: buildOggOpus() })).toMatchObject({ ok: false, status: 409, error: 'recipient_hidden_not_authorized' })
+    expect(h.rows()).toHaveLength(0)
+  })
+
+  it('a repeated submission is not reported as done without its grant', async () => {
+    const h = hidden()
+    await h.create()
+    h.authorize.mockReturnValue({ data: 'switch_off', error: null })
+    expect(await h.create()).toMatchObject({ ok: false, error: 'recipient_hidden_not_authorized' })
+  })
+
+  it('audio: create, listen, edit (new grant for the new version) and cancel follow the same chat access', async () => {
+    const h = hidden()
+    await h.create({ body: null, audio: buildOggOpus() })
+    expect(await readScheduledAudio(h.ctx, h.admin.db, h.id())).toMatchObject({ ok: true })
+    expect(await updateScheduledMessage(h.ctx, h.admin.db, h.id(), { version: 1, sendAt: later() })).toMatchObject({ ok: true })
+    expect(h.authorize).toHaveBeenLastCalledWith(expect.objectContaining({ p_version: 2 }))
+    h.access.mockReturnValue({ data: false, error: null })
+    for (const attempt of [
+      () => h.create({ requestKey: '33333333-3333-4333-8333-333333333333' }),
+      () => readScheduledAudio(h.ctx, h.admin.db, h.id()),
+      () => updateScheduledMessage(h.ctx, h.admin.db, h.id(), { version: 2, sendAt: later() }),
+      () => cancelScheduledMessage(h.ctx, h.admin.db, h.id(), 2),
+    ]) await expect(attempt()).rejects.toBeInstanceOf(ForbiddenError)
+    h.access.mockReturnValue({ data: true, error: null })
+    expect(await cancelScheduledMessage(h.ctx, h.admin.db, h.id(), 2)).toMatchObject({ ok: true })
+  })
+
+  it('switched off later: it cannot be edited, it can still be cancelled', async () => {
+    const h = hidden()
+    await h.create()
+    h.eligibility.mockReturnValue({ data: 'switch_off', error: null })
+    expect(await updateScheduledMessage(h.ctx, h.admin.db, h.id(), { version: 1, sendAt: later(), body: 'x' })).toMatchObject({ error: 'recipient_hidden_not_authorized' })
+    expect(h.rows()[0]).toMatchObject({ body: 'Hola' })
+    expect(await cancelScheduledMessage(h.ctx, h.admin.db, h.id(), 1)).toMatchObject({ ok: true })
+  })
+})

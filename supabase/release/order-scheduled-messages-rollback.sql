@@ -3,6 +3,8 @@
 \set ON_ERROR_STOP on
 BEGIN;
 DROP FUNCTION IF EXISTS public.claim_order_scheduled_messages(integer);
+-- Present only with 20270226000000 (its foreign key points at the table below).
+DROP TABLE IF EXISTS public.bsuid_scheduled_authorizations;
 DROP TABLE IF EXISTS public.order_scheduled_message_events;
 DROP TABLE IF EXISTS public.order_scheduled_messages;
 DROP TABLE IF EXISTS public.order_scheduled_message_purges;

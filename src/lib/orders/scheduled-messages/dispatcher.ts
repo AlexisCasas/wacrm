@@ -71,6 +71,12 @@ async function giveUpOrRetry(db: SupabaseClient, claim: ScheduledClaim, reason: 
   return 'retried'
 }
 
+/** Unreadable (or the migration is missing) counts as not spent: the retry is then refused by the send check anyway. */
+async function grantSpent(db: SupabaseClient, claim: ScheduledClaim): Promise<boolean> {
+  const { data, error } = await db.from('bsuid_scheduled_authorizations').select('id').eq('message_id', claim.id).eq('consumed_claim_token', claim.claim_token).limit(1)
+  return !error && (data?.length ?? 0) > 0
+}
+
 /** Copies the private audio to where the chat history keeps its media, as the Inbox composer does. */
 async function copyToHistory(db: SupabaseClient, claim: ScheduledClaim): Promise<{ path: string; url: string }> {
   const source = await db.storage.from(SCHEDULED_AUDIO_BUCKET).download(claim.audio_path!)
@@ -118,7 +124,12 @@ export async function dispatchOne(db: SupabaseClient, claim: ScheduledClaim, dep
       contentText: claim.kind === 'text' ? claim.body : null,
       mediaUrl: copy?.url ?? null,
       voiceNote: claim.kind === 'audio' && claim.audio_voice,
-      origin: 'automated',
+      // For a phone this sends exactly as before. A hidden number needs the authorization of this very row and claim.
+      origin: 'scheduled_message',
+      scheduledMessage: {
+        messageId: claim.id, claimToken: claim.claim_token, conversationId: claim.conversation_id, kind: claim.kind,
+        body: claim.kind === 'text' ? claim.body : null,
+      },
       senderId: claim.created_by,
       // A reminder prepared earlier is not somebody attending the chat: unread state and running flows stay as they are.
       preserveConversationState: true,
@@ -128,7 +139,12 @@ export async function dispatchOne(db: SupabaseClient, claim: ScheduledClaim, dep
     console.error('[scheduled-messages] send failed:', { id: claim.id, outcome: verdict.outcome, reason: verdict.reason })
     // A copy that no message uses is removed; after an unknown outcome it stays, WhatsApp may still fetch it.
     if (verdict.outcome !== 'uncertain') await dropCopy(db, copy?.path ?? null)
-    if (verdict.outcome === 'retry') return giveUpOrRetry(db, claim, verdict.reason, verdict.detail, now())
+    // A hidden-number grant covers ONE call to Meta: once spent, even a clear "try later" is not retried.
+    if (verdict.outcome === 'retry') {
+      if (!(await grantSpent(db, claim))) return giveUpOrRetry(db, claim, verdict.reason, verdict.detail, now())
+      await settle(db, claim, finished('not_sent', verdict.reason, now(), { failure_detail: verdict.detail }))
+      return 'not_sent'
+    }
     await settle(db, claim, finished(verdict.outcome, verdict.reason, now(), { failure_detail: verdict.detail }))
     return verdict.outcome
   }
