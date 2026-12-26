@@ -38,7 +38,8 @@ import {
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { BsuidSendBlockedError, resolveContactTarget, targetAttempts, type LogisticsNoticeContext, type ManualSendActor, type ScheduledMessageContext, type ResolvedTarget, type SendOrigin, type WaTarget } from '@/lib/whatsapp/recipient';
-import { isRecipientNotAllowedError, isValidE164, sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
+import { isRecipientNotAllowedError } from '@/lib/whatsapp/phone-utils';
+import { isValidE164, sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import type { MessageTemplate } from '@/types';
 import { checkTemplateImageHeader, templateImageHistoryUrl } from '@/lib/whatsapp/template-image-header';
 import {

@@ -63,7 +63,7 @@ SELECT pg_temp.expect('not spendable without a grant', pg_temp.spend('m1'), 'not
 UPDATE order_scheduled_messages SET status = 'scheduled', claim_token = NULL, send_started_at = NULL WHERE id = pg_temp.uid('m1');
 SELECT pg_temp.expect('granted', pg_temp.grant_of('m1'), 'ok');
 SELECT pg_temp.expect('granting again', pg_temp.grant_of('m1'), 'ok');
-SELECT pg_temp.expect('keeps one open', (SELECT count(*)::text FROM bsuid_scheduled_authorizations WHERE consumed_at IS NULL AND revoked_at IS NULL), '1');
+SELECT pg_temp.expect('keeps one open', (SELECT count(*)::text FROM bsuid_scheduled_authorizations WHERE account_id = pg_temp.uid('acc') AND consumed_at IS NULL AND revoked_at IS NULL), '1');
 SELECT pg_temp.expect('not before the claim', pg_temp.spend('m1', 'PE.sched1', gen_random_uuid()), 'message_not_sending');
 SELECT pg_temp.claim('m1');
 SELECT pg_temp.expect('another claim token', pg_temp.spend('m1', 'PE.sched1', gen_random_uuid()), 'claim_mismatch');
@@ -88,7 +88,7 @@ SELECT pg_temp.expect('never twice', pg_temp.spend('m1'), 'not_authorized');
 UPDATE order_scheduled_messages SET status = 'scheduled' WHERE id = pg_temp.uid('m1');
 SELECT pg_temp.expect('a spent version is not granted again', pg_temp.grant_of('m1'), 'already_consumed');
 SELECT pg_temp.expect('audited without the identifier',
-  (SELECT count(*)::text FROM contact_identity_audit WHERE event = 'scheduled_message_allowed' AND detail::text NOT LIKE '%sched1%'), '1');
+  (SELECT count(*)::text FROM contact_identity_audit WHERE account_id = pg_temp.uid('acc') AND event = 'scheduled_message_allowed' AND detail::text NOT LIKE '%sched1%'), '1');
 
 -- expired, edited (other version), replaced identity
 SELECT pg_temp.mk('m_exp');
