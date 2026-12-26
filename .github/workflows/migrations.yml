@@ -162,7 +162,10 @@ jobs:
           run $mig
           run supabase/ci/inbox-conversations-stage-set-test.sql 2>&1 | tee perf02.log
           grep -q 'WACRM_PERF_02: ALL PASS' perf02.log
+          # the policy reads the caller's own profile; production grants this, the bare CI database does not
+          psql "$url" -X -v ON_ERROR_STOP=1 -c "grant select on public.profiles to authenticated"
           run supabase/ci/whatsapp-call-routing-test.sql
+          psql "$url" -X -v ON_ERROR_STOP=1 -c "revoke select on public.profiles from authenticated"
           run $rb
           [ "$(qual)" = "$before" ]
           run $mig
