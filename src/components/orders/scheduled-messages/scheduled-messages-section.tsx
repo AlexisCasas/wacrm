@@ -20,7 +20,8 @@ const ERRORS: Record<string, string> = {
   body_too_long: `El mensaje admite hasta ${MAX_BODY_LENGTH} caracteres.`,
   audio_too_large: "El audio supera los 8 MB.",
   audio_format_not_supported: "Formato de audio no admitido. Usa OGG/Opus mono, MP3, M4A, AAC o AMR.",
-  recipient_without_phone: "No se puede programar: el contacto no tiene un teléfono válido (solo un identificador de usuario de WhatsApp) y no admite envíos automáticos.",
+  recipient_without_phone: "No se puede programar: el contacto no tiene un teléfono válido ni un usuario de WhatsApp al que escribirle.",
+  recipient_hidden_not_authorized: "No se puede programar: el contacto tiene el número oculto y los mensajes programados para estos contactos no están autorizados en este número de WhatsApp.",
   contact_blocked: "No se puede programar: el contacto está bloqueado.",
   feature_disabled: "Los mensajes programados están desactivados para esta cuenta.",
 };

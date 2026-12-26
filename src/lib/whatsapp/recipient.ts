@@ -37,7 +37,7 @@ export function describeTarget(target: ResolvedTarget): 'phone' | 'bsuid' {
  * ACTIVE run, and only while the DB authorization of migration 078 allows that flow, contact and modality), or anything else automatic
  * (automation, AI, public API: `automated`, always refused for a BSUID during the pilot).
  */
-export type SendOrigin = 'manual_reply' | 'automated' | 'flow' | 'logistics_notice'
+export type SendOrigin = 'manual_reply' | 'automated' | 'flow' | 'logistics_notice' | 'scheduled_message'
 export type RecipientPreflightOrigin = 'flow_preflight'
 
 /**
@@ -48,13 +48,19 @@ export type RecipientPreflightOrigin = 'flow_preflight'
 export interface LogisticsNoticeContext { messageId: string; templateName: string; templateLanguage: string; conversationId: string; claimToken: string; now: string }
 
 /**
+ * The claimed row of ONE scheduled message, given by its dispatcher. For a BSUID the DB authorization (`bsuid_scheduled_send_check`) is
+ * evaluated against exactly this row and claim, and spent there; `body` is the text of a text message, null for audio.
+ */
+export interface ScheduledMessageContext { messageId: string; claimToken: string; conversationId: string; kind: 'text' | 'audio'; body: string | null }
+
+/**
  * The signed-in person behind a `manual_reply`. ONLY the dashboard send route creates one, from the `requireRole('agent')` context
  * (never from the request body). Without it a `manual_reply` is refused, so nothing else (Flow, automation, AI, public API) can
  * pass itself off as a person replying from the Inbox.
  */
 export interface ManualSendActor { userId: string }
 
-export type BsuidSendBlockCode = 'bsuid_disabled' | 'bsuid_automated_blocked' | 'bsuid_not_authorized' | 'bsuid_check_failed' | 'bsuid_flow_not_authorized' | 'bsuid_logistics_not_authorized'
+export type BsuidSendBlockCode = 'bsuid_disabled' | 'bsuid_automated_blocked' | 'bsuid_not_authorized' | 'bsuid_check_failed' | 'bsuid_flow_not_authorized' | 'bsuid_logistics_not_authorized' | 'bsuid_scheduled_not_authorized'
 
 /** Raised instead of sending when the BSUID pilot rules do not allow this message. Nothing was sent and nothing was stored. */
 export class BsuidSendBlockedError extends Error {
@@ -87,7 +93,7 @@ export async function resolveContactTarget(
   db: SupabaseClient,
   accountId: string,
   contact: { id: string; phone?: string | null },
-  opts: { origin: SendOrigin; actor?: ManualSendActor; manualTemplate?: boolean; flowRun?: { id: string; modality: FlowSendModality }; logisticsNotice?: LogisticsNoticeContext } | { origin: RecipientPreflightOrigin; flowId: string },
+  opts: { origin: SendOrigin; actor?: ManualSendActor; manualTemplate?: boolean; flowRun?: { id: string; modality: FlowSendModality }; logisticsNotice?: LogisticsNoticeContext; scheduledMessage?: ScheduledMessageContext } | { origin: RecipientPreflightOrigin; flowId: string },
 ): Promise<ResolvedTarget> {
   const sanitized = sanitizePhoneForMeta(contact.phone ?? '')
   if (sanitized && isValidE164(sanitized)) return { kind: 'phone', phone: sanitized }
@@ -155,6 +161,19 @@ export async function resolveContactTarget(
     })
     if (verdictError) return block('bsuid_check_failed')
     if (verdict !== 'ok') return block('bsuid_logistics_not_authorized', typeof verdict === 'string' ? verdict.slice(0, 60) : 'unknown')
+    return { kind: 'bsuid', bsuid }
+  }
+  if (opts.origin === 'scheduled_message') {
+    // A message a person prepared for later: its own single-use authorization, bound to this row and claim (migration 20270226000000).
+    // Every rule is checked again in the database in the same call that spends it. Any error or doubt fails closed.
+    const ctx = opts.scheduledMessage
+    if (!ctx?.messageId || !ctx.claimToken || !ctx.conversationId) return block('bsuid_automated_blocked')
+    const { data: verdict, error: verdictError } = await supabaseAdmin().rpc('bsuid_scheduled_send_check', {
+      p_account_id: accountId, p_contact_id: contact.id, p_message_id: ctx.messageId, p_conversation_id: ctx.conversationId,
+      p_claim_token: ctx.claimToken, p_bsuid: bsuid, p_kind: ctx.kind, p_body: ctx.body,
+    })
+    if (verdictError) return block('bsuid_check_failed')
+    if (verdict !== 'ok') return block('bsuid_scheduled_not_authorized', typeof verdict === 'string' ? verdict.slice(0, 60) : 'unknown')
     return { kind: 'bsuid', bsuid }
   }
   if (opts.origin !== 'manual_reply') return block('bsuid_automated_blocked')

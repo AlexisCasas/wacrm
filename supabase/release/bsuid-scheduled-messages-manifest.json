@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "bsuid-scheduled-messages-only",
+  "migrations": [
+    {
+      "version": "20270226000000",
+      "file": "20270226000000_bsuid_scheduled_messages.sql",
+      "sha256": "219a65fbf8fe3b81acb01eb9a73b94188fac330546f1fe1dcfdb73f81cd0157e"
+    }
+  ]
+}

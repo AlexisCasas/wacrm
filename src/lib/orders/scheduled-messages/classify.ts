@@ -28,6 +28,8 @@ export function classifyScheduledSendError(error: unknown): SendVerdict {
     return { outcome: 'not_sent', reason: 'meta_rejected', detail }
   }
   // Everything else raised before the request leaves; `db_error` and `manychat_error` can come after it did.
+  // The reason has its own wording on screen; the technical message is not shown.
+  if (error.code === 'bsuid_send_blocked') return { outcome: 'not_sent', reason: error.code, detail: null }
   if (REFUSED_BEFORE_SENDING.has(error.code)) return { outcome: 'not_sent', reason: error.code, detail: error.message.slice(0, 300) }
   return uncertain
 }

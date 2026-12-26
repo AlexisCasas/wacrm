@@ -7,6 +7,7 @@ import { assertConversationOperationalAccess } from '@/lib/conversations/operati
 import { isUuid } from '@/lib/orders/logistics/files'
 import { fail, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isValidE164, sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils'
+import { resolveOutboundTransport } from '@/lib/whatsapp/send-message'
 import { acceptAudio } from './audio'
 import { SCHEDULED_AUDIO_BUCKET } from './dispatcher'
 import { MAX_AHEAD_MS, MAX_AUDIO_BYTES, MAX_BODY_LENGTH, MIN_LEAD_MS, type ScheduledMessagesPayload, type ScheduledMessageView, type ScheduledStatus } from './shared'
@@ -81,10 +82,28 @@ async function openChat(ctx: Caller, conversationId: string): Promise<ServiceRes
   return { ok: true, status: 200, body: { conversationId, contact } }
 }
 
-function blockedReason(contact: OrderChat['contact']): ScheduledMessagesPayload['blocked'] {
-  if (contact.blocked) return 'contact_blocked'
+function hasPhone(contact: OrderChat['contact']): boolean {
   const phone = sanitizePhoneForMeta(contact.phone ?? '')
-  return phone && isValidE164(phone) ? null : 'recipient_without_phone'
+  return !!phone && isValidE164(phone)
+}
+
+/** Without a phone, only the database can say yes (active BSUID and the per-number switch). Any doubt is a no. */
+async function blockedReason(admin: SupabaseClient, accountId: string, contact: OrderChat['contact']): Promise<ScheduledMessagesPayload['blocked']> {
+  if (contact.blocked) return 'contact_blocked'
+  if (hasPhone(contact)) return null
+  if (resolveOutboundTransport(accountId) === 'manychat') return 'recipient_without_phone'
+  const { data, error } = await admin.rpc('bsuid_scheduled_eligible', { p_account_id: accountId, p_contact_id: contact.id })
+  if (error || data === 'no_active_bsuid') return 'recipient_without_phone'
+  return data === 'ok' ? null : 'recipient_hidden_not_authorized'
+}
+
+/** The grant for a hidden-number contact: this person, this row, this version. */
+async function authorizeHidden(admin: SupabaseClient, ctx: Caller, messageId: string, version: number): Promise<boolean> {
+  const { data, error } = await admin.rpc('bsuid_scheduled_authorize', {
+    p_account_id: ctx.accountId, p_message_id: messageId, p_user_id: ctx.userId, p_version: version,
+  })
+  if (error || data !== 'ok') console.warn('[scheduled-messages] hidden-number grant refused:', { id: messageId, reason: error?.code ?? data })
+  return !error && data === 'ok'
 }
 
 async function isEnabled(admin: SupabaseClient, accountId: string): Promise<boolean> {
@@ -141,7 +160,7 @@ export async function listScheduledMessages(ctx: Caller, admin: SupabaseClient, 
   return {
     ok: true,
     status: 200,
-    body: { enabled, messages, blocked: blockedReason(contact), window_closes_at: windowClosesAt, order_cancelled: (cancelled.data?.length ?? 0) > 0 },
+    body: { enabled, messages, blocked: await blockedReason(admin, ctx.accountId, contact), window_closes_at: windowClosesAt, order_cancelled: (cancelled.data?.length ?? 0) > 0 },
   }
 }
 
@@ -170,13 +189,20 @@ export async function createScheduledMessage(
   if (!chat.ok) return chat
   const orderId = typeof target === 'string' ? target : null
   if (!(await isEnabled(admin, ctx.accountId))) return fail(403, 'feature_disabled')
-  const blocked = blockedReason(chat.body.contact)
+  const blocked = await blockedReason(admin, ctx.accountId, chat.body.contact)
   if (blocked) return fail(409, blocked)
   if (!isUuid(input.requestKey)) return fail(400, 'invalid_request_key')
 
+  const hidden = !hasPhone(chat.body.contact)
+
   const repeated = async () => {
-    const found = await admin.from(TABLE).select('id, order_id, conversation_id').eq('account_id', ctx.accountId).eq('request_key', input.requestKey).maybeSingle()
-    return found.data && found.data.order_id === orderId && found.data.conversation_id === chat.body.conversationId ? { ok: true as const, status: 200, body: { id: found.data.id as string } } : null
+    const found = await admin.from(TABLE).select('id, order_id, conversation_id, status, version').eq('account_id', ctx.accountId).eq('request_key', input.requestKey).maybeSingle()
+    if (!found.data || found.data.order_id !== orderId || found.data.conversation_id !== chat.body.conversationId) return null
+    // A first attempt that stored the row but never got its grant is completed here, never reported as done without it.
+    if (hidden && found.data.status === 'scheduled' && !(await authorizeHidden(admin, ctx, found.data.id as string, found.data.version as number))) {
+      return fail(409, 'recipient_hidden_not_authorized')
+    }
+    return { ok: true as const, status: 200, body: { id: found.data.id as string } }
   }
   // The same submission again (double click, retried request) answers with what it already created.
   const existing = await repeated()
@@ -216,6 +242,11 @@ export async function createScheduledMessage(
     console.error('[scheduled-messages] create failed:', inserted.error.code)
     return fail(500, 'internal_error')
   }
+  if (hidden && !(await authorizeHidden(admin, ctx, inserted.data.id as string, 1))) {
+    // Nothing without a grant stays behind; its audio is queued for removal by the database.
+    await admin.from(TABLE).delete().eq('account_id', ctx.accountId).eq('id', inserted.data.id as string).eq('status', 'scheduled')
+    return fail(409, 'recipient_hidden_not_authorized')
+  }
   return { ok: true, status: 201, body: { id: inserted.data.id as string } }
 }
 
@@ -252,6 +283,14 @@ export async function updateScheduledMessage(
   if (row.status !== 'scheduled' || row.version !== input.version) return fail(409, 'not_editable')
   const sendAt = validSendAt(input.sendAt)
   if (!sendAt) return fail(400, 'invalid_send_at')
+  // A hidden number needs a new grant for the new version, so it is checked before anything changes.
+  const chat = await openChat(ctx, row.conversation_id)
+  if (!chat.ok) return chat
+  const hidden = !hasPhone(chat.body.contact)
+  if (hidden) {
+    const blocked = await blockedReason(admin, ctx.accountId, chat.body.contact)
+    if (blocked) return fail(409, blocked)
+  }
   const patch: Record<string, unknown> = { send_at: sendAt, next_attempt_at: sendAt, attempts: 0, reason: null, failure_detail: null }
   if (row.kind === 'text') {
     const body = input.body?.trim()
@@ -264,7 +303,12 @@ export async function updateScheduledMessage(
     Object.assign(patch, stored.body)
   }
   const changed = await changeScheduled(ctx, admin, id, input.version, patch)
-  if (!changed.ok && typeof patch.audio_path === 'string') await discard(admin, patch.audio_path)
+  if (!changed.ok) {
+    if (typeof patch.audio_path === 'string') await discard(admin, patch.audio_path)
+    return changed
+  }
+  // Without the grant the edited message stays visible and cancellable, and the send check refuses it.
+  if (hidden && !(await authorizeHidden(admin, ctx, id, input.version + 1))) return fail(409, 'recipient_hidden_not_authorized')
   return changed
 }
 
