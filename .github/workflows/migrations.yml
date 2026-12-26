@@ -144,6 +144,33 @@ jobs:
           run supabase/ci/inbox-contacts-policy-test.sql 2>&1 | tee inbox-rls.log
           grep -q 'INBOX_RLS_01: ALL PASS' inbox-rls.log
 
+      - name: Verify WACRM-PERF-02 (same conversations for every kind of user, read once per statement, rollback, reapply)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          run() { psql "$url" -X -v ON_ERROR_STOP=1 -f "$1"; }
+          qual() { psql "$url" -X -At -c "select pg_get_expr(polqual, polrelid) from pg_policy where polrelid = 'public.conversations'::regclass and polname = 'conversations_select'"; }
+          mig=supabase/migrations/20270228000000_inbox_conversations_stage_set.sql
+          rb=supabase/rollback/20270228000000_inbox_conversations_stage_set_rollback.sql
+          tree="$(qual)"
+          # the fixture only installs over the original definition
+          run supabase/rollback/20270225000000_whatsapp_call_inbound_routing_rollback.sql
+          run supabase/ci/fixtures/production-conversations-select.sql
+          run supabase/migrations/20270225000000_whatsapp_call_inbound_routing.sql
+          before="$(qual)"
+          run $mig
+          run $mig
+          run supabase/ci/inbox-conversations-stage-set-test.sql 2>&1 | tee perf02.log
+          grep -q 'WACRM_PERF_02: ALL PASS' perf02.log
+          run supabase/ci/whatsapp-call-routing-test.sql
+          run $rb
+          [ "$(qual)" = "$before" ]
+          run $mig
+          run $rb
+          psql "$url" -X -v ON_ERROR_STOP=1 -c "alter policy conversations_select on public.conversations using (is_account_member(account_id) and conversation_operational_access(account_id, id)); drop schema wacrm_rls_ctx cascade"
+          run supabase/migrations/20270225000000_whatsapp_call_inbound_routing.sql
+          [ "$(qual)" = "$tree" ]
+
       - name: Prove what the webhook leases do when a Flow pass outlives them
         run: |
           set -euo pipefail
