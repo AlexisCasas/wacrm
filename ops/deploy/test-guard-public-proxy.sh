@@ -28,7 +28,7 @@ case "$1" in
       esac
     else
       if [ "$2" = "$PROXY_NAME" ]; then
-        if [ "${PROXY_ON_EDGE:-1}" = 1 ]; then echo '{"edge_proxy":{"Aliases":["dentalpin-caddy-1"]}}'; else echo '{"other":{}}'; fi
+        if [ "${PROXY_ON_EDGE:-1}" = 1 ]; then echo '{"edge_proxy":{"Aliases":["edge-proxy-proxy-1"]}}'; else echo '{"other":{}}'; fi
       else
         echo "{\"edge_proxy\":{\"Aliases\":${APP_ALIASES:-[\"wacrm-app\"]}}}"
       fi
@@ -85,7 +85,7 @@ run_guard() {
   local caddyfile="$1"; shift
   : >"$CALLS"
   set +e
-  OUT="$(PATH="$BIN:$PATH" CALLS="$CALLS" PROXY_NAME=dentalpin-caddy-1 CADDYFILE="$caddyfile" bash "$GUARD" "$@" 2>&1)"
+  OUT="$(PATH="$BIN:$PATH" CALLS="$CALLS" PROXY_NAME=edge-proxy-proxy-1 CADDYFILE="$caddyfile" bash "$GUARD" "$@" 2>&1)"
   RC=$?
   set -e
 }
@@ -168,7 +168,7 @@ expect_ok "Caddy upstream without a port defaults to 80"; grep -q 'wget http://w
 run_deploy() {  # extra env passed as VAR=val args
   : >"$CALLS"
   set +e
-  OUT="$(env "$@" PATH="$BIN:$PATH" CALLS="$CALLS" PROXY_NAME=dentalpin-caddy-1 CADDYFILE="$CADDY_OK" \
+  OUT="$(env "$@" PATH="$BIN:$PATH" CALLS="$CALLS" PROXY_NAME=edge-proxy-proxy-1 CADDYFILE="$CADDY_OK" \
       LOCK_FILE="$ROOT/deploy.lock" STATE_DIR="$ROOT/state" bash "$HERE/deploy.sh" wacrm-app:candidate-test 2>&1)"
   RC=$?
   set -e

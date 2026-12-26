@@ -1035,5 +1035,19 @@
     "  if (operation.action === 'terminate' && (ownsClaim || ownsAnsweredCall || ownsOutboundCall)) return"
   ],
   "src/app/api/ai/draft/route.ts": [],
-  "src/app/api/flows/[id]/start/route.test.ts": []
+  "src/app/api/flows/[id]/start/route.test.ts": [],
+  "ops/deploy/test-guard-public-proxy.sh": [
+    "        if [ \"${PROXY_ON_EDGE:-1}\" = 1 ]; then echo '{\"edge_proxy\":{\"Aliases\":[\"dentalpin-caddy-1\"]}}'; else echo '{\"other\":{}}'; fi",
+    "  OUT=\"$(PATH=\"$BIN:$PATH\" CALLS=\"$CALLS\" PROXY_NAME=dentalpin-caddy-1 CADDYFILE=\"$caddyfile\" bash \"$GUARD\" \"$@\" 2>&1)\"",
+    "  OUT=\"$(env \"$@\" PATH=\"$BIN:$PATH\" CALLS=\"$CALLS\" PROXY_NAME=dentalpin-caddy-1 CADDYFILE=\"$CADDY_OK\" \\"
+  ],
+  "ops/deploy/deploy.sh": [
+    "PROXY_CONTAINER=\"${PROXY_CONTAINER:-dentalpin-caddy-1}\""
+  ],
+  "ops/deploy/verify-no-502.sh": [
+    "PROXY=\"${PROXY_CONTAINER:-dentalpin-caddy-1}\"      # the shared Caddy: only its LOG is read"
+  ],
+  "ops/deploy/guard-public-proxy.sh": [
+    "PROXY=\"${PROXY_CONTAINER:-dentalpin-caddy-1}\""
+  ]
 }
