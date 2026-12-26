@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "inbox-contacts-policy-only",
+  "migrations": [
+    {
+      "version": "20270227000000",
+      "file": "20270227000000_inbox_contacts_policy_initplan.sql",
+      "sha256": "3f2f7645c57a0c44a39b6968fa0e678ee312a595e16495c87d8640c587b3a911"
+    }
+  ]
+}
