@@ -129,6 +129,21 @@ jobs:
           [ "$(qual)" = "$tree" ]
           run $mig
 
+      - name: Verify INBOX-RLS-01 (contacts visibility unchanged, checked once per statement, rollback, reapply)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          mig=supabase/migrations/20270227000000_inbox_contacts_policy_initplan.sql
+          rb=supabase/rollback/20270227000000_inbox_contacts_policy_initplan_rollback.sql
+          run() { psql "$url" -X -v ON_ERROR_STOP=1 -f "$1"; }
+          run supabase/ci/inbox-contacts-policy-test.sql 2>&1 | tee inbox-rls.log
+          grep -q 'INBOX_RLS_01: ALL PASS' inbox-rls.log
+          run $rb
+          run $mig
+          run $mig
+          run supabase/ci/inbox-contacts-policy-test.sql 2>&1 | tee inbox-rls.log
+          grep -q 'INBOX_RLS_01: ALL PASS' inbox-rls.log
+
       - name: Prove what the webhook leases do when a Flow pass outlives them
         run: |
           set -euo pipefail
