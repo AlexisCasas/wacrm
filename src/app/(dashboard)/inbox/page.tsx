@@ -558,7 +558,6 @@ function InboxPageInner() {
         autoSelectedForDeepLinkRef.current !== deepLinkConvId &&
         loaded.length > 0
       ) {
-        autoSelectedForDeepLinkRef.current = deepLinkConvId;
         // If the deep-linked conversation is already the active one
         // (e.g. because the user clicked it in the list and we
         // router.replace()'d the URL, which made the ConversationList
@@ -568,9 +567,15 @@ function InboxPageInner() {
         // conversationId didn't change, MessageThread wouldn't
         // refetch. The thread would read "No messages yet" until a
         // full page reload rehydrated state from scratch.
-        if (activeConversation?.id === deepLinkConvId) return;
+        if (activeConversation?.id === deepLinkConvId) {
+          autoSelectedForDeepLinkRef.current = deepLinkConvId;
+          return;
+        }
+        // The list is only one page: a chat missing from it is not resolved
+        // yet, the by-id lookup below takes care of it.
         const match = ordered.find((c) => c.id === deepLinkConvId);
         if (match) {
+          autoSelectedForDeepLinkRef.current = deepLinkConvId;
           setActiveConversation(match);
           setActiveContact(match.contact ?? null);
           setMessages([]);
@@ -654,6 +659,47 @@ function InboxPageInner() {
     );
     handleSelectConversation(fetched);
   }, [conversations, handleSelectConversation, rememberConversationActivity, tCalling]);
+
+  // `?c=<id>` must open even when the list never contains that chat (it only
+  // holds the newest page), so look it up by id. Whoever resolves the link
+  // first (this or handleConversationsLoaded) records it on the ref; a chat
+  // picked by hand also changes the ref, which makes a late answer harmless.
+  useEffect(() => {
+    if (!deepLinkConvId || autoSelectedForDeepLinkRef.current === deepLinkConvId) return;
+    const refAtStart = autoSelectedForDeepLinkRef.current;
+    let cancelled = false;
+    void (async () => {
+      const { data, error } = await createClient()
+        .from("conversations")
+        .select(INBOX_CONVERSATION_SELECT)
+        .eq("id", deepLinkConvId)
+        .eq("contact.blocked", false)
+        .maybeSingle();
+      if (cancelled || autoSelectedForDeepLinkRef.current !== refAtStart) return;
+      const fetched = data ? normalizeConversation(data) : null;
+      if (error || !fetched?.contact) {
+        if (error) console.error("Failed to open the requested conversation:", error.message);
+        toast.error(t("conversationUnavailable"));
+        return;
+      }
+      autoSelectedForDeepLinkRef.current = fetched.id;
+      rememberConversationActivity(fetched);
+      setConversations((prev) =>
+        prev.some((c) => c.id === fetched.id)
+          ? prev
+          : sortConversationsByActivity([...prev, fetched]),
+      );
+      setActiveConversation(fetched);
+      setActiveContact(fetched.contact);
+      setMessages([]);
+      if (fetched.unread_count > 0 && document.visibilityState === "visible") {
+        markConversationRead(fetched.id);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [deepLinkConvId, markConversationRead, rememberConversationActivity, t]);
 
   // Mobile "back" — deselect the conversation so the list pane comes
   // back. Also clears the ?c= param so a refresh lands on the list
