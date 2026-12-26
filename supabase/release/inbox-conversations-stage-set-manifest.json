@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "inbox-conversations-stage-set-only",
+  "migrations": [
+    {
+      "version": "20270228000000",
+      "file": "20270228000000_inbox_conversations_stage_set.sql",
+      "sha256": "e824502c9012d365574a4b8f684db03c9efab367192e8e36515d3e176ea5fbe5"
+    }
+  ]
+}
