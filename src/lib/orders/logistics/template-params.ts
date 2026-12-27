@@ -37,10 +37,14 @@ export interface OrderForTemplate {
 /** Why a template cannot be filled. Configuration / data problems: a retry cannot fix them by itself. */
 export type TemplateParamError = 'invalid_params_config' | 'pending_balance_unavailable' | 'payment_instructions_not_configured' | 'shalom_guide_unavailable'
 
-/** Meta rejects newlines / tabs and long runs of spaces inside a parameter: flatten them, trim and cap the length. */
+/** Meta rejects newlines / tabs and long runs of spaces inside a parameter (#132018): turn any run of whitespace into one space and trim, without capping the length. */
+export function flattenParam(value: string): string {
+  return value.replace(/\s+/g, ' ').trim()
+}
+
+/** `flattenParam` plus the length cap of the operational templates. */
 export function sanitizeParam(value: string): string {
-  const flat = value.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim()
-  return flat.slice(0, MAX_PARAM_LENGTH)
+  return flattenParam(value).slice(0, MAX_PARAM_LENGTH)
 }
 
 export function isTemplateParamField(value: unknown): value is TemplateParamField {

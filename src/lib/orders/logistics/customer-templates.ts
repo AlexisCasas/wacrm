@@ -6,6 +6,7 @@ import { CONFIRMED_ITEM_COLUMNS, CONFIRMED_ORDER_COLUMNS, toOrder } from '@/lib/
 import type { LogisticsCaller } from '@/lib/orders/logistics/access'
 import { fail, mapRpcError, type ServiceResult } from '@/lib/orders/logistics/documents'
 import { isUuid } from '@/lib/orders/logistics/files'
+import { flattenParam } from '@/lib/orders/logistics/template-params'
 import { resolveOrderBalance, formatSoles, balanceErrorCode } from '@/lib/orders/payments/balance'
 import { resolveTemplateRow } from '@/lib/whatsapp/template-body'
 import { extractVariableIndices } from '@/lib/whatsapp/template-validators'
@@ -164,6 +165,9 @@ export async function sendOrderCustomerTemplate(
     if(!media.ok)return preFail(media.error,media.status)
     headerMediaUrl=media.body.url
   }
+
+  // Names typed or pasted with tabs / line breaks make Meta reject the whole send (#132018).
+  params=params.map(flattenParam)
 
   const {data:marked,error:markError}=await admin.rpc('mark_order_customer_template_sending',{p_account:ctx.accountId,p_actor:ctx.userId,p_dispatch:claimed.dispatch_id})
   if(markError||(marked as {ok?:boolean}|null)?.ok!==true)return preFail('claim_lost')
