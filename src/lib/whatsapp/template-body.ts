@@ -146,7 +146,12 @@ export async function resolveTemplateRow(
   return {
     row: chosen,
     malformed: false,
-    language: requestedLanguage || chosen.language || 'en_US',
+    // Meta requires the exact language code of the template translation
+    // that actually exists. If a configured base-language alias (for
+    // example "es") matched a synced regional row (for example "es_PE"),
+    // sending the configured alias makes Meta reject an otherwise
+    // approved template as a missing translation.
+    language: chosen.language || fallbackLanguage,
   };
 }
 
