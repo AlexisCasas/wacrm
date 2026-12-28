@@ -111,8 +111,20 @@ describe('resolveTemplateRow', () => {
       'en_US'
     );
     expect(resolved.row?.language).toBe('en');
-    // Caller pinned a language — that is what Meta is sent.
-    expect(resolved.language).toBe('en_US');
+    // The row exists as bare "en", so Meta must receive that exact
+    // translation code rather than the configured alias "en_US".
+    expect(resolved.language).toBe('en');
+  });
+
+  it("uses the exact synced language when a configured alias matches by base language", async () => {
+    const resolved = await resolveTemplateRow(
+      dbReturning([row({ language: 'es_PE' })]),
+      'acct-1',
+      'order_update',
+      'es'
+    );
+    expect(resolved.row?.language).toBe('es_PE');
+    expect(resolved.language).toBe('es_PE');
   });
 
   it("resolves a bare 'en' row when the caller omits the language, and sends 'en'", async () => {
