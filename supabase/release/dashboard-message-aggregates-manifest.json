@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "dashboard-message-aggregates-only",
+  "migrations": [
+    {
+      "version": "20270301000000",
+      "file": "20270301000000_dashboard_message_aggregates.sql",
+      "sha256": "ab67f32cbc1225fa7b6f4c779bf261de47b21296e4be57b09fcc96293133835c"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+  browserTimeZone,
   daysAgoStart,
-  DOW_SHORT_MON_FIRST,
   lastNDayKeys,
   localDayKey,
   mondayIndex,
@@ -18,11 +18,9 @@ import type {
 } from './types'
 
 // ------------------------------------------------------------
-// All client-side aggregation. RLS scopes every query to the
-// signed-in user automatically, so we never pass user_id explicitly
-// here. Perf is acceptable for the current scale (low thousands of
-// messages) — if a tenant's dataset outgrows this, we'd migrate the
-// heavy aggregations to SQL RPCs. Noted in the PR.
+// RLS scopes every query to the signed-in user automatically, so we
+// never pass user_id explicitly here. Charts over `messages` are
+// aggregated in the database: PostgREST caps a raw read at 1000 rows.
 // ------------------------------------------------------------
 
 type DB = SupabaseClient
@@ -106,26 +104,21 @@ export async function loadConversationsSeries(
   rangeDays: number,
 ): Promise<ConversationsSeriesPoint[]> {
   const start = daysAgoStart(rangeDays - 1).toISOString()
-  const { data, error } = await db
-    .from('messages')
-    .select('created_at, sender_type')
-    .gte('created_at', start)
-    .order('created_at', { ascending: true })
+  const { data, error } = await db.rpc('dashboard_message_series', {
+    p_since: start,
+    p_timezone: browserTimeZone(),
+  })
   if (error) throw error
 
-  const keys = lastNDayKeys(rangeDays)
-  const buckets = new Map<string, { incoming: number; outgoing: number }>()
-  for (const k of keys) buckets.set(k, { incoming: 0, outgoing: 0 })
+  const byDay = new Map(
+    ((data ?? []) as { day: string; incoming: number; outgoing: number }[]).map((r) => [r.day, r]),
+  )
 
-  for (const row of (data ?? []) as { created_at: string; sender_type: string }[]) {
-    const key = localDayKey(row.created_at)
-    const bucket = buckets.get(key)
-    if (!bucket) continue
-    if (row.sender_type === 'customer') bucket.incoming += 1
-    else bucket.outgoing += 1 // agent + bot both count as outgoing
-  }
-
-  return keys.map((day) => ({ day, ...(buckets.get(day) ?? { incoming: 0, outgoing: 0 }) }))
+  return lastNDayKeys(rangeDays).map((day) => ({
+    day,
+    incoming: byDay.get(day)?.incoming ?? 0,
+    outgoing: byDay.get(day)?.outgoing ?? 0,
+  }))
 }
 
 // --- 3. Pipeline donut -------------------------------------------------
@@ -170,96 +163,56 @@ export async function loadPipelineDonut(db: DB): Promise<PipelineDonutData> {
 // --- 4. Response time by day of week ----------------------------------
 
 export async function loadResponseTime(db: DB): Promise<ResponseTimeSummary> {
-  // Pull the last 14 days of messages in one shot, then walk per
-  // conversation to find each "first inbound" → "first subsequent
-  // outbound" pair. 14 days gives us both "this week" + "last week"
-  // with enough overlap if the user opens the dashboard late on a
-  // Monday.
+  // 14 days gives us both "this week" + "last week" with enough overlap
+  // if the user opens the dashboard late on a Monday. The database pairs
+  // each first unanswered customer message with the next agent/bot reply
+  // and returns the sum and count of those waits per local day.
   const fourteenDaysAgo = daysAgoStart(13).toISOString()
-  const { data, error } = await db
-    .from('messages')
-    .select('conversation_id, sender_type, created_at')
-    .gte('created_at', fourteenDaysAgo)
-    .order('conversation_id', { ascending: true })
-    .order('created_at', { ascending: true })
+  const { data, error } = await db.rpc('dashboard_response_time', {
+    p_since: fourteenDaysAgo,
+    p_timezone: browserTimeZone(),
+  })
   if (error) throw error
 
-  const rows = (data ?? []) as {
-    conversation_id: string
-    sender_type: string
-    created_at: string
-  }[]
-
-  // Group per conversation, pair unreplied customer messages with the
-  // next outbound message from the agent/bot. A single customer message
-  // can only count once (avoids inflating averages if the customer
-  // double-messages while the agent takes time to reply).
-  interface Sample {
-    customerAt: Date
-    responseAt: Date
-  }
-  const samples: Sample[] = []
-
-  let currentConv = ''
-  let pendingCustomer: Date | null = null
-  for (const row of rows) {
-    if (row.conversation_id !== currentConv) {
-      currentConv = row.conversation_id
-      pendingCustomer = null
-    }
-    const ts = new Date(row.created_at)
-    if (row.sender_type === 'customer') {
-      if (!pendingCustomer) pendingCustomer = ts
-    } else if (pendingCustomer) {
-      samples.push({ customerAt: pendingCustomer, responseAt: ts })
-      pendingCustomer = null
-    }
-  }
-
   const now = new Date()
-  const thisWeekStart = daysAgoStart(mondayIndex(now))
-  const lastWeekStart = daysAgoStart(mondayIndex(now) + 7)
+  const thisWeekStart = localDayKey(daysAgoStart(mondayIndex(now)))
+  const lastWeekStart = localDayKey(daysAgoStart(mondayIndex(now) + 7))
+
+  interface Total {
+    minutes: number
+    samples: number
+  }
+  const empty = (): Total => ({ minutes: 0, samples: 0 })
+  const add = (t: Total, r: { total_minutes: number; samples: number }) => {
+    t.minutes += r.total_minutes
+    t.samples += r.samples
+  }
+  const avg = (t: Total) => (t.samples === 0 ? null : t.minutes / t.samples)
 
   // Per-day-of-week buckets, averaged over both weeks' worth of data
   // so each bar has more samples to stand on. If a day has no samples
   // its avgMinutes stays null and the chart renders the bar muted.
-  const byDow = new Map<number, number[]>()
-  for (let i = 0; i < 7; i++) byDow.set(i, [])
-  const thisWeekMins: number[] = []
-  const lastWeekMins: number[] = []
+  const byDow = Array.from({ length: 7 }, empty)
+  const thisWeek = empty()
+  const lastWeek = empty()
 
-  for (const s of samples) {
-    const diffMin = (s.responseAt.getTime() - s.customerAt.getTime()) / 60_000
-    if (diffMin < 0) continue
-    const dow = mondayIndex(s.customerAt)
-    byDow.get(dow)!.push(diffMin)
-    if (s.customerAt >= thisWeekStart) {
-      thisWeekMins.push(diffMin)
-    } else if (s.customerAt >= lastWeekStart && s.customerAt < thisWeekStart) {
-      lastWeekMins.push(diffMin)
-    }
+  for (const row of (data ?? []) as { day: string; total_minutes: number; samples: number }[]) {
+    // Without the time part, `new Date` would read the key as UTC.
+    add(byDow[mondayIndex(new Date(`${row.day}T00:00:00`))], row)
+    if (row.day >= thisWeekStart) add(thisWeek, row)
+    else if (row.day >= lastWeekStart) add(lastWeek, row)
   }
 
-  const avg = (arr: number[]) =>
-    arr.length === 0 ? null : arr.reduce((a, b) => a + b, 0) / arr.length
-
-  const buckets: ResponseTimeBucket[] = Array.from({ length: 7 }, (_, dow) => {
-    const samples = byDow.get(dow) ?? []
-    return {
-      dow,
-      avgMinutes: avg(samples),
-      samples: samples.length,
-    }
-  })
-
-  // Silence unused-label warnings — keep the arrays explicitly named
-  // for readability above.
-  void DOW_SHORT_MON_FIRST
+  const buckets: ResponseTimeBucket[] = byDow.map((t, dow) => ({
+    dow,
+    avgMinutes: avg(t),
+    samples: t.samples,
+  }))
 
   return {
     buckets,
-    thisWeekAvg: avg(thisWeekMins),
-    lastWeekAvg: avg(lastWeekMins),
+    thisWeekAvg: avg(thisWeek),
+    lastWeekAvg: avg(lastWeek),
   }
 }
 
