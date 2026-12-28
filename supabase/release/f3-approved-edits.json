@@ -764,6 +764,8 @@
     "  }, [activeConversation, markConversationRead]);",
     "    setResyncToken((n) => n + 1);",
     "  }, []);",
+    "        autoSelectedForDeepLinkRef.current = deepLinkConvId;",
+    "        if (activeConversation?.id === deepLinkConvId) return;",
     "    [deepLinkConvId, activeConversation?.id, markConversationRead]",
     "      <div className=\"flex flex-1 overflow-hidden\">",
     "            resyncToken={resyncToken}",
@@ -1150,5 +1152,12 @@
     "  void DOW_SHORT_MON_FIRST",
     "    thisWeekAvg: avg(thisWeekMins),",
     "    lastWeekAvg: avg(lastWeekMins),"
+  ],
+  "src/lib/orders/logistics/customer-templates.test.ts": [],
+  "src/lib/orders/logistics/customer-templates.ts": [],
+  "src/lib/orders/logistics/template-params.ts": [
+    "/** Meta rejects newlines / tabs and long runs of spaces inside a parameter: flatten them, trim and cap the length. */",
+    "  const flat = value.replace(/[\\r\\n\\t]+/g, ' ').replace(/ {2,}/g, ' ').trim()",
+    "  return flat.slice(0, MAX_PARAM_LENGTH)"
   ]
 }

@@ -297,7 +297,8 @@
   },
   "Inbox": {
     "page": {
-      "whatsappNotConnected": "WhatsApp® no está conectado. Ve a Configuración para conectar tu cuenta."
+      "whatsappNotConnected": "WhatsApp® no está conectado. Ve a Configuración para conectar tu cuenta.",
+      "conversationUnavailable": "No se pudo abrir la conversación solicitada. Verifica que exista y tengas acceso."
     },
     "conversationList": {
       "bySeller": "Responsable",

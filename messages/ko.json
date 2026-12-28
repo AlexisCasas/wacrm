@@ -154,7 +154,8 @@
   },
   "Inbox": {
     "page": {
-      "whatsappNotConnected": "WhatsApp®이 연결되어 있지 않습니다. 설정으로 이동해 계정을 연결하세요."
+      "whatsappNotConnected": "WhatsApp®이 연결되어 있지 않습니다. 설정으로 이동해 계정을 연결하세요.",
+      "conversationUnavailable": "요청한 대화를 열 수 없습니다. 대화가 있고 접근 권한이 있는지 확인하세요."
     },
     "conversationList": {
       "bySeller": "담당자",

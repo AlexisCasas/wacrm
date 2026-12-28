@@ -297,7 +297,8 @@
   },
   "Inbox": {
     "page": {
-      "whatsappNotConnected": "WhatsApp® is not connected. Go to Settings to connect your account."
+      "whatsappNotConnected": "WhatsApp® is not connected. Go to Settings to connect your account.",
+      "conversationUnavailable": "The requested conversation could not be opened. Check that it exists and that you have access."
     },
     "conversationList": {
       "bySeller": "Assignee",
