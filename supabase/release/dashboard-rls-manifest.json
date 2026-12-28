@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "scope": "dashboard-rls-only",
+  "migrations": [
+    {
+      "version": "20270228000001",
+      "file": "20270228000001_dashboard_rls_set_based.sql",
+      "sha256": "d573153f4a7bd180a3b6a19b8b052cee043d366f8e4ee867d30c778e1c7be76e"
+    },
+    {
+      "version": "20270228000002",
+      "file": "20270228000002_dashboard_date_indexes.sql",
+      "sha256": "86823b1982357a1d7873c0247daf972fa529c25015d291789e76c4ae22570e13"
+    }
+  ]
+}

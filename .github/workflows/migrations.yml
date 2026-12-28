@@ -174,6 +174,24 @@ jobs:
           run supabase/migrations/20270225000000_whatsapp_call_inbound_routing.sql
           [ "$(qual)" = "$tree" ]
 
+      - name: Verify WACRM-PERF-03 (same messages and writes per user, no per-message function, rollback, reapply)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          run() { psql "$url" -X -v ON_ERROR_STOP=1 -f "$1"; }
+          mig=supabase/migrations/20270228000001_dashboard_rls_set_based.sql
+          idx=supabase/migrations/20270228000002_dashboard_date_indexes.sql
+          check() { psql "$url" -X -v ON_ERROR_STOP=1 -v optimized="$1" -f supabase/ci/dashboard-rls-test.sql 2>&1 | tee perf03.log; grep -q 'WACRM_PERF_03: ALL PASS' perf03.log; }
+          run $mig
+          run $idx
+          check on
+          run supabase/rollback/20270228000002_dashboard_date_indexes_rollback.sql
+          run supabase/rollback/20270228000001_dashboard_rls_set_based_rollback.sql
+          check off
+          run $mig
+          run $idx
+          check on
+
       - name: Verify the dashboard message aggregates (same figures as the raw rows, per user, rollback, reapply)
         run: |
           set -euo pipefail
