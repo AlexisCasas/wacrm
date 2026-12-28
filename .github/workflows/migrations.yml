@@ -204,6 +204,20 @@ jobs:
           run supabase/ci/dashboard-message-aggregates-test.sql 2>&1 | tee dashboard.log
           grep -q 'DASHBOARD_AGGREGATES: ALL PASS' dashboard.log
 
+      - name: Verify the dashboard chart plan setting (rollback, reapply, same figures)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          run() { psql "$url" -X -v ON_ERROR_STOP=1 -f "$1"; }
+          mig=supabase/migrations/20270302000000_dashboard_chart_plan.sql
+          run $mig
+          run supabase/rollback/20270302000000_dashboard_chart_plan_rollback.sql
+          run $mig
+          run supabase/ci/dashboard-chart-plan-test.sql 2>&1 | tee dashboard-plan.log
+          grep -q 'DASHBOARD_CHART_PLAN: ALL PASS' dashboard-plan.log
+          run supabase/ci/dashboard-message-aggregates-test.sql 2>&1 | tee dashboard-plan-figures.log
+          grep -q 'DASHBOARD_AGGREGATES: ALL PASS' dashboard-plan-figures.log
+
       - name: Prove what the webhook leases do when a Flow pass outlives them
         run: |
           set -euo pipefail

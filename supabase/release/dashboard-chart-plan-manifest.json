@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "dashboard-chart-plan-only",
+  "migrations": [
+    {
+      "version": "20270302000000",
+      "file": "20270302000000_dashboard_chart_plan.sql",
+      "sha256": "02933c34b4320b531e45d5752290bbfe55bd63e1cc709a47158a1cd181f969e7"
+    }
+  ]
+}
