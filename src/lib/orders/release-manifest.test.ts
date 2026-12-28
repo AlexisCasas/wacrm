@@ -46,6 +46,7 @@ const inboxRls = JSON.parse(readFileSync(resolve(root, 'supabase/release/inbox-c
 const convSet = JSON.parse(readFileSync(resolve(root, 'supabase/release/inbox-conversations-stage-set-manifest.json'), 'utf8')) as typeof bsuidManual
 const dashRls = JSON.parse(readFileSync(resolve(root, 'supabase/release/dashboard-rls-manifest.json'), 'utf8')) as typeof bsuidManual
 const dashAgg = JSON.parse(readFileSync(resolve(root, 'supabase/release/dashboard-message-aggregates-manifest.json'), 'utf8')) as typeof bsuidManual
+const dashPlan = JSON.parse(readFileSync(resolve(root, 'supabase/release/dashboard-chart-plan-manifest.json'), 'utf8')) as typeof bsuidManual
 const bsuidScheduled = JSON.parse(readFileSync(resolve(root, 'supabase/release/bsuid-scheduled-messages-manifest.json'), 'utf8')) as typeof bsuidManual
 const phaseThree = JSON.parse(readFileSync(resolve(root, 'supabase/release/f3-final-migration-manifest.json'), 'utf8')) as {
   migrations: Array<{ version: string; file: string; sha256: string }>
@@ -102,7 +103,7 @@ describe('release migration block', () => {
       post_release_migrations?: Array<{ version: string; file: string; sha256: string }>
     }
     expect(files.slice(files.indexOf(manifest.release_migrations[0].new_file)))
-      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file), ...phaseThree.migrations.map((m) => m.file), ...bsuidManual.migrations.map((m) => m.file), ...ros09a.migrations.map((m) => m.file), ...ros02.migrations.map((m) => m.file), ...finFix03.migrations.map((m) => m.file), ...flowDup01.migrations.map((m) => m.file), ...orderSheetSnapshot.migrations.map((m) => m.file), ...flowLanes01.migrations.map((m) => m.file), ...flowTurn01.migrations.map((m) => m.file), ...flowLanes02.migrations.map((m) => m.file), ...flowQueue01.migrations.map((m) => m.file), ...flowQueue02.migrations.map((m) => m.file), ...flowRoles01.migrations.map((m) => m.file), ...flowReminder01.migrations.map((m) => m.file), ...flowDrain01.migrations.map((m) => m.file), ...flowReminder02.migrations.map((m) => m.file), ...pickupAgeTags.migrations.map((m) => m.file), ...campaignSeller.migrations.map((m) => m.file), ...packagingNotice.migrations.map((m) => m.file), ...closeFollowup.migrations.map((m) => m.file), ...scheduledMessages.migrations.map((m) => m.file), ...chatScheduled.migrations.map((m) => m.file), ...callRouting.migrations.map((m) => m.file), ...bsuidScheduled.migrations.map((m) => m.file), ...inboxRls.migrations.map((m) => m.file), ...convSet.migrations.map((m) => m.file), ...dashRls.migrations.map((m) => m.file), ...dashAgg.migrations.map((m) => m.file)].sort())
+      .toEqual([...manifest.release_migrations.map((m) => m.new_file), ...patches, ...carrier.migrations.map((m) => m.file), ...(carrier.post_release_migrations ?? []).map((m) => m.file), ...phaseThree.migrations.map((m) => m.file), ...bsuidManual.migrations.map((m) => m.file), ...ros09a.migrations.map((m) => m.file), ...ros02.migrations.map((m) => m.file), ...finFix03.migrations.map((m) => m.file), ...flowDup01.migrations.map((m) => m.file), ...orderSheetSnapshot.migrations.map((m) => m.file), ...flowLanes01.migrations.map((m) => m.file), ...flowTurn01.migrations.map((m) => m.file), ...flowLanes02.migrations.map((m) => m.file), ...flowQueue01.migrations.map((m) => m.file), ...flowQueue02.migrations.map((m) => m.file), ...flowRoles01.migrations.map((m) => m.file), ...flowReminder01.migrations.map((m) => m.file), ...flowDrain01.migrations.map((m) => m.file), ...flowReminder02.migrations.map((m) => m.file), ...pickupAgeTags.migrations.map((m) => m.file), ...campaignSeller.migrations.map((m) => m.file), ...packagingNotice.migrations.map((m) => m.file), ...closeFollowup.migrations.map((m) => m.file), ...scheduledMessages.migrations.map((m) => m.file), ...chatScheduled.migrations.map((m) => m.file), ...callRouting.migrations.map((m) => m.file), ...bsuidScheduled.migrations.map((m) => m.file), ...inboxRls.migrations.map((m) => m.file), ...convSet.migrations.map((m) => m.file), ...dashRls.migrations.map((m) => m.file), ...dashAgg.migrations.map((m) => m.file), ...dashPlan.migrations.map((m) => m.file)].sort())
   })
 
   it('registers the FLOW-LANES-01 foundation migration independently with immutable checksum', () => {
@@ -205,6 +206,14 @@ describe('release migration block', () => {
   it('registers the dashboard message aggregates migration independently with immutable checksum', () => {
     expect(dashAgg.migrations.map((m) => m.file)).toEqual(['20270301000000_dashboard_message_aggregates.sql'])
     for (const m of dashAgg.migrations) {
+      const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
+      expect(createHash('sha256').update(sql).digest('hex')).toBe(m.sha256)
+    }
+  })
+
+  it('registers the dashboard chart plan migration independently with immutable checksum', () => {
+    expect(dashPlan.migrations.map((m) => m.file)).toEqual(['20270302000000_dashboard_chart_plan.sql'])
+    for (const m of dashPlan.migrations) {
       const sql = readFileSync(resolve(root, 'supabase/migrations', m.file), 'utf8').replace(/\r\n/g, '\n')
       expect(createHash('sha256').update(sql).digest('hex')).toBe(m.sha256)
     }
