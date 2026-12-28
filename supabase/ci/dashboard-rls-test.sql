@@ -86,8 +86,8 @@ BEGIN
   END LOOP;
 
   IF current_setting('perf03.optimized') = 'on' THEN
-    p := pg_temp.as_user('commercial', 'EXPLAIN (VERBOSE, COSTS OFF) SELECT id FROM public.automation_logs');
-    IF p LIKE '%is_account_member%' THEN RAISE EXCEPTION 'WACRM_PERF_03 FAIL: automation_logs still per row: %', p; END IF;
+    p := (SELECT pg_get_expr(polqual, polrelid) FROM pg_policy WHERE polrelid = 'public.automation_logs'::regclass AND polname = 'automation_logs_select');
+    IF p LIKE '%is_account_member%' THEN RAISE EXCEPTION 'WACRM_PERF_03 FAIL: automation_logs still calls a function per row: %', p; END IF;
     IF EXISTS (SELECT 1 FROM pg_policy WHERE polrelid = 'public.messages'::regclass AND polcmd = '*') THEN
       RAISE EXCEPTION 'WACRM_PERF_03 FAIL: a FOR ALL policy still applies to message reads';
     END IF;

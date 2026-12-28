@@ -51,9 +51,10 @@ BEGIN
         AND public.is_account_member(c.account_id, 'agent') AND public.conversation_operational_access(c.account_id, c.id)));
   END IF;
 
-  -- Same rows as is_account_member(account_id), read once per statement.
+  -- Same rows as is_account_member(account_id), read once per statement. The caller's own profile row is read directly: depending on
+  -- member_account_ids() would block the rollback of INBOX-RLS-01, which drops that function.
   ALTER POLICY automation_logs_select ON public.automation_logs
-    USING (account_id = ANY (ARRAY(SELECT public.member_account_ids())));
+    USING (account_id = ANY (ARRAY(SELECT p.account_id FROM public.profiles p WHERE p.user_id = auth.uid() AND p.account_role IS NOT NULL)));
 END $migration$;
 
 COMMIT;
