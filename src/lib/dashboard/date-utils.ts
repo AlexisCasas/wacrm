@@ -15,6 +15,11 @@ export function daysAgoStart(days: number): Date {
   return out
 }
 
+/** IANA name of the zone those boundaries use, for aggregating by day in the database. */
+export function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+
 /** Date-only key (YYYY-MM-DD) for bucketing rows by local calendar day. */
 export function localDayKey(d: Date | string): string {
   const date = typeof d === 'string' ? new Date(d) : d
