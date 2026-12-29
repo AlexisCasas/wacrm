@@ -3,6 +3,7 @@ import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account'
 import { CONFIRMED_ORDER_COLUMNS, CONFIRMED_ITEM_COLUMNS, UUID, resolveConfirmedOrdersAccess, toOrder } from '@/lib/orders/confirmed-orders'
 import { readListUiStatus } from '@/lib/orders/list-ui-status'
 import { readListTrackingAgency } from '@/lib/orders/list-tracking-agency'
+import { visibleOrdersFilter } from '@/lib/orders/visible-orders'
 
 // Read-only exact order deep link, preserving role/account/RLS and visible_from restrictions.
 export async function GET(_request: Request, { params }: { params: Promise<{ orderId: string }> }) {
@@ -16,7 +17,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
 
     let query = ctx.supabase.from('order_confirmations').select(CONFIRMED_ORDER_COLUMNS)
       .eq('account_id', ctx.accountId).eq('id', orderId)
-    if (access.visibleFrom) query = query.gte('confirmed_at', access.visibleFrom)
+    query = (await visibleOrdersFilter(ctx.accountId, access.visibleFrom))(query)
     const { data: row, error } = await query.maybeSingle()
     if (error) return NextResponse.json({ error: 'order_lookup_failed' }, { status: 500 })
     if (!row) return NextResponse.json({ error: 'order_not_found' }, { status: 404 })

@@ -18,6 +18,7 @@ import {
 } from '@/lib/orders/confirmed-orders'
 import { readListUiStatus } from '@/lib/orders/list-ui-status'
 import { readListTrackingAgency } from '@/lib/orders/list-tracking-agency'
+import { visibleOrdersFilter } from '@/lib/orders/visible-orders'
 
 // GET /api/orders/confirmed   "Pedidos confirmados" workspace (PR-02). READ-ONLY: it never writes, never calls InkaClick/WhatsApp and never changes
 // a delivery status.
@@ -86,8 +87,8 @@ export async function GET(request: Request) {
           .eq('account_id', ctx.accountId)
           // Orders removed from THIS list (anti-join, so it applies before the page is cut). The read-model function does the same in SQL.
           .is(LIST_EXCLUSION_TABLE, null)
-    // Fixed per-account visibility cutoff (table and `state` read-model branches alike). Never changes underlying orders.
-    if (access.visibleFrom) query = query.gte('confirmed_at', access.visibleFrom)
+    // Per-account visibility cutoff, except orders derived to Comercial (table and `state` branches alike). Never changes underlying orders.
+    query = (await visibleOrdersFilter(ctx.accountId, access.visibleFrom))(query)
     if (status) query = query.eq('delivery_status', status)
     if (!uiState) {
       if (financial === 'balance') query = query.in('order_financials.financial_status', ['unpaid', 'partially_paid'])

@@ -28,6 +28,7 @@ import {
   type CandidatePermissions,
   type DismissResult,
 } from './types'
+import { visibleOrdersFilter } from '@/lib/orders/visible-orders'
 
 export type RecoveryAccess = { kind: 'disabled' } | { kind: 'forbidden' } | { kind: 'ok'; area: OperationalArea; visibleFrom: string | null }
 
@@ -115,7 +116,7 @@ export async function listCandidates(ctx: AccountContext, visibleFrom: string | 
   if (q) {
     const range = idPrefixRange(q)
     let names = ctx.supabase.from('order_confirmations').select('id').eq('account_id', ctx.accountId)
-    if (visibleFrom) names = names.gte('confirmed_at', visibleFrom)
+    names = (await visibleOrdersFilter(ctx.accountId, visibleFrom))(names)
     const found = await names.or(`customer_name.ilike.*${q}*${range ? `,and(id.gte.${range.lo},id.lte.${range.hi})` : ''}`).limit(NAME_MATCH_LIMIT)
     if (found.error) return internal('order search', found.error.code)
     orderIds = ((found.data ?? []) as Array<{ id: string }>).map((o) => o.id)

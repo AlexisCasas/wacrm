@@ -71,6 +71,8 @@ function builder(table: string) {
   return b
 }
 
+// No chat was derived here: the plain cutoff applies (the exception is covered in lib/orders/derived-visibility.test.ts).
+vi.mock('@/lib/orders/derived-visibility', () => ({ derivedVisibleOrderIds: async () => [] }))
 vi.mock('@/lib/auth/account', () => ({
   getCurrentAccount: () => h.account(),
   toErrorResponse: (e: Error) => new Response(JSON.stringify({ error: e.message }), { status: e.message === 'Unauthorized' ? 401 : 500 }),

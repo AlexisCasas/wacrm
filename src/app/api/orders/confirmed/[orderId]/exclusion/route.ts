@@ -4,6 +4,7 @@ import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account'
 import { hasMinRole } from '@/lib/auth/roles'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { LIST_EXCLUSION_TABLE, resolveConfirmedOrdersAccess, UUID } from '@/lib/orders/confirmed-orders'
+import { visibleOrdersFilter } from '@/lib/orders/visible-orders'
 
 // POST /api/orders/confirmed/:orderId/exclusion   Removes one order from the "Pedidos confirmados" LIST of the caller's account (ORD-CANCEL-UI-01).
 //
@@ -11,7 +12,7 @@ import { LIST_EXCLUSION_TABLE, resolveConfirmedOrdersAccess, UUID } from '@/lib/
 // shipment, conversation and contact are not touched, nothing is sent and no other module reads that table.
 // Authority (server side): session + agent or higher + logistics_mvp_enabled + operational area supervisor / logistics; the account is the
 // session's one and the body is never read. The order is looked up with the CALLER's client (RLS + explicit account filter); an order of another
-// account, an unknown id or one older than the account's visibility cutoff is "not found". Repeating the call is a no-op that keeps the first row.
+// account, an unknown id or one hidden by the account's visibility cutoff is "not found". Repeating the call is a no-op that keeps the first row.
 export async function POST(_request: Request, { params }: { params: Promise<{ orderId: string }> }) {
   try {
     const ctx = await getCurrentAccount()
@@ -26,7 +27,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ or
     if (!UUID.test(orderId)) return NextResponse.json({ error: 'invalid order' }, { status: 400 })
 
     let lookup = ctx.supabase.from('order_confirmations').select('id').eq('account_id', ctx.accountId).eq('id', orderId)
-    if (access.visibleFrom) lookup = lookup.gte('confirmed_at', access.visibleFrom)
+    lookup = (await visibleOrdersFilter(ctx.accountId, access.visibleFrom))(lookup)
     const { data: order, error: lookupError } = await lookup.maybeSingle()
     if (lookupError) {
       console.error('[orders] list exclusion lookup failed:', lookupError.code)

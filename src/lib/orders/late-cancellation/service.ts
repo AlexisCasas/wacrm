@@ -25,6 +25,7 @@ import {
   type OrderCandidate,
   type OrderCandidateList,
 } from './types'
+import { visibleOrdersFilter } from '@/lib/orders/visible-orders'
 
 export type LateCancellationAccess = { kind: 'disabled' } | { kind: 'forbidden' } | { kind: 'ok'; area: OperationalArea; visibleFrom: string | null }
 
@@ -167,7 +168,7 @@ export async function searchOrders(ctx: AccountContext, admin: SupabaseClient, v
   if (q.length < MIN_ORDER_SEARCH) return fail(400, 'invalid_search')
 
   let query = ctx.supabase.from('order_confirmations').select('id, customer_name, product, destination').eq('account_id', ctx.accountId)
-  if (visibleFrom) query = query.gte('confirmed_at', visibleFrom)
+  query = (await visibleOrdersFilter(ctx.accountId, visibleFrom))(query)
   const range = idPrefixRange(q)
   query = query.or(`customer_name.ilike.*${q}*${range ? `,and(id.gte.${range.lo},id.lte.${range.hi})` : ''}`)
   const { data, error } = await query.order('confirmed_at', { ascending: false }).order('id', { ascending: false }).limit(CANDIDATE_LIMIT)
@@ -259,7 +260,7 @@ export async function createLateRequest(
 
   // The order must be visible to the caller BEFORE the privileged call: unknown, foreign and out-of-cutoff ids are the same answer.
   let lookup = ctx.supabase.from('order_confirmations').select('id').eq('account_id', ctx.accountId).eq('id', body.order_id)
-  if (visibleFrom) lookup = lookup.gte('confirmed_at', visibleFrom)
+  lookup = (await visibleOrdersFilter(ctx.accountId, visibleFrom))(lookup)
   const found = await lookup.maybeSingle()
   if (found.error) return internal('order lookup', found.error.code)
   if (!found.data) return fail(404, 'not_found')
