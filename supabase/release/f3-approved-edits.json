@@ -1159,5 +1159,15 @@
     "/** Meta rejects newlines / tabs and long runs of spaces inside a parameter: flatten them, trim and cap the length. */",
     "  const flat = value.replace(/[\\r\\n\\t]+/g, ' ').replace(/ {2,}/g, ' ').trim()",
     "  return flat.slice(0, MAX_PARAM_LENGTH)"
+  ],
+  "src/app/api/orders/confirmed/[orderId]/exclusion/route.test.ts": [],
+  "src/app/api/orders/confirmed/[orderId]/exclusion/route.ts": [
+    "// account, an unknown id or one older than the account's visibility cutoff is \"not found\". Repeating the call is a no-op that keeps the first row.",
+    "    if (access.visibleFrom) lookup = lookup.gte('confirmed_at', access.visibleFrom)"
+  ],
+  "src/app/api/orders/confirmed/route.test.ts": [],
+  "src/app/api/orders/confirmed/route.ts": [
+    "    // Fixed per-account visibility cutoff (table and `state` read-model branches alike). Never changes underlying orders.",
+    "    if (access.visibleFrom) query = query.gte('confirmed_at', access.visibleFrom)"
   ]
 }

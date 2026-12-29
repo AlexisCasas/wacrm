@@ -63,7 +63,7 @@ async function visibleConversations(who, id) {
 
 async function searchList(page, customer) {
   await page.goto('/confirmed-orders')
-  await expect(page.getByRole('heading', { name: 'Pedidos confirmados' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('heading', { level: 2, name: 'Pedidos confirmados' })).toBeVisible({ timeout: 30_000 })
   const answered = page.waitForResponse((r) => r.url().includes('/api/orders/confirmed?') && r.url().includes('q='), { timeout: 30_000 })
   await page.getByRole('textbox', { name: 'Buscar pedidos' }).or(page.getByRole('searchbox', { name: 'Buscar pedidos' })).fill(customer)
   return (await (await answered).json()).orders.map((o) => o.id)
