@@ -1,7 +1,8 @@
 import { supabaseAdmin } from '@/lib/flows/admin-client'
 
-// Exception to confirmed_orders_visible_from: an order whose chat was EXPLICITLY derived to Comercial is back in the operational views while it is
-// still operative. Nothing is written and confirmed_at is never changed; the cutoff keeps hiding every other old order.
+// Exceptions to confirmed_orders_visible_from: an order whose chat was EXPLICITLY derived to Comercial, or that is listed by id in
+// confirmed_order_list_inclusions, is back in the operational views while it is still operative. Nothing is written and confirmed_at is never
+// changed; the cutoff keeps hiding every other old order.
 //
 //   * The signal is the append-only routing event `derived_to_commercial`, not stage = 'shared': the stage moves again (a new purchase sends the chat
 //     back to logistics) and would hide a still pending order, while the event stays.
@@ -45,6 +46,16 @@ export async function derivedVisibleOrderIds(accountId: string, visibleFrom: str
         .eq('account_id', accountId).in('conversation_id', conversations).lt('confirmed_at', visibleFrom),
     )
     for (const o of orders) if (Date.parse(o.confirmed_at!) <= derivedAt.get(o.conversation_id!)!) candidates.push(o.id!)
+  }
+
+  for (let from = 0; ; from += PAGE) {
+    const page = rows(
+      await db.from('confirmed_order_list_inclusions').select('order_id')
+        .eq('account_id', accountId).order('order_id', { ascending: true })
+        .range(from, from + PAGE - 1),
+    )
+    for (const r of page) if (!candidates.includes(r.order_id!)) candidates.push(r.order_id!)
+    if (page.length < PAGE) break
   }
 
   const ended = new Set<string>()

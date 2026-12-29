@@ -126,6 +126,29 @@ describe('derived orders and the visibility cutoff', () => {
     expect((await list(new Request('http://x/api/orders/confirmed'))).status).toBe(500)
   })
 
+  it('a listed old order comes back without any derivation, once, and only for its account', async () => {
+    db.confirmed_order_list_inclusions = [
+      { account_id: 'acc', order_id: OLD_PLAIN },
+      { account_id: 'acc', order_id: OLD_DERIVED }, // listed AND derived
+      { account_id: 'other', order_id: uuid(9) },
+    ]
+    db.order_confirmations.push(order(uuid(9), 'c9'))
+    expect(await ids()).toEqual([RECENT, OLD_DERIVED, OLD_PLAIN])
+    expect(await open(OLD_PLAIN)).toBe(200)
+    expect(await open(uuid(9))).toBe(404)
+  })
+
+  it('a listed order leaves again once it is no longer operative', async () => {
+    db.confirmed_order_list_inclusions = [{ account_id: 'acc', order_id: OLD_PLAIN }]
+    db.order_admin_closures = [{ account_id: 'acc', order_id: OLD_PLAIN }]
+    expect(await ids()).toEqual([RECENT, OLD_DERIVED])
+  })
+
+  it('a failed inclusions lookup is an error too', async () => {
+    failing = 'confirmed_order_list_inclusions'
+    expect((await list(new Request('http://x/api/orders/confirmed'))).status).toBe(500)
+  })
+
   it('commercial still has no access to Pedidos confirmados', async () => {
     db.profiles[0].operational_role = 'commercial'
     expect((await list(new Request('http://x/api/orders/confirmed'))).status).toBe(403)

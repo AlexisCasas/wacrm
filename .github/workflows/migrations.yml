@@ -218,6 +218,18 @@ jobs:
           run supabase/ci/dashboard-message-aggregates-test.sql 2>&1 | tee dashboard-plan-figures.log
           grep -q 'DASHBOARD_AGGREGATES: ALL PASS' dashboard-plan-figures.log
 
+      - name: Verify the confirmed-list inclusions table (access, rollback, reapply)
+        run: |
+          set -euo pipefail
+          url="$(bash scripts/qa/voucher-drafts/db-url.sh)"
+          run() { psql "$url" -X -v ON_ERROR_STOP=1 -f "$1"; }
+          mig=supabase/migrations/20270303000000_confirmed_order_list_inclusions.sql
+          run $mig
+          run supabase/rollback/20270303000000_confirmed_order_list_inclusions_rollback.sql
+          run $mig
+          run supabase/ci/confirmed-order-list-inclusions-test.sql 2>&1 | tee list-inclusions.log
+          grep -q 'CONFIRMED_INCLUSIONS: ALL PASS' list-inclusions.log
+
       - name: Prove what the webhook leases do when a Flow pass outlives them
         run: |
           set -euo pipefail

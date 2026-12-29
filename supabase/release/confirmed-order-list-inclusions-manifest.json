@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "scope": "confirmed-order-list-inclusions-only",
+  "migrations": [
+    {
+      "version": "20270303000000",
+      "file": "20270303000000_confirmed_order_list_inclusions.sql",
+      "sha256": "89dd3706b807dc6973888872e7c16820fbf621f9530ddbee00906a498871ff28"
+    }
+  ]
+}
