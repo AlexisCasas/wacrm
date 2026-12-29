@@ -8,6 +8,8 @@ const h = vi.hoisted(() => ({
   authCalls: 0,
   chat: { data: null, error: { code: "42501" } } as { data: Array<{ conversation_id: string }> | null; error: { code: string } | null },
 }));
+// No chat was derived here: the plain cutoff applies (the exception is covered in lib/orders/derived-visibility.test.ts).
+vi.mock('@/lib/orders/derived-visibility', () => ({ derivedVisibleOrderIds: async () => [] }))
 vi.mock("@/lib/auth/account", () => ({
   getCurrentAccount: async () => {
     h.authCalls++;

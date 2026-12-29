@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentAccount, toErrorResponse } from "@/lib/auth/account";
 import { normalizeOrderDocumentSearch } from "@/lib/orders/document-search";
 import { resolveConfirmedOrdersAccess } from "@/lib/orders/confirmed-orders";
+import { visibleOrdersFilter } from '@/lib/orders/visible-orders'
 
 // Narrow, session-scoped lookup only. Never return the DNI or order/customer details.
 // Commercial cannot read confirmed orders under the existing access contract. Chat documents (ROS-02) have their own rule in the database.
@@ -49,7 +50,7 @@ export async function POST(request: Request) {
         .eq("account_id", ctx.accountId)
         .eq("dni", dni)
         .order("confirmed_at", { ascending: false });
-      if (access.visibleFrom) query = query.gte("confirmed_at", access.visibleFrom);
+      query = (await visibleOrdersFilter(ctx.accountId, access.visibleFrom))(query);
       const { data, error } = await query.limit(51);
       if (error) {
         console.error("[inbox] confirmed DNI lookup failed", { code: error.code });
