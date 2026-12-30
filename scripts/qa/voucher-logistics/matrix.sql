@@ -13,7 +13,9 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES ('logistics','agent','logistics'),('supervisor','agent','supervisor'),('commercial','agent','commercial'),('viewer','viewer','logistics')) x(name,acc_role,op) LOOP
     u := gen_random_uuid();
     INSERT INTO auth.users(id,email) VALUES (u,'qa-mx-'||r.name||'-'||u||'@example.invalid');
-    UPDATE public.profiles SET account_id=v_acc, account_role=r.acc_role::public.account_role_enum, operational_role=r.op::public.operational_role_enum WHERE user_id=u;
+    -- two statements, as in the app: joining an account clears the operational role
+    UPDATE public.profiles SET account_id=v_acc, account_role=r.acc_role::public.account_role_enum WHERE user_id=u;
+    UPDATE public.profiles SET operational_role=r.op::public.operational_role_enum WHERE user_id=u;
     users := users || jsonb_build_object(r.name, u);
   END LOOP;
   INSERT INTO public.order_integration_settings(account_id,confirm_enabled,logistics_mvp_enabled,multiproduct_enabled) VALUES(v_acc,true,true,true)
