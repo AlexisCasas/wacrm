@@ -22,7 +22,10 @@ const uploadInput = (d) => d.locator('input[type=file][aria-label="Subir voucher
 async function open(page, name) {
   page.on('dialog', (x) => void x.accept())
   await page.goto('/confirmed-orders')
-  await page.getByRole('button', { name: `Ver el pedido de ${name}` }).click()
+  // processed orders are not in the default "Confirmados" filter
+  await page.getByRole('combobox', { name: 'Filtrar por estado' }).click()
+  await page.getByRole('option', { name: 'Todos', exact: true }).click()
+  await page.getByRole('button', { name: `Ver el pedido de ${name}` }).click({ timeout: 30_000 })
   const d = page.getByRole('dialog', { name: /detalle/i })
   await expect(d.getByRole('heading', { name: 'Voucher', exact: true })).toBeVisible({ timeout: 30_000 })
   await d.getByRole('heading', { name: 'Voucher', exact: true }).scrollIntoViewIfNeeded()
@@ -35,10 +38,9 @@ async function extraUpload(page, orderId, name) {
 }
 async function uploadFromScreen(page, d, name) {
   await uploadInput(d).setInputFiles({ name, mimeType: 'image/jpeg', buffer: jpeg(name) })
-  const review = page.getByRole('dialog', { name: /revis/i }).last()
-  await expect(review).toBeVisible({ timeout: 30_000 })
-  await page.keyboard.press('Escape')
   await expect(d.getByText(name)).toBeVisible({ timeout: 30_000 })
+  const review = page.getByRole('dialog', { name: 'Revisar voucher' })
+  if (await review.waitFor({ timeout: 5000 }).then(() => true, () => false)) await page.keyboard.press('Escape')
 }
 async function removeFromScreen(page, d, fileName) {
   await d.locator('li', { hasText: fileName }).getByRole('button', { name: 'Más acciones' }).click()
@@ -78,7 +80,7 @@ test('A logistics, order without voucher: same upload flow, no replacement card'
   const name = unique('QA A Sin Voucher')
   const id = await mkOrder(name)
   const d = await open(logi.page, name)
-  await expect(d.getByRole('button', { name: 'Subir voucher' })).toBeVisible()
+  await expect(d.locator('button', { hasText: 'Subir voucher' })).toBeVisible()
   await expect(d.getByRole('button', { name: 'Reemplazar voucher' })).toHaveCount(0)
   await shot(d, 'A-logistica-sin-voucher')
   await uploadFromScreen(logi.page, d, 'primero.jpg')

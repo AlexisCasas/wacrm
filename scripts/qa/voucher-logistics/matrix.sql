@@ -24,6 +24,7 @@ BEGIN
     v_n := v_n+1; v_order := gen_random_uuid(); v_doc := gen_random_uuid(); v_contact := gen_random_uuid(); v_conv := gen_random_uuid();
     INSERT INTO public.contacts(id,user_id,account_id,phone,name) VALUES(v_contact,v_owner,v_acc,'5199100000'||v_n,'MX');
     INSERT INTO public.conversations(id,user_id,account_id,contact_id) VALUES(v_conv,v_owner,v_acc,v_contact);
+    INSERT INTO public.conversation_routing(conversation_id,account_id,stage,version) VALUES(v_conv,v_acc,'logistics',1);
     INSERT INTO public.order_confirmations(id,account_id,conversation_id,customer_name,phone,product,quantity,price,destination,seller_name,confirmed_by_name,request_key,delivery_status)
       VALUES(v_order,v_acc,v_conv,'synthetic','900000001','product',1,10,'Lima','seller','seller','mx-'||v_order,'held');
     v_out := public.register_order_document(v_acc,(users->>'logistics')::uuid,v_doc,v_order,NULL,'mx-'||v_doc,
