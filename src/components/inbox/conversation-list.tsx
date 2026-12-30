@@ -35,6 +35,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { KeepListPosition } from "./keep-list-position";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { startSearchTimer } from "@/lib/perf/search-timing";
 import {
@@ -1267,7 +1268,7 @@ export function ConversationList({
             <p className="text-sm text-muted-foreground">{t("noConversations")}</p>
           </div>
         ) : (
-          <div className="flex flex-col">
+          <KeepListPosition activeId={activeConversationId} ids={filtered.map((c) => c.id)}>
             {orderTruncated && appliedSearch.trim() && (
               <p
                 role="status"
@@ -1289,7 +1290,7 @@ export function ConversationList({
                 t={t}
               />
             ))}
-          </div>
+          </KeepListPosition>
         )}
       </ScrollArea>
     </div>
@@ -1347,6 +1348,7 @@ function ConversationItem({
 
   return (
     <button
+      data-conversation-id={conversation.id}
       onClick={handleClick}
       className={cn(
         "flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
