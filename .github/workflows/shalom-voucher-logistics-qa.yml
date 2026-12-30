@@ -1,0 +1,92 @@
+name: QA - Logistics voucher replacement
+
+# GitHub-hosted runners only: disposable loopback Supabase, synthetic data, no repository secret, no deploy.
+on:
+  push:
+    branches: ['qa/shalom-voucher-logistics-**']
+
+permissions:
+  contents: read
+
+env:
+  NODE_OPTIONS: --experimental-websocket
+  ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+  META_APP_SECRET: synthetic-only
+  NEXT_PUBLIC_WACRM_MANUAL_CARRIER_ENABLED: 'true'
+  NEXT_PUBLIC_WACRM_MANUAL_CARRIER_SELECTOR_ENABLED: 'true'
+  NEXT_PUBLIC_WACRM_MANUAL_CARRIER_STATUS_ENABLED: 'true'
+
+jobs:
+  qa:
+    if: github.repository == 'AlexisCasas/wacrm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - uses: supabase/setup-cli@v1
+        with: { version: 2.113.0 }
+      - run: npm ci
+      - name: Disposable Supabase WITHOUT the new migration
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client uuid-runtime
+          mkdir -p "$RUNNER_TEMP/held" qa-results qa-screenshots
+          mv supabase/migrations/20270304000000_*.sql "$RUNNER_TEMP/held/"
+          printf '\n[api]\nport = 55321\nauto_expose_new_tables = true\n' >> supabase/config.toml
+          supabase start -x studio,imgproxy,logflare,vector,edge-runtime,realtime,postgres-meta,mailpit
+          eval "$(supabase status -o env)"
+          case "$API_URL" in http://127.0.0.1:*) ;; *) echo 'Expected loopback Supabase' >&2; exit 1;; esac
+          {
+            echo "LOCAL_URL=$API_URL"; echo "LOCAL_ANON=$ANON_KEY"; echo "LOCAL_SERVICE=$SERVICE_ROLE_KEY"
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"; echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"; echo "QA_DB_URL=$DB_URL"
+          } >> "$GITHUB_ENV"
+      - name: Production build and browser (before the network is closed)
+        run: |
+          set -euo pipefail
+          npm run build
+          npm i --no-save --no-audit --no-fund @playwright/test@1.52.0
+          npx playwright install --with-deps chromium
+      - name: Close the network and PROVE it
+        id: egress
+        run: |
+          set -euo pipefail
+          bash scripts/qa/shalom-vr/egress.sh lock
+          bash scripts/qa/shalom-vr/egress.sh prove 2>&1 | tee qa-results/egress.txt
+      - name: Migration, rollback and permission matrix
+        run: bash scripts/qa/shalom-vr/egress.sh run bash scripts/qa/voucher-logistics/migration.sh "$RUNNER_TEMP/held"
+      - name: Synthetic accounts
+        id: seed
+        if: ${{ !cancelled() && steps.egress.outcome == 'success' }}
+        run: bash scripts/qa/shalom-vr/egress.sh run node scripts/qa/olva-fix01/seed.mjs
+      - name: Browser, by role
+        if: ${{ !cancelled() && steps.seed.outcome == 'success' }}
+        env:
+          META_MOCK_LOG: ${{ runner.temp }}/meta.jsonl
+          META_MOCK_CONTROL: ${{ runner.temp }}/ctrl.json
+          SHOTS: ${{ github.workspace }}/qa-screenshots
+        run: |
+          set -uo pipefail
+          echo '{"mode":"ok"}' > "$META_MOCK_CONTROL"
+          rc=0
+          pw() { bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/voucher-logistics/playwright.config.mjs "$1" || rc=1; }
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION
+          VR_RUN=roles pw roles.spec.mjs
+          # the existing Supervisor / replacement matrix, on the same build
+          bash scripts/qa/shalom-vr/start-app.sh PREVIEW WRITE ACTIVATE DESTINATION
+          VR_RUN=matrix bash scripts/qa/shalom-vr/egress.sh run npx playwright test -c scripts/qa/shalom-vr/playwright.config.mjs matrix.spec.mjs || rc=1
+          bash scripts/qa/olva-fix01/stop-server.sh
+          exit $rc
+      - name: Upload evidence (synthetic data only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voucher-logistics-qa
+          path: |
+            qa-results
+            qa-screenshots
+            app-vr.log
+          if-no-files-found: ignore
