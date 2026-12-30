@@ -32,7 +32,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
         db.from('order_confirmations').select('id, destination').eq('id', orderId).eq('account_id', accountId).maybeSingle(),
         db.from('order_logistics').select('status, packaging_mode, voucher_document_id, version').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
         db.from('order_tracking_modes').select('tracking_mode').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
-        db.from('order_shipments').select('tracking_state, logistic_status, identifier_version').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
+        db.from('order_shipments').select('tracking_state, logistic_status, identifier_version, tracking_number, tracking_code').eq('order_id', orderId).eq('account_id', accountId).maybeSingle(),
         db.from('order_cancellations').select('order_id').eq('order_id', orderId).eq('account_id', accountId).limit(1),
         db.from('order_finalizations').select('order_id').eq('order_id', orderId).eq('account_id', accountId).is('cleared_at', null).limit(1),
         db.from('order_manual_deliveries').select('order_id').eq('order_id', orderId).eq('account_id', accountId).limit(1),
@@ -52,7 +52,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
     if (!order.data) return NextResponse.json({ error: 'not_found' }, { status: 404 })
 
     const l = logistics.data as { status: VoucherReplacementPreflight['logisticsStatus']; packaging_mode: VoucherReplacementPreflight['packagingMode']; voucher_document_id: string | null; version: number } | null
-    const s = shipment.data as { tracking_state: string | null; logistic_status: string | null; identifier_version: number } | null
+    const s = shipment.data as { tracking_state: string | null; logistic_status: string | null; identifier_version: number; tracking_number: string; tracking_code: string } | null
     const m = mode.data as { tracking_mode: string } | null
     const input: VoucherReplacementPreflight = {
       logisticsStatus: l?.status ?? null,
@@ -132,7 +132,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       (recipientRows?.data ?? []).some((r) => r.shipment_version === (s?.identifier_version ?? null)),
     )
     const canAuthorizeRecipient = canReview && activationOn() && recipientChangeRequired && supervisor && !recipientAuthorized
-    const canActivate = canReview && activationOn() && pendingReviewed && Boolean(proposedDni) &&
+    // On a processed order only a Supervisor may register or change the guide (the database enforces it too).
+    const guideBlocked = Boolean(pendingReviewed && !supervisor && l?.status === 'ready_for_dispatch' &&
+      (!s || s.tracking_number !== pendingCandidate?.reviewed_guide_number || s.tracking_code !== pendingCandidate?.reviewed_guide_code))
+    const canActivate = canReview && activationOn() && pendingReviewed && !guideBlocked && Boolean(proposedDni) &&
       (!destinationChangeRequired || (destinationAllowed && destinationAuthorized)) &&
       (!recipientChangeRequired || (supervisor && recipientAuthorized))
     const approved = (candidates.data ?? []).find(
@@ -152,6 +155,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
       staging_enabled: canStage, review_enabled: canReview,
       withdraw_enabled: stagingOn() && enabled && pending,
       activation_enabled: canActivate,
+      guide_change_requires_supervisor: guideBlocked,
       destination_change_required: Boolean(destinationChangeRequired),
       destination_authorized: destinationAuthorized,
       destination_authorization_enabled: Boolean(canAuthorizeDestination),

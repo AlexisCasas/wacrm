@@ -43,6 +43,7 @@ export function VoucherSection({ orderId, status, vouchers, onChanged, simplifie
   const [savingDraft, setSavingDraft] = useState(false);
   const [busyDoc, setBusyDoc] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<DocumentView | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<DocumentView | null>(null);
   const locked = status === "packing" || status === "ready_for_dispatch";
   // Drag & drop reuses onPick/send (same key, same server validation and permissions). The counter absorbs enter/leave on child elements.
   const [dragging, setDragging] = useState(false);
@@ -189,6 +190,23 @@ export function VoucherSection({ orderId, status, vouchers, onChanged, simplifie
     notifyLogisticsChanged(orderId);
   };
 
+  // A file still in review never became the voucher of the order: removing it is the existing "reject" (kept as history, nothing is sent).
+  const remove = async (doc: DocumentView) => {
+    if (busyDoc) return;
+    setBusyDoc(doc.id);
+    const res = await postJson(`/api/orders/logistics/documents/${doc.id}/review`, { action: "reject", expected_row_version: doc.row_version });
+    setBusyDoc(null);
+    setConfirmRemove(null);
+    if (!res.ok) {
+      toast.error(errorText(res.body.error));
+      onChanged();
+      return;
+    }
+    toast.success(t("removedToast"));
+    onChanged();
+    notifyLogisticsChanged(orderId);
+  };
+
   return (
     <section
       className={`relative space-y-3 ${dragging ? "rounded-lg ring-2 ring-primary/60" : ""}`}
@@ -286,7 +304,15 @@ export function VoucherSection({ orderId, status, vouchers, onChanged, simplifie
                           </DropdownMenuItem>
                         </>
                       ) : (
-                        <DropdownMenuItem onClick={() => setReviewing(v.id)}>{t("viewDetail")}</DropdownMenuItem>
+                        <>
+                          <DropdownMenuItem onClick={() => setReviewing(v.id)}>{t("viewDetail")}</DropdownMenuItem>
+                          {v.status === "pending_review" ? (
+                            <DropdownMenuItem variant="destructive" onClick={() => setConfirmRemove(v)}>
+                              <Trash2 aria-hidden />
+                              {t("removeVoucher")}
+                            </DropdownMenuItem>
+                          ) : null}
+                        </>
                       )}
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -349,6 +375,24 @@ export function VoucherSection({ orderId, status, vouchers, onChanged, simplifie
             <Button type="button" variant="destructive" disabled={busyDoc !== null} onClick={() => confirmDelete && void transition(confirmDelete, "discard")}>
               {busyDoc !== null ? <Loader2 className="size-4 animate-spin" /> : null}
               {t("confirmDelete")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={confirmRemove !== null} onOpenChange={(o) => !o && busyDoc === null && setConfirmRemove(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>{t("removeVoucher")}</DialogTitle>
+            <DialogDescription>{t("removeVoucherBody")}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" disabled={busyDoc !== null} onClick={() => setConfirmRemove(null)}>
+              {t("cancel")}
+            </Button>
+            <Button type="button" variant="destructive" disabled={busyDoc !== null} onClick={() => confirmRemove && void remove(confirmRemove)}>
+              {busyDoc !== null ? <Loader2 className="size-4 animate-spin" /> : null}
+              {t("removeVoucher")}
             </Button>
           </DialogFooter>
         </DialogContent>

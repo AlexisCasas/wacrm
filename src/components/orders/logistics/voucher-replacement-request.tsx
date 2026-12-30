@@ -30,6 +30,7 @@ type Preview = {
   withdraw_enabled: boolean
   activation_enabled: boolean
   destination_change_required: boolean
+  guide_change_requires_supervisor?: boolean
   destination_authorized: boolean
   destination_authorization_enabled: boolean
   confirmed_destination: string
@@ -263,6 +264,9 @@ export function VoucherReplacementRequest({ orderId, onChanged, revision }: { or
               {t('guideNumber')}: {pending.reviewed_guide_number} · {t('guideCode')}: {pending.reviewed_guide_code}
               {pending.reviewed_dni ? <> · {t('recipientDni')}: {pending.reviewed_dni}</> : null}
             </p>
+          ) : null}
+          {preview.guide_change_requires_supervisor ? (
+            <p className="rounded border border-border p-2 text-xs text-muted-foreground">{t('guideRequiresSupervisor')}</p>
           ) : null}
           {preview.destination_change_required ? (
             <div className="space-y-1 rounded border border-border p-2 text-xs text-muted-foreground">

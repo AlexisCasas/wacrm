@@ -7,8 +7,13 @@ const valid: VoucherReplacementPreflight = {
   cancelled: false, finalized: false, manuallyDelivered: false, hasUnresolvedDispatch: false,
 };
 describe("SHALOM-VR-01 read-only preflight", () => {
+  it("lets Logistics replace a processed order that never had packaging", () => {
+    expect(assessVoucherReplacement({ ...valid, logisticsStatus: "ready_for_dispatch", packagingMode: "voucher_direct" }))
+      .toEqual({ eligible: true, requiresSupervisor: false, reason: "eligible" });
+  });
+
   it("identifies a Shalom correction as requiring a supervisor once dispatched", () => {
-    expect(assessVoucherReplacement(valid)).toEqual({ eligible: true, requiresSupervisor: true, reason: "eligible" });
+    expect(assessVoucherReplacement({ ...valid, packagingMode: "standard" })).toEqual({ eligible: true, requiresSupervisor: true, reason: "eligible" });
   });
   it("allows a logistics-stage correction without relaxing packaging rules", () => {
     expect(assessVoucherReplacement({ ...valid, logisticsStatus: "packing", packagingMode: "standard" }))

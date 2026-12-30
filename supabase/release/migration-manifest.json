@@ -1085,6 +1085,16 @@
       "depends_on": [],
       "status": "already installed in production; reconciliation only",
       "note": "INBOX-CPU-1B conversations ordering index."
+    },
+    {
+      "new_version": "20270304000000",
+      "new_file": "20270304000000_shalom_voucher_replacement_logistics_direct.sql",
+      "sha256": "b375bb8965936d339cef15de03b79d358a5f2b34f1cf688b8e17c6ca71994cef",
+      "depends_on": [
+        "20270115000007"
+      ],
+      "status": "pending (not applied in production)",
+      "note": "Logistics may replace the voucher file of a voucher_direct processed order; same guide only."
     }
   ]
 }

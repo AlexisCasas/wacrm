@@ -38,7 +38,7 @@ export function assessVoucherReplacement(p: VoucherReplacementPreflight): Vouche
   if (p.logisticStatus === "at_destination" || p.logisticStatus === "in_transit") return deny("shipment_in_destination");
   if (p.hasUnresolvedDispatch) return deny("message_in_flight");
   if (!["voucher_validated", "packing", "ready_for_dispatch"].includes(p.logisticsStatus ?? "")) return deny("unsupported_state");
-  return { eligible: true, requiresSupervisor: p.logisticsStatus === "ready_for_dispatch", reason: "eligible" };
+  return { eligible: true, requiresSupervisor: p.logisticsStatus === "ready_for_dispatch" && p.packagingMode !== "voucher_direct", reason: "eligible" };
 }
 
 export function isVoucherReplacementReason(value: unknown): value is VoucherReplacementReason {

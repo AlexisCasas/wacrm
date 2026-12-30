@@ -73,7 +73,7 @@ test('VRQ-02 packing order: replacement keeps the packing state', async ({ brows
   expect(after.logistics.voucher_document_id).toBe(v2.id)
 })
 
-test('VRQ-03 processed voucher_direct order: Supervisor only; state and original notice link preserved', async ({ browser }, info) => {
+test('VRQ-03 processed voucher_direct order: guide change is Supervisor only; state and original notice link preserved', async ({ browser }, info) => {
   const logi = await actor(browser, 'logistics')
   const sup = await actor(browser, 'supervisor')
   const id = await mkOrder('VR Procesado Directo', { direct: true })
@@ -81,10 +81,9 @@ test('VRQ-03 processed voucher_direct order: Supervisor only; state and original
   await ok(await sendVoucher(logi.page, id))
   const before = snapshot(id)
   expect(before.logistics).toMatchObject({ status: 'ready_for_dispatch', packaging_mode: 'voucher_direct' })
-  expect((await preview(logi.page, id)).staging_enabled).toBe(false)
-  await refused(await stage(logi.page, id), 'supervisor_required')
+  expect((await preview(logi.page, id)).staging_enabled).toBe(true) // Logistics may replace the file here
   const v2 = await candidate(sup.page, id)
-  await refused(await activate(logi.page, id, v2.id), 'supervisor_required')
+  await refused(await activate(logi.page, id, v2.id), 'supervisor_required') // but never change the guide
   await ok(await activate(sup.page, id, v2.id))
   const after = snapshot(id)
   await evidence(info, 'before-after', { before, after })
@@ -394,8 +393,8 @@ test('UI-01 browser: upload, review, authorize destination, activate and send V2
   const section = d.getByRole('region', { name: 'Corrección de voucher Shalom' })
   await expect(section).toBeVisible()
   await shot(d, 'vr-1-solicitar')
-  await section.getByRole('button', { name: 'Solicitar reemplazo' }).click()
-  const upload = page.getByRole('dialog', { name: 'Solicitar reemplazo' })
+  await section.getByRole('button', { name: 'Reemplazar voucher' }).click()
+  const upload = page.getByRole('dialog', { name: 'Reemplazar voucher' })
   await upload.locator('select').selectOption('customer_change')
   const bytes = jpeg('ui')
   await upload.locator('input[type=file]').setInputFiles({ name: 'voucher-ui.jpg', mimeType: 'image/jpeg', buffer: bytes })
@@ -445,7 +444,7 @@ test('VRQ-15 screen and API hide or reject actions for users without permission'
   await validateV1(sup.page, id)
   await ok(await sendVoucher(sup.page, id))
   const p = await preview(logi.page, id)
-  expect(p).toMatchObject({ staging_enabled: false, review_enabled: false, activation_enabled: false })
+  expect(p).toMatchObject({ staging_enabled: true, review_enabled: false, activation_enabled: false })
   for (const role of ['commercial', 'viewer']) {
     const u = await actor(browser, role)
     await refused(await u.page.request.get(vr(id)))

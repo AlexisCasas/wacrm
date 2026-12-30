@@ -3016,7 +3016,8 @@
   "OrderLogistics": {
     "voucherReplacement": {
         "title": "Shalom voucher correction",
-        "action": "Request replacement",
+        "action": "Replace voucher",
+        "guideRequiresSupervisor": "The new voucher guide does not match the registered one. Correct the guide or ask a Supervisor to activate the replacement.",
         "explanation": "Staging a candidate does not change the current voucher or tracking guide.",
         "pending": "Replacement candidate awaiting review",
         "reason": "Reason",
@@ -3033,7 +3034,7 @@
         "previewError": "Could not open the document.",
       "review": "Review guide",
       "saveReview": "Save review",
-      "withdraw": "Withdraw candidate",
+      "withdraw": "Remove voucher",
       "withdrawConfirm": "Withdraw this candidate? The history and current voucher remain unchanged.",
       "withdrawSuccess": "Candidate withdrawn. You can upload another voucher.",
       "reviewSaved": "Guide reviewed. The replacement is not active yet.",
@@ -3101,6 +3102,9 @@
     "draftSavedToast": "Draft saved. It has not been sent to review yet.",
     "submitDraft": "Send to review",
     "draftSubmittedToast": "Draft sent to review.",
+    "removeVoucher": "Remove voucher",
+    "removeVoucherBody": "This file stops being used and stays in the history as Rejected. The order does not change and no message is sent.",
+    "removedToast": "Voucher removed.",
     "deleteDraft": "Delete voucher",
     "deleteDraftTitle": "Delete voucher",
     "deleteDraftBody": "Are you sure you want to delete this voucher? This action cannot be undone.",

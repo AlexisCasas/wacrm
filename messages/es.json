@@ -3016,7 +3016,8 @@
   "OrderLogistics": {
     "voucherReplacement": {
         "title": "Corrección de voucher Shalom",
-        "action": "Solicitar reemplazo",
+        "action": "Reemplazar voucher",
+        "guideRequiresSupervisor": "La guía del nuevo voucher no coincide con la registrada. Corrige la guía o pide a un Supervisor que active el reemplazo.",
         "explanation": "El voucher y la guía vigentes no se modifican al subir un candidato.",
         "pending": "Voucher candidato pendiente de revisión",
         "reason": "Motivo",
@@ -3033,7 +3034,7 @@
         "previewError": "No se pudo abrir el documento.",
       "review": "Revisar guía",
       "saveReview": "Guardar revisión",
-      "withdraw": "Descartar candidato",
+      "withdraw": "Quitar voucher",
       "withdrawConfirm": "¿Descartar este candidato? Se conserva el historial y no cambia el voucher vigente.",
       "withdrawSuccess": "Candidato descartado. Puedes cargar otro voucher.",
       "reviewSaved": "Guía revisada. El reemplazo todavía no está activo.",
@@ -3101,6 +3102,9 @@
     "draftSavedToast": "Borrador guardado. Aún no se envió a revisión.",
     "submitDraft": "Enviar a revisión",
     "draftSubmittedToast": "Borrador enviado a revisión.",
+    "removeVoucher": "Quitar voucher",
+    "removeVoucherBody": "Este archivo dejará de estar en uso y quedará en el historial como Rechazado. No cambia el pedido ni se envía ningún mensaje.",
+    "removedToast": "Voucher quitado.",
     "deleteDraft": "Eliminar voucher",
     "deleteDraftTitle": "Eliminar voucher",
     "deleteDraftBody": "¿Estás seguro de eliminar este voucher? Esta acción no se puede deshacer.",

@@ -553,3 +553,30 @@ describe('list indicator (lazy: a row is fetched only when it becomes visible)',
     expect(f).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('VoucherSection · quitar un voucher que no es el vigente', () => {
+  const open = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'moreActions' }))
+    await screen.findByRole('menuitem', { name: /viewDetail/ })
+  }
+
+  it('asks first, then rejects the file in review (history kept, nothing sent), even with packaging closed', async () => {
+    const f = stubFetch((url) => (url.includes('/review') ? { body: { ok: true } } : undefined))
+    const onChanged = vi.fn()
+    render(<VoucherSection orderId={ORDER} status="ready_for_dispatch" vouchers={[doc() as never]} onChanged={onChanged} />)
+    await open()
+    fireEvent.click(screen.getByRole('menuitem', { name: /removeVoucher/ }))
+    expect(f).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: /removeVoucher/ }))
+    await waitFor(() => expect(onChanged).toHaveBeenCalled())
+    expect(posted(f, '/review')).toEqual([{ action: 'reject', expected_row_version: 1 }])
+    expect(f.mock.calls).toHaveLength(1)
+  })
+
+  it('never offers it for the current (validated) voucher', async () => {
+    stubFetch(() => undefined)
+    render(<VoucherSection orderId={ORDER} status="ready_for_dispatch" vouchers={[doc({ status: 'validated', version: 1 }) as never]} onChanged={vi.fn()} />)
+    await open()
+    expect(screen.queryByRole('menuitem', { name: /removeVoucher/ })).toBeNull()
+  })
+})
